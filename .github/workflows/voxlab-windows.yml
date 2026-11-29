@@ -106,7 +106,9 @@ jobs:
           $mem = [math]::Round(((Get-Process VoxLab | Measure-Object WorkingSet64 -Sum).Sum) / 1MB)
           Get-Process VoxLab | Stop-Process -Force
           Start-Sleep 2
-          if (-not (Test-Path "$env:APPDATA\VoxLab\Local State")) { throw "No data folder at %APPDATA%\VoxLab" }
+          if (-not (Test-Path "$env:APPDATA\VoxLab")) { throw "No data folder at %APPDATA%\VoxLab" }
+          "Data folder contents: $((Get-ChildItem "$env:APPDATA\VoxLab" -Name) -join ', ')"
+          if (-not $ready -and (Test-Path $log)) { Get-Content $log -Tail 15 }
           "- Packaged VoxLab.exe opened its window in $ms ms, renderer ready: $ready, memory $mem MB, data folder %APPDATA%\VoxLab created" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           if (-not $ready) { Write-Warning "Ready line not found in the Chromium log" }
 

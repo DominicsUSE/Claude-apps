@@ -43,7 +43,7 @@ const launch = (dataDir) => electron.launch({
     if (process.platform === 'win32') {
       const { execSync } = require('child_process');
       const q = (c) => { try { return execSync(`powershell -NoProfile -Command "${c}"`, { encoding: 'utf8' }).trim(); } catch (e) { return 'ERR ' + (e.stderr || e.message); } };
-      diag = '\nhelper processes: ' + (q("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*Remove-Item*' -or $_.CommandLine -like '*EncodedCommand*' } | Select-Object -ExpandProperty ProcessId") || 'none') +
+      diag = '\nhelper processes: ' + (q("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*EncodedCommand*' -and $_.CommandLine -notlike '*Get-CimInstance*' } | Select-Object -ExpandProperty ProcessId") || 'none') +
         '\nVoxLab/electron processes: ' + (q("Get-Process electron -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id") || 'none') +
         '\ndirect delete: ' + (q(`Remove-Item -LiteralPath '${dataDir}' -Recurse -Force -ErrorAction Stop; 'ok'`));
     }
