@@ -7,7 +7,7 @@ unless it says "estimate". Where a value depends on hardware, the hardware is na
 
 - *Container:* Linux 6.18, Intel Xeon @ 2.10 GHz, 4 cores, 15 GB RAM, Electron 45.5.0, virtual display
   (Xvfb, software rendering), fake microphone, no real sound card.
-- *GitHub Windows runners:* Windows Server 2022 and 2025 VMs on AMD EPYC 9V45, no sound card.
+- *GitHub Windows runners:* Windows Server 2022 (AMD EPYC 9V74) and 2025 (AMD EPYC 9V45) VMs, no sound card.
 
 So **these are not measurements of your PC's audio hardware**. The latency monitor and round-trip tool
 inside VoxLab measure your own setup.
@@ -50,13 +50,13 @@ showing a number it cannot know.
 
 128-frame block at 48 kHz = 2.667 ms budget. `test/dsp-bench.cjs`, 20 000 blocks each.
 
-| Processor | Xeon 2.1 GHz (container) | AMD EPYC 9V45 (Windows runner) |
-| --- | --- | --- |
-| Core, clean voice (gate only) | 1.8 µs (0.07 %) | 1.6 µs (0.06 %) |
-| Core, pitch shift | 24-27 µs (1.0 %) — was 53 µs before the window table | 38.5 µs (1.4 %) |
-| Core, pitch + robot + whisper + bit crush | 50 µs (1.9 %) | 72 µs (2.7 %) |
-| Compressor (zero lookahead) | 20.7 µs (0.8 %) | 23.0 µs (0.9 %) |
-| Output limiter | 3.0 µs (0.1 %) | 2.0 µs (0.07 %) |
+| Processor | Xeon 2.1 GHz (container) | Windows Server 2022, AMD EPYC 9V74 | Windows Server 2025, AMD EPYC 9V45 |
+| --- | --- | --- | --- |
+| Core, clean voice (gate only) | 1.8 µs (0.07 %) | 1.9 µs (0.07 %) | 1.6 µs (0.06 %) |
+| Core, pitch shift | 24-27 µs (1.0 %), was 53 µs before the window table | 45.5 µs (1.7 %) | 38.5 µs (1.4 %) |
+| Core, pitch + robot + whisper + bit crush | 50 µs (1.9 %) | 88.6 µs (3.3 %) | 72.3 µs (2.7 %) |
+| Compressor (zero lookahead) | 20.7 µs (0.8 %) | 25.8 µs (1.0 %) | 23.0 µs (0.9 %) |
+| Output limiter | 3.0 µs (0.1 %) | 2.4 µs (0.09 %) | 2.0 µs (0.07 %) |
 
 Pitch accuracy check: a 200 Hz tone comes out at 429 Hz (×2) and 86 Hz (×0.5). That is the target plus or
 minus one grain rate (28.6 / 14.3 Hz), which is how granular pitch shifting works; a phase vocoder would be

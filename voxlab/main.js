@@ -288,10 +288,13 @@ app.on("quit", () => {
   const dir = path.resolve(wipeDir);
   if (process.platform === "win32") {
     const quoted = dir.replace(/'/g, "''");
-    spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
-      // Chromium's helper processes can hold files for a moment after VoxLab exits: retry for up to 15 s
-      `for ($i = 0; $i -lt 15; $i++) { Start-Sleep -Seconds 1; Remove-Item -LiteralPath '${quoted}' -Recurse -Force -ErrorAction SilentlyContinue; if (-not (Test-Path -LiteralPath '${quoted}')) { break } }`],
-    { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    // Chromium's helper processes can hold files for a moment after VoxLab exits: retry for up to 15 s.
+    // Started through "cmd /c start", so the helper is not part of VoxLab's process tree and survives
+    // anything that ends that tree. The command is base64-encoded, so no path character can break quoting.
+    const script = `for ($i = 0; $i -lt 15; $i++) { Start-Sleep -Seconds 1; Remove-Item -LiteralPath '${quoted}' -Recurse -Force -ErrorAction SilentlyContinue; if (-not (Test-Path -LiteralPath '${quoted}')) { break } }`;
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    spawn("cmd.exe", ["/d", "/c", "start", "", "/b", "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+      { detached: true, stdio: "ignore", windowsHide: true }).unref();
   } else {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
   }

@@ -38,6 +38,13 @@ test was run again:
 | New privacy fixes | A recording meant to be encrypted can no longer be saved unencrypted without asking; the vault cannot be locked mid-operation and end up unlocked; Windows data wipe now retries until the folder is gone (`docs/BUGS.md` #1, #2, #22) |
 | New code that could talk to the network | None. The only additions are local: audio processors, a key-derivation worker, a local performance mark and one local console line |
 
+## A second problem found on Windows and fixed
+
+The first Windows network check showed a DNS lookup for "wpad" during the run: Chromium follows Windows'
+"automatically detect proxy settings" and asks the local network for a proxy server. It never left the
+local network and no connection followed, but it is a lookup VoxLab does not need. VoxLab now runs with
+`--no-proxy-server` and a direct-only proxy setting, so it never looks for or uses a proxy.
+
 ## A real problem the network test found and fixed
 
 The first strace run showed six DNS lookups for `redirector.gvt1.com`. That is the Google server Electron

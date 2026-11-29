@@ -12,6 +12,14 @@ const local = (a) => /^(127\.|::1$|0\.0\.0\.0$|::$|::ffff:127\.)/.test(a);
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'voxlab-netwin-'));
   const app = await electron.launch({ executablePath: require('electron'), args: [path.join(__dirname, '..'), '--use-fake-device-for-media-stream', '--user-data-dir=' + dataDir] });
   const win = await app.firstWindow();
+  const pageErrors = [];
+  win.on('pageerror', (e) => pageErrors.push(e.message));
+  win.on('console', (m) => { if (m.type() === 'error') pageErrors.push(m.text()); });
+  globalThis.__diag = async () => {
+    const toasts = await win.evaluate(() => document.querySelector('.toasts')?.innerText || '').catch(() => '');
+    if (process.env.SHOTS) await win.screenshot({ path: path.join(process.env.SHOTS, 'network-win-failure.png') }).catch(() => {});
+    return `\ntoasts: ${toasts}\npage errors: ${pageErrors.join(' | ') || 'none'}`;
+  };
   const outbound = new Map();
   let polls = 0, running = true;
   const poll = (async () => {
@@ -44,7 +52,9 @@ const local = (a) => /^(127\.|::1$|0\.0\.0\.0$|::$|::ffff:127\.)/.test(a);
   await win.locator('dialog[open] input[type=password]').nth(0).fill('windows test pw');
   await win.locator('dialog[open] input[type=password]').nth(1).fill('windows test pw');
   await btn('dialog[open]', 'Create vault').click();
-  await win.waitForSelector('.toast:has-text("Vault created")', { timeout: 30000 });
+  await win.waitForSelector('.toast:has-text("Vault created"), .toast.error', { timeout: 30000 });
+  const vaultToast = await win.evaluate(() => document.querySelector('.toasts')?.innerText || '');
+  if (!/Vault created/.test(vaultToast)) throw new Error('vault creation failed: ' + vaultToast);
   await win.waitForTimeout(3000);
   const blocked = (await win.evaluate(() => window.voxlab.netLog())).count;
   running = false;
@@ -57,4 +67,4 @@ const local = (a) => /^(127\.|::1$|0\.0\.0\.0$|::$|::ffff:127\.)/.test(a);
   const googleish = report.dnsCacheEntriesDuringRun.filter((d) => /gvt1|googleapis|gstatic|google\.com|clients\d?\.google/i.test(d));
   if (report.outbound.length || googleish.length || polls < 3) { console.error('WINDOWS NETWORK FAIL', googleish); process.exit(1); }
   console.log(`WINDOWS NETWORK OK: ${polls} connection-table checks, no outbound TCP from VoxLab`);
-})().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });
+})().catch(async (e) => { console.error('FAIL:', e.message, globalThis.__diag ? await globalThis.__diag() : ''); process.exit(1); });
