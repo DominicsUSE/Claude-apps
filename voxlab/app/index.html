@@ -3,13 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data: mediastream:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; connect-src 'self' data: blob:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data: mediastream:; connect-src 'self' data: blob:; worker-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; manifest-src 'none'">
+  <meta name="referrer" content="no-referrer">
   <title>VoxLab</title>
   <link rel="icon" href="icon.png">
   <link rel="stylesheet" href="style.css">
+  <script src="vendor/argon2.min.js"></script>
 </head>
 <body>
-  <div id="app"><p style="padding:40px;font-family:system-ui;color:#999">Loading VoxLab…</p></div>
+  <div id="app"><p class="boot">Loading VoxLab…</p></div>
   <script type="module" src="app.js"></script>
 </body>
 </html>

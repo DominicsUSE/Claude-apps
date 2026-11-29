@@ -7,7 +7,7 @@ setup steps.
 | App | What it is | Get it |
 | --- | --- | --- |
 | [**Snug**](https://github.com/DominicsUSE/Claude-apps/tree/snug-v0.15.0/snug) | A calm chat app for your people: communities, rooms, threads, direct messages, voice and video calls, screen sharing, roles and themes. Real accounts, a real database and live delivery. Desktop app for Windows and Mac. | [Releases](https://github.com/DominicsUSE/Claude-apps/releases?q=snug) |
-| [**VoxLab**](voxlab) | A Windows voice changer and soundboard in one portable app: 20 live voices, a voice studio, soundboard pages with hotkeys, a recorder and a library of original sounds. | [Open the README](voxlab) |
+| [**VoxLab**](voxlab) | A private Windows voice changer and soundboard in one portable exe: 20 live voices, voice studio, soundboard, recorder and an encrypted vault. Offline, no account, no tracking, verified by a network test. | [Open the README](voxlab) |
 | [**Siteless**](siteless) | A Windows app that maps well-reviewed local businesses with no website or a bad one, and writes a ready-made offer to build them one. | [Releases](https://github.com/DominicsUSE/Claude-apps/releases?q=siteless) |
 | [**Build Atlas**](realestate-globe) | An interactive 3D globe that scores cities and countries for starting a real-estate development company, by price, growth potential and property safety. | [Open the README](realestate-globe) |
 | [**Money, Charted**](money-charted) | A pipeline that turns official money data into finished YouTube Shorts: narration, animated chart, captions and thumbnail. | [Open the README](money-charted) |

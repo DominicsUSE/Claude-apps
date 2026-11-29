@@ -5,6 +5,10 @@ import { S, E, UI, act, save, go, refresh, updateTop, updatePads, curPage, allPr
 import { DEFAULT_VOICE, DEFAULT_ORDER, MODULE_NAMES, EQ_BANDS, cloneVoice, encodeWav } from './engine.js';
 import { LIBRARY, LICENSE, durationOf } from './synth.js';
 import { blobs, recordings, uid, saveState, clearState, blobToDataURL, dataURLToBlob } from './store.js';
+import { vault } from './vault.js';
+import { loadRecs, cachedRecs, dropRecCache, recBlob, saveRec, protectRec, unprotectRec } from './recs.js';
+import { viewPrivacy, ensureUnlocked, lockVault, makePresetPrivate, makePresetPublic, savePrivatePresets, helpLink, askPassword, loadPrivatePresets } from './privacy.js';
+import { sealWithPassword, openWithPassword } from './vault.js';
 import { h, icon, btn, slider, toggle, seg, select, field, modal, closeModal, confirmBox, promptBox, menu, toast, fmtTime, fmtDur, fmtSize, download, pickFiles, drawWave } from './ui.js';
 
 const PALETTE = ['#8b5cf6', '#6366f1', '#3b82f6', '#06b6d4', '#14b8a6', '#22c55e', '#84cc16', '#eab308', '#f97316', '#ef4444', '#f43f5e', '#ec4899', '#64748b'];
@@ -357,7 +361,7 @@ function updateChain() { const el = document.getElementById('chainList'); if (el
 function viewStudio() {
   const p = presetById(S.activePreset);
   const ab = S.abSlots;
-  const custom = S.presets.find((x) => x.id === S.activePreset);
+  const custom = S.presets.find((x) => x.id === S.activePreset) || UI.privatePresets.find((x) => x.id === S.activePreset);
   const top = h('div', { class: 'row' },
     select('Start from', allPresets().map((x) => [x.id, x.icon + ' ' + x.name]), S.activePreset, (v) => act.applyPreset(v, true), { bare: true }),
     btn('Reset', () => act.applyPreset(S.activePreset, true), { icon: 'restart', kind: 'ghost', title: 'Undo your changes to this voice' }),
@@ -367,7 +371,7 @@ function viewStudio() {
     btn('Hear A', () => { S.voice = cloneVoice(ab.A); E.applyVoice(S.voice); S.edited = true; save(); refresh(); }, { size: 'sm', disabled: !ab.A, title: 'Switch to version A' }),
     btn('Hear B', () => { S.voice = cloneVoice(ab.B); E.applyVoice(S.voice); S.edited = true; save(); refresh(); }, { size: 'sm', disabled: !ab.B, title: 'Switch to version B' }),
     h('span', { class: 'spacer' }),
-    custom ? btn('Update "' + custom.name + '"', () => { custom.voice = cloneVoice(S.voice); S.edited = false; save(); toast('Preset updated'); refresh(); }, { icon: 'check' }) : null,
+    custom ? btn('Update "' + custom.name + '"', async () => { custom.voice = cloneVoice(S.voice); S.edited = false; if (custom.private) await savePrivatePresets(); save(); toast('Preset updated'); refresh(); }, { icon: 'check' }) : null,
     btn('Save as new preset', () => savePresetFromCurrent(), { icon: 'plus', kind: 'primary' }),
     btn('', () => exportPresets([{ name: (p?.name || 'Voice') + (S.edited ? ' (edited)' : ''), desc: p?.desc || '', icon: p?.icon || '🎛️', color: p?.color || '#8b5cf6', voice: S.voice }], 'voice'), { icon: 'download', aria: 'Export this voice as a file', title: 'Export this voice as a file' }));
 
@@ -685,15 +689,16 @@ function viewLibrary() {
 }
 
 // ---------- RECORDER ----------
-let recCache = null;
 const recAudio = new Audio();
-async function loadRecs() { recCache = (await recordings.all()).sort((a, b) => b.created - a.created); return recCache; }
+let recUrl = null;
 
 function recorderControls(compact = false) {
   const st = E.recState;
   const src = S.settings.recSource;
   const needsMic = src === 'mic' || src === 'voice';
+  const protect = !!(S.vault && S.settings.protectNewRecs);
   const start = async () => {
+    if (protect && !(await ensureUnlocked())) return toast('Recording not started: the vault must be unlocked to protect new recordings.');
     if (!E.ctx) await E.init();
     if (needsMic && !E.micOn) await act.startMic();
     if (needsMic && !E.micOn) return;
@@ -708,9 +713,11 @@ function recorderControls(compact = false) {
     try { duration = (await E.decode(blob)).duration; } catch {}
     const d = new Date();
     const rec = { id: uid(), name: 'Recording ' + d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), created: Date.now(), duration, size: blob.size, folder: UI.recFolder !== 'All' ? UI.recFolder : 'General', source: src, type: blob.type, blob };
-    await recordings.put(rec);
-    toast('Saved "' + rec.name + '"');
-    await loadRecs(); refresh();
+    try {
+      if (protect && vault.unlocked) { await protectRec(rec); toast('Saved and encrypted "' + rec.name + '"'); }
+      else { await recordings.put(rec); toast('Saved "' + rec.name + '"'); }
+    } catch (err) { toast('Could not save the recording: ' + err.message, 'error'); }
+    dropRecCache(); refresh();
   };
   const pauseBtn = st === 'recording' ? btn('Pause', () => { E.pauseRecording(); UI.recPauseAt = performance.now(); refresh(); }, { icon: 'pause' })
     : st === 'paused' ? btn('Resume', () => { UI.recPausedFor += performance.now() - UI.recPauseAt; E.resumeRecording(); refresh(); }, { icon: 'play' }) : null;
@@ -722,62 +729,79 @@ function recorderControls(compact = false) {
       st === 'idle' ? btn('Record', start, { icon: 'rec', kind: 'danger solid', size: compact ? '' : 'big' }) : btn('Stop & save', stop, { icon: 'stop', kind: 'primary', size: compact ? '' : 'big' }),
       pauseBtn,
       st !== 'idle' ? h('span', { class: 'rec-pill' }, h('span', { class: 'dot on' }), st === 'paused' ? 'Paused' : 'Recording') : null,
+      protect ? h('span', { class: 'chip', title: 'New recordings are encrypted before they are saved' }, '🔒 Encrypted') : null,
       compact ? h('span', { class: 'small muted' }, 'Records: ' + { mic: 'clean mic', voice: 'changed voice', board: 'soundboard', mix: 'everything you send' }[src]) : null));
 }
 
 function viewRecorder() {
   const listEl = h('div', { class: 'list' }, h('p', { class: 'muted small' }, 'Loading recordings…'));
   const fill = (recs) => {
-    const shown = recs.filter((r) => UI.recFolder === 'All' || r.folder === UI.recFolder);
+    const shown = recs.filter((r) => UI.recFolder === 'All' || r.folder === UI.recFolder || r.locked);
     listEl.replaceChildren(...(shown.length ? shown.map(recItem) : [h('p', { class: 'muted small' }, 'No recordings here yet.')]));
   };
-  (recCache ? Promise.resolve(recCache) : loadRecs()).then(fill).catch((err) => listEl.replaceChildren(h('p', {}, 'Could not load recordings: ' + err.message)));
+  (cachedRecs() ? Promise.resolve(cachedRecs()) : loadRecs()).then(fill).catch((err) => listEl.replaceChildren(h('p', {}, 'Could not load recordings: ' + err.message)));
   const folders = h('div', { class: 'row' }, ['All', ...S.recFolders].map((f) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(UI.recFolder === f), onclick: () => { UI.recFolder = f; refresh(); } }, f)),
     btn('', async () => { const n = await promptBox('New folder', 'Folder name'); if (n && !S.recFolders.includes(n)) { S.recFolders.push(n); save(); refresh(); } }, { icon: 'plus', size: 'sm', kind: 'ghost', aria: 'New folder' }));
+  const vaultBar = S.vault ? h('div', { class: 'row', style: { marginBottom: '10px' } }, h('span', { class: 'chip' + (vault.unlocked ? ' on' : '') }, vault.unlocked ? '🔓 Vault unlocked' : '🔒 Vault locked'),
+    vault.unlocked ? btn('Lock', lockVault, { size: 'sm' }) : btn('Unlock', ensureUnlocked, { size: 'sm' })) : null;
   return h('div', {}, head('Recorder', 'Record your mic, your changed voice or the soundboard. Recordings stay on this computer.'),
     h('div', { class: 'cols-2' },
-      panel('New recording', null, recorderControls(), h('div', { class: 'divider' }), meters()),
-      panelX('Recordings', null, null, folders, h('div', { style: { height: '10px' } }), listEl)));
+      panel('New recording', 'VoxLab only records while the red light is on, and only after you press Record.', recorderControls(), h('div', { class: 'divider' }), meters()),
+      panelX('Recordings', null, null, vaultBar, folders, h('div', { style: { height: '10px' } }), listEl)));
 }
 
 function recItem(r) {
+  if (r.locked) {
+    return h('div', { class: 'item' }, h('span', { class: 'ico', 'aria-hidden': 'true' }, '🔒'),
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, r.name), h('div', { class: 'tiny muted' }, `${fmtSize(r.size || 0)} · encrypted · unlock the vault to open`)),
+      btn('Unlock', ensureUnlocked, { size: 'sm' }),
+      btn('', async () => { if (await confirmBox('Delete recording', 'Permanently delete this protected recording?', 'Delete', true)) { await recordings.del(r.id); dropRecCache(); refresh(); } }, { icon: 'trash', size: 'sm', kind: 'danger', aria: 'Delete protected recording' }));
+  }
   const playing = recAudio.dataset.id === r.id && !recAudio.paused;
   return h('div', { class: 'item' },
     btn('', async () => {
       if (playing) { recAudio.pause(); refresh(); return; }
-      if (recAudio.src) URL.revokeObjectURL(recAudio.src);
-      recAudio.src = URL.createObjectURL(r.blob); recAudio.dataset.id = r.id;
-      try { if (recAudio.setSinkId) await recAudio.setSinkId(S.devices.monitor !== 'default' ? S.devices.monitor : ''); } catch {}
-      recAudio.onended = () => refresh();
-      await recAudio.play(); refresh();
+      try {
+        if (recUrl) URL.revokeObjectURL(recUrl);
+        recUrl = URL.createObjectURL(await recBlob(r)); recAudio.src = recUrl; recAudio.dataset.id = r.id;
+        try { if (recAudio.setSinkId) await recAudio.setSinkId(S.devices.monitor !== 'default' ? S.devices.monitor : ''); } catch {}
+        recAudio.onended = () => { URL.revokeObjectURL(recUrl); recUrl = null; refresh(); };
+        await recAudio.play(); refresh();
+      } catch (err) { toast(err.message, 'error'); }
     }, { icon: playing ? 'pause' : 'play', aria: (playing ? 'Pause ' : 'Play ') + r.name }),
-    h('div', { class: 'grow' }, h('div', { class: 'title' }, r.name),
+    h('div', { class: 'grow' }, h('div', { class: 'title' }, (r.protected ? '🔒 ' : '') + r.name),
       h('div', { class: 'tiny muted' }, `${fmtTime(r.duration)} · ${fmtSize(r.size)} · ${new Date(r.created).toLocaleString()} · ${{ mic: 'clean mic', voice: 'changed voice', board: 'soundboard', mix: 'everything' }[r.source] || ''}`)),
-    select('Folder', S.recFolders.map((f) => [f, f]), r.folder, async (v) => { r.folder = v; await recordings.put(r); refresh(); }, { bare: true }),
+    select('Folder', S.recFolders.map((f) => [f, f]), r.folder, async (v) => { r.folder = v; await saveRec(r); dropRecCache(); refresh(); }, { bare: true }),
     btn('', (e) => { const rc = e.currentTarget.getBoundingClientRect(); recMenu(r, rc.left, rc.bottom); }, { icon: 'edit', size: 'sm', aria: 'More for ' + r.name }));
 }
 
 function recMenu(r, x, y) {
   const ext = r.type.includes('ogg') ? 'ogg' : r.type.includes('mp4') ? 'm4a' : r.type.includes('wav') ? 'wav' : 'webm';
+  const safe = async (fn) => { try { await fn(); } catch (err) { toast(err.message, 'error'); } };
   menu(x, y, [
-    { label: 'Rename', icon: 'edit', onClick: async () => { const n = await promptBox('Rename recording', 'Name', r.name); if (n) { r.name = n; await recordings.put(r); refresh(); } } },
-    { label: 'Trim', icon: 'scissors', onClick: () => trimRecording(r) },
-    { label: `Export (${ext.toUpperCase()})`, icon: 'download', onClick: () => download(r.blob, safeName(r.name) + '.' + ext) },
-    { label: 'Export as WAV', icon: 'download', onClick: async () => { try { const b = await E.decode(r.blob); download(encodeWav(b), safeName(r.name) + '.wav'); } catch (err) { toast('Could not convert: ' + err.message, 'error'); } } },
-    { label: 'Add to soundboard', icon: 'grid', onClick: async () => {
-      const blobId = uid(); await blobs.put(blobId, r.blob);
-      const s = { id: uid(), name: r.name.slice(0, 40), icon: '🎙️', color: '#f43f5e', category: 'Custom', tags: ['recording'], desc: '', volume: 1, loop: false, delay: 0, mode: S.settings.newSoundMode, favorite: false, hotkey: '', image: '', source: { type: 'file', blobId }, duration: r.duration, size: r.size, format: ext.toUpperCase(), plays: 0, lastPlayed: 0, trimStart: 0, trimEnd: 0 };
+    { label: 'Rename', icon: 'edit', onClick: () => safe(async () => { const n = await promptBox('Rename recording', 'Name', r.name); if (n) { r.name = n; await saveRec(r); dropRecCache(); refresh(); } }) },
+    { label: 'Trim', icon: 'scissors', onClick: () => safe(() => trimRecording(r)) },
+    { label: `Export (${ext.toUpperCase()})`, icon: 'download', onClick: () => safe(async () => download(await recBlob(r), safeName(r.name) + '.' + ext)) },
+    { label: 'Export as WAV', icon: 'download', onClick: () => safe(async () => { const b = await E.decode(await recBlob(r)); download(encodeWav(b), safeName(r.name) + '.wav'); }) },
+    { label: 'Add to soundboard', icon: 'grid', onClick: () => safe(async () => {
+      if (r.protected && !(await confirmBox('Add to soundboard', 'The soundboard copy will not be encrypted. Continue?', 'Add'))) return;
+      const blob = await recBlob(r);
+      const blobId = uid(); await blobs.put(blobId, blob);
+      const s = { id: uid(), name: r.name.slice(0, 40), icon: '🎙️', color: '#f43f5e', category: 'Custom', tags: ['recording'], desc: '', volume: 1, loop: false, delay: 0, mode: S.settings.newSoundMode, favorite: false, hotkey: '', image: '', source: { type: 'file', blobId }, duration: r.duration, size: blob.size, format: ext.toUpperCase(), plays: 0, lastPlayed: 0, trimStart: 0, trimEnd: 0 };
       S.sounds[s.id] = s; curPage().sounds.push(s.id); save(); toast('Added to ' + curPage().name);
-    } },
+    }) },
+    r.protected
+      ? { label: 'Remove protection', icon: 'lock', onClick: () => safe(async () => { await unprotectRec(r); dropRecCache(); toast('Protection removed.'); refresh(); }) }
+      : { label: 'Protect with vault', icon: 'lock', onClick: () => safe(async () => { if (!(await ensureUnlocked())) return; await protectRec(r); dropRecCache(); toast('Recording encrypted.'); refresh(); }) },
     '-',
-    { label: 'Delete', icon: 'trash', danger: true, onClick: async () => { if (await confirmBox('Delete recording', `Delete "${r.name}"? This can't be undone.`, 'Delete', true)) { await recordings.del(r.id); await loadRecs(); refresh(); } } },
+    { label: 'Delete', icon: 'trash', danger: true, onClick: () => safe(async () => { if (await confirmBox('Delete recording', `Delete "${r.name}"? This can't be undone.`, 'Delete', true)) { await recordings.del(r.id); dropRecCache(); refresh(); } }) },
   ]);
 }
 const safeName = (n) => n.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80);
 
 async function trimRecording(r) {
   let buf;
-  try { buf = await E.decode(r.blob); } catch (err) { toast('Could not open this recording: ' + err.message, 'error'); return; }
+  try { buf = await E.decode(await recBlob(r)); } catch (err) { toast('Could not open this recording: ' + err.message, 'error'); return; }
   const key = 'rec-' + r.id;
   E.buffers.set('file:' + key, buf);
   const t = { start: 0, end: buf.duration };
@@ -787,10 +811,10 @@ async function trimRecording(r) {
   const finish = async (asCopy) => {
     const wav = encodeWav(buf, t.start, t.end);
     const rec = asCopy ? { ...r, id: uid(), name: r.name + ' (trimmed)', created: Date.now() } : r;
-    Object.assign(rec, { blob: wav, type: 'audio/wav', size: wav.size, duration: t.end - t.start });
-    await recordings.put(rec);
+    Object.assign(rec, { type: 'audio/wav', size: wav.size, duration: t.end - t.start });
+    try { await saveRec(rec, wav); toast(asCopy ? 'Saved trimmed copy' : 'Recording trimmed'); } catch (err) { toast(err.message, 'error'); }
     E.buffers.delete('file:' + key);
-    await loadRecs(); refresh(); toast(asCopy ? 'Saved trimmed copy' : 'Recording trimmed');
+    dropRecCache(); refresh();
   };
   modal('Trim recording', h('div', { class: 'stack' }, canvas,
     h('div', { class: 'cols' },
@@ -798,7 +822,7 @@ async function trimRecording(r) {
       slider({ label: 'End', value: buf.duration, min: 0, max: buf.duration, step: 0.01, fmt: fmtDur, onInput: (v) => { t.end = Math.max(v, t.start + 0.05); redraw(); } })),
     h('div', { class: 'row' }, info, h('span', { class: 'spacer' }),
       btn('Preview', () => E.play({ id: 'rectrim', name: r.name, source: { type: 'file', blobId: key }, volume: 1, trimStart: t.start, trimEnd: t.end }, { preview: true }), { icon: 'headphones', size: 'sm' }))),
-  [{ label: 'Cancel', kind: 'ghost' }, { label: 'Save as copy', onClick: () => finish(true) }, { label: 'Trim', kind: 'primary', icon: 'scissors', onClick: () => finish(false) }], { wide: true });
+  [{ label: 'Cancel', kind: 'ghost', onClick: () => E.buffers.delete('file:' + key) }, { label: 'Save as copy', onClick: () => finish(true) }, { label: 'Trim', kind: 'primary', icon: 'scissors', onClick: () => finish(false) }], { wide: true });
   requestAnimationFrame(redraw);
 }
 
@@ -847,10 +871,11 @@ function editPreset(p) {
       select('Folder', [...S.presetFolders.map((f) => [f, f])], d.folder || S.presetFolders[0], (v) => (d.folder = v))),
     h('div', { class: 'stack' }, h('span', { class: 'small muted' }, 'Color'), sw),
     h('div', { class: 'row' }, h('span', { class: 'small muted' }, 'Hotkey:'), hk)),
-  [{ label: 'Cancel', kind: 'ghost' }, { label: 'Save', kind: 'primary', onClick: () => {
-    const target = S.presets.find((x) => x.id === p.id);
+  [{ label: 'Cancel', kind: 'ghost' }, { label: 'Save', kind: 'primary', onClick: async () => {
+    const target = S.presets.find((x) => x.id === p.id) || UI.privatePresets.find((x) => x.id === p.id);
     Object.assign(target, { name: d.name || 'Untitled', desc: d.desc, icon: d.icon || '🎛️', color: d.color, folder: d.folder });
     if (d._hotkey !== undefined) { if (d._hotkey) S.presetHotkeys[p.id] = d._hotkey; else delete S.presetHotkeys[p.id]; }
+    if (target.private) await savePrivatePresets();
     save(); registerHotkeys(); refresh();
   } }]);
 }
@@ -868,7 +893,7 @@ function viewPresets() {
   const presetRow = (p) => h('div', { class: 'item', vars: { '--c': p.color } },
     h('span', { class: 'ico', 'aria-hidden': 'true' }, p.icon),
     h('div', { class: 'grow' }, h('div', { class: 'title' }, p.name, S.activePreset === p.id ? h('span', { class: 'badge', style: { marginLeft: '8px' } }, 'IN USE') : null),
-      h('div', { class: 'tiny muted' }, (p.desc || '') + (p.folder ? ' · ' + p.folder : ''))),
+      h('div', { class: 'tiny muted' }, (p.private ? '🔒 encrypted · ' : '') + (p.desc || '') + (p.folder ? ' · ' + p.folder : ''))),
     S.presetHotkeys[p.id] ? h('span', { class: 'kbd' }, showKey(S.presetHotkeys[p.id])) : null,
     h('button', { type: 'button', class: 'star-btn', 'aria-pressed': String(S.favPresets.includes(p.id)), 'aria-label': 'Favorite ' + p.name, onclick: () => { S.favPresets = S.favPresets.includes(p.id) ? S.favPresets.filter((x) => x !== p.id) : [...S.favPresets, p.id]; save(); refresh(); } }, '★'),
     btn('Use', () => act.applyPreset(p.id), { size: 'sm', kind: 'primary' }),
@@ -876,10 +901,11 @@ function viewPresets() {
     btn('', (e) => { const r = e.currentTarget.getBoundingClientRect(); menu(r.left, r.bottom, [
       { label: 'Edit details', icon: 'edit', onClick: () => editPreset(p) },
       { label: 'Adjust sound in Studio', icon: 'sliders', onClick: () => { act.applyPreset(p.id, true); go('studio'); } },
-      { label: 'Duplicate', icon: 'copy', onClick: () => { S.presets.push({ ...structuredClone(p), id: uid(), name: p.name + ' copy' }); save(); refresh(); } },
+      { label: 'Duplicate', icon: 'copy', onClick: () => { const { private: _p, ...data } = structuredClone(p); S.presets.push({ ...data, id: uid(), name: p.name + ' copy' }); save(); refresh(); } },
+      p.private ? { label: 'Remove encryption', icon: 'lock', onClick: () => makePresetPublic(p.id) } : { label: 'Make private (encrypt)', icon: 'lock', onClick: () => makePresetPrivate(p.id) },
       { label: 'Export', icon: 'download', onClick: () => exportPresets([p], p.name) },
       '-',
-      { label: 'Delete', icon: 'trash', danger: true, onClick: async () => { if (await confirmBox('Delete preset', `Delete "${p.name}"?`, 'Delete', true)) { S.presets = S.presets.filter((x) => x.id !== p.id); S.favPresets = S.favPresets.filter((x) => x !== p.id); delete S.presetHotkeys[p.id]; if (S.activePreset === p.id) S.activePreset = 'natural'; save(); registerHotkeys(); refresh(); } } },
+      { label: 'Delete', icon: 'trash', danger: true, onClick: async () => { if (await confirmBox('Delete preset', `Delete "${p.name}"?`, 'Delete', true)) { S.presets = S.presets.filter((x) => x.id !== p.id); if (p.private) { UI.privatePresets = UI.privatePresets.filter((x) => x.id !== p.id); await savePrivatePresets(); } S.favPresets = S.favPresets.filter((x) => x !== p.id); delete S.presetHotkeys[p.id]; if (S.activePreset === p.id) act.applyPreset('natural', true); save(); registerHotkeys(); refresh(); } } },
     ]); }, { icon: 'edit', size: 'sm', aria: 'More for ' + p.name }));
 
   const folders = h('div', { class: 'row', style: { marginBottom: '10px' } }, ['All', ...S.presetFolders].map((f) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(folder === f), onclick: () => { UI.presetFolder = f; refresh(); } }, f)),
@@ -890,6 +916,13 @@ function viewPresets() {
       btn('Export all', () => (S.presets.length ? exportPresets(S.presets) : toast('No presets to export yet.')), { icon: 'download', size: 'sm' })),
     folders,
     mine.length ? h('div', { class: 'list' }, mine.map(presetRow)) : h('p', { class: 'muted small' }, 'No presets here yet. Change a voice in Voice Studio, then press Save as new preset.'),
+    h('div', { class: 'divider', style: { margin: '14px 0' } }),
+    h('div', { class: 'row', style: { marginBottom: '8px' } }, h('h3', {}, '🔒 Private presets'), h('span', { class: 'spacer' }),
+      S.vault && !vault.unlocked ? btn('Unlock vault', ensureUnlocked, { size: 'sm' }) : null, vault.unlocked ? btn('Lock', lockVault, { size: 'sm' }) : null),
+    !S.vault ? h('p', { class: 'muted small' }, 'Encrypt presets you want to keep private. Set up the vault in Privacy & Security, then choose "Make private" in a preset\'s menu.')
+      : !vault.unlocked ? h('p', { class: 'muted small' }, `${(S.vaultPresets || []).length} private preset${(S.vaultPresets || []).length === 1 ? '' : 's'}, encrypted. Unlock to use them.`)
+        : UI.privatePresets.length ? h('div', { class: 'list' }, UI.privatePresets.map((p) => presetRow({ ...p, private: true }))) : h('p', { class: 'muted small' }, 'None yet. Choose "Make private" in a preset\'s menu.'),
+    vault.unlocked && UI.privatePresets.length ? h('p', { class: 'tiny faint', style: { marginTop: '6px' } }, 'While a private voice is in use, its settings are part of your current setup. Locking the vault switches back to Natural.') : null,
     h('div', { class: 'divider', style: { margin: '14px 0' } }),
     h('h3', { style: { marginBottom: '8px' } }, 'Built-in voices'),
     h('div', { class: 'preset-chips' }, allPresets().filter((p) => p.builtin).map((p) => h('button', { type: 'button', class: 'preset-chip', vars: { '--c': p.color }, title: 'Duplicate to make your own version', onclick: () => {
@@ -987,8 +1020,15 @@ function viewSettings(section) {
       UI.devices.inputs.length && !UI.devices.inputs[0][1].startsWith('Microphone ') ? null : h('p', { class: 'tiny faint' }, 'Device names appear after you start the microphone once.'),
       h('div', { class: 'divider' }),
       h('div', { class: 'small muted' }, 'Audio buffer'),
-      seg([['low', 'Lowest latency'], ['balanced', 'Balanced'], ['stable', 'Most stable']], st.latency, (v) => act.setLatency(v), 'Audio buffer'),
-      h('p', { class: 'tiny faint' }, E.ctx ? `Current delay: about ${E.latencyMs()} ms. Use a bigger buffer if you hear crackles.` : ''),
+      seg([['low', 'Lowest latency'], ['balanced', 'Balanced'], ['stable', 'Most stable'], ['custom', 'Custom']], st.latency, (v) => act.setLatency(v), 'Audio buffer'),
+      st.latency === 'custom' ? h('div', { class: 'row', style: { alignItems: 'flex-end' } }, h('div', { style: { flex: 1 } }, slider({ label: 'Buffer size', value: st.latencyMs, min: 3, max: 200, step: 1, fmt: (v) => v + ' ms', onInput: (v) => { st.latencyMs = v; save(); } })),
+        btn('Apply', () => act.setLatency('custom'), { size: 'sm' })) : null,
+      h('p', { class: 'tiny faint' }, E.ctx ? `Current delay: about ${E.latencyMs()} ms. Use a bigger buffer if you hear crackles. Windows may round the buffer to what your sound card supports.` : ''),
+      h('div', { class: 'divider' }),
+      slider({ label: 'Master volume (everything you send)', value: S.audio.master, min: 0, max: 1.5, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ master: v }) }),
+      h('div', { class: 'row' },
+        toggle('Output limiter', S.audio.limiter, (v) => act.setAudio({ limiter: v }), 'Catches peaks so loud voices or stacked sounds never hard-clip. Recommended.'),
+        toggle('Hear everything I send', S.audio.monitorAll, (v) => act.setAudio({ monitorAll: v }), 'Plays the final mix (voice + soundboard) in your headphones, exactly as Discord hears it. Needs Headphones set to a different device than Send to.')),
       h('div', { class: 'divider' }),
       h('div', { class: 'row' },
         toggle('Noise suppression', S.audio.browserNS, (v) => act.setAudio({ browserNS: v }), 'Removes steady background noise before effects'),
@@ -1001,13 +1041,13 @@ function viewSettings(section) {
       cable ? h('span', { class: 'chip on' }, '✓ Found: ' + cable[1]) : h('span', { class: 'chip' }, 'No virtual cable found')),
     h('p', { class: 'small muted' }, 'Windows does not let normal apps create a new microphone. VoxLab works with a free "virtual audio cable": VoxLab plays your changed voice into the cable, and Discord listens to the other end of the cable like a microphone.'),
     h('ol', { class: 'steps' },
-      h('li', {}, 'Install VB-CABLE (free) from ', h('a', { href: 'https://vb-audio.com/Cable/', target: '_blank', rel: 'noopener' }, 'vb-audio.com/Cable'), ', then restart your computer.'),
+      h('li', {}, 'Install VB-CABLE (free) from ', helpLink('https://vb-audio.com/Cable/', 'vb-audio.com/Cable'), ', then restart your computer. This is a separate driver with its own terms.'),
       h('li', {}, 'In VoxLab, set ', h('b', {}, 'Send to'), ' to "CABLE Input" and ', h('b', {}, 'Headphones'), ' to your real headphones.'),
       h('li', {}, 'In Discord: Settings > Voice & Video > Input device: "CABLE Output". Turn off Discord noise suppression if it removes the effect.'),
       h('li', {}, 'In OBS: add an Audio Input Capture with "CABLE Output". In games: pick "CABLE Output" as the voice chat microphone.'),
       h('li', {}, 'Soundboard sounds go to the cable too, so your friends hear them. Turn on "Hear in headphones" on the Soundboard page to hear them yourself.')),
     cable && S.devices.output !== cable[0] ? btn('Use "' + cable[1] + '" as Send to', () => setDevice('output', cable[0]), { kind: 'primary', icon: 'link' }) : null,
-    h('p', { class: 'tiny faint', style: { marginTop: '8px' } }, 'On a Mac, the free BlackHole driver does the same job.'));
+    h('p', { class: 'tiny faint', style: { marginTop: '8px' } }, 'On a Mac, the free BlackHole driver (', helpLink('https://existential.audio/blackhole/', 'existential.audio'), ') does the same job.'));
 
   const trouble = h('section', { class: 'panel', id: 'sec-troubleshoot' },
     h('div', { class: 'panel-head' }, h('div', {}, h('h2', {}, 'Audio troubleshooter'), h('p', {}, 'Checks your mic, devices, delay and routing, and tells you how to fix problems.')), h('span', { class: 'spacer' }),
@@ -1042,84 +1082,155 @@ function viewSettings(section) {
     select('New sounds, when already playing', [['overlap', 'Overlap (play again on top)'], ['restart', 'Restart'], ['stopOthers', 'Stop all other sounds']], st.newSoundMode, (v) => { st.newSoundMode = v; save(); }),
     h('div', { class: 'row' }, btn('Show the welcome tour again', startOnboarding, { size: 'sm' }), btn('Customize dashboard', () => { UI.dashEdit = true; go('home'); }, { size: 'sm' }))));
 
-  const backupInclude = { sounds: true };
-  const data = panel('Backup & data', 'Back up presets, soundboards, profiles and settings to a file. Restore it on this or another computer.',
-    h('div', { class: 'stack' },
-      toggle('Include imported sound files in the backup', true, (v) => (backupInclude.sounds = v)),
-      h('div', { class: 'row' }, btn('Export backup', () => exportBackup(backupInclude.sounds), { icon: 'download', kind: 'primary' }), btn('Restore backup', importBackup, { icon: 'upload' })),
-      h('div', { class: 'divider' }),
-      h('div', { class: 'row' },
-        btn('Delete all recordings', async () => { if (await confirmBox('Delete all recordings', 'Delete every recording? This can\'t be undone.', 'Delete all', true)) { await recordings.clear(); recCache = null; toast('All recordings deleted'); } }, { kind: 'danger', icon: 'trash' }),
-        btn('Reset VoxLab', async () => {
-          if (!(await confirmBox('Reset VoxLab', 'Delete all your settings, presets, soundboards, imported sounds and recordings, and start fresh? Export a backup first if you want to keep anything.', 'Reset everything', true))) return;
-          await blobs.clear(); await recordings.clear(); clearState(); location.reload();
-        }, { kind: 'danger', icon: 'trash' }))));
+  const pn = st.panel;
+  const quick = panel('Quick access panel', 'The small always-on-top window for gaming. Open it with the button in the top bar or ' + (showKey(S.hotkeys.compact) || 'its hotkey') + '.', h('div', { class: 'stack' },
+    select('Buttons to show', [['favorites', 'Favorite sounds'], ['page', 'Sounds from one page']], pn.pads, (v) => { pn.pads = v; save(); refresh(); }),
+    pn.pads === 'page' ? select('Page', S.pages.map((p) => [p.id, p.name]), pn.page, (v) => { pn.page = v; save(); }) : null,
+    slider({ label: 'Number of buttons', value: pn.count, min: 4, max: 24, step: 1, fmt: (v) => v, onInput: (v) => { pn.count = v; save(); } }),
+    h('div', { class: 'row' },
+      toggle('Voice picker', pn.showPreset, (v) => { pn.showPreset = v; save(); }),
+      toggle('Master volume', pn.showMaster, (v) => { pn.showMaster = v; save(); })),
+    toggle('Don\'t take focus from games when clicked', pn.noFocus, (v) => { pn.noFocus = v; save(); }, 'Clicking the panel will not pull focus away from the game you are playing. Keyboard input in the panel is then off.'),
+    slider({ label: 'Panel opacity', value: pn.opacity, min: 0.4, max: 1, step: 0.05, fmt: pctf, onInput: (v) => { pn.opacity = v; save(); } }),
+    btn('Open quick access panel', () => act.compact(true), { icon: 'minimize', size: 'sm' })));
 
-  const privacy = panel('Privacy', null, h('ul', { class: 'steps' },
-    h('li', {}, 'All audio is processed on this computer. VoxLab has no account and sends nothing to the internet.'),
-    h('li', {}, 'The microphone only runs when you press Start mic. The red "Mic live" light shows whenever it is on.'),
-    h('li', {}, 'VoxLab only records when you press Record, and shows a red REC light while it does.'),
-    h('li', {}, 'Stored on this computer: settings, presets, soundboards, imported sounds and recordings. Delete them any time above.'),
-    h('li', {}, 'Voice effects are for fun, creativity and privacy. Don\'t use them to pretend to be a real person.')));
+  const data = panel('Your data & privacy', 'Backups, encryption, data location and deleting data now live in Privacy & Security.', h('div', { class: 'row' },
+    btn('Open Privacy & Security', () => go('privacy'), { icon: 'shield', kind: 'primary' }),
+    btn('Export all my data', () => exportBackup({ sounds: true, recordings: true }), { icon: 'download' }),
+    btn('Restore a backup', importBackup, { icon: 'upload' })));
 
   const about = panel('About', null, h('dl', { class: 'kv' },
-    h('dt', {}, 'App'), h('dd', {}, 'VoxLab 1.0.0'),
-    h('dt', {}, 'Works offline'), h('dd', {}, 'Yes, everything works without internet'),
-    h('dt', {}, 'Audio'), h('dd', {}, E.ctx ? `${E.ctx.sampleRate} Hz, ${{ low: 'lowest latency', balanced: 'balanced', stable: 'most stable' }[st.latency]} buffer` : '–'),
+    h('dt', {}, 'App'), h('dd', {}, 'VoxLab ' + (UI.info?.version || '2.0.0')),
+    UI.info ? [h('dt', {}, 'Engine'), h('dd', {}, `Electron ${UI.info.versions.electron} · Chromium ${UI.info.versions.chrome}`)] : null,
+    h('dt', {}, 'Works offline'), h('dd', {}, 'Yes, everything. No account, no email, no tracking.'),
+    h('dt', {}, 'Audio'), h('dd', {}, E.ctx ? `${E.ctx.sampleRate} Hz, ${{ low: 'lowest latency', balanced: 'balanced', stable: 'most stable', custom: st.latencyMs + ' ms custom' }[st.latency]} buffer` : '–'),
     h('dt', {}, 'Global hotkeys'), h('dd', {}, desktop ? (st.globalHotkeys ? 'On' : 'Off') : 'Desktop app only')));
 
   const view = h('div', {}, head('Settings', 'Devices, routing, hotkeys, appearance and your data.'),
-    h('div', { class: 'cols-2' }, h('div', { class: 'stack' }, devices, routing, trouble), h('div', { class: 'stack' }, hotkeys, appearance, experience, data, privacy, about)));
+    h('div', { class: 'cols-2' }, h('div', { class: 'stack' }, devices, routing, trouble), h('div', { class: 'stack' }, hotkeys, quick, appearance, experience, data, about)));
   if (section) requestAnimationFrame(() => document.getElementById('sec-' + section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   return view;
 }
 
-async function exportBackup(withSounds) {
-  const out = { type: 'voxlab-backup', version: 1, created: new Date().toISOString(), state: { ...S, view: 'home' }, blobs: {} };
-  if (withSounds) {
-    for (const s of Object.values(S.sounds)) {
-      if (s.source.type !== 'file' || out.blobs[s.source.blobId]) continue;
-      const b = await blobs.get(s.source.blobId);
-      if (b) out.blobs[s.source.blobId] = await blobToDataURL(b);
+// ---------- BACKUP & RESTORE ----------
+// Backups are files you save yourself. They can be sealed with a password (AES-256-GCM, Argon2id).
+// Protected recordings and private presets stay encrypted inside a backup either way.
+export async function exportBackup({ sounds = true, recordings: withRecs = false } = {}) {
+  let pw = null, encrypt = true;
+  const pwIn = h('input', { type: 'password', autocomplete: 'off', 'aria-label': 'Backup password' });
+  const pwIn2 = h('input', { type: 'password', autocomplete: 'off', 'aria-label': 'Repeat backup password' });
+  const fields = h('div', { class: 'stack' }, field('Password', pwIn), field('Repeat password', pwIn2));
+  const err = h('p', { class: 'small', style: { color: 'var(--danger)' }, role: 'alert' });
+  const go2 = await new Promise((resolve) => {
+    let ok = false;
+    modal('Export backup', h('div', { class: 'stack' },
+      h('p', { class: 'small muted' }, `Includes settings, presets, soundboards and profiles${sounds ? ', imported sounds' : ''}${withRecs ? ' and recordings' : ''}. The file is saved where you choose and never uploaded.`),
+      toggle('Encrypt this backup with a password', true, (v) => { encrypt = v; fields.classList.toggle('hidden', !v); }),
+      fields, err,
+      h('p', { class: 'tiny faint' }, 'Encrypted backups use AES-256-GCM with an Argon2id password key. If you forget the password, the backup cannot be opened.')),
+    [{ label: 'Cancel', kind: 'ghost' }, { label: 'Export', kind: 'primary', icon: 'download', onClick: () => {
+      if (encrypt) {
+        if (pwIn.value.length < 8) { err.textContent = 'Use at least 8 characters.'; return false; }
+        if (pwIn.value !== pwIn2.value) { err.textContent = 'The two passwords are different.'; return false; }
+        pw = pwIn.value;
+      }
+      ok = true;
+    } }], { onClose: () => { pwIn.value = ''; pwIn2.value = ''; resolve(ok); } });
+  });
+  if (!go2) return;
+  const wait = modal('Preparing backup…', h('p', { class: 'muted' }, 'Collecting your data' + (pw ? ' and encrypting it' : '') + '.'));
+  try {
+    const out = { type: 'voxlab-backup', version: 2, created: new Date().toISOString(), state: { ...S, view: 'home' }, blobs: {}, recordings: null };
+    if (sounds) {
+      for (const s of Object.values(S.sounds)) {
+        if (s.source.type !== 'file' || out.blobs[s.source.blobId]) continue;
+        const b = await blobs.get(s.source.blobId);
+        if (b) out.blobs[s.source.blobId] = await blobToDataURL(b);
+      }
     }
-  }
-  download(new Blob([JSON.stringify(out)], { type: 'application/json' }), 'voxlab-backup-' + new Date().toISOString().slice(0, 10) + '.voxlab');
-  toast('Backup exported');
+    if (withRecs) {
+      out.recordings = [];
+      for (const r of await recordings.all()) {
+        if (r.protected) out.recordings.push({ ...r, data: await blobToDataURL(r.data) });
+        else out.recordings.push({ ...r, blob: await blobToDataURL(r.blob) });
+      }
+    }
+    let bytes = new TextEncoder().encode(JSON.stringify(out));
+    let name = 'voxlab-backup-' + new Date().toISOString().slice(0, 10);
+    if (pw) { bytes = new TextEncoder().encode(JSON.stringify(await sealWithPassword(pw, bytes, 'voxlab-backup'))); name += '-encrypted'; }
+    pw = null;
+    download(new Blob([bytes], { type: 'application/json' }), name + '.voxlab');
+    toast('Backup exported' + (out.recordings ? ' with recordings' : ''));
+  } catch (err2) { toast('Backup failed: ' + err2.message, 'error'); }
+  finally { wait.close(); }
 }
 
-async function importBackup() {
+export async function importBackup() {
   const [f] = await pickFiles('.voxlab,.json,application/json', false);
   if (!f) return;
   let data;
-  try { data = JSON.parse(await f.text()); if (data.type !== 'voxlab-backup' || !data.state) throw new Error('not a VoxLab backup'); }
-  catch (err) { toast('Could not read the backup: ' + err.message, 'error'); return; }
+  try {
+    data = JSON.parse(await f.text());
+    if (data.type === 'voxlab-encrypted') {
+      const pw = await askPassword('Open encrypted backup', { text: 'Enter the password you chose when exporting this backup.', okLabel: 'Open' });
+      if (!pw) return;
+      data = JSON.parse(new TextDecoder().decode(await openWithPassword(pw, data)));
+    }
+    if (data.type !== 'voxlab-backup' || !data.state) throw new Error('not a VoxLab backup');
+  } catch (err) { toast('Could not open the backup: ' + err.message, 'error'); return; }
   let mode = 'merge';
+  const nRecs = (data.recordings || []).length;
   modal('Restore backup', h('div', { class: 'stack' },
-    h('p', {}, `Backup from ${new Date(data.created).toLocaleString()}: ${Object.keys(data.state.sounds || {}).length} sounds, ${(data.state.presets || []).length} presets, ${(data.state.profiles || []).length} profiles.`),
+    h('p', {}, `Backup from ${new Date(data.created).toLocaleString()}: ${Object.keys(data.state.sounds || {}).length} sounds, ${(data.state.presets || []).length} presets, ${(data.state.profiles || []).length} profiles${nRecs ? `, ${nRecs} recordings` : ''}.`),
     seg([['merge', 'Merge: keep mine, add what is new'], ['replace', 'Replace everything with the backup']], mode, (v) => (mode = v), 'Restore mode'),
-    h('p', { class: 'small muted' }, 'Merge keeps your current items. If an item exists in both with different content, the backup copy is added next to yours.')),
+    h('p', { class: 'small muted' }, 'Merge keeps your current items. If an item exists in both with different content, the backup copy is added next to yours. Replace also replaces your recordings if the backup contains any.')),
   [{ label: 'Cancel', kind: 'ghost' }, { label: 'Restore', kind: 'primary', onClick: async () => {
-    for (const [id, url] of Object.entries(data.blobs || {})) { try { if (mode === 'replace' || !(await blobs.get(id))) await blobs.put(id, await dataURLToBlob(url)); } catch {} }
-    if (mode === 'replace') { saveState({ ...data.state, view: 'home' }, true); location.reload(); return; }
-    const b = data.state;
-    for (const p of b.presets || []) { const mine = S.presets.find((x) => x.id === p.id); if (!mine) S.presets.push(p); else if (JSON.stringify(mine) !== JSON.stringify(p)) S.presets.push({ ...p, id: uid(), name: p.name + ' (backup)' }); }
-    for (const [id, s] of Object.entries(b.sounds || {})) if (!S.sounds[id]) S.sounds[id] = { ...s, hotkey: findConflict(s.hotkey) ? '' : s.hotkey };
-    for (const p of b.pages || []) { const mine = S.pages.find((x) => x.id === p.id); if (!mine) S.pages.push(p); else for (const id of p.sounds) if (!mine.sounds.includes(id) && S.sounds[id]) mine.sounds.push(id); }
-    for (const q of b.sequences || []) if (!S.sequences.some((x) => x.id === q.id)) S.sequences.push({ ...q, hotkey: findConflict(q.hotkey) ? '' : q.hotkey });
-    for (const p of b.profiles || []) if (!S.profiles.some((x) => x.id === p.id)) S.profiles.push(p);
-    for (const c of b.categories || []) if (!S.categories.includes(c)) S.categories.push(c);
-    for (const c of b.presetFolders || []) if (!S.presetFolders.includes(c)) S.presetFolders.push(c);
-    saveState(S, true); registerHotkeys(); toast('Backup merged'); refresh();
+    try {
+      for (const [id, url] of Object.entries(data.blobs || {})) { if (mode === 'replace' || !(await blobs.get(id))) await blobs.put(id, await dataURLToBlob(url)); }
+      const b = data.state;
+      const sameVault = !b.vault || !S.vault || S.vault.kdf.salt === b.vault.kdf.salt;
+      const recs = [];
+      let skipped = 0;
+      for (const r of data.recordings || []) {
+        if (r.protected && mode === 'merge' && !sameVault) { skipped++; continue; }
+        recs.push(r.protected ? { ...r, data: await dataURLToBlob(r.data) } : { ...r, blob: await dataURLToBlob(r.blob) });
+      }
+      if (mode === 'replace') {
+        if (data.recordings) { await recordings.clear(); if (recs.length) await recordings.putMany(recs); }
+        saveState({ ...b, view: 'home' }, true); location.reload(); return;
+      }
+      const existing = new Set((await recordings.all()).map((r) => r.id));
+      const fresh = recs.filter((r) => !existing.has(r.id));
+      if (fresh.length) await recordings.putMany(fresh);
+      if (b.vault && !S.vault) { S.vault = b.vault; S.vaultPresets = b.vaultPresets || []; }
+      else if (b.vault && sameVault) { for (const vp of b.vaultPresets || []) if (!S.vaultPresets.some((x) => x.id === vp.id)) S.vaultPresets.push(vp); }
+      else if (b.vault) skipped += (b.vaultPresets || []).length;
+      for (const p of b.presets || []) { const mine = S.presets.find((x) => x.id === p.id); if (!mine) S.presets.push(p); else if (JSON.stringify(mine) !== JSON.stringify(p)) S.presets.push({ ...p, id: uid(), name: p.name + ' (backup)' }); }
+      for (const [id, s] of Object.entries(b.sounds || {})) if (!S.sounds[id]) S.sounds[id] = { ...s, hotkey: findConflict(s.hotkey) ? '' : s.hotkey };
+      for (const p of b.pages || []) { const mine = S.pages.find((x) => x.id === p.id); if (!mine) S.pages.push(p); else for (const id of p.sounds) if (!mine.sounds.includes(id) && S.sounds[id]) mine.sounds.push(id); }
+      for (const q of b.sequences || []) if (!S.sequences.some((x) => x.id === q.id)) S.sequences.push({ ...q, hotkey: findConflict(q.hotkey) ? '' : q.hotkey });
+      for (const p of b.profiles || []) if (!S.profiles.some((x) => x.id === p.id)) S.profiles.push(p);
+      for (const c of b.categories || []) if (!S.categories.includes(c)) S.categories.push(c);
+      for (const c of b.presetFolders || []) if (!S.presetFolders.includes(c)) S.presetFolders.push(c);
+      for (const c of b.recFolders || []) if (!S.recFolders.includes(c)) S.recFolders.push(c);
+      saveState(S, true); registerHotkeys(); dropRecCache();
+      if (vault.unlocked) await loadPrivatePresets();
+      toast('Backup merged' + (fresh.length ? `, ${fresh.length} recording${fresh.length === 1 ? '' : 's'} added` : '') + (skipped ? `. ${skipped} protected item${skipped === 1 ? '' : 's'} skipped: they use a different vault password.` : ''));
+      refresh();
+    } catch (err) { toast('Restore failed: ' + err.message, 'error'); }
   } }]);
 }
 
 // ---------- QUICK ACCESS (compact) ----------
 export function renderCompact(el) {
-  const favs = Object.values(S.sounds).filter((s) => s.favorite);
-  const pads = (favs.length ? favs : curPage().sounds.map((id) => S.sounds[id]).filter(Boolean)).slice(0, 16);
+  const pn = S.settings.panel;
+  const src = pn.pads === 'page' ? (S.pages.find((p) => p.id === pn.page) || curPage()).sounds.map((id) => S.sounds[id]).filter(Boolean)
+    : Object.values(S.sounds).filter((s) => s.favorite);
+  const pads = (src.length ? src : curPage().sounds.map((id) => S.sounds[id]).filter(Boolean)).slice(0, pn.count);
   el.replaceChildren(...[
     h('div', { class: 'row nowrap' },
       h('div', { class: 'brand-mark', style: { width: '26px', height: '26px', borderRadius: '8px' } }, icon('logo')), h('b', {}, 'VoxLab'), h('span', { class: 'spacer' }),
+      E.recState !== 'idle' ? h('span', { class: 'rec-pill' }, h('span', { class: 'dot on' }), 'REC') : null,
       btn('', () => act.compact(false), { icon: 'maximize', kind: 'ghost', size: 'sm', aria: 'Exit quick access mode', title: 'Back to the full window' })),
     h('div', { class: 'row' },
       h('button', { type: 'button', class: 'btn' + (E.micOn ? ' live' : ' primary'), onclick: act.toggleMic }, h('span', { class: 'dot' + (E.micOn ? ' on' : '') }), E.micOn ? 'Mic live' : 'Start mic'),
@@ -1127,7 +1238,8 @@ export function renderCompact(el) {
       h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(S.audio.changerOn), onclick: act.toggleChanger }, h('span', { class: 'track' }), h('span', { class: 'small' }, 'Changer')),
       h('span', { class: 'talk-dot', 'data-talk': '1' })),
     h('div', { class: 'meter' }, h('i', { 'data-meter': 'in' })), h('div', { class: 'meter' }, h('i', { 'data-meter': 'out' })),
-    select('Voice', allPresets().map((p) => [p.id, p.icon + ' ' + p.name]), S.activePreset, (v) => act.applyPreset(v), { bare: true }),
+    pn.showPreset ? select('Voice', allPresets().map((p) => [p.id, p.icon + ' ' + p.name]), S.activePreset, (v) => act.applyPreset(v), { bare: true }) : null,
+    pn.showMaster ? slider({ label: 'Master volume', value: S.audio.master, min: 0, max: 1.5, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ master: v }) }) : null,
     S.audio.mode === 'ptt' ? holdButton() : null,
     h('div', { class: 'board' }, pads.map((s) => makePad(s))),
     btn('Stop all sounds', act.stopAll, { icon: 'stop', kind: 'danger' })].filter(Boolean));
@@ -1175,7 +1287,7 @@ export function startOnboarding() {
   draw();
 }
 
-export const VIEWS = { home: viewHome, changer: viewChanger, board: viewBoard, effects: viewEffects, library: viewLibrary, recorder: viewRecorder, studio: viewStudio, presets: viewPresets, favorites: viewFavorites, settings: viewSettings };
+export const VIEWS = { privacy: viewPrivacy, home: viewHome, changer: viewChanger, board: viewBoard, effects: viewEffects, library: viewLibrary, recorder: viewRecorder, studio: viewStudio, presets: viewPresets, favorites: viewFavorites, settings: viewSettings };
 
 // drag & drop audio files anywhere to import them
 let dragDepth = 0, hint = null;

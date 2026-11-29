@@ -14,7 +14,7 @@ export const CAT_COLORS = {
 export const NAV = [
   ['home', 'Home', 'home'], ['changer', 'Voice Changer', 'mic'], ['board', 'Soundboard', 'grid'], ['effects', 'Voice Effects', 'sparkles'],
   ['library', 'Sound Library', 'library'], ['recorder', 'Recorder', 'rec'], ['studio', 'Voice Studio', 'sliders'],
-  ['presets', 'Presets & Profiles', 'layers'], ['favorites', 'Favorites', 'star'], ['settings', 'Settings', 'gear'],
+  ['presets', 'Presets & Profiles', 'layers'], ['favorites', 'Favorites', 'star'], ['privacy', 'Privacy & Security', 'shield'], ['settings', 'Settings', 'gear'],
 ];
 export const HOTKEY_ACTIONS = [
   ['ptt', 'Push-to-talk (hold)'], ['mute', 'Mute / unmute microphone'], ['toggleChanger', 'Voice changer on / off'],
@@ -39,7 +39,7 @@ function soundFromLibrary(key, extra = {}) {
 }
 export { soundFromLibrary };
 
-function defaultState() {
+export function defaultState() {
   const sounds = {};
   const page = (id, name, keys) => ({
     id, name, size: 'm',
@@ -53,23 +53,25 @@ function defaultState() {
     version: 1, onboarded: false, view: 'home',
     settings: {
       theme: 'dark', accent: '#8b5cf6', contrast: false, scale: 1, motion: true, buttons: 'rounded', mode: 'beginner', latency: 'low',
-      globalHotkeys: true, micOnLaunch: false, newSoundMode: 'overlap', recQuality: 128000, recSource: 'voice',
+      globalHotkeys: true, micOnLaunch: false, newSoundMode: 'overlap', recQuality: 128000, recSource: 'voice', latencyMs: 20,
+      allowLinks: true, protectNewRecs: false,
+      panel: { pads: 'favorites', page: 'main', count: 12, showPreset: true, showMaster: true, noFocus: false, opacity: 1 },
       widgets: WIDGETS.map(([id]) => ({ id, on: true, wide: id === 'live' })),
     },
     devices: { input: 'default', output: 'default', monitor: 'default' },
-    audio: { changerOn: true, intensity: 1, mode: 'open', vadDb: -45, noiseReduction: true, monitor: false, monitorVol: 0.8, boardVol: 0.8, boardMonitor: true, inputVol: 1, browserNS: true, echoCancel: false, autoGain: false },
+    audio: { changerOn: true, intensity: 1, mode: 'open', vadDb: -45, noiseReduction: true, monitor: false, monitorVol: 0.8, boardVol: 0.8, boardMonitor: true, inputVol: 1, master: 1, limiter: true, monitorAll: false, browserNS: true, echoCancel: false, autoGain: false },
     activePreset: 'natural', voice: cloneVoice({ ...DEFAULT_VOICE, ...BUILTIN_PRESETS[0].v }), edited: false,
     presets: [], presetFolders: ['My voices'], favPresets: ['deep', 'robot', 'monster', 'chipmunk', 'radio', 'cave'], presetHotkeys: {}, recentPresets: [],
     sounds, pages, activePage: 'main', categories: [...CATEGORIES], sequences: [],
     hotkeys: { ptt: 'F8', mute: 'Ctrl+Shift+M', toggleChanger: 'Ctrl+Shift+V', toggleMic: '', stopAll: 'Ctrl+Shift+S', nextPreset: 'Ctrl+Shift+Right', prevPreset: 'Ctrl+Shift+Left', nextPage: 'Ctrl+Shift+Down', prevPage: 'Ctrl+Shift+Up', random: 'Ctrl+Shift+R', compact: 'Ctrl+Shift+Q' },
-    profiles: [], recFolders: ['General'], abSlots: { A: null, B: null },
+    profiles: [], recFolders: ['General'], abSlots: { A: null, B: null }, vault: null, vaultPresets: [],
   };
 }
 
 function migrate(s) {
   const d = defaultState();
   if (!s || s.version !== 1) return d;
-  s.settings = { ...d.settings, ...s.settings };
+  s.settings = { ...d.settings, ...s.settings, panel: { ...d.settings.panel, ...(s.settings?.panel || {}) } };
   s.audio = { ...d.audio, ...s.audio };
   s.devices = { ...d.devices, ...s.devices };
   s.hotkeys = { ...d.hotkeys, ...s.hotkeys };
@@ -82,7 +84,7 @@ function migrate(s) {
 
 export const S = migrate(loadState());
 export const E = new Engine();
-export const UI = { banner: null, devices: { inputs: [], outputs: [] }, recStart: 0, recPausedFor: 0, recPauseAt: 0, globalFailed: [], capture: false, testClip: false, studioTab: null, boardEdit: false, search: '', filter: 'all', libCat: 'All', libTab: 'sounds', recFolder: 'All', presetFolder: 'All', dashEdit: false };
+export const UI = { banner: null, devices: { inputs: [], outputs: [] }, recStart: 0, recPausedFor: 0, recPauseAt: 0, globalFailed: [], capture: false, testClip: false, studioTab: null, boardEdit: false, search: '', filter: 'all', libCat: 'All', libTab: 'sounds', recFolder: 'All', presetFolder: 'All', dashEdit: false, info: null, blocked: 0, privatePresets: [], recCount: null };
 export const save = () => saveState(S);
 
 // ---------- presets ----------
@@ -90,6 +92,7 @@ export function allPresets() {
   return [
     ...BUILTIN_PRESETS.map((p) => ({ ...p, builtin: true, voice: cloneVoice({ ...DEFAULT_VOICE, ...p.v }) })),
     ...S.presets.map((p) => ({ ...p, voice: cloneVoice(p.voice) })),
+    ...UI.privatePresets.map((p) => ({ ...p, private: true, voice: cloneVoice(p.voice) })),
   ];
 }
 export const presetById = (id) => allPresets().find((p) => p.id === id);
@@ -188,7 +191,8 @@ export const act = {
   },
   compact(on = !document.body.classList.contains('compact')) {
     document.body.classList.toggle('compact', on);
-    desktop?.setCompact(on);
+    const pn = S.settings.panel;
+    desktop?.setCompact({ on, noFocus: pn.noFocus, opacity: pn.opacity });
     refresh();
   },
   applyProfile(id) {
@@ -211,7 +215,7 @@ export const act = {
   },
   async setLatency(v) {
     S.settings.latency = v; save();
-    await E.init(v);
+    await E.init(v === 'custom' ? S.settings.latencyMs : v);
     toast('Audio buffer updated. Latency is now about ' + (E.latencyMs() ?? '?') + ' ms.');
     refresh();
   },
@@ -343,6 +347,7 @@ function buildSidebar() {
     h('div', { class: 'tiny muted' }, 'Profile'),
     h('select', { id: 'profileSel', 'aria-label': 'Audio profile', onchange: (e) => { if (e.target.value) act.applyProfile(e.target.value); e.target.value = ''; } }),
     h('div', { class: 'tiny faint', id: 'latencyNote' }, ''),
+    h('button', { type: 'button', class: 'privacy-badge', onclick: () => go('privacy'), title: 'Open Privacy & Security' }, icon('shield'), h('span', {}, 'Offline · no account · no tracking'), h('span', { class: 'tiny faint', id: 'blockedNote' }, '')),
   );
   return h('aside', { class: 'sidebar' },
     h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, icon('logo')), h('div', {}, h('b', {}, 'VoxLab'), h('small', {}, 'voice changer & soundboard'))),
@@ -355,6 +360,8 @@ function updateSidebar() {
   if (sel) {
     sel.replaceChildren(h('option', { value: '' }, S.profiles.length ? 'Switch profile…' : 'No profiles yet'), ...S.profiles.map((p) => h('option', { value: p.id }, (p.icon || '🎛️') + ' ' + p.name)));
   }
+  const bn = document.getElementById('blockedNote');
+  if (bn) bn.textContent = desktop ? `${UI.blocked} blocked` : '';
   const ln = document.getElementById('latencyNote');
   if (ln) ln.textContent = E.ctx ? `Audio ${E.ctx.sampleRate / 1000} kHz · about ${E.latencyMs()} ms delay` : 'Audio engine starting…';
 }
@@ -516,6 +523,10 @@ async function start() {
   addEventListener('voxlab-save-error', () => toast('Could not save settings: storage is full. Remove some imported sounds or recordings.', 'error'));
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyAppearance);
   desktop?.onHotkey(onGlobalHotkey);
+  desktop?.onNetBlocked((n) => { UI.blocked = n; updateSidebar(); });
+  if (desktop) {
+    try { UI.info = await desktop.info(); UI.blocked = UI.info.blockedCount; if (UI.info.dataNote) toast(UI.info.dataNote); } catch (err) { console.error(err); }
+  }
   desktop?.onCompactExit?.(() => act.compact(false));
   const unlock = () => E.resume();
   addEventListener('pointerdown', unlock);
@@ -523,7 +534,7 @@ async function start() {
 
   refresh(true);
   try {
-    await E.init(S.settings.latency);
+    await E.init(S.settings.latency === 'custom' ? S.settings.latencyMs : S.settings.latency);
   } catch (err) {
     setBanner({ text: 'The audio engine could not start: ' + err.message, kind: 'error' });
   }

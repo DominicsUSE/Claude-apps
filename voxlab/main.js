@@ -1,42 +1,128 @@
-// VoxLab desktop app: one window around the VoxLab page, plus the things a web page can't do:
-// microphone access without prompts, global hotkeys that work inside games, and an
-// always-on-top quick access window.
+// VoxLab desktop app (Electron main process).
+//
+// Privacy architecture, enforced here rather than promised:
+//  - Every http(s)/ws(s)/ftp request from the app is cancelled and logged (session.webRequest).
+//  - The page is served from the private voxlab:// scheme with a strict Content-Security-Policy.
+//  - Chromium background networking (component updates, domain reliability, DNS prefetch) is switched off.
+//  - Only microphone access is granted; camera, USB, HID, serial and everything else is denied.
+//  - No telemetry, crash reporter, auto-updater or account code exists in this app.
+// The page talks to this process only through the small, validated bridge in preload.js.
 const { app, BrowserWindow, globalShortcut, ipcMain, Menu, net, protocol, session, shell } = require("electron");
+const fs = require("fs");
 const path = require("path");
+const { spawn } = require("child_process");
 const { pathToFileURL } = require("url");
 
 const APP_DIR = path.join(__dirname, "app");
 const START = "voxlab://app/index.html";
+const CSP = [
+  "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self'", "img-src 'self' data: blob:",
+  "media-src 'self' blob: data: mediastream:", "connect-src 'self' data: blob:", "worker-src 'self' blob:", "font-src 'self'",
+  "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "frame-src 'none'", "manifest-src 'none'",
+].join("; ");
+// Help links the user can choose to open in their own web browser. Nothing else can be opened.
+const LINK_HOSTS = new Set(["vb-audio.com", "existential.audio", "github.com"]);
 
-// Sound must play without a click first, and audio keeps running when the window is in the background.
-app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
-app.commandLine.appendSwitch("disable-renderer-backgrounding");
-app.commandLine.appendSwitch("disable-background-timer-throttling");
+// ---------- switches: sound without a click, no background throttling, no background networking ----------
+for (const [k, v] of [
+  ["autoplay-policy", "no-user-gesture-required"], ["disable-renderer-backgrounding"], ["disable-background-timer-throttling"],
+  ["disable-background-networking"], ["disable-component-update"], ["disable-domain-reliability"], ["dns-prefetch-disable"],
+  ["no-pings"], ["disable-breakpad"], ["disable-features", "MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,OptimizationHints,NetworkTimeServiceQuerying,SpareRendererForSitePerProcess"],
+]) app.commandLine.appendSwitch(k, v);
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "voxlab", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
 
-// Serve files from the app folder only; nothing outside it can be reached through a URL.
-function handle(req) {
+// ---------- where user data lives ----------
+// Default: %APPDATA%\VoxLab. Portable mode: a "VoxLab Data" folder next to the exe.
+// Moving between the two happens at startup, before anything opens the data files.
+const defaultDir = app.getPath("userData");
+const exeDir = process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath);
+const portableDir = path.join(exeDir, "VoxLab Data");
+const intentFile = path.join(defaultDir, "move-data.json");
+const SKIP = new Set(["SingletonLock", "SingletonCookie", "SingletonSocket", "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "GrShaderCache", "ShaderCache", "Crashpad", "move-data.json", "lockfile"]);
+let dataNote = "";
+
+function copyData(from, to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const name of fs.readdirSync(from)) {
+    if (SKIP.has(name)) continue;
+    fs.cpSync(path.join(from, name), path.join(to, name), { recursive: true, force: true });
+  }
+}
+function emptyDir(dir) {
+  for (const name of fs.readdirSync(dir)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+}
+function canWrite(dir) { try { fs.accessSync(dir, fs.constants.W_OK); return true; } catch { return false; } }
+
+function applyDataLocation() {
+  if (!app.isPackaged) return;
+  try {
+    if (fs.existsSync(intentFile)) {
+      const { to } = JSON.parse(fs.readFileSync(intentFile, "utf8"));
+      fs.rmSync(intentFile, { force: true });
+      if (to === "portable" && !fs.existsSync(portableDir)) {
+        copyData(defaultDir, portableDir);
+        emptyDir(defaultDir); // no second copy of your data stays behind
+        dataNote = "Your data was moved next to the app.";
+      } else if (to === "default" && fs.existsSync(portableDir)) {
+        copyData(portableDir, defaultDir);
+        fs.rmSync(portableDir, { recursive: true, force: true });
+        dataNote = "Your data was moved back to the standard folder.";
+      }
+    }
+  } catch (err) {
+    dataNote = "Moving your data failed: " + err.message + ". Nothing was deleted.";
+  }
+  if (fs.existsSync(portableDir)) app.setPath("userData", portableDir);
+}
+applyDataLocation();
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+// ---------- network blocker ----------
+const blocked = [];
+let blockedCount = 0;
+
+// Serve app files only; nothing outside the app folder can be reached, and every response carries the CSP.
+async function handle(req) {
   const url = new URL(req.url);
   if (url.host !== "app") return new Response("Not found", { status: 404 });
   const file = path.normalize(path.join(APP_DIR, decodeURIComponent(url.pathname)));
   if (!file.startsWith(APP_DIR + path.sep)) return new Response("Not found", { status: 404 });
-  return net.fetch(pathToFileURL(file).toString());
+  const res = await net.fetch(pathToFileURL(file).toString());
+  const headers = new Headers({ "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store" });
+  const type = res.headers.get("content-type");
+  if (type) headers.set("Content-Type", type);
+  return new Response(res.body, { status: res.status, headers });
 }
-
-if (!app.requestSingleInstanceLock()) app.quit();
 
 let win = null;
 let fullBounds = null;
+let wipeDir = null;
+
+const trusted = (e) => !!e.senderFrame && e.senderFrame.url.startsWith("voxlab://app/");
+function handleIpc(channel, fn) {
+  ipcMain.handle(channel, (e, ...args) => {
+    if (!trusted(e)) throw new Error("Untrusted sender");
+    return fn(e, ...args);
+  });
+}
+
+function openLink(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === "https:" && LINK_HOSTS.has(u.hostname.replace(/^www\./, ""))) shell.openExternal(u.toString());
+  } catch { /* not a URL */ }
+}
 
 function createWindow() {
   win = new BrowserWindow({
     width: 1360,
     height: 880,
-    minWidth: 360,
-    minHeight: 480,
+    minWidth: 340,
+    minHeight: 420,
     title: "VoxLab",
     icon: path.join(APP_DIR, "icon.png"),
     backgroundColor: "#0a0a12",
@@ -46,44 +132,68 @@ function createWindow() {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
+      nodeIntegrationInWorker: false,
       sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+      spellcheck: false,
+      devTools: !app.isPackaged,
       backgroundThrottling: false,
     },
   });
   win.once("ready-to-show", () => win.show());
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//i.test(url)) shell.openExternal(url);
-    return { action: "deny" };
-  });
-  win.webContents.on("will-navigate", (ev, url) => {
-    if (!url.startsWith("voxlab://")) {
-      ev.preventDefault();
-      if (/^https:\/\//i.test(url)) shell.openExternal(url);
-    }
-  });
+  // VoxLab never uses peer-to-peer WebRTC; make sure it could not open direct UDP paths anyway.
+  win.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (ev, url) => { if (!url.startsWith("voxlab://app/")) ev.preventDefault(); });
+  win.webContents.on("will-redirect", (ev, url) => { if (!url.startsWith("voxlab://app/")) ev.preventDefault(); });
   win.on("closed", () => { win = null; });
   win.loadURL(START);
 }
+
+app.on("web-contents-created", (_e, contents) => {
+  contents.on("will-attach-webview", (ev) => ev.preventDefault());
+});
 
 app.on("second-instance", () => {
   if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
 });
 
 app.whenReady().then(() => {
+  const ses = session.defaultSession;
+  // Spell check would download dictionaries from a Google server outside session.webRequest.
+  // VoxLab has no text to spell-check: switch it off and point any download at a local dead end.
+  ses.setSpellCheckerEnabled(false);
+  ses.setSpellCheckerDictionaryDownloadURL("voxlab://app/no-dictionaries/");
+  try { ses.setSpellCheckerLanguages([]); } catch { /* not supported on every platform */ }
   protocol.handle("voxlab", handle);
   Menu.setApplicationMenu(null);
-  const ours = (wc) => !!wc && wc.getURL().startsWith("voxlab://");
-  session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => {
-    cb(ours(wc) && ["media", "speaker-selection", "clipboard-sanitized-write"].includes(permission));
-  });
-  session.defaultSession.setPermissionCheckHandler((wc, permission) => ours(wc) && ["media", "speaker-selection"].includes(permission));
 
-  ipcMain.handle("hotkeys:set", (_e, list) => {
+  ses.webRequest.onBeforeRequest({ urls: ["http://*/*", "https://*/*", "ws://*/*", "wss://*/*", "ftp://*/*"] }, (details, cb) => {
+    blockedCount++;
+    let host = "?";
+    try { host = new URL(details.url).host; } catch {}
+    blocked.unshift({ host, scheme: details.url.split(":")[0], type: details.resourceType, time: Date.now() });
+    blocked.length = Math.min(blocked.length, 50);
+    if (win) win.webContents.send("net-blocked", blockedCount);
+    cb({ cancel: true });
+  });
+
+  const ours = (wc) => !!wc && wc.getURL().startsWith("voxlab://app/");
+  ses.setPermissionRequestHandler((wc, permission, cb, details) => {
+    if (permission === "media") return cb(ours(wc) && (details.mediaTypes || []).length > 0 && details.mediaTypes.every((t) => t === "audio"));
+    cb(ours(wc) && permission === "speaker-selection");
+  });
+  ses.setPermissionCheckHandler((wc, permission) => ours(wc) && ["media", "speaker-selection"].includes(permission));
+  ses.setDevicePermissionHandler(() => false);
+
+  handleIpc("hotkeys:set", (_e, list) => {
     globalShortcut.unregisterAll();
     const ok = [];
     const failed = [];
     for (const acc of Array.isArray(list) ? list.slice(0, 200) : []) {
-      if (typeof acc !== "string" || acc.length > 40) continue;
+      if (typeof acc !== "string" || acc.length > 40 || !/^[A-Za-z0-9+]+$/.test(acc)) continue;
       try {
         const done = globalShortcut.register(acc, () => win && win.webContents.send("hotkey", acc));
         (done ? ok : failed).push(acc);
@@ -94,22 +204,88 @@ app.whenReady().then(() => {
     return { ok, failed };
   });
 
-  ipcMain.handle("compact:set", (_e, on) => {
-    if (!win) return;
+  handleIpc("compact:set", (_e, opts) => {
+    if (!win || typeof opts !== "object" || opts === null) return;
+    const on = !!opts.on;
     if (on) {
       if (!fullBounds) fullBounds = win.getBounds();
       if (win.isMaximized()) win.unmaximize();
-      win.setSize(380, 600);
-      win.setAlwaysOnTop(true, "floating");
+      win.setSize(380, 620);
+      win.setAlwaysOnTop(true, "screen-saver");
+      win.setOpacity(Math.min(1, Math.max(0.4, Number(opts.opacity) || 1)));
+      win.setFocusable(!opts.noFocus);
     } else {
+      win.setFocusable(true);
+      win.setOpacity(1);
       win.setAlwaysOnTop(false);
       if (fullBounds) win.setBounds(fullBounds);
       fullBounds = null;
+      win.focus();
     }
   });
+
+  handleIpc("app:info", () => ({
+    version: app.getVersion(),
+    packaged: app.isPackaged,
+    dataDir: app.getPath("userData"),
+    portable: app.isPackaged && path.resolve(app.getPath("userData")) === path.resolve(portableDir),
+    portableDir,
+    portablePossible: app.isPackaged && canWrite(exeDir),
+    dataNote,
+    blockedCount,
+    versions: { electron: process.versions.electron, chrome: process.versions.chrome },
+    security: {
+      contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, devTools: !app.isPackaged,
+      csp: CSP, permissions: "microphone only", networkBlocker: true,
+    },
+  }));
+
+  handleIpc("net:log", () => ({ count: blockedCount, recent: blocked.slice(0, 50) }));
+
+  handleIpc("data:open-folder", () => shell.openPath(app.getPath("userData")));
+
+  handleIpc("data:set-portable", (_e, on) => {
+    if (!app.isPackaged) throw new Error("Only available in the packaged app");
+    if (on && !canWrite(exeDir)) throw new Error("The folder with VoxLab.exe is not writable");
+    fs.mkdirSync(defaultDir, { recursive: true });
+    fs.writeFileSync(intentFile, JSON.stringify({ to: on ? "portable" : "default" }));
+    app.relaunch();
+    app.exit(0);
+  });
+
+  handleIpc("data:clear-cache", async () => {
+    await ses.clearCache();
+    await ses.clearCodeCaches({});
+    await ses.clearStorageData({ storages: ["shadercache", "cachestorage", "serviceworkers"] });
+    return true;
+  });
+
+  handleIpc("data:wipe", async () => {
+    await ses.clearStorageData();
+    await ses.clearCache();
+    wipeDir = app.getPath("userData");
+    globalShortcut.unregisterAll();
+    app.quit();
+  });
+
+  handleIpc("link:open", (_e, url) => { if (typeof url === "string") openLink(url); });
 
   createWindow();
 });
 
 app.on("will-quit", () => globalShortcut.unregisterAll());
 app.on("window-all-closed", () => app.quit());
+
+// After "Remove all VoxLab data", delete the data folder once this process has released its files.
+app.on("quit", () => {
+  if (!wipeDir) return;
+  const dir = path.resolve(wipeDir);
+  if (process.platform === "win32") {
+    const quoted = dir.replace(/'/g, "''");
+    spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
+      `Start-Sleep -Seconds 2; Remove-Item -LiteralPath '${quoted}' -Recurse -Force -ErrorAction SilentlyContinue`],
+    { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  } else {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
+});

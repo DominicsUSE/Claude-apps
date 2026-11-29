@@ -57,6 +57,7 @@ export const blobs = {
 export const recordings = {
   all: () => tx('recordings', 'readonly', (s) => s.getAll()),
   put: (rec) => tx('recordings', 'readwrite', (s) => s.put(rec)),
+  putMany: (list) => tx('recordings', 'readwrite', (s) => { let last = null; for (const r of list) last = s.put(r); return last; }),
   del: (id) => tx('recordings', 'readwrite', (s) => s.delete(id)),
   clear: () => tx('recordings', 'readwrite', (s) => s.clear()),
 };

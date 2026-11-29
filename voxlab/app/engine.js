@@ -36,7 +36,7 @@ export class Engine extends EventTarget {
     this.voice = cloneVoice(DEFAULT_VOICE);
     this.opts = {
       changerOn: true, intensity: 1, mode: 'open', vadDb: -45, noiseReduction: true, muted: false, pttHeld: false,
-      monitor: false, monitorVol: 0.8, boardVol: 0.8, boardMonitor: true, inputVol: 1,
+      monitor: false, monitorVol: 0.8, boardVol: 0.8, boardMonitor: true, inputVol: 1, master: 1, limiter: true, monitorAll: false,
       browserNS: true, echoCancel: false, autoGain: false,
     };
     this.devices = { input: 'default', output: 'default', monitor: 'default' };
@@ -56,7 +56,9 @@ export class Engine extends EventTarget {
   async init(latency = this.latency) {
     this.latency = latency;
     if (this.ctx) await this.teardown();
-    const ctx = new AudioContext({ latencyHint: LATENCY[latency] || 'interactive' });
+    // latency is a preset name or a custom buffer size in milliseconds
+    const hint = typeof latency === 'number' ? Math.min(0.5, Math.max(0.003, latency / 1000)) : LATENCY[latency] || 'interactive';
+    const ctx = new AudioContext({ latencyHint: hint });
     this.ctx = ctx;
     await ctx.audioWorklet.addModule('worklet.js');
     this.build();
@@ -141,6 +143,9 @@ export class Engine extends EventTarget {
     this.voiceOut.connect(this.anOut);
     this.routedLimit.connect(this.anRouted);
     this.routedLimit.connect(c.destination);
+    // "hear everything I send": a copy of the final output for your headphones
+    this.monitorAllGain = g(0);
+    this.routedLimit.connect(this.monitorAllGain).connect(this.monitorLimit);
 
     this.monitorDest = c.createMediaStreamDestination();
     this.monitorEl = new Audio();
@@ -307,10 +312,14 @@ export class Engine extends EventTarget {
     const open = !o.muted && (o.mode !== 'ptt' || o.pttHeld);
     if (!this.previewing) {
       set(this.talk.gain, open ? 1 : 0);
-      set(this.monitorVoice.gain, o.monitor ? o.monitorVol : 0);
+      set(this.monitorVoice.gain, o.monitor && !o.monitorAll ? o.monitorVol : 0);
     }
+    const all = o.monitorAll && !this.sameDevice();
+    set(this.monitorAllGain.gain, all ? o.monitorVol : 0);
+    set(this.routedBus.gain, o.master);
+    for (const l of [this.routedLimit, this.monitorLimit]) { set(l.threshold, o.limiter ? -3 : 0); set(l.ratio, o.limiter ? 20 : 1); }
     set(this.boardMaster.gain, o.boardVol);
-    set(this.boardMon.gain, o.boardMonitor && !this.sameDevice() ? 1 : 0);
+    set(this.boardMon.gain, o.boardMonitor && !all && !this.sameDevice() ? 1 : 0);
     let gateDb = -120, hold = 0.15;
     if (o.noiseReduction) gateDb = -52;
     if (o.mode === 'vad') { gateDb = Math.max(gateDb, o.vadDb); hold = 0.45; }

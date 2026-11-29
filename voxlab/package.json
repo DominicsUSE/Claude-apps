@@ -1,30 +1,66 @@
 {
   "name": "voxlab",
   "productName": "VoxLab",
-  "version": "1.0.0",
-  "description": "Voice changer, soundboard, recorder and voice studio in one app",
+  "version": "2.0.0",
+  "description": "Private voice changer, soundboard, recorder and voice studio. Offline, no account, no tracking.",
   "author": "VoxLab",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win portable --x64"
+    "dist": "electron-builder --win portable --x64",
+    "test": "node test/smoke.cjs && node test/vault.test.cjs && xvfb-run -a node test/network.cjs"
   },
   "devDependencies": {
-    "electron": "38.8.6",
-    "electron-builder": "26.15.3"
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "hash-wasm": "4.13.0"
   },
   "build": {
     "appId": "com.voxlab.app",
     "productName": "VoxLab",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "app/**/*", "package.json"],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "app/**/*",
+      "package.json"
+    ],
     "win": {
       "icon": "build/icon.png",
       "signAndEditExecutable": true,
-      "target": [{ "target": "portable", "arch": ["x64"] }]
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
     },
-    "portable": { "artifactName": "VoxLab-${version}.exe" },
-    "compression": "maximum"
+    "portable": {
+      "artifactName": "VoxLab-${version}.exe"
+    },
+    "compression": "maximum",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": false,
+      "onlyLoadAppFromAsar": true,
+      "loadBrowserProcessSpecificV8Snapshot": false,
+      "grantFileProtocolExtraPrivileges": false
+    },
+    "linux": {
+      "target": [
+        "dir"
+      ],
+      "category": "Audio"
+    },
+    "publish": null
   }
 }

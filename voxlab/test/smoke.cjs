@@ -49,7 +49,7 @@ const server = http.createServer((req, res) => {
   if (outW <= 0) fail('output meter shows no signal');
   await shot('01-home');
 
-  for (const [view, label] of [['changer', 'Voice Changer'], ['board', 'Soundboard'], ['effects', 'Voice Effects'], ['library', 'Sound Library'], ['recorder', 'Recorder'], ['studio', 'Voice Studio'], ['presets', 'Presets'], ['favorites', 'Favorites'], ['settings', 'Settings']]) {
+  for (const [view, label] of [['changer', 'Voice Changer'], ['board', 'Soundboard'], ['effects', 'Voice Effects'], ['library', 'Sound Library'], ['recorder', 'Recorder'], ['studio', 'Voice Studio'], ['presets', 'Presets'], ['favorites', 'Favorites'], ['privacy', 'Privacy & Security'], ['settings', 'Settings']]) {
     await page.click(`.nav-item[data-view="${view}"]`);
     await page.waitForSelector(`.view h1:has-text("${label}")`);
     await page.waitForTimeout(250);
@@ -127,6 +127,77 @@ const server = http.createServer((req, res) => {
   await page.waitForSelector('.toast:has-text("Test voice")', { timeout: 5000 });
   const st2 = await state();
   if (!st2.presets.some((p) => p.name === 'Test voice')) { await shot('err-preset'); fail('preset not saved: ' + JSON.stringify(st2.presets.map((p) => p.name)) + ' dialogs=' + (await page.locator('dialog[open]').count())); }
+
+
+  // ---------- privacy: vault, protected recording, private preset, encrypted backup ----------
+  const btnIn = (scope, name) => page.locator(scope).getByRole('button', { name, exact: true });
+  await page.click('.nav-item[data-view="privacy"]');
+  await page.waitForSelector('text=Your voice. Your sounds. Your computer.');
+  await shot('08-privacy');
+  await btnIn('.view', 'Set up vault').click();
+  await page.locator('dialog[open] input[type=password]').nth(0).fill('a strong vault pw');
+  await page.locator('dialog[open] input[type=password]').nth(1).fill('a strong vault pw');
+  await btnIn('dialog[open]', 'Create vault').click();
+  await page.waitForSelector('.toast:has-text("Vault created")', { timeout: 15000 });
+
+  await page.click('.nav-item[data-view="recorder"]');
+  await page.locator('.list .item button[aria-label^="More for Recording"]').first().click();
+  await page.click('.menu >> text=Protect with vault');
+  await page.waitForSelector('.toast:has-text("Recording encrypted")', { timeout: 15000 });
+  const raw = await page.evaluate(() => new Promise((res) => { const r = indexedDB.open('voxlab'); r.onsuccess = () => { const q = r.result.transaction('recordings').objectStore('recordings').getAll(); q.onsuccess = () => res(q.result.map((x) => ({ protected: !!x.protected, keys: Object.keys(x).sort().join(','), json: JSON.stringify({ ...x, data: undefined, blob: undefined }) }))); }; }));
+  const prot = raw.find((x) => x.protected);
+  if (!prot || /Recording|name|duration|folder/.test(prot.keys) || prot.json.includes('Recording')) fail('protected recording leaks details: ' + JSON.stringify(prot));
+
+  await page.click('.nav-item[data-view="privacy"]');
+  await btnIn('.view', 'Lock now').click();
+  await page.click('.nav-item[data-view="recorder"]');
+  await page.waitForSelector('.list .item .title:has-text("Protected recording")');
+  await btnIn('.view .list', 'Unlock').first().click();
+  await page.locator('dialog[open] input[type=password]').fill('wrong password');
+  await btnIn('dialog[open]', 'Unlock').click();
+  await page.waitForSelector('.toast:has-text("Wrong password")', { timeout: 15000 });
+  await btnIn('.view .list', 'Unlock').first().click();
+  await page.locator('dialog[open] input[type=password]').fill('a strong vault pw');
+  await btnIn('dialog[open]', 'Unlock').click();
+  await page.waitForSelector('.toast:has-text("Vault unlocked")', { timeout: 15000 });
+  await page.waitForSelector('.list .item .title:has-text("🔒 Recording")');
+  await shot('09-recorder-vault');
+
+  // private preset: name must disappear from plain storage
+  await page.click('.nav-item[data-view="presets"]');
+  await page.locator('button[aria-label="More for Test voice"]').first().click();
+  await page.click('.menu >> text=Make private (encrypt)');
+  await page.waitForSelector('.toast:has-text("now private")', { timeout: 15000 });
+  const ls = await page.evaluate(() => localStorage.getItem('voxlab.state.v1'));
+  if (ls.includes('Test voice')) fail('private preset name still stored in plain text');
+
+  // encrypted backup export, then restore it
+  await page.click('.nav-item[data-view="privacy"]');
+  await btnIn('.view', 'Export all my data').click();
+  await page.locator('dialog[open] input[type=password]').nth(0).fill('backup password');
+  await page.locator('dialog[open] input[type=password]').nth(1).fill('backup password');
+  const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 30000 }), btnIn('dialog[open]', 'Export').click()]);
+  const file = await dl.path();
+  const content = require('fs').readFileSync(file, 'utf8');
+  const box = JSON.parse(content);
+  if (box.type !== 'voxlab-encrypted' || box.cipher !== 'AES-256-GCM' || box.kdf.alg !== 'argon2id' || /Air horn|Test voice|Recording/.test(content)) fail('backup not encrypted properly');
+  const [chooser2] = await Promise.all([page.waitForEvent('filechooser'), btnIn('.view', 'Restore a backup').click()]);
+  await chooser2.setFiles(file);
+  await page.locator('dialog[open] input[type=password]').fill('backup password');
+  await btnIn('dialog[open]', 'Open').click();
+  await btnIn('dialog[open]', 'Restore').click({ timeout: 20000 });
+  await page.waitForSelector('.toast:has-text("Backup merged")', { timeout: 20000 });
+
+  // delete selected recording from the privacy center
+  await page.click('.nav-item[data-view="privacy"]');
+  await page.waitForSelector('.view .list label.item input[type=checkbox]');
+  const before = await page.locator('.view .list label.item').count();
+  await page.locator('.view .list label.item input[type=checkbox]').first().check();
+  await btnIn('.view', 'Delete selected').click();
+  await btnIn('dialog[open]', 'Delete').click();
+  await page.waitForTimeout(600);
+  const after = await page.locator('.view .list label.item').count();
+  if (after !== before - 1) fail(`delete selected: ${before} -> ${after}`);
 
   // quick access mode
   await page.click('[aria-label="Quick access mode (small window on top)"]');

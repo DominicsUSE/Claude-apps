@@ -55,6 +55,8 @@ const P = {
   wrench: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.5-.5-.5-2.5z"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   logo: '<path d="M3 12h2M7 7v10M11 4v16M15 8v8M19 10v4M21 12h0" stroke-width="2.4"/>',
 };
 export function icon(name, cls = '') {
@@ -130,8 +132,8 @@ export function modal(title, body, actions = [], opts = {}) {
   d.append(
     h('div', { class: 'modal-head' }, h('h2', {}, title), h('div', { class: 'spacer' }), btn('', close, { icon: 'x', kind: 'ghost', aria: 'Close' })),
     h('div', { class: 'modal-body' }, body),
-    actions.length ? foot : null,
   );
+  if (actions.length) d.append(foot);
   d.addEventListener('close', () => {
     const i = stack.indexOf(d);
     if (i >= 0) stack.splice(i, 1);
