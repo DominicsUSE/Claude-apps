@@ -1,4 +1,4 @@
-# VoxLab 2.0.0 privacy verification report
+# VoxLab privacy verification report (3.0.0)
 
 This report lists what was tested, how, and what remains outside VoxLab's control. Every test is in
 `test/` and can be re-run by anyone.
@@ -21,6 +21,22 @@ This report lists what was tested, how, and what remains outside VoxLab's contro
 | Data stays in one documented folder | Electron `userData`; portable mode moves it next to the exe | `test/electron.cjs`, `test/portable.sh` (packaged build) | Correct folder; moves both ways; no copies left behind |
 | "Remove all VoxLab data" removes it | Clears storage, then deletes the data folder after quitting | `test/electron.cjs` | Folder gone |
 | Hardened release build | Electron fuses | `npx @electron/fuses read` on `VoxLab.exe` | RunAsNode, NODE_OPTIONS and inspect flags disabled; OnlyLoadAppFromAsar and cookie encryption enabled |
+
+## 3.0.0 privacy regression check
+
+3.0.0 changed the audio engine, the UI and added a Web Worker and new audio processors, so every privacy
+test was run again:
+
+| Check | 3.0.0 result |
+| --- | --- |
+| strace network test (Linux, every feature, every process) | 0 internet socket calls (0 AF_INET/AF_INET6 calls at all) |
+| Windows network check (Windows Server 2022/2025): Windows TCP connection table polled for every VoxLab process during a full run, DNS cache inspected | See `docs/WINDOWS-COMPAT.md` for the run results |
+| Desktop tests with Windows Firewall blocking all outbound traffic for the app | See `docs/WINDOWS-COMPAT.md` |
+| Static scan of every shipped file (now 19 files, incl. the new key worker) | No network APIs, telemetry, updater, crash reporter, remote content or secrets. The worker only loads the bundled `vendor/argon2.min.js` |
+| CSP, network blocker, camera denied, Node unreachable, IPC validation, data wipe | Pass (desktop tests) |
+| Vault crypto vectors, tamper, nonces | Pass; Argon2id now runs in a Web Worker with the same parameters |
+| New privacy fixes | A recording meant to be encrypted can no longer be saved unencrypted without asking; the vault cannot be locked mid-operation and end up unlocked; Windows data wipe now retries until the folder is gone (`docs/BUGS.md` #1, #2, #22) |
+| New code that could talk to the network | None. The only additions are local: audio processors, a key-derivation worker, a local performance mark and one local console line |
 
 ## A real problem the network test found and fixed
 

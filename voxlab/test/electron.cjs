@@ -38,7 +38,17 @@ const launch = (dataDir) => electron.launch({
   await closed;
   // on Windows the folder is removed by a helper once every Chromium process has let go (up to ~15 s)
   for (let i = 0; i < 40 && fs.existsSync(dataDir); i++) await new Promise((r) => setTimeout(r, 500));
-  if (fs.existsSync(dataDir)) throw new Error('data folder still exists 20 s after wipe: ' + fs.readdirSync(dataDir).join(', '));
+  if (fs.existsSync(dataDir)) {
+    let diag = '';
+    if (process.platform === 'win32') {
+      const { execSync } = require('child_process');
+      const q = (c) => { try { return execSync(`powershell -NoProfile -Command "${c}"`, { encoding: 'utf8' }).trim(); } catch (e) { return 'ERR ' + (e.stderr || e.message); } };
+      diag = '\nhelper processes: ' + (q("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*Remove-Item*' } | Select-Object -ExpandProperty ProcessId") || 'none') +
+        '\nVoxLab/electron processes: ' + (q("Get-Process electron -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id") || 'none') +
+        '\ndirect delete: ' + (q(`Remove-Item -LiteralPath '${dataDir}' -Recurse -Force -ErrorAction Stop; 'ok'`));
+    }
+    throw new Error('data folder still exists 20 s after wipe: ' + (fs.existsSync(dataDir) ? fs.readdirSync(dataDir).join(', ') : '(gone after direct delete)') + diag);
+  }
   if (errors.length) throw new Error(errors.join('\n'));
   console.log('ELECTRON OK', JSON.stringify({ hotkeys: reg, compact: top, wiped: true }));
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

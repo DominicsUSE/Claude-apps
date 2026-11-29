@@ -26,6 +26,7 @@ unless stated otherwise. Tests live in `test/`; "regression" means `test/regress
 | 18 | Low | First press of a sound waited for decoding | Decoded on first press | Current page and favourites decode in the background at start and on page change | regression trigger timing (decoded sounds < 20 ms) | Pass |
 | 19 | Low | Pitch shifter computed two `Math.sin` per sample | Window not precomputed | Precomputed window table: 53 to 24 us per 128-frame block | `test/dsp-bench.cjs` (timing plus a pitch-accuracy check) | Pass |
 | 20 | Low | Preset changes could click on robot / whisper / bit-crush and pitch | Parameters jumped between blocks | Per-sample smoothing (30 ms) in the worklet; pitch ratio glides per block | No automated test: needs a listening check | Fixed, not auto-tested |
+| 22 | Medium | **Windows only:** "Remove all VoxLab data" could leave the data folder behind | The delete helper ran once, 2 s after exit, while Chromium helper processes could still hold files | The helper retries every second until the folder is gone (up to 15 s) | `test/electron.cjs` on the Windows runners (found there; Linux deletes instantly) | Pass on Windows |
 | 21 | Low | The audio thread posted a message every 2048 samples (garbage on the real-time thread) | Gate state sent unconditionally | Sent only when the gate opens or closes | Code review | Fixed |
 
 ## Fixed in 2.0.0 and still covered

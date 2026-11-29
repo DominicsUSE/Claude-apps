@@ -27,7 +27,7 @@ const LINK_HOSTS = new Set(["vb-audio.com", "existential.audio", "github.com"]);
 for (const [k, v] of [
   ["autoplay-policy", "no-user-gesture-required"], ["disable-renderer-backgrounding"], ["disable-background-timer-throttling"],
   ["disable-background-networking"], ["disable-component-update"], ["disable-domain-reliability"], ["dns-prefetch-disable"],
-  ["no-pings"], ["disable-breakpad"], ["disable-features", "MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,OptimizationHints,NetworkTimeServiceQuerying,SpareRendererForSitePerProcess"],
+  ["no-pings"], ["disable-breakpad"], ["no-proxy-server"], // no proxy auto-detection, so no "wpad" lookups on the local network ["disable-features", "MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,OptimizationHints,NetworkTimeServiceQuerying,SpareRendererForSitePerProcess"],
 ]) app.commandLine.appendSwitch(k, v);
 
 protocol.registerSchemesAsPrivileged([
@@ -165,6 +165,7 @@ app.whenReady().then(() => {
   // Spell check would download dictionaries from a Google server outside session.webRequest.
   // VoxLab has no text to spell-check: switch it off and point any download at a local dead end.
   ses.setSpellCheckerEnabled(false);
+  ses.setProxy({ mode: "direct" }); // never look up or contact a proxy
   ses.setSpellCheckerDictionaryDownloadURL("voxlab://app/no-dictionaries/");
   try { ses.setSpellCheckerLanguages([]); } catch { /* not supported on every platform */ }
   protocol.handle("voxlab", handle);
@@ -265,7 +266,12 @@ app.whenReady().then(() => {
     await ses.clearCache();
     wipeDir = app.getPath("userData");
     globalShortcut.unregisterAll();
-    app.quit();
+    // Delete what can be deleted right now (your content is already cleared above); whatever Chromium
+    // still holds open is removed after exit by the helper below.
+    for (const name of fs.readdirSync(wipeDir)) {
+      try { fs.rmSync(path.join(wipeDir, name), { recursive: true, force: true }); } catch { /* in use until exit */ }
+    }
+    setImmediate(() => app.quit());
   });
 
   handleIpc("link:open", (_e, url) => { if (typeof url === "string") openLink(url); });

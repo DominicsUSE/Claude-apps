@@ -89,6 +89,7 @@ jobs:
           npx --yes @electron/fuses read --app dist/win-unpacked/VoxLab.exe
 
       - name: Launch the packaged, hardened app
+        if: ${{ !cancelled() }}
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           function Shot($name) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save("$env:SHOTS\$name.png"); $g.Dispose(); $bmp.Dispose() }
@@ -110,6 +111,7 @@ jobs:
           if (-not $ready) { Write-Warning "Ready line not found in the Chromium log" }
 
       - name: Launch the single portable exe
+        if: ${{ !cancelled() }}
         run: |
           $exe = (Get-ChildItem dist/VoxLab-*.exe).FullName
           $start = Get-Date

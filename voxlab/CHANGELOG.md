@@ -1,5 +1,34 @@
 # Changelog
 
+## 3.0.0 (2026-11-29)
+
+**Audio**
+- Zero-lookahead compressor and output limiter in the audio thread. Chromium's compressor delays audio by
+  6 ms and VoxLab had two in the voice path: about 12 ms less delay for most voices.
+- Effects that are off leave the audio path (no CPU spent on them); idle CPU roughly halved.
+- Smooth parameter changes on the audio thread; reverb room changes cross-fade; prepared reverbs are reused.
+- Pitch shifter 2.2× cheaper; choose Fast, Balanced or Smooth pitch quality.
+- Buffer choice: Auto, 64, 128, 256, 512 frames or custom; adjustable limiter ceiling and release.
+- Latency monitor with values reported by the audio system, and a round-trip measurement tool.
+- Microphone unplugged mid-recording: the recording is saved, processing stops safely, and an available
+  microphone is offered.
+
+**Soundboard**
+- Pads fire on press, not release. Sounds on the current page and favourites are decoded in advance.
+- Runaway protection: at most 4 copies of one sound and 32 sounds at once (adjustable).
+
+**Interface**
+- New design system and layout: Home with live status, a new Voice Changer page with a large voice picker
+  and advanced panel, console-style soundboard, 10 sections (Voice Effects and Favorites merged in,
+  Presets and Profiles split). Works from 1280×720 to 4K and at 100-200 % Windows scaling.
+- No stutter while dragging sliders; meters sleep when nothing can move; vault unlocking no longer
+  freezes the window.
+
+**Fixes**: 22 bugs, see `docs/BUGS.md`. New voice: Boltz-style streamer.
+
+**Testing**: regression, layout, DSP, benchmark and network tests; the app is now tested on Windows Server
+2022 and 2025 by GitHub Actions on every change (`.github/workflows/voxlab-windows.yml`).
+
 ## 2.0.0 (2026-11-29)
 
 - **Privacy & Security Center**: live status (microphone, recording, vault), what is stored and where,
