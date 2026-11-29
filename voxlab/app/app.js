@@ -2,7 +2,9 @@
 import { Engine, DEFAULT_VOICE, cloneVoice } from './engine.js';
 import { LIBRARY, durationOf } from './synth.js';
 import { BUILTIN_PRESETS } from './presets.js';
-import { loadState, saveState, blobs, uid } from './store.js';
+import { loadState, saveState, blobs, recordings, uid } from './store.js';
+import { vault } from './vault.js';
+import { protectRec, dropRecCache } from './recs.js';
 import { h, icon, btn, toast, closeMenu, modalOpen } from './ui.js';
 import { VIEWS, renderCompact, startOnboarding } from './views.js';
 
@@ -12,9 +14,9 @@ export const CAT_COLORS = {
   Music: '#06b6d4', Notifications: '#3b82f6', Movie: '#ef4444', Background: '#14b8a6', Custom: '#64748b',
 };
 export const NAV = [
-  ['home', 'Home', 'home'], ['changer', 'Voice Changer', 'mic'], ['board', 'Soundboard', 'grid'], ['effects', 'Voice Effects', 'sparkles'],
-  ['library', 'Sound Library', 'library'], ['recorder', 'Recorder', 'rec'], ['studio', 'Voice Studio', 'sliders'],
-  ['presets', 'Presets & Profiles', 'layers'], ['favorites', 'Favorites', 'star'], ['privacy', 'Privacy & Security', 'shield'], ['settings', 'Settings', 'gear'],
+  ['home', 'Home', 'home'], ['changer', 'Voice Changer', 'mic'], ['studio', 'Voice Studio', 'sliders'], ['board', 'Soundboard', 'grid'],
+  ['library', 'Sound Library', 'library'], ['recorder', 'Recorder', 'rec'], ['presets', 'Presets', 'layers'], ['profiles', 'Profiles', 'user'],
+  ['privacy', 'Privacy & Security', 'shield'], ['settings', 'Settings', 'gear'],
 ];
 export const HOTKEY_ACTIONS = [
   ['ptt', 'Push-to-talk (hold)'], ['mute', 'Mute / unmute microphone'], ['toggleChanger', 'Voice changer on / off'],
@@ -52,14 +54,14 @@ export function defaultState() {
   return {
     version: 1, onboarded: false, view: 'home',
     settings: {
-      theme: 'dark', accent: '#8b5cf6', contrast: false, scale: 1, motion: true, buttons: 'rounded', mode: 'beginner', latency: 'low',
-      globalHotkeys: true, micOnLaunch: false, newSoundMode: 'overlap', recQuality: 128000, recSource: 'voice', latencyMs: 20,
+      theme: 'dark', accent: '#7c6cf2', contrast: false, scale: 1, motion: true, buttons: 'rounded', mode: 'beginner', latency: 'low',
+      globalHotkeys: true, micOnLaunch: false, newSoundMode: 'overlap', recQuality: 128000, recSource: 'voice', latencyMs: 20, buffer: 'auto',
       allowLinks: true, protectNewRecs: false,
       panel: { pads: 'favorites', page: 'main', count: 12, showPreset: true, showMaster: true, noFocus: false, opacity: 1 },
       widgets: WIDGETS.map(([id]) => ({ id, on: true, wide: id === 'live' })),
     },
     devices: { input: 'default', output: 'default', monitor: 'default' },
-    audio: { changerOn: true, intensity: 1, mode: 'open', vadDb: -45, noiseReduction: true, monitor: false, monitorVol: 0.8, boardVol: 0.8, boardMonitor: true, inputVol: 1, master: 1, limiter: true, monitorAll: false, browserNS: true, echoCancel: false, autoGain: false },
+    audio: { changerOn: true, intensity: 1, mode: 'open', vadDb: -45, noiseReduction: true, monitor: false, monitorVol: 0.8, boardVol: 0.8, boardMonitor: true, inputVol: 1, master: 1, limiter: true, monitorAll: false, limitDb: -3, limitRelease: 0.08, pitchWindow: 'balanced', maxVoices: 32, maxPerSound: 4, browserNS: true, echoCancel: false, autoGain: false },
     activePreset: 'natural', voice: cloneVoice({ ...DEFAULT_VOICE, ...BUILTIN_PRESETS[0].v }), edited: false,
     presets: [], presetFolders: ['My voices'], favPresets: ['deep', 'robot', 'monster', 'chipmunk', 'radio', 'cave'], presetHotkeys: {}, recentPresets: [],
     sounds, pages, activePage: 'main', categories: [...CATEGORIES], sequences: [],
@@ -77,6 +79,14 @@ function migrate(s) {
   s.hotkeys = { ...d.hotkeys, ...s.hotkeys };
   s.voice = cloneVoice(s.voice || {});
   for (const k of Object.keys(d)) if (s[k] === undefined) s[k] = d[k];
+  // 3.0: Voice Effects and Favorites pages were merged into Voice Changer and Home
+  if (s.view === 'effects') s.view = 'changer';
+  if (s.view === 'favorites') s.view = 'home';
+  if (s.settings.accent === '#8b5cf6') s.settings.accent = d.settings.accent; // old default, never chosen by the user
+  if (!s.settings.bufferMigrated) {
+    s.settings.buffer = { low: 'auto', balanced: 256, stable: 512, custom: 'custom' }[s.settings.latency] || 'auto';
+    s.settings.bufferMigrated = true;
+  }
   const known = new Set(s.settings.widgets.map((w) => w.id));
   for (const w of d.settings.widgets) if (!known.has(w.id)) s.settings.widgets.push(w);
   return s;
@@ -120,12 +130,20 @@ export const act = {
     E.setOpts(patch);
     save();
     if (patch.browserNS !== undefined || patch.echoCancel !== undefined || patch.autoGain !== undefined) { if (E.micOn) act.startMic(); }
-    updateTop();
+    // the top bar only shows these; rebuilding it on every slider move made dragging stutter
+    if (['changerOn', 'muted', 'mode'].some((k) => k in patch)) updateTop();
     if (rerender) refresh();
   },
   toggleChanger() { act.setAudio({ changerOn: !S.audio.changerOn }, true); toast(S.audio.changerOn ? 'Voice changer on' : 'Voice changer off (clean mic)'); },
   toggleMute() { act.setAudio({ muted: !E.opts.muted }, true); },
-  setVoice(patch) { Object.assign(S.voice, patch); S.edited = true; E.applyVoice(S.voice); save(); updateTop(); },
+  setVoice(patch) {
+    Object.assign(S.voice, patch);
+    const was = S.edited;
+    S.edited = true;
+    E.applyVoice(S.voice);
+    save();
+    if (!was) updateTop(); // the "(edited)" label appears once, not on every slider move
+  },
   applyPreset(id, quiet = false) {
     const p = presetById(id);
     if (!p) return;
@@ -165,13 +183,13 @@ export const act = {
       await E.play(s, opts);
     } catch (err) { toast(err.message || 'Could not play this sound.', 'error'); }
   },
-  padPress(id) {
+  padPress(id, t0 = performance.now()) {
     const s = S.sounds[id];
     if (!s) return;
     const prog = E.progress(id);
     if (prog?.paused) return E.resumeSound(id);
     if (s.loop && E.isPlaying(id)) return E.stop(id); // looping sounds toggle
-    act.playSound(id);
+    act.playSound(id, { t0 });
   },
   stopAll() { E.stopAll(); },
   random() {
@@ -188,6 +206,7 @@ export const act = {
     if (typeof idOrDir === 'number') { const i = S.pages.findIndex((p) => p.id === S.activePage); S.activePage = S.pages[(i + idOrDir + S.pages.length) % S.pages.length].id; toast('Page: ' + curPage().name); }
     else S.activePage = idOrDir;
     save(); refresh();
+    E.preload(curPage().sounds.map((sid) => S.sounds[sid]).filter(Boolean));
   },
   compact(on = !document.body.classList.contains('compact')) {
     document.body.classList.toggle('compact', on);
@@ -213,14 +232,68 @@ export const act = {
     const { muted, pttHeld, ...audio } = { ...S.audio };
     return { audio, voice: cloneVoice(S.voice), activePreset: S.activePreset, edited: S.edited, activePage: S.activePage, devices: { ...S.devices } };
   },
-  async setLatency(v) {
-    S.settings.latency = v; save();
-    await E.init(v === 'custom' ? S.settings.latencyMs : v);
-    toast('Audio buffer updated. Latency is now about ' + (E.latencyMs() ?? '?') + ' ms.');
+  // Audio buffer: 'auto' lets Chromium pick its lowest stable size; a frame count asks for that size
+  // (the audio system may round it up); 'custom' uses milliseconds. The real result is shown in Settings.
+  async setBuffer(v) {
+    if (E.recState !== 'idle') { toast('Stop the recording before changing the audio buffer.', 'error'); return; }
+    S.settings.buffer = v; save();
+    await E.init(bufferHint());
+    toast('Audio buffer applied: ' + (E.latencyInfo()?.bufferFrames ?? '?') + ' frames reported by the audio system.');
     refresh();
   },
+  async startRecording() {
+    const src = S.settings.recSource;
+    const needsMic = src === 'mic' || src === 'voice';
+    UI.recProtect = !!(S.vault && S.settings.protectNewRecs);
+    if (UI.recProtect) {
+      const { ensureUnlocked } = await import('./privacy.js');
+      if (!(await ensureUnlocked())) return toast('Recording not started: the vault must be unlocked to protect new recordings.');
+    }
+    if (!E.ctx) await E.init(bufferHint());
+    if (needsMic && !E.micOn) await act.startMic();
+    if (needsMic && !E.micOn) return;
+    E.startRecording(src, S.settings.recQuality);
+    UI.recStart = performance.now(); UI.recPausedFor = 0;
+    refresh();
+  },
+  // Stops and saves. If the recording was meant to be protected, it is never saved unencrypted
+  // without asking, even if the vault was locked while recording.
+  async stopRecording(reason = '') {
+    const src = S.settings.recSource;
+    const blob = await E.stopRecording();
+    UI.recStart = 0;
+    if (!blob || !blob.size) { toast('Nothing was recorded.', 'error'); refresh(); return; }
+    let duration = 0;
+    try { duration = (await E.decode(blob)).duration; } catch {}
+    const d = new Date();
+    const rec = { id: uid(), name: 'Recording ' + d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), created: Date.now(), duration, size: blob.size, folder: UI.recFolder !== 'All' ? UI.recFolder : 'General', source: src, type: blob.type, blob };
+    try {
+      let protect = UI.recProtect;
+      if (protect && !vault.unlocked) {
+        const { ensureUnlocked } = await import('./privacy.js');
+        const { confirmBox } = await import('./ui.js');
+        if (!(await ensureUnlocked())) {
+          protect = false;
+          if (!(await confirmBox('Vault is locked', 'This recording was meant to be encrypted, but the vault is locked. Save it without encryption?', 'Save unencrypted'))) { toast('Recording discarded.'); refresh(); return; }
+        }
+      }
+      if (protect) { await protectRec(rec); toast((reason ? reason + ' ' : '') + 'Saved and encrypted "' + rec.name + '"'); }
+      else { await recordings.put(rec); toast((reason ? reason + ' ' : '') + 'Saved "' + rec.name + '"'); }
+    } catch (err) {
+      toast(/quota|space/i.test(err.message) ? 'Not enough disk space to save the recording. Free some space; the recording is kept until you close VoxLab.' : 'Could not save the recording: ' + err.message, 'error');
+      UI.unsaved = rec;
+    }
+    dropRecCache(); refresh();
+  },
+
 };
 
+export function bufferHint() {
+  const b = S.settings.buffer;
+  if (b === 'custom') return S.settings.latencyMs;
+  if (typeof b === 'number') return (b / (E.ctx?.sampleRate || 48000)) * 1000;
+  return 'low';
+}
 export const curPage = () => S.pages.find((p) => p.id === S.activePage) || S.pages[0];
 
 // ---------- devices ----------
@@ -264,7 +337,7 @@ export const globalSafe = (acc) => !!acc && (/(^|\+)(Ctrl|Alt|Super)\+/.test(acc
 export function bindings() {
   const list = [];
   for (const [id, label] of HOTKEY_ACTIONS) if (S.hotkeys[id]) list.push({ key: 'act:' + id, acc: S.hotkeys[id], label, run: () => runAction(id) });
-  for (const s of Object.values(S.sounds)) if (s.hotkey) list.push({ key: 'snd:' + s.id, acc: s.hotkey, label: 'Play "' + s.name + '"', run: () => act.padPress(s.id) });
+  for (const s of Object.values(S.sounds)) if (s.hotkey) list.push({ key: 'snd:' + s.id, acc: s.hotkey, label: 'Play "' + s.name + '"', run: (t0) => act.padPress(s.id, t0) });
   for (const q of S.sequences) if (q.hotkey) list.push({ key: 'seq:' + q.id, acc: q.hotkey, label: 'Sequence "' + q.name + '"', run: () => act.playSequence(q.id) });
   for (const [pid, acc] of Object.entries(S.presetHotkeys)) { const p = presetById(pid); if (p && acc) list.push({ key: 'pre:' + pid, acc, label: 'Voice "' + p.name + '"', run: () => act.applyPreset(pid) }); }
   return list;
@@ -314,12 +387,12 @@ function onKey(e, down) {
   if (!down || e.repeat) return;
   if (globalSet.has(acc)) return; // the desktop app handles it as a global shortcut
   const b = bindings().find((x) => x.acc === acc);
-  if (b) { e.preventDefault(); b.run(); }
+  if (b) { e.preventDefault(); b.run(e.timeStamp); }
 }
 
 function onGlobalHotkey(acc) {
   const b = bindings().find((x) => x.acc === acc);
-  if (b) b.run();
+  if (b) b.run(performance.now());
 }
 
 // ---------- rendering ----------
@@ -381,7 +454,7 @@ export function updateTop() {
       S.audio.mode === 'ptt' ? h('span', { class: 'chip', title: 'Push-to-talk' }, h('span', { class: 'talk-dot' + (E.opts.pttHeld ? ' on' : ''), id: 'pttDot' }), 'PTT ', h('span', { class: 'kbd' }, showKey(S.hotkeys.ptt) || 'no key')) : null,
     ),
     h('div', { class: 'top-sep' }),
-    h('button', { type: 'button', class: 'chip', onclick: () => go('effects'), title: 'Current voice' }, h('span', {}, p?.icon || '🎛️'), (p?.name || 'Custom') + (S.edited ? ' (edited)' : '')),
+    h('button', { type: 'button', class: 'chip', onclick: () => go('changer'), title: 'Current voice' }, h('span', {}, p?.icon || '🎛️'), (p?.name || 'Custom') + (S.edited ? ' (edited)' : '')),
     h('div', { class: 'mini-meters', title: 'Input and output level' },
       h('span', { class: 'tiny faint' }, 'IN'), h('div', { class: 'meter' }, h('i', { 'data-meter': 'in' })),
       h('span', { class: 'tiny faint' }, 'OUT'), h('div', { class: 'meter' }, h('i', { 'data-meter': 'out' })),
@@ -392,11 +465,12 @@ export function updateTop() {
     btn('Stop sounds', act.stopAll, { icon: 'stop', kind: 'ghost', size: 'sm', title: 'Stop all sounds (' + (showKey(S.hotkeys.stopAll) || 'no key') + ')' }),
     btn('', () => act.compact(true), { icon: 'minimize', kind: 'ghost', aria: 'Quick access mode (small window on top)', title: 'Quick access mode: small window that stays on top' }),
   ].filter(Boolean));
+  collectTargets();
 }
 
 let lastView = null;
 export function refresh(scrollTop = false) {
-  if (document.body.classList.contains('compact')) { renderCompact(document.getElementById('compact')); updateTop(); return; }
+  if (document.body.classList.contains('compact')) { renderCompact(document.getElementById('compact')); updateTop(); collectTargets(); return; }
   const view = document.getElementById('view');
   const keep = scrollTop || lastView !== S.view ? 0 : view.scrollTop;
   const fn = VIEWS[S.view] || VIEWS.home;
@@ -405,6 +479,7 @@ export function refresh(scrollTop = false) {
   lastView = S.view;
   view.scrollTop = keep;
   updateTop();
+  collectTargets();
   updateSidebar();
   updatePads();
 }
@@ -426,76 +501,108 @@ export function applyAppearance() {
   r.dataset.motion = st.motion ? 'on' : 'off';
   r.dataset.buttons = st.buttons;
   r.style.setProperty('--accent', st.accent);
+  accentColor = st.accent;
   r.style.setProperty('--scale', st.scale);
   const rgb = parseInt(st.accent.slice(1), 16), lum = (((rgb >> 16) & 255) * 0.299 + ((rgb >> 8) & 255) * 0.587 + (rgb & 255) * 0.114) / 255;
   r.style.setProperty('--accent-ink', lum > 0.62 ? '#111' : '#fff');
 }
 
 // ---------- live loop: meters, visualizers, pad progress, record timer ----------
+// Elements are looked up once per render (not 60 times a second), and the loop does nothing
+// for parts of the screen that are not shown.
 let lastClipToast = 0;
+let T = null;
+let accentColor = '#7c6cf2';
+export function collectTargets() { T = null; idleDrawn = false; }
+function targets() {
+  if (T) return T;
+  const q = (sel) => [...document.querySelectorAll(sel)];
+  T = {
+    mIn: q('[data-meter="in"]'), mOut: q('[data-meter="out"]'), dIn: q('[data-db="in"]'), dOut: q('[data-db="out"]'),
+    lIn: q('[data-led="in"]'), lOut: q('[data-led="out"]'), lAny: q('[data-led="any"]'), talk: q('[data-talk]'),
+    orbs: q('.mic-orb'), pads: q('.pad[data-id]').map((p) => ({ el: p, id: p.dataset.id, bar: p.querySelector('.pad-prog'), last: '' })),
+    viz: q('canvas[data-viz]'), rec: document.getElementById('recTime'),
+  };
+  return T;
+}
+const pct = (db) => Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+const setW = (els, v) => { const w = v.toFixed(1) + '%'; for (const m of els) if (m.style.width !== w) m.style.width = w; };
+const setT = (els, v) => { for (const m of els) if (m.textContent !== v) m.textContent = v; };
+const setC = (els, cls, on) => { for (const m of els) if (m.classList.contains(cls) !== on) m.classList.toggle(cls, on); };
+
+let idleDrawn = false;
 function loop() {
   requestAnimationFrame(loop);
   if (document.hidden || !E.ctx) return;
-  const lv = E.levels();
-  if (!lv) return;
-  const pct = (db) => Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
-  document.querySelectorAll('[data-meter="in"]').forEach((m) => (m.style.width = pct(lv.in.peak) + '%'));
-  document.querySelectorAll('[data-meter="out"]').forEach((m) => (m.style.width = pct(lv.out.peak) + '%'));
-  document.querySelectorAll('[data-db="in"]').forEach((m) => (m.textContent = lv.in.peak > -100 ? Math.round(lv.in.peak) + ' dB' : '–∞'));
-  document.querySelectorAll('[data-db="out"]').forEach((m) => (m.textContent = lv.out.peak > -100 ? Math.round(lv.out.peak) + ' dB' : '–∞'));
-  document.querySelectorAll('[data-led="in"]').forEach((m) => m.classList.toggle('on', lv.in.clip));
-  document.querySelectorAll('[data-led="out"]').forEach((m) => m.classList.toggle('on', lv.out.clip));
-  document.querySelectorAll('[data-led="any"]').forEach((m) => m.classList.toggle('on', lv.in.clip || lv.out.clip));
-  const talking = E.micOn && E.gateOpen && !E.opts.muted && (S.audio.mode !== 'ptt' || E.opts.pttHeld) && lv.in.peak > -55;
-  document.querySelectorAll('[data-talk]').forEach((m) => m.classList.toggle('on', talking));
-  document.querySelectorAll('.mic-orb.on').forEach((m) => m.style.setProperty('--lvl', Math.max(0, (lv.in.rms + 50) / 50).toFixed(2)));
-  if ((lv.in.clip || lv.out.clip) && performance.now() - lastClipToast > 20000) {
-    lastClipToast = performance.now();
-    toast(lv.in.clip ? 'Your microphone is clipping (too loud). Lower Input volume or move back from the mic.' : 'Output is clipping. Lower the voice volume or soundboard volume.', 'error');
+  const t = targets();
+  // nothing can move when the mic is off and nothing plays: draw the resting state once, then sleep
+  const quiet = !E.micOn && !E.playing.length && !E.previewing && E.recState === 'idle' && !E._loopTest;
+  if (quiet) {
+    if (idleDrawn) return;
+    idleDrawn = true;
+  } else idleDrawn = false;
+  const needLevels = t.mIn.length || t.mOut.length || t.talk.length || t.lAny.length || t.orbs.length;
+  if (needLevels) {
+    const lv = E.levels();
+    setW(t.mIn, pct(lv.in.peak)); setW(t.mOut, pct(lv.out.peak));
+    setT(t.dIn, lv.in.peak > -100 ? Math.round(lv.in.peak) + ' dB' : '–∞');
+    setT(t.dOut, lv.out.peak > -100 ? Math.round(lv.out.peak) + ' dB' : '–∞');
+    setC(t.lIn, 'on', lv.in.clip); setC(t.lOut, 'on', lv.out.clip); setC(t.lAny, 'on', lv.in.clip || lv.out.clip);
+    const talking = E.micOn && E.gateOpen && !E.opts.muted && (S.audio.mode !== 'ptt' || E.opts.pttHeld) && lv.in.peak > -55;
+    setC(t.talk, 'on', talking);
+    const lvl = E.micOn ? Math.max(0, (lv.in.rms + 50) / 50).toFixed(2) : '0';
+    for (const o of t.orbs) o.style.setProperty('--lvl', lvl);
+    if ((lv.in.clip || lv.out.clip) && performance.now() - lastClipToast > 20000 && E.micOn) {
+      lastClipToast = performance.now();
+      toast(lv.in.clip ? 'Your microphone is clipping (too loud). Lower Input volume or move back from the mic.' : 'Output is clipping. Lower the voice volume or soundboard volume.', 'error');
+    }
   }
-  document.querySelectorAll('.pad[data-id]').forEach((p) => {
-    const prog = E.progress(p.dataset.id), bar = p.querySelector('.pad-prog');
-    if (bar) bar.style.width = prog ? Math.round(Math.min(1, prog.p) * 100) + '%' : '0';
-  });
-  const rt = document.getElementById('recTime');
-  if (rt && UI.recStart) {
+  if (E.playing.length || t.pads.some((p) => p.last)) {
+    for (const p of t.pads) {
+      const prog = E.progress(p.id);
+      const w = prog ? Math.round(Math.min(1, prog.p) * 100) + '%' : '';
+      if (w !== p.last) { p.last = w; if (p.bar) p.bar.style.width = w || '0'; }
+    }
+  }
+  if (t.rec && UI.recStart) {
     const paused = E.recState === 'paused' ? performance.now() - UI.recPauseAt : 0;
     const s = (performance.now() - UI.recStart - UI.recPausedFor - paused) / 1000;
-    rt.textContent = Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+    const txt = Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+    if (t.rec.textContent !== txt) t.rec.textContent = txt;
   }
-  document.querySelectorAll('canvas[data-viz]').forEach(drawViz);
+  for (const cv of t.viz) drawViz(cv);
 }
 
 const fbuf = new Uint8Array(1024), tbuf = new Float32Array(2048);
 function drawViz(cv) {
+  if (!cv.isConnected) return;
   const dpr = devicePixelRatio || 1, w = cv.clientWidth, hh = cv.clientHeight;
   if (!w || !hh) return;
-  if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = hh * dpr; }
+  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr); }
   const g = cv.getContext('2d');
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.clearRect(0, 0, w, hh);
-  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#8b5cf6';
   if (cv.dataset.viz === 'wave') {
     E.anOut.getFloatTimeDomainData(tbuf);
-    g.strokeStyle = accent; g.lineWidth = 2; g.beginPath();
+    g.strokeStyle = accentColor; g.lineWidth = 1.5; g.beginPath();
     for (let x = 0; x < w; x++) { const v = tbuf[Math.floor((x / w) * tbuf.length)]; const y = hh / 2 - v * hh * 0.45; x ? g.lineTo(x, y) : g.moveTo(x, y); }
     g.stroke();
     return;
   }
-  const bars = Math.max(24, Math.min(96, Math.floor(w / 9))), bw = w / bars, mid = hh * 0.62;
+  const bars = Math.max(24, Math.min(80, Math.floor(w / 8))), bw = w / bars, mid = hh * 0.62;
   const draw = (an, up, color, alpha) => {
     an.getByteFrequencyData(fbuf);
     g.fillStyle = color; g.globalAlpha = alpha;
     for (let i = 0; i < bars; i++) {
       const idx = Math.floor(Math.pow(i / bars, 1.7) * 380) + 1;
-      const v = fbuf[idx] / 255, bh = Math.max(1.5, v * (up ? mid - 6 : hh - mid - 4));
-      const x = i * bw + 1.5, rw = Math.max(1, bw - 3);
+      const v = fbuf[idx] / 255, bh = Math.max(1, v * (up ? mid - 6 : hh - mid - 4));
+      const x = i * bw + 1, rw = Math.max(1, bw - 2);
       if (up) g.fillRect(x, mid - bh, rw, bh); else g.fillRect(x, mid + 2, rw, bh);
     }
     g.globalAlpha = 1;
   };
-  draw(E.anRouted, true, accent, 0.95);
-  draw(E.anIn, false, '#22d3ee', 0.55);
+  draw(E.anRouted, true, accentColor, 0.9);
+  draw(E.anIn, false, '#5eb8c9', 0.45);
 }
 
 // ---------- start ----------
@@ -512,7 +619,14 @@ async function start() {
   Object.assign(E.opts, S.audio, { muted: false, pttHeld: false });
   Object.assign(E.devices, S.devices);
   E.addEventListener('mic', () => { updateTop(); refresh(); });
-  E.addEventListener('micLost', () => setBanner({ text: 'Your microphone was disconnected.', kind: 'error', action: ['Reconnect', () => act.startMic()] }));
+  E.addEventListener('micLost', async () => {
+    const lostName = UI.devices.inputs.find((d) => d[0] === S.devices.input)?.[1] || 'Your microphone';
+    if (E.recState !== 'idle' && ['mic', 'voice'].includes(S.settings.recSource)) await act.stopRecording('Microphone disconnected, recording stopped.');
+    await refreshDevices();
+    const other = UI.devices.inputs.find((d) => d[0] !== S.devices.input);
+    setBanner({ text: `${lostName} was disconnected. Voice processing stopped safely.`, kind: 'error',
+      action: other ? ['Use ' + other[1], async () => { await setDevice('input', other[0]); await act.startMic(); }] : ['Reconnect', () => act.startMic()] });
+  });
   E.addEventListener('warning', (e) => toast(e.detail, 'error'));
   E.addEventListener('playing', updatePads);
   E.addEventListener('rec', () => updateTop());
@@ -534,7 +648,7 @@ async function start() {
 
   refresh(true);
   try {
-    await E.init(S.settings.latency === 'custom' ? S.settings.latencyMs : S.settings.latency);
+    await E.init(bufferHint());
   } catch (err) {
     setBanner({ text: 'The audio engine could not start: ' + err.message, kind: 'error' });
   }
@@ -552,6 +666,10 @@ async function start() {
   registerHotkeys();
   requestAnimationFrame(loop);
   refresh();
+  performance.mark('voxlab-ready'); // used by the startup benchmark (local only)
+  console.info('VoxLab ready', UI.info?.version || ''); // local log line; the Windows test looks for it
+  // decode the current page and favorites in the background so the first press is instant too
+  E.preload([...curPage().sounds.map((id) => S.sounds[id]), ...Object.values(S.sounds).filter((x) => x.favorite)].filter(Boolean));
   if (!S.onboarded) startOnboarding();
   else if (S.settings.micOnLaunch) act.startMic();
 }

@@ -29,12 +29,12 @@ const wav = (() => { const n = 8000, b = Buffer.alloc(44 + n * 2); b.write('RIFF
   await win.waitForSelector('.topbar >> text=Mic live', { timeout: 15000 });
   const btn = (scope, name) => win.locator(scope).getByRole('button', { name, exact: true });
 
-  for (const v of ['home', 'changer', 'board', 'effects', 'library', 'recorder', 'studio', 'presets', 'favorites', 'privacy', 'settings']) {
+  for (const v of ['home', 'changer', 'studio', 'board', 'library', 'recorder', 'presets', 'profiles', 'privacy', 'settings']) {
     await win.click(`.nav-item[data-view="${v}"]`);
     await win.waitForTimeout(300);
   }
-  await win.click('.nav-item[data-view="effects"]');
-  await win.click('.card:has-text("Robot") >> text=Use');
+  await win.click('.nav-item[data-view="changer"]');
+  await win.click('.card:has-text("Robot") .card-main');
   await win.click('.nav-item[data-view="board"]');
   await win.click('.pad:has-text("Air horn")');
   await win.click('.pad:has-text("Rimshot")');

@@ -30,16 +30,34 @@ function checkParams(k) {
   }
 }
 
+// Argon2id runs in a worker when possible (keeps the UI responsive); falls back to this thread.
+let worker = null, seq = 0;
+const waiting = new Map();
+function argon2(password, salt, params) {
+  if (typeof Worker !== 'undefined') {
+    try {
+      if (!worker) {
+        worker = new Worker(new URL('kdf-worker.js', import.meta.url));
+        worker.onmessage = (e) => { const w = waiting.get(e.data.id); waiting.delete(e.data.id); if (!w) return; e.data.error ? w.reject(new Error(e.data.error)) : w.resolve(e.data.raw); };
+        worker.onerror = (e) => { for (const w of waiting.values()) w.reject(new Error(e.message || 'Key worker failed')); waiting.clear(); worker = null; };
+      }
+      const id = ++seq;
+      return new Promise((resolve, reject) => {
+        waiting.set(id, { resolve, reject });
+        worker.postMessage({ id, password, salt, p: params }, [password.buffer]);
+      });
+    } catch { /* fall back below */ }
+  }
+  const argon = globalThis.hashwasm?.argon2id;
+  if (!argon) return Promise.reject(new Error('Argon2id is not available'));
+  return argon({ password, salt, parallelism: params.p, iterations: params.t, memorySize: params.m, hashLength: 32, outputType: 'binary' });
+}
+
 export async function deriveKey(password, salt, params = KDF) {
   checkParams(params);
   if (typeof password !== 'string' || !password) throw new Error('Enter a password');
   if (!(salt instanceof Uint8Array) || salt.length < 16) throw new Error('Bad salt');
-  const argon = globalThis.hashwasm?.argon2id;
-  if (!argon) throw new Error('Argon2id is not available');
-  const raw = await argon({
-    password: enc.encode(password.normalize('NFC')), salt, parallelism: params.p, iterations: params.t,
-    memorySize: params.m, hashLength: 32, outputType: 'binary',
-  });
+  const raw = await argon2(enc.encode(password.normalize('NFC')), salt, params);
   try {
     return await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
   } finally {
@@ -84,6 +102,7 @@ export async function openWithPassword(password, box) {
 const CHECK = 'voxlab-vault-check';
 export const vault = {
   key: null,
+  busy: 0, // operations that need the key right now; locking waits for them
   get unlocked() { return !!this.key; },
 
   async create(password) {

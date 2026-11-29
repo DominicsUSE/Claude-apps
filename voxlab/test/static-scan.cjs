@@ -5,7 +5,8 @@ const ROOT = path.join(__dirname, '..');
 const files = ['main.js', 'preload.js', 'package.json', ...fs.readdirSync(path.join(ROOT, 'app'), { recursive: true }).map((f) => path.join('app', f))]
   .filter((f) => fs.statSync(path.join(ROOT, f)).isFile() && /\.(js|html|css|json|txt)$/.test(f));
 const rules = [
-  ['network API', /\b(XMLHttpRequest|WebSocket|EventSource|sendBeacon|RTCPeerConnection|importScripts)\b/],
+  ['network API', /\b(XMLHttpRequest|WebSocket|EventSource|sendBeacon|RTCPeerConnection)\b/],
+  ['script import from outside the app', /importScripts\(\s*['"`](?!vendor\/)/],
   ['fetch of a non-local URL', /fetch\(\s*['"`]https?:/],
   ['telemetry / analytics SDK', /(require\(|from\s+|import\(|src=)\s*['"][^'"]*(sentry|mixpanel|amplitude|posthog|datadog|bugsnag|analytics|segment|telemetry)[^'"]*['"]|\bgtag\(|\bga\(\s*['"]send/i],
   ['auto-updater', /\b(autoUpdater|electron-updater|update-electron-app)\b/],

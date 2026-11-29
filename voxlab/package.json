@@ -1,7 +1,7 @@
 {
   "name": "voxlab",
   "productName": "VoxLab",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Private voice changer, soundboard, recorder and voice studio. Offline, no account, no tracking.",
   "author": "VoxLab",
   "main": "main.js",
@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win portable --x64",
-    "test": "node test/smoke.cjs && node test/vault.test.cjs && xvfb-run -a node test/network.cjs"
+    "test": "node test/static-scan.cjs && node test/vault.test.cjs && node test/dsp-bench.cjs && node test/smoke.cjs && node test/regression.cjs && node test/responsive.cjs && xvfb-run -a node test/electron.cjs && xvfb-run -a node test/network.cjs"
   },
   "devDependencies": {
     "electron": "45.5.0",

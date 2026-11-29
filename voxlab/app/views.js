@@ -2,7 +2,7 @@
 import { S, E, UI, act, save, go, refresh, updateTop, updatePads, curPage, allPresets, presetById, refreshDevices, setDevice, registerHotkeys,
   keyFromEvent, showKey, globalSafe, findConflict, bindings, setPtt, desktop, CATEGORIES, CAT_COLORS, HOTKEY_ACTIONS, WIDGETS, soundFromLibrary,
   applyAppearance, setBanner } from './app.js';
-import { DEFAULT_VOICE, DEFAULT_ORDER, MODULE_NAMES, EQ_BANDS, cloneVoice, encodeWav } from './engine.js';
+import { DEFAULT_VOICE, DEFAULT_ORDER, MODULE_NAMES, EQ_BANDS, PITCH_WINDOWS, cloneVoice, encodeWav, moduleActive } from './engine.js';
 import { LIBRARY, LICENSE, durationOf } from './synth.js';
 import { blobs, recordings, uid, saveState, clearState, blobToDataURL, dataURLToBlob } from './store.js';
 import { vault } from './vault.js';
@@ -39,24 +39,9 @@ function meters() {
 }
 
 function viz(tall = false) {
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'stack', style: { gap: '6px' } },
     h('canvas', { class: 'viz' + (tall ? ' tall' : ''), 'data-viz': 'spectrum', role: 'img', 'aria-label': 'Live audio visualizer: top shows what others hear, bottom shows your microphone' }),
-    h('div', { class: 'row tiny muted' }, h('span', { class: 'swatch', vars: { '--c': 'var(--accent)' }, style: { width: '10px', height: '10px' } }), 'What others hear (voice + sounds)',
-      h('span', { class: 'swatch', vars: { '--c': '#22d3ee' }, style: { width: '10px', height: '10px', marginLeft: '10px' } }), 'Your microphone'));
-}
-
-function liveHero() {
-  const p = presetById(S.activePreset);
-  return h('div', { class: 'live-hero' },
-    h('button', { type: 'button', class: 'mic-orb' + (E.micOn ? ' on' : ''), onclick: act.toggleMic, 'aria-label': E.micOn ? 'Turn microphone off' : 'Turn microphone on', title: E.micOn ? 'Microphone is on' : 'Start microphone' }, icon(E.micOn ? 'mic' : 'micOff')),
-    h('div', { class: 'stack', style: { flex: 1, minWidth: '200px', gap: '8px' } },
-      h('div', { class: 'row' }, h('span', { class: 'dot' + (E.micOn ? ' on' : '') }), h('b', {}, E.micOn ? 'Microphone is live' : 'Microphone is off'),
-        h('span', { class: 'muted small' }, E.micOn ? '' : '· press the button to start')),
-      h('div', { class: 'row' },
-        toggle('Voice changer', S.audio.changerOn, (v) => act.setAudio({ changerOn: v }), 'Off sends your clean voice'),
-        h('span', { class: 'chip', vars: { '--c': p?.color } }, p?.icon, ' ', p?.name || 'Custom', S.edited ? ' · edited' : '')),
-      slider({ label: 'Effect intensity', value: S.audio.intensity, min: 0, max: 1, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ intensity: v }), tip: 'Blend between your normal voice (0%) and the full effect (100%)' }),
-    ));
+    h('div', { class: 'legend' }, h('span', {}, h('i', { style: { background: 'var(--accent)' } }), 'What others hear'), h('span', {}, h('i', { style: { background: '#5eb8c9' } }), 'Your microphone')));
 }
 
 function deviceSelect(kind, label) {
@@ -77,13 +62,16 @@ export function makePad(s, opts = {}) {
     class: 'pad', role: 'button', tabindex: '0', 'data-id': s.id, vars: { '--c': s.color || '#64748b' }, 'aria-pressed': 'false',
     'aria-label': s.name + (s.hotkey ? ', hotkey ' + showKey(s.hotkey) : '') + (s.loop ? ', loops' : ''), title: s.desc || s.name,
     draggable: opts.draggable ? 'true' : null,
-    onclick: (e) => { if (e.target.closest('.pad-more')) return; act.padPress(s.id); },
-    onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); act.padPress(s.id); } if (e.key === 'ContextMenu') { e.preventDefault(); const r = pad.getBoundingClientRect(); padMenu(s.id, r.left, r.bottom); } },
+    // fire on press, not release: a click only arrives when the button is let go (~100 ms later)
+    onpointerdown: (e) => { if (e.button !== 0 || opts.draggable || e.target.closest('.pad-more')) return; act.padPress(s.id, e.timeStamp); },
+    onclick: (e) => { if (opts.draggable && !e.target.closest('.pad-more')) act.padPress(s.id, e.timeStamp); },
+    onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); e.stopPropagation(); act.padPress(s.id, e.timeStamp); } if (e.key === 'ContextMenu') { e.preventDefault(); const r = pad.getBoundingClientRect(); padMenu(s.id, r.left, r.bottom); } },
     oncontextmenu: (e) => { e.preventDefault(); padMenu(s.id, e.clientX, e.clientY); },
   },
-  h('div', { class: 'pad-meta' }, s.hotkey ? h('span', { class: 'kbd' }, showKey(s.hotkey)) : h('span'), h('span', {}, s.loop ? '🔁' : '', s.favorite ? '★' : '')),
+  h('div', { class: 'pad-meta' }, h('span', { class: 'pad-flags' }, s.favorite ? '★' : '', s.loop ? ' ⟲' : ''), h('span', { class: 'pad-dur' }, fmtDur(s.trimEnd ? s.trimEnd - (s.trimStart || 0) : s.duration || 0))),
   s.image ? h('img', { class: 'pad-img', src: s.image, alt: '' }) : h('span', { class: 'pad-ico', 'aria-hidden': 'true' }, s.icon || '🎵'),
   h('span', { class: 'pad-name' }, s.name),
+  s.hotkey ? h('span', { class: 'pad-key kbd' }, showKey(s.hotkey)) : null,
   h('span', { class: 'pad-prog' }),
   h('button', { type: 'button', class: 'pad-more', 'aria-label': 'More for ' + s.name, onclick: (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); padMenu(s.id, r.left, r.bottom); } }, '⋯'));
   if (opts.draggable) {
@@ -175,10 +163,18 @@ async function deleteSound(id, skipConfirm = false) {
 function hotkeyButton(acc, bindKey, onSet) {
   const b = h('button', { type: 'button', class: 'btn sm', title: 'Click, then press a key. Esc cancels, Backspace clears.' }, acc ? h('span', { class: 'kbd' }, showKey(acc)) : 'Set key');
   b.addEventListener('click', () => {
+    if (UI.capture) return;
     UI.capture = true;
     b.replaceChildren('Press a key…');
-    const done = () => { UI.capture = false; removeEventListener('keydown', onKeyCap, true); };
+    const restore = () => b.replaceChildren(acc ? h('span', { class: 'kbd' }, showKey(acc)) : 'Set key');
+    // capture ends if the button goes away (dialog closed), the window loses focus, or after 10 s,
+    // so a stale capture can never grab the next key you press somewhere else
+    const done = () => { UI.capture = false; removeEventListener('keydown', onKeyCap, true); removeEventListener('blur', cancel); clearTimeout(timer); };
+    const cancel = () => { done(); if (b.isConnected) restore(); };
+    const timer = setTimeout(cancel, 10000);
+    addEventListener('blur', cancel);
     const onKeyCap = async (e) => {
+      if (!b.isConnected) return cancel();
       if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
       e.preventDefault(); e.stopPropagation();
       done();
@@ -211,12 +207,53 @@ function clearBinding(key) {
 }
 
 // ---------- HOME ----------
+// Text that refreshes itself while it is on screen (stops when the element is removed).
+function liveText(fn, ms = 1000, cls = '') {
+  const el = h('span', { class: cls }, fn());
+  const id = setInterval(() => { if (!el.isConnected) return clearInterval(id); const v = fn(); if (el.textContent !== v) el.textContent = v; }, ms);
+  return el;
+}
+export function deviceName(kind) {
+  const list = kind === 'input' ? UI.devices.inputs : UI.devices.outputs;
+  const d = list.find((x) => x[0] === S.devices[kind]) || list.find((x) => x[0] === 'default');
+  return d ? d[1].replace(/^Default - /, '') : 'System default';
+}
+function healthLine() {
+  const li = E.latencyInfo();
+  if (!li) return 'Starting…';
+  if (li.state !== 'running') return 'Audio paused: click anywhere to resume';
+  const under = li.playout ? `${li.playout.underrunEvents} dropouts` : li.render ? `${(li.render.underrunRatio * 100).toFixed(1)}% underruns` : 'dropouts: not reported';
+  return `${(li.sampleRate / 1000).toFixed(1)} kHz · ${li.bufferFrames} frames · ${Math.round(li.baseMs + li.outputMs + li.pitchMs)} ms · ${under}`;
+}
+function statusStrip() {
+  const p = presetById(S.activePreset);
+  const rec = E.recState;
+  const stat = (label, value, sub, extra, cls = '', onclick = null) => h(onclick ? 'button' : 'div', { type: onclick ? 'button' : null, class: 'stat ' + cls, onclick },
+    h('div', { class: 'eyebrow' }, label), h('div', { class: 'stat-value', title: typeof value === 'string' ? value : null }, value), sub ? h('div', { class: 'stat-sub' }, sub) : null, extra);
+  return h('div', { class: 'status-strip' },
+    stat('Microphone', deviceName('input'), E.micOn ? (E.opts.muted ? 'Muted' : 'Live') : 'Off · press Start mic', h('div', { class: 'meter' }, h('i', { 'data-meter': 'in' })), E.micOn ? (E.opts.muted ? 'warn' : 'live') : '', () => go('settings')),
+    stat('Send to', deviceName('output'), 'Headphones: ' + deviceName('monitor'), h('div', { class: 'meter' }, h('i', { 'data-meter': 'out' })), '', () => go('settings')),
+    stat('Voice', h('span', {}, (p?.icon || '🎛️') + ' ' + (p?.name || 'Custom')), S.audio.changerOn ? 'Changer on' + (S.edited ? ' · edited' : '') : 'Changer off · clean voice', null, S.audio.changerOn ? 'on' : '', () => go('changer')),
+    stat('Audio health', liveText(() => { const li = E.latencyInfo(); return li ? (li.state === 'running' ? 'Running' : 'Paused') : 'Starting'; }), liveText(healthLine, 1000), null, '', () => go('settings', 'engine')),
+    stat('Recording', rec === 'idle' ? 'Not recording' : rec === 'paused' ? 'Paused' : 'Recording', rec === 'idle' ? 'Only when you press Record' : h('span', { id: 'recTime' }, '0:00'), null, rec !== 'idle' ? 'live' : '', () => go('recorder')));
+}
+
 function widget(id) {
   switch (id) {
-    case 'live': return panel('Live voice', 'Your microphone, voice changer and levels.', liveHero(), h('div', { class: 'divider' }), h('div', { class: 'cols' }, viz(), meters()));
-    case 'presets': return panelX('Quick voices', 'Your starred voices. Click to switch instantly.', btn('All voices', () => go('effects'), { size: 'sm', kind: 'ghost' }),
-      S.favPresets.length ? presetChips(S.favPresets) : h('p', { class: 'muted small' }, 'Star voices in Voice Effects to pin them here.'),
-      S.recentPresets.length ? h('div', { class: 'stack', style: { marginTop: '12px' } }, h('div', { class: 'tiny muted' }, 'Recently used'), presetChips(S.recentPresets.slice(0, 6))) : null);
+    case 'live': return panel('Quick controls', null,
+      h('div', { class: 'quick-grid' },
+        h('div', { class: 'stack' },
+          h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn' + (E.micOn ? ' live' : ' primary'), onclick: act.toggleMic }, h('span', { class: 'dot' + (E.micOn ? ' on' : '') }), E.micOn ? 'Mic live' : 'Start mic'),
+            toggle('Voice changer', S.audio.changerOn, (v) => act.setAudio({ changerOn: v }, true)),
+            toggle('Hear myself', S.audio.monitor, (v) => act.setAudio({ monitor: v })),
+            btn(E.opts.muted ? 'Unmute' : 'Mute', act.toggleMute, { icon: E.opts.muted ? 'micOff' : 'mic', kind: E.opts.muted ? 'danger' : '' })),
+          slider({ label: 'Master volume', value: S.audio.master, min: 0, max: 1.5, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ master: v }) }),
+          slider({ label: 'Effect intensity', value: S.audio.intensity, min: 0, max: 1, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ intensity: v }) }),
+          slider({ label: 'Soundboard volume', value: S.audio.boardVol, min: 0, max: 1.5, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ boardVol: v }) })),
+        viz()));
+    case 'presets': return panelX('Voices', 'Starred and recently used.', btn('All voices', () => go('changer'), { size: 'sm', kind: 'ghost' }),
+      S.favPresets.length ? presetChips(S.favPresets) : h('p', { class: 'muted small' }, 'Star voices on the Voice Changer page to pin them here.'),
+      S.recentPresets.length ? h('div', { class: 'stack', style: { marginTop: '12px' } }, h('div', { class: 'eyebrow' }, 'Recent'), presetChips(S.recentPresets.slice(0, 6))) : null);
     case 'sounds': {
       const favs = Object.values(S.sounds).filter((s) => s.favorite);
       return panelX('Favorite sounds', null, btn('Soundboard', () => go('board'), { size: 'sm', kind: 'ghost' }),
@@ -226,11 +263,10 @@ function widget(id) {
       const rec = Object.values(S.sounds).filter((s) => s.lastPlayed).sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, 8);
       return panel('Recently played', null, rec.length ? h('div', { class: 'board', 'data-size': 's' }, rec.map((s) => makePad(s))) : h('p', { class: 'muted small' }, 'Sounds you play show up here.'));
     }
-    case 'devices': return panelX('Audio devices', 'Pick where sound comes from and goes to.', btn('Setup guide', () => go('settings', 'routing'), { size: 'sm', kind: 'ghost' }),
-      h('div', { class: 'stack' }, deviceSelect('input', 'Microphone'), deviceSelect('output', 'Send to (apps like Discord listen here)'), deviceSelect('monitor', 'Headphones (what you hear)'),
-        h('p', { class: 'tiny faint' }, E.ctx ? `About ${E.latencyMs()} ms delay from mic to output.` : '')));
+    case 'devices': return panelX('Audio devices', null, btn('Setup guide', () => go('settings', 'routing'), { size: 'sm', kind: 'ghost' }),
+      h('div', { class: 'stack' }, deviceSelect('input', 'Microphone'), deviceSelect('output', 'Send to (apps like Discord listen here)'), deviceSelect('monitor', 'Headphones (what you hear)')));
     case 'profiles': return panelX('Audio profiles', 'Whole setups, one click.', btn('Save current', saveProfile, { size: 'sm', icon: 'plus' }),
-      S.profiles.length ? h('div', { class: 'row' }, S.profiles.map((p) => btn((p.icon || '🎛️') + ' ' + p.name, () => act.applyProfile(p.id)))) : h('p', { class: 'muted small' }, 'Save your setup as a profile, for example Gaming or Streaming, and switch in one click.'));
+      S.profiles.length ? h('div', { class: 'row' }, S.profiles.map((p) => btn((p.icon || '🎛️') + ' ' + p.name, () => act.applyProfile(p.id)))) : h('p', { class: 'muted small' }, 'Save your setup as a profile (Gaming, Streaming…) and switch in one click.'));
     case 'recorder': return panelX('Quick recorder', null, btn('Open recorder', () => go('recorder'), { size: 'sm', kind: 'ghost' }), recorderControls(true));
   }
   return null;
@@ -238,7 +274,7 @@ function widget(id) {
 
 function viewHome() {
   const ws = S.settings.widgets;
-  const editBtn = btn(UI.dashEdit ? 'Done' : 'Customize', () => { UI.dashEdit = !UI.dashEdit; refresh(); }, { icon: UI.dashEdit ? 'check' : 'edit', kind: UI.dashEdit ? 'primary' : '' });
+  const editBtn = btn(UI.dashEdit ? 'Done' : 'Customize', () => { UI.dashEdit = !UI.dashEdit; refresh(); }, { icon: UI.dashEdit ? 'check' : 'edit', kind: UI.dashEdit ? 'primary' : 'ghost', size: 'sm' });
   const grid = h('div', { class: 'dash' });
   ws.forEach((w, i) => {
     if (!w.on && !UI.dashEdit) return;
@@ -247,54 +283,86 @@ function viewHome() {
     if (w.wide) el.classList.add('wide');
     if (UI.dashEdit) {
       const name = WIDGETS.find((x) => x[0] === w.id)?.[1];
-      el.prepend(h('div', { class: 'row', style: { marginBottom: '10px', paddingBottom: '10px', borderBottom: '1px dashed var(--border-strong)' } },
+      el.prepend(h('div', { class: 'row edit-bar' },
         h('b', { class: 'small' }, name), h('span', { class: 'spacer' }),
         toggle('Show', w.on, (v) => { w.on = v; save(); refresh(); }),
         toggle('Wide', w.wide, (v) => { w.wide = v; save(); refresh(); }),
-        btn('', () => { if (i > 0) { ws.splice(i - 1, 0, ws.splice(i, 1)[0]); save(); refresh(); } }, { icon: 'up', size: 'sm', aria: 'Move up', disabled: i === 0 }),
-        btn('', () => { if (i < ws.length - 1) { ws.splice(i + 1, 0, ws.splice(i, 1)[0]); save(); refresh(); } }, { icon: 'down', size: 'sm', aria: 'Move down', disabled: i === ws.length - 1 })));
-      if (!w.on) el.style.opacity = '0.5';
+        btn('', () => { if (i > 0) { ws.splice(i - 1, 0, ws.splice(i, 1)[0]); save(); refresh(); } }, { icon: 'up', size: 'sm', aria: 'Move ' + name + ' up', disabled: i === 0 }),
+        btn('', () => { if (i < ws.length - 1) { ws.splice(i + 1, 0, ws.splice(i, 1)[0]); save(); refresh(); } }, { icon: 'down', size: 'sm', aria: 'Move ' + name + ' down', disabled: i === ws.length - 1 })));
+      if (!w.on) el.classList.add('dimmed');
     }
     grid.append(el);
   });
-  return h('div', {}, head('Dashboard', 'Voice changer, soundboard, devices and recording in one place.', editBtn), grid);
+  return h('div', {}, head('Home', null, editBtn), statusStrip(), grid);
 }
 
 // ---------- VOICE CHANGER ----------
 function viewChanger() {
   const a = S.audio;
-  const mode = h('div', { class: 'stack' },
-    h('div', { class: 'small muted' }, 'When should your voice go out?'),
-    seg([['open', 'Open mic'], ['ptt', 'Push-to-talk'], ['vad', 'Voice activation']], a.mode, (v) => { act.setAudio({ mode: v }, true); }, 'Talk mode'));
-  const modeExtra = a.mode === 'ptt'
-    ? h('div', { class: 'stack' },
-      h('div', { class: 'row' }, 'Hold key:', hotkeyButton(S.hotkeys.ptt, 'act:ptt', (k) => { S.hotkeys.ptt = k; save(); refresh(); }),
-        holdButton()),
-      h('p', { class: 'tiny faint' }, desktop && globalSafe(S.hotkeys.ptt) ? 'Inside VoxLab hold the key to talk. In other apps (games) Windows only reports key presses, so the key toggles talking on and off.' : 'Hold the key while VoxLab is focused. For games, use an F-key or numpad key so it works outside VoxLab too.'))
-    : a.mode === 'vad'
-      ? slider({ label: 'Voice activation threshold', value: a.vadDb, min: -70, max: -10, step: 1, fmt: (v) => v + ' dB', onInput: (v) => act.setAudio({ vadDb: v }), tip: 'Your voice goes out only when louder than this. Raise it if background noise opens the mic.' })
-      : null;
-  const live = panel('Live voice', null, liveHero(), h('div', { class: 'divider' }), mode, modeExtra,
-    h('div', { class: 'divider' }),
-    h('div', { class: 'row' },
+  const p = presetById(S.activePreset);
+  const on = a.changerOn;
+  const active = E.live ? [...E.live].map((k) => MODULE_NAMES[k]) : [];
+  const status = !E.micOn ? 'Microphone off' : E.opts.muted ? 'Muted' : !on ? 'Passing your clean voice' : `Processing: ${p?.name || 'Custom'}${S.voice.pitch ? ` · pitch ${S.voice.pitch > 0 ? '+' : ''}${S.voice.pitch} st` : ''}${active.length ? ' · ' + active.join(', ') : ''}`;
+
+  const hero = h('section', { class: 'panel voice-hero' + (on && E.micOn ? ' active' : '') },
+    h('div', { class: 'hero-left' },
+      h('button', { type: 'button', class: 'power' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: act.toggleChanger, title: 'Voice changer on/off (' + (showKey(S.hotkeys.toggleChanger) || 'no key') + ')' },
+        h('span', { class: 'power-ring' }, icon('bolt')), h('span', {}, h('b', {}, on ? 'ON' : 'OFF'), h('small', {}, 'Voice changer'))),
+      h('button', { type: 'button', class: 'mic-orb' + (E.micOn ? ' on' : ''), onclick: act.toggleMic, 'aria-label': E.micOn ? 'Turn microphone off' : 'Turn microphone on', title: E.micOn ? 'Microphone is on' : 'Start microphone' }, icon(E.micOn ? 'mic' : 'micOff')),
+      h('div', { class: 'hero-text' },
+        h('div', { class: 'eyebrow' }, 'Current voice'),
+        h('div', { class: 'hero-voice' }, h('span', { 'aria-hidden': 'true' }, p?.icon || '🎛️'), ' ', p?.name || 'Custom', S.edited ? h('span', { class: 'tag' }, 'edited') : null),
+        h('div', { class: 'small muted', role: 'status' }, status))),
+    h('div', { class: 'hero-viz' }, viz()),
+    h('div', { class: 'hero-meters' }, meters()));
+
+  const controls = panel(null, null,
+    h('div', { class: 'ctl-grid' },
+      vs('pitch', 'Pitch', -12, 12, 0.5, (v) => (v > 0 ? '+' : '') + v + ' st', 'Semitones up or down. Double-click to reset.'),
+      slider({ label: 'Effect intensity', value: a.intensity, min: 0, max: 1, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ intensity: v }), tip: 'Blend between your normal voice (0%) and the full effect (100%)' }),
+      slider({ label: 'Output volume', value: S.voice.volume, min: 0, max: 2, step: 0.01, fmt: pctf, onInput: (v) => act.setVoice({ volume: v }) }),
+      slider({ label: 'Mic input', value: a.inputVol, min: 0, max: 3, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ inputVol: v }), tip: 'Raise if your mic is quiet, lower if the MIC CLIP light turns red' })),
+    h('div', { class: 'row', style: { marginTop: '12px' } },
       toggle('Mute', E.opts.muted, (v) => act.setAudio({ muted: v }, true)),
       toggle('Hear myself', a.monitor, (v) => act.setAudio({ monitor: v }, true), 'Play your changed voice in your headphones. Use headphones to avoid echo.'),
       toggle('Noise gate', a.noiseReduction, (v) => act.setAudio({ noiseReduction: v }), 'Silences quiet background noise between words'),
-      toggle('Noise suppression', a.browserNS, (v) => act.setAudio({ browserNS: v }), 'Removes steady noise like fans and keyboards before effects')),
-    a.monitor ? slider({ label: 'Headphone volume', value: a.monitorVol, min: 0, max: 1.5, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ monitorVol: v }) }) : null,
-    slider({ label: 'Input volume (mic gain)', value: a.inputVol, min: 0, max: 3, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ inputVol: v }), tip: 'Raise if your mic is quiet, lower if the MIC CLIP light turns red' }),
-    slider({ label: 'Output volume', value: S.voice.volume, min: 0, max: 2, step: 0.01, fmt: pctf, onInput: (v) => act.setVoice({ volume: v }) }),
-  );
-  const levels = panel('Levels', 'Watch the lights to see your voice going out.', viz(true), h('div', { style: { height: '12px' } }), meters(),
-    h('p', { class: 'tiny faint', style: { marginTop: '10px' } }, E.ctx ? `Delay from mic to output: about ${E.latencyMs()} ms. Change the audio buffer in Settings if your voice crackles.` : ''));
-  const quick = panelX('Quick switch', `Next / previous voice: ${showKey(S.hotkeys.nextPreset) || 'no key'} / ${showKey(S.hotkeys.prevPreset) || 'no key'}`, btn('Edit in Studio', () => go('studio'), { size: 'sm', icon: 'sliders' }),
-    presetChips(allPresets().map((p) => p.id)));
-  const test = panel('Hear a voice before using it', 'Record one short line, then preview any voice in your headphones only. Nobody else hears previews.',
-    h('div', { class: 'row' },
-      btn(UI.recordingTest ? 'Recording… speak now' : UI.testClip ? 'Record a new test line' : 'Record a 4-second test line', act.recordTestClip, { icon: 'rec', kind: UI.testClip ? '' : 'primary', disabled: UI.recordingTest }),
-      UI.testClip ? btn('Preview current voice', () => E.previewVoice(S.voice), { icon: 'headphones', disabled: E.previewing }) : null,
-      E.previewing ? h('span', { class: 'chip on' }, 'Previewing…') : null));
-  return h('div', {}, head('Voice Changer', 'Speak and hear your changed voice in real time.'), h('div', { class: 'cols-2' }, h('div', { class: 'stack' }, live, test), h('div', { class: 'stack' }, levels, quick)));
+      toggle('Noise suppression', a.browserNS, (v) => act.setAudio({ browserNS: v }), 'Removes steady noise like fans and keyboards before effects'),
+      h('span', { class: 'spacer' }),
+      UI.testClip ? btn('Preview voice', () => E.previewVoice(S.voice), { icon: 'headphones', size: 'sm', disabled: E.previewing, title: 'Hear the current voice on your test line, in your headphones only' })
+        : btn(UI.recordingTest ? 'Recording… speak now' : 'Record test line', act.recordTestClip, { icon: 'rec', size: 'sm', disabled: UI.recordingTest, title: 'Record 4 seconds once, then preview any voice before using it' })),
+    a.monitor ? h('div', { style: { marginTop: '10px', maxWidth: '360px' } }, slider({ label: 'Headphone volume', value: a.monitorVol, min: 0, max: 1.5, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ monitorVol: v }) })) : null);
+
+  const mode = panel('Talk mode', null,
+    seg([['open', 'Open mic'], ['ptt', 'Push-to-talk'], ['vad', 'Voice activation']], a.mode, (v) => act.setAudio({ mode: v }, true), 'Talk mode'),
+    a.mode === 'ptt' ? h('div', { class: 'stack', style: { marginTop: '10px' } },
+      h('div', { class: 'row' }, 'Hold key:', hotkeyButton(S.hotkeys.ptt, 'act:ptt', (k) => { S.hotkeys.ptt = k; save(); refresh(); }), holdButton()),
+      h('p', { class: 'tiny faint' }, desktop && globalSafe(S.hotkeys.ptt) ? 'In VoxLab, hold the key to talk. In games, Windows only reports key presses, so the key toggles talking.' : 'Hold the key while VoxLab is focused. Use an F-key or numpad key so it also works in games.'))
+      : a.mode === 'vad' ? h('div', { style: { marginTop: '10px' } }, slider({ label: 'Voice activation threshold', value: a.vadDb, min: -70, max: -10, step: 1, fmt: (v) => v + ' dB', onInput: (v) => act.setAudio({ vadDb: v }), tip: 'Your voice goes out only when louder than this' }))
+        : h('p', { class: 'tiny faint', style: { marginTop: '8px' } }, 'Your voice goes out whenever the microphone is live and not muted.'));
+
+  const filter = UI.voiceFilter || 'all';
+  const q = (UI.effSearch || '').toLowerCase();
+  let list = allPresets();
+  if (filter === 'starred') list = list.filter((x) => S.favPresets.includes(x.id));
+  if (filter === 'mine') list = list.filter((x) => !x.builtin);
+  if (q) list = list.filter((x) => (x.name + ' ' + (x.desc || '')).toLowerCase().includes(q));
+  const search = h('input', { type: 'search', placeholder: 'Search voices', value: UI.effSearch || '', 'aria-label': 'Search voices' });
+  search.addEventListener('input', () => { UI.effSearch = search.value; const pos = search.selectionStart; refresh(); const s2 = document.querySelector('input[aria-label="Search voices"]'); s2?.focus(); s2?.setSelectionRange(pos, pos); });
+  const picker = h('section', { class: 'panel' },
+    h('div', { class: 'panel-head' }, h('h2', {}, 'Voices'), h('span', { class: 'spacer' }), search,
+      seg([['all', 'All ' + allPresets().length], ['starred', '★ Starred'], ['mine', 'Mine']], filter, (v) => { UI.voiceFilter = v; refresh(); }, 'Voice filter')),
+    list.length ? h('div', { class: 'cards' }, list.map(presetCard)) : empty('No voices match.'),
+    h('p', { class: 'tiny faint', style: { marginTop: '10px' } }, `Next / previous voice: ${showKey(S.hotkeys.nextPreset) || 'no key'} / ${showKey(S.hotkeys.prevPreset) || 'no key'}. Headphone button previews a voice on your test line, heard only by you.`));
+
+  const st = (v) => (v > 0 ? '+' : '') + v + ' st';
+  const advanced = h('details', { class: 'panel adv', open: UI.advOpen || null, ontoggle: (e) => (UI.advOpen = e.target.open) },
+    h('summary', {}, h('h2', {}, 'Advanced effects'), h('span', { class: 'small muted' }, 'Fine-tune the current voice. Everything else is in Voice Studio.')),
+    h('div', { class: 'ctl-grid', style: { marginTop: '14px' } },
+      vs('formant', 'Formant (voice size)', -12, 12, 0.5, st), vs('ring', 'Robot', 0, 1, 0.01, pctf), vs('bass', 'Bass', -12, 12, 0.5, db), vs('treble', 'Treble', -12, 12, 0.5, db),
+      vs('reverb', 'Reverb', 0, 1, 0.01, pctf), vs('echo', 'Echo', 0, 1, 0.01, pctf), vs('distortion', 'Distortion', 0, 1, 0.01, pctf), vs('compression', 'Compression', 0, 1, 0.01, pctf)),
+    h('div', { class: 'row', style: { marginTop: '12px' } }, btn('Open Voice Studio', () => go('studio'), { icon: 'sliders', size: 'sm' }), btn('Save as preset', savePresetFromCurrent, { icon: 'plus', size: 'sm' })));
+
+  return h('div', {}, head('Voice Changer', null), hero, h('div', { class: 'cols-2 gap-top' }, controls, mode), h('div', { class: 'gap-top' }, picker), h('div', { class: 'gap-top' }, advanced));
 }
 
 function holdButton() {
@@ -309,31 +377,20 @@ function holdButton() {
   return b;
 }
 
-// ---------- VOICE EFFECTS ----------
 function presetCard(p) {
   const fav = S.favPresets.includes(p.id);
   return h('article', { class: 'card' + (S.activePreset === p.id ? ' active' : ''), vars: { '--c': p.color } },
-    h('button', { type: 'button', class: 'star-btn star', 'aria-pressed': String(fav), 'aria-label': (fav ? 'Unstar ' : 'Star ') + p.name, onclick: () => {
-      S.favPresets = fav ? S.favPresets.filter((x) => x !== p.id) : [...S.favPresets, p.id]; save(); refresh();
-    } }, '★'),
-    h('span', { class: 'ico', 'aria-hidden': 'true' }, p.icon),
-    h('div', {}, h('h3', {}, p.name), h('p', { class: 'small muted' }, p.desc || (p.builtin ? '' : 'Your preset'))),
-    S.presetHotkeys[p.id] ? h('span', { class: 'kbd', style: { alignSelf: 'flex-start' } }, showKey(S.presetHotkeys[p.id])) : null,
-    h('div', { class: 'acts' },
-      btn(S.activePreset === p.id ? 'In use' : 'Use', () => act.applyPreset(p.id), { kind: S.activePreset === p.id ? '' : 'primary', size: 'sm' }),
-      btn('', () => act.previewPreset(p.id), { icon: 'headphones', size: 'sm', aria: 'Preview ' + p.name + ' in headphones', title: 'Preview in your headphones', disabled: E.previewing }),
-      btn('', () => { act.applyPreset(p.id, true); go('studio'); }, { icon: 'sliders', size: 'sm', aria: 'Adjust ' + p.name + ' in Voice Studio', title: 'Adjust in Voice Studio' })));
-}
-
-function viewEffects() {
-  const q = (UI.effSearch || '').toLowerCase();
-  const list = allPresets().filter((p) => !q || (p.name + ' ' + (p.desc || '')).toLowerCase().includes(q));
-  const search = h('input', { type: 'search', placeholder: 'Search voices', value: UI.effSearch || '', 'aria-label': 'Search voices', style: { width: '220px' } });
-  search.addEventListener('input', () => { UI.effSearch = search.value; const pos = search.selectionStart; refresh(); const s2 = document.querySelector('input[aria-label="Search voices"]'); s2?.focus(); s2?.setSelectionRange(pos, pos); });
-  return h('div', {},
-    head('Voice Effects', `${allPresets().length} voices. Preview any of them in your headphones first.`, search,
-      UI.testClip ? null : btn('Record test line for previews', act.recordTestClip, { icon: 'rec', disabled: UI.recordingTest })),
-    list.length ? h('div', { class: 'cards' }, list.map(presetCard)) : empty('No voices match your search.'));
+    h('button', { type: 'button', class: 'card-main', onclick: () => act.applyPreset(p.id), 'aria-pressed': String(S.activePreset === p.id), title: 'Use ' + p.name },
+      h('span', { class: 'ico', 'aria-hidden': 'true' }, p.icon),
+      h('span', { class: 'card-text' }, h('b', {}, p.name, p.private ? ' 🔒' : ''), h('span', { class: 'small muted' }, p.desc || (p.builtin ? '' : 'Your preset')))),
+    h('div', { class: 'card-acts' },
+      S.presetHotkeys[p.id] ? h('span', { class: 'kbd' }, showKey(S.presetHotkeys[p.id])) : null,
+      h('span', { class: 'spacer' }),
+      btn('', () => act.previewPreset(p.id), { icon: 'headphones', size: 'sm', kind: 'ghost', aria: 'Preview ' + p.name + ' in headphones', title: 'Preview in your headphones', disabled: E.previewing }),
+      btn('', () => { act.applyPreset(p.id, true); go('studio'); }, { icon: 'sliders', size: 'sm', kind: 'ghost', aria: 'Adjust ' + p.name + ' in Voice Studio', title: 'Adjust in Voice Studio' }),
+      h('button', { type: 'button', class: 'star-btn', 'aria-pressed': String(fav), 'aria-label': (fav ? 'Unstar ' : 'Star ') + p.name, onclick: () => {
+        S.favPresets = fav ? S.favPresets.filter((x) => x !== p.id) : [...S.favPresets, p.id]; save(); refresh();
+      } }, '★')));
 }
 
 // ---------- VOICE STUDIO ----------
@@ -342,17 +399,11 @@ function vs(key, label, min, max, step, fmt, tip) {
   el.querySelector('input').dataset.def = DEFAULT_VOICE[key];
   return el;
 }
-function moduleOn(k, v) {
-  return {
-    filter: v.lowCut > 25 || v.highCut < 19000, eq: v.bass || v.treble || v.clarity || v.eq.some((x) => x), formant: v.formant !== 0, distortion: v.distortion > 0,
-    chorus: v.chorus > 0, flanger: v.flanger > 0, echo: v.echo > 0, reverb: v.reverb > 0, compressor: v.compression > 0,
-  }[k];
-}
 function chainList() {
   const order = S.voice.order;
   return h('div', { class: 'chain', id: 'chainList' }, h('div', { class: 'chain-item' }, h('span', { class: 'n' }, '•'), 'Pitch, robot, whisper, retro (always first)'),
-    order.map((k, i) => h('div', { class: 'chain-item' + (moduleOn(k, S.voice) ? '' : ' off') },
-      h('span', { class: 'n' }, i + 1), h('span', { class: 'spacer' }, MODULE_NAMES[k], moduleOn(k, S.voice) ? '' : ' (off)'),
+    order.map((k, i) => h('div', { class: 'chain-item' + (moduleActive(k, S.voice) ? '' : ' off') },
+      h('span', { class: 'n' }, i + 1), h('span', { class: 'spacer' }, MODULE_NAMES[k], moduleActive(k, S.voice) ? '' : ' (off)'),
       btn('', () => { const o = [...order]; [o[i - 1], o[i]] = [o[i], o[i - 1]]; act.setVoice({ order: o }); refresh(); }, { icon: 'up', size: 'sm', aria: 'Move ' + MODULE_NAMES[k] + ' earlier', disabled: i === 0 }),
       btn('', () => { const o = [...order]; [o[i + 1], o[i]] = [o[i], o[i + 1]]; act.setVoice({ order: o }); refresh(); }, { icon: 'down', size: 'sm', aria: 'Move ' + MODULE_NAMES[k] + ' later', disabled: i === order.length - 1 }))));
 }
@@ -697,28 +748,8 @@ function recorderControls(compact = false) {
   const src = S.settings.recSource;
   const needsMic = src === 'mic' || src === 'voice';
   const protect = !!(S.vault && S.settings.protectNewRecs);
-  const start = async () => {
-    if (protect && !(await ensureUnlocked())) return toast('Recording not started: the vault must be unlocked to protect new recordings.');
-    if (!E.ctx) await E.init();
-    if (needsMic && !E.micOn) await act.startMic();
-    if (needsMic && !E.micOn) return;
-    E.startRecording(src, S.settings.recQuality);
-    UI.recStart = performance.now(); UI.recPausedFor = 0; refresh();
-  };
-  const stop = async () => {
-    const blob = await E.stopRecording();
-    UI.recStart = 0;
-    if (!blob || !blob.size) { toast('Nothing was recorded.', 'error'); refresh(); return; }
-    let duration = 0;
-    try { duration = (await E.decode(blob)).duration; } catch {}
-    const d = new Date();
-    const rec = { id: uid(), name: 'Recording ' + d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), created: Date.now(), duration, size: blob.size, folder: UI.recFolder !== 'All' ? UI.recFolder : 'General', source: src, type: blob.type, blob };
-    try {
-      if (protect && vault.unlocked) { await protectRec(rec); toast('Saved and encrypted "' + rec.name + '"'); }
-      else { await recordings.put(rec); toast('Saved "' + rec.name + '"'); }
-    } catch (err) { toast('Could not save the recording: ' + err.message, 'error'); }
-    dropRecCache(); refresh();
-  };
+  const start = () => act.startRecording();
+  const stop = () => act.stopRecording();
   const pauseBtn = st === 'recording' ? btn('Pause', () => { E.pauseRecording(); UI.recPauseAt = performance.now(); refresh(); }, { icon: 'pause' })
     : st === 'paused' ? btn('Resume', () => { UI.recPausedFor += performance.now() - UI.recPauseAt; E.resumeRecording(); refresh(); }, { icon: 'play' }) : null;
   return h('div', { class: 'stack' },
@@ -929,6 +960,10 @@ function viewPresets() {
       S.presets.push({ id: uid(), name: p.name + ' (mine)', desc: p.desc, icon: p.icon, color: p.color, folder: S.presetFolders[0], voice: cloneVoice(p.voice) }); save(); toast('Copied "' + p.name + '" to your presets'); refresh();
     } }, p.icon, ' ', p.name, ' ', h('span', { class: 'faint' }, '+')))));
 
+  return h('div', {}, head('Presets', 'Your own voices, private encrypted voices and the built-in ones.'), presets);
+}
+
+function viewProfiles() {
   const profiles = panelX('Audio profiles', 'A profile saves your whole setup: voice, talk mode, volumes, devices and soundboard page.', btn('Save current setup', saveProfile, { icon: 'plus', size: 'sm', kind: 'primary' }),
     S.profiles.length ? h('div', { class: 'list' }, S.profiles.map((pr) => h('div', { class: 'item' },
       h('span', { class: 'ico' }, pr.icon || '🎛️'),
@@ -943,18 +978,7 @@ function viewPresets() {
         { label: 'Delete', icon: 'trash', danger: true, onClick: async () => { if (await confirmBox('Delete profile', `Delete "${pr.name}"?`, 'Delete', true)) { S.profiles = S.profiles.filter((x) => x !== pr); save(); refresh(); } } },
       ]); }, { icon: 'edit', size: 'sm', aria: 'More for ' + pr.name }))))
       : h('p', { class: 'muted small' }, 'Set things up the way you like for gaming, streaming or recording, then save it here.'));
-  return h('div', {}, head('Presets & Profiles', 'Organize your voices and switch whole setups in one click.'), h('div', { class: 'cols-2' }, presets, profiles));
-}
-
-// ---------- FAVORITES ----------
-function viewFavorites() {
-  const fp = S.favPresets.map(presetById).filter(Boolean);
-  const fs = Object.values(S.sounds).filter((s) => s.favorite);
-  return h('div', {}, head('Favorites', 'Your starred voices and sounds.'),
-    h('h2', { style: { marginBottom: '10px' } }, 'Voices'),
-    fp.length ? h('div', { class: 'cards' }, fp.map(presetCard)) : empty('Star a voice in Voice Effects to see it here.'),
-    h('h2', { style: { margin: '22px 0 10px' } }, 'Sounds'),
-    fs.length ? h('div', { class: 'board' }, fs.map((s) => makePad(s))) : empty('Star a sound on the soundboard (right-click it) to see it here.'));
+  return h('div', {}, head('Profiles', 'A profile saves your whole setup and switches it in one click.'), profiles);
 }
 
 // ---------- SETTINGS ----------
@@ -984,7 +1008,7 @@ async function runChecks(out) {
   }
   if (!UI.devices.outputs.length) add('bad', 'No output devices found', 'Connect speakers or headphones.');
   const lat = E.latencyMs();
-  if (lat > 120) add('warn', `High delay (about ${lat} ms)`, 'Set Audio buffer to Lowest latency. Bluetooth headphones add extra delay; wired is faster.');
+  if (lat > 120) add('warn', `High delay (about ${lat} ms)`, 'Set the audio buffer to Auto or 128 in Settings > Audio engine. Bluetooth headphones add extra delay; wired is faster.');
   else add('ok', `Delay is about ${lat} ms`, '');
   const cable = cableDevice();
   if (!cable) add('warn', 'No virtual audio cable found', 'To use your changed voice in Discord or games, install a free virtual cable (see the setup guide above). Without one, only you hear the voice.');
@@ -1002,7 +1026,7 @@ const HELP = [
   ['No output sound', ['Check "Send to" and "Headphones" above and press the Test buttons.', 'If Send to is a virtual cable, you will only hear yourself with Hear myself on and Headphones set to your real headphones.', 'Check the Windows volume mixer: VoxLab should not be muted.']],
   ['Wrong input or output device', ['Pick the right device in the lists above. VoxLab remembers it.', 'If a device was unplugged, VoxLab switches to the default and shows a notice.']],
   ['Microphone too quiet', ['Raise Input volume on the Voice Changer page.', 'Raise the mic level in Windows Sound settings > Input > Properties.', 'Turn on Auto gain below.']],
-  ['Too much delay', ['Set Audio buffer to Lowest latency.', 'Use wired headphones; Bluetooth adds 100–200 ms.', 'Pitch effects add about 45 ms, which is normal.']],
+  ['Too much delay', ['Set the audio buffer to Auto or 128 (Settings > Audio engine).', 'Set the pitch shifter to Fast.', 'Use wired headphones; Bluetooth adds 100–200 ms.', 'Use Measure round trip to see the real delay.']],
   ['Crackling or dropouts', ['Set Audio buffer to Balanced or Most stable.', 'Close heavy apps, or set Windows power mode to Best performance.']],
   ['Clipping (distorted, red CLIP light)', ['Lower Input volume, or move back from the mic.', 'Lower Output volume or soundboard volume.', 'Turn up Compression in Voice Studio.']],
   ['Discord or a game does not hear the voice', ['Install a virtual cable (guide above).', 'In VoxLab set Send to: CABLE Input.', 'In Discord: Settings > Voice & Video > Input device: CABLE Output. Turn off Discord noise suppression (Krisp) if it cuts the effect.', 'Make sure VoxLab\'s microphone is on and not muted.']],
@@ -1018,17 +1042,6 @@ function viewSettings(section) {
       h('div', { class: 'row', style: { alignItems: 'flex-end' } }, h('div', { style: { flex: 1 } }, deviceSelect('output', 'Send to (Discord, games and OBS listen here)')), btn('Test', () => E.testTone('routed'), { size: 'sm', icon: 'play' })),
       h('div', { class: 'row', style: { alignItems: 'flex-end' } }, h('div', { style: { flex: 1 } }, deviceSelect('monitor', 'Headphones (what you hear: previews, sounds, Hear myself)')), btn('Test', () => E.testTone('monitor'), { size: 'sm', icon: 'play' })),
       UI.devices.inputs.length && !UI.devices.inputs[0][1].startsWith('Microphone ') ? null : h('p', { class: 'tiny faint' }, 'Device names appear after you start the microphone once.'),
-      h('div', { class: 'divider' }),
-      h('div', { class: 'small muted' }, 'Audio buffer'),
-      seg([['low', 'Lowest latency'], ['balanced', 'Balanced'], ['stable', 'Most stable'], ['custom', 'Custom']], st.latency, (v) => act.setLatency(v), 'Audio buffer'),
-      st.latency === 'custom' ? h('div', { class: 'row', style: { alignItems: 'flex-end' } }, h('div', { style: { flex: 1 } }, slider({ label: 'Buffer size', value: st.latencyMs, min: 3, max: 200, step: 1, fmt: (v) => v + ' ms', onInput: (v) => { st.latencyMs = v; save(); } })),
-        btn('Apply', () => act.setLatency('custom'), { size: 'sm' })) : null,
-      h('p', { class: 'tiny faint' }, E.ctx ? `Current delay: about ${E.latencyMs()} ms. Use a bigger buffer if you hear crackles. Windows may round the buffer to what your sound card supports.` : ''),
-      h('div', { class: 'divider' }),
-      slider({ label: 'Master volume (everything you send)', value: S.audio.master, min: 0, max: 1.5, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ master: v }) }),
-      h('div', { class: 'row' },
-        toggle('Output limiter', S.audio.limiter, (v) => act.setAudio({ limiter: v }), 'Catches peaks so loud voices or stacked sounds never hard-clip. Recommended.'),
-        toggle('Hear everything I send', S.audio.monitorAll, (v) => act.setAudio({ monitorAll: v }), 'Plays the final mix (voice + soundboard) in your headphones, exactly as Discord hears it. Needs Headphones set to a different device than Send to.')),
       h('div', { class: 'divider' }),
       h('div', { class: 'row' },
         toggle('Noise suppression', S.audio.browserNS, (v) => act.setAudio({ browserNS: v }), 'Removes steady background noise before effects'),
@@ -1103,11 +1116,77 @@ function viewSettings(section) {
     h('dt', {}, 'App'), h('dd', {}, 'VoxLab ' + (UI.info?.version || '2.0.0')),
     UI.info ? [h('dt', {}, 'Engine'), h('dd', {}, `Electron ${UI.info.versions.electron} · Chromium ${UI.info.versions.chrome}`)] : null,
     h('dt', {}, 'Works offline'), h('dd', {}, 'Yes, everything. No account, no email, no tracking.'),
-    h('dt', {}, 'Audio'), h('dd', {}, E.ctx ? `${E.ctx.sampleRate} Hz, ${{ low: 'lowest latency', balanced: 'balanced', stable: 'most stable', custom: st.latencyMs + ' ms custom' }[st.latency]} buffer` : '–'),
+    h('dt', {}, 'Audio'), h('dd', {}, E.ctx ? `${E.ctx.sampleRate} Hz, buffer ${st.buffer === 'custom' ? st.latencyMs + ' ms' : st.buffer}` : '–'),
     h('dt', {}, 'Global hotkeys'), h('dd', {}, desktop ? (st.globalHotkeys ? 'On' : 'Off') : 'Desktop app only')));
 
-  const view = h('div', {}, head('Settings', 'Devices, routing, hotkeys, appearance and your data.'),
-    h('div', { class: 'cols-2' }, h('div', { class: 'stack' }, devices, routing, trouble), h('div', { class: 'stack' }, hotkeys, quick, appearance, experience, data, about)));
+
+  // ---------- audio engine & latency monitor ----------
+  const bufOpts = [['auto', 'Auto'], [64, '64'], [128, '128'], [256, '256'], [512, '512'], ['custom', 'Custom ms']];
+  const engine = h('section', { class: 'panel', id: 'sec-engine' },
+    h('div', { class: 'panel-head' }, h('div', {}, h('h2', {}, 'Audio engine'), h('p', {}, 'Buffer size trades delay for stability. The audio system may round your choice up; the real value is shown below.'))),
+    h('div', { class: 'stack' },
+      h('div', { class: 'eyebrow' }, 'Buffer (frames)'),
+      seg(bufOpts.map(([v, t]) => [String(v), t]), String(st.buffer), (v) => act.setBuffer(/^\d+$/.test(v) ? +v : v), 'Audio buffer'),
+      st.buffer === 'custom' ? h('div', { class: 'row', style: { alignItems: 'flex-end' } }, h('div', { style: { flex: 1 } }, slider({ label: 'Buffer size', value: st.latencyMs, min: 1, max: 200, step: 1, fmt: (v) => v + ' ms', onInput: (v) => { st.latencyMs = v; save(); } })),
+        btn('Apply', () => act.setBuffer('custom'), { size: 'sm' })) : null,
+      h('p', { class: 'tiny faint' }, 'Auto is recommended: Chromium picks the smallest size your device runs reliably. Choose a larger buffer if you hear crackles.'),
+      h('div', { class: 'divider' }),
+      h('div', { class: 'eyebrow' }, 'Pitch shifter'),
+      seg([['fast', 'Fast (12 ms)'], ['balanced', 'Balanced (18 ms)'], ['smooth', 'Smooth (25 ms)']], S.audio.pitchWindow, (v) => act.setAudio({ pitchWindow: v }), 'Pitch shifter window'),
+      h('p', { class: 'tiny faint' }, 'Only used when a voice changes pitch. Fast adds the least delay; Smooth sounds cleaner on big pitch shifts.'),
+      h('div', { class: 'divider' }),
+      slider({ label: 'Master volume (everything you send)', value: S.audio.master, min: 0, max: 1.5, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ master: v }) }),
+      h('div', { class: 'row' },
+        toggle('Output limiter', S.audio.limiter, (v) => act.setAudio({ limiter: v }, true), 'Catches peaks so loud voices or stacked sounds never hard-clip. Recommended.'),
+        toggle('Hear everything I send', S.audio.monitorAll, (v) => act.setAudio({ monitorAll: v }), 'Plays the final mix (voice + soundboard) in your headphones, exactly as Discord hears it. Needs Headphones set to a different device than Send to.')),
+      S.audio.limiter ? h('div', { class: 'cols' },
+        slider({ label: 'Limiter ceiling', value: S.audio.limitDb, min: -12, max: -0.5, step: 0.5, fmt: (v) => v + ' dB', onInput: (v) => act.setAudio({ limitDb: v }) }),
+        slider({ label: 'Limiter release', value: S.audio.limitRelease, min: 0.02, max: 0.5, step: 0.01, fmt: (v) => Math.round(v * 1000) + ' ms', onInput: (v) => act.setAudio({ limitRelease: v }) })) : null,
+      h('div', { class: 'divider' }),
+      h('div', { class: 'eyebrow' }, 'Soundboard limits'),
+      h('div', { class: 'cols' },
+        slider({ label: 'Sounds at once (total)', value: S.audio.maxVoices, min: 4, max: 64, step: 1, fmt: (v) => v, onInput: (v) => act.setAudio({ maxVoices: v }), tip: 'When full, the oldest lower-priority sound stops first' }),
+        slider({ label: 'Copies of one sound', value: S.audio.maxPerSound, min: 1, max: 16, step: 1, fmt: (v) => v, onInput: (v) => act.setAudio({ maxPerSound: v }), tip: 'Stops runaway playback when a button is pressed rapidly' }))));
+
+  const latRows = h('dl', { class: 'kv lat' });
+  const fillLat = () => {
+    const li = E.latencyInfo();
+    if (!li) return latRows.replaceChildren(h('dt', {}, 'Engine'), h('dd', {}, 'Starting…'));
+    const ms = (v) => (v == null ? 'not reported' : v.toFixed(1) + ' ms');
+    const row = (k, v, tip) => [h('dt', { title: tip || null }, k), h('dd', {}, v)];
+    latRows.replaceChildren(
+      ...row('Status', li.state === 'running' ? 'Running' : li.state),
+      ...row('Microphone', li.inputDevice || (E.micOn ? deviceName('input') : 'Off')),
+      ...row('Send to', deviceName('output')),
+      ...row('Sample rate', (li.sampleRate / 1000).toFixed(1) + ' kHz'),
+      ...row('Processing buffer', `${li.bufferFrames} frames (${ms(li.baseMs)})`, 'AudioContext.baseLatency, reported by Chromium'),
+      ...row('Output latency', ms(li.outputMs), 'AudioContext.outputLatency, reported by the audio system'),
+      ...row('Input latency', ms(li.inputMs), 'Reported by the microphone track when available'),
+      ...row('Pitch shifter', li.pitchMs ? ms(li.pitchMs) + ' (algorithm)' : 'not in use'),
+      ...row('Estimated one-way', ms(li.baseMs + li.outputMs + (li.inputMs || 0) + li.pitchMs), 'Sum of the values above. An estimate, not a measurement.'),
+      ...row('Measured round trip', li.measured ? `${li.measured.ms.toFixed(1)} ms (median of ${li.measured.runs}, ${li.measured.min.toFixed(1)}–${li.measured.max.toFixed(1)})` : 'not measured yet'),
+      ...row('Dropouts (underruns)', li.playout ? `${li.playout.underrunEvents} (${li.playout.underrunMs.toFixed(0)} ms of ${(li.playout.totalMs / 1000).toFixed(0)} s)` : li.render ? `${(li.render.underrunRatio * 100).toFixed(2)}% of blocks` : 'not reported by this Chromium', 'AudioContext.playoutStats or renderCapacity'),
+      ...row('Audio thread load', li.render ? `${(li.render.averageLoad * 100).toFixed(1)}% avg, ${(li.render.peakLoad * 100).toFixed(1)}% peak` : 'not reported by this Chromium'),
+      ...row('Active effects', li.effects.length ? li.effects.map((k) => MODULE_NAMES[k]).join(', ') : 'none (no effect processing running)'),
+      ...row('Sounds playing', String(li.voices)),
+      ...row('Sound trigger time', li.trigger.warmAvg != null ? `${li.trigger.warmAvg.toFixed(1)} ms avg, ${li.trigger.warmMax.toFixed(1)} ms max (decoded sounds)` : 'play a sound to measure', 'From your key or click to the sound being scheduled, measured in the app'));
+  };
+  fillLat();
+  const latTimer = setInterval(() => { if (!latRows.isConnected) return clearInterval(latTimer); fillLat(); }, 1000);
+  const measureOut = h('p', { class: 'small', role: 'status' });
+  const monitor = h('section', { class: 'panel', id: 'sec-latency' },
+    h('div', { class: 'panel-head' }, h('div', {}, h('h2', {}, 'Latency monitor'), h('p', {}, 'Live values from the audio system. Estimates are labelled; only the round trip is measured.'))),
+    latRows,
+    h('div', { class: 'divider' }),
+    h('div', { class: 'row' }, btn('Measure round trip', async () => {
+      measureOut.textContent = 'Measuring: VoxLab plays 5 short clicks to your headphones/speakers and listens with the microphone…';
+      try { const m = await E.measureRoundTrip(5); measureOut.textContent = `Measured round trip: ${m.ms.toFixed(1)} ms (median of ${m.runs}).`; }
+      catch (err) { measureOut.textContent = err.message; }
+      fillLat();
+    }, { icon: 'activity' }), h('span', { class: 'tiny faint' }, 'Needs the mic on. Hold it near the speaker or use a loopback cable. Wireless headsets add 100+ ms.')),
+    measureOut);
+  const view = h('div', {}, head('Settings', 'Devices, audio engine, hotkeys and appearance.'),
+    h('div', { class: 'cols-2' }, h('div', { class: 'stack' }, devices, engine, monitor, routing, trouble), h('div', { class: 'stack' }, hotkeys, quick, appearance, experience, data, about)));
   if (section) requestAnimationFrame(() => document.getElementById('sec-' + section)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   return view;
 }
@@ -1287,7 +1366,7 @@ export function startOnboarding() {
   draw();
 }
 
-export const VIEWS = { privacy: viewPrivacy, home: viewHome, changer: viewChanger, board: viewBoard, effects: viewEffects, library: viewLibrary, recorder: viewRecorder, studio: viewStudio, presets: viewPresets, favorites: viewFavorites, settings: viewSettings };
+export const VIEWS = { privacy: viewPrivacy, home: viewHome, changer: viewChanger, board: viewBoard, library: viewLibrary, recorder: viewRecorder, studio: viewStudio, presets: viewPresets, profiles: viewProfiles, settings: viewSettings };
 
 // drag & drop audio files anywhere to import them
 let dragDepth = 0, hint = null;

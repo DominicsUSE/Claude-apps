@@ -1,0 +1,131 @@
+# Tests VoxLab on real Windows machines (GitHub-hosted Windows Server 2022 and 2025 VMs):
+# browser tests, desktop-app tests, a Windows network check, the same tests with Windows Firewall
+# blocking all outbound traffic for the app, then builds the portable exe and launches the packaged,
+# hardened build. Results go to the run summary; screenshots and the exe are attached to the run.
+name: VoxLab Windows tests
+
+on:
+  push:
+    paths:
+      - "voxlab/**"
+      - ".github/workflows/voxlab-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, name: "Windows Server 2022 (Windows 10 base)" }
+          - { os: windows-2025, name: "Windows Server 2025 (Windows 11 base)" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: voxlab
+    env:
+      SHOTS: ${{ github.workspace }}\shots
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: |
+          New-Item -ItemType Directory -Force $env:SHOTS | Out-Null
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm i --no-save --no-audit --no-fund playwright@1.63.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npx playwright install chromium
+          "## ${{ matrix.name }}" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          "Windows $([Environment]::OSVersion.Version), $env:PROCESSOR_ARCHITECTURE, $((Get-CimInstance Win32_Processor).Name)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Static scan and crypto tests
+        run: |
+          node test/static-scan.cjs; if ($LASTEXITCODE) { exit 1 }
+          node test/vault.test.cjs; if ($LASTEXITCODE) { exit 1 }
+          node test/dsp-bench.cjs; if ($LASTEXITCODE) { exit 1 }
+
+      - name: Browser tests (every page, regressions, layouts)
+        run: |
+          node test/smoke.cjs $env:SHOTS; if ($LASTEXITCODE) { exit 1 }
+          node test/regression.cjs; if ($LASTEXITCODE) { exit 1 }
+          node test/responsive.cjs; if ($LASTEXITCODE) { exit 1 }
+
+      - name: Desktop app tests on Windows
+        run: node test/electron.cjs
+
+      - name: Windows network check
+        run: node test/network-win.cjs
+
+      - name: Desktop app tests with Windows Firewall blocking all outbound traffic
+        run: |
+          $electron = node -p "require('electron')"
+          New-NetFirewallRule -DisplayName "VoxLab test block" -Direction Outbound -Program $electron -Action Block | Out-Null
+          try { node test/electron.cjs; if ($LASTEXITCODE) { exit 1 } } finally { Remove-NetFirewallRule -DisplayName "VoxLab test block" }
+          "- Desktop tests passed with outbound traffic blocked by Windows Firewall" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Build the portable exe
+        run: |
+          npx electron-builder --win portable --x64
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Get-ChildItem dist/VoxLab-*.exe
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+          "- Built $($exe.Name) ($([math]::Round($exe.Length / 1MB)) MB), SHA-256 $hash" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          npx --yes @electron/fuses read --app dist/win-unpacked/VoxLab.exe
+
+      - name: Launch the packaged, hardened app
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          function Shot($name) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $bmp.Save("$env:SHOTS\$name.png"); $g.Dispose(); $bmp.Dispose() }
+          $log = Join-Path $env:RUNNER_TEMP "voxlab.log"
+          $start = Get-Date
+          $p = Start-Process "dist/win-unpacked/VoxLab.exe" -ArgumentList "--enable-logging=file", "--log-file=$log" -PassThru
+          $win = $null
+          for ($i = 0; $i -lt 60 -and -not $win; $i++) { Start-Sleep -Milliseconds 500; $win = Get-Process VoxLab -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "VoxLab" } | Select-Object -First 1 }
+          if (-not $win) { throw "The packaged app did not open a VoxLab window" }
+          $ms = [int]((Get-Date) - $start).TotalMilliseconds
+          Start-Sleep 4
+          Shot "packaged-app"
+          $ready = Select-String -Path $log -Pattern "VoxLab ready" -Quiet
+          $mem = [math]::Round(((Get-Process VoxLab | Measure-Object WorkingSet64 -Sum).Sum) / 1MB)
+          Get-Process VoxLab | Stop-Process -Force
+          Start-Sleep 2
+          if (-not (Test-Path "$env:APPDATA\VoxLab\Local State")) { throw "No data folder at %APPDATA%\VoxLab" }
+          "- Packaged VoxLab.exe opened its window in $ms ms, renderer ready: $ready, memory $mem MB, data folder %APPDATA%\VoxLab created" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          if (-not $ready) { Write-Warning "Ready line not found in the Chromium log" }
+
+      - name: Launch the single portable exe
+        run: |
+          $exe = (Get-ChildItem dist/VoxLab-*.exe).FullName
+          $start = Get-Date
+          Start-Process $exe
+          $win = $null
+          for ($i = 0; $i -lt 120 -and -not $win; $i++) { Start-Sleep -Milliseconds 500; $win = Get-Process VoxLab -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq "VoxLab" } | Select-Object -First 1 }
+          if (-not $win) { throw "The portable exe did not open a VoxLab window" }
+          $ms = [int]((Get-Date) - $start).TotalMilliseconds
+          Get-Process VoxLab | Stop-Process -Force
+          "- Single portable exe (unpacks itself, then starts) opened its window in $ms ms" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Results
+        if: always()
+        run: |
+          foreach ($f in "network-win-result.json", "regression-result.json", "responsive-result.json", "dsp-bench-result.json") { if (Test-Path "test/$f") { "<details><summary>$f</summary>`n`n``````json`n$(Get-Content test/$f -Raw)`n```````n</details>" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY } }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voxlab-${{ matrix.os }}
+          path: |
+            shots
+            voxlab/test/*-result.json
+            voxlab/dist/VoxLab-*.exe
+          if-no-files-found: warn

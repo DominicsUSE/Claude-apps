@@ -7,6 +7,15 @@ import { loadRecs, recBlob, dropRecCache } from './recs.js';
 import { h, icon, btn, toggle, modal, closeModal, confirmBox, toast, fmtTime, fmtSize, download, pickFiles } from './ui.js';
 
 export const RELEASES = [
+  { v: '3.0.0', date: '2026-11-29', notes: [
+    'Redesigned interface: one design system, new Home, Voice Changer and Soundboard, 10 clear sections.',
+    'About 12 ms less delay: the compressor and output limiter no longer add lookahead delay.',
+    'Effects that are off no longer run; idle CPU roughly halved.',
+    'Soundboard triggers on press, decodes sounds ahead, and limits runaway playback.',
+    'Latency monitor with real values and a round-trip measurement tool.',
+    'Vault unlocking no longer freezes the window; 14 bugs fixed (see the bug report).',
+    'New voice: Boltz-style streamer.',
+  ] },
   { v: '2.0.0', date: '2026-11-29', notes: [
     'Privacy & Security Center with live status, blocked-connection log and data controls.',
     'Every network request from the app is blocked and counted. No telemetry, accounts or auto-updates.',
@@ -61,8 +70,14 @@ export async function setupVault() {
   return true;
 }
 
+let unlocking = null;
 export async function ensureUnlocked() {
   if (vault.unlocked) return true;
+  if (unlocking) return unlocking; // a second click joins the first unlock instead of asking twice
+  unlocking = doUnlock().finally(() => { unlocking = null; });
+  return unlocking;
+}
+async function doUnlock() {
   if (!S.vault) return setupVault();
   const pw = await askPassword('Unlock vault', { text: 'Enter your vault password to open protected items.' });
   if (!pw) return false;
@@ -73,6 +88,7 @@ export async function ensureUnlocked() {
 }
 
 export function lockVault() {
+  if (vault.busy) { toast('Please wait: an encryption task is still running.', 'error'); return false; }
   vault.lock();
   const wasPrivate = UI.privatePresets.some((p) => p.id === S.activePreset);
   UI.privatePresets = [];
@@ -131,6 +147,7 @@ async function changePassword() {
   if (!pw) return;
   const oldKey = vault.key;
   const d = busy('Re-encrypting…');
+  vault.busy++;
   try {
     const recs = (await loadRecs()).filter((r) => r.protected && !r.locked);
     const opened = [];
@@ -148,7 +165,7 @@ async function changePassword() {
   } catch (err) {
     vault.key = oldKey;
     toast('Password not changed: ' + err.message, 'error');
-  } finally { d.close(); refresh(); }
+  } finally { vault.busy--; d.close(); refresh(); }
 }
 
 async function resetVault() {

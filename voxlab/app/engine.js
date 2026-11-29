@@ -18,6 +18,24 @@ export const DEFAULT_VOICE = {
   distortion: 0, chorus: 0, flanger: 0, echo: 0, delay: 0.25, feedback: 0.35, reverb: 0, reverbSize: 2.2,
   compression: 0.3, ring: 0, ringFreq: 40, whisper: 0, crush: 0, volume: 1, balance: 0, order: [...DEFAULT_ORDER],
 };
+// Which effect modules actually change the sound. Inactive ones are taken out of the audio
+// path entirely, so they cost no CPU (a silent ConvolverNode, for example, is skipped by Chromium).
+export function moduleActive(k, v) {
+  switch (k) {
+    case 'filter': return v.lowCut > 25 || v.highCut < 19000;
+    case 'eq': return !!(v.bass || v.treble || v.clarity || v.eq.some((x) => x));
+    case 'formant': return v.formant !== 0;
+    case 'distortion': return v.distortion > 0;
+    case 'chorus': return v.chorus > 0;
+    case 'flanger': return v.flanger > 0;
+    case 'echo': return v.echo > 0;
+    case 'reverb': return v.reverb > 0;
+    case 'compressor': return v.compression > 0;
+  }
+  return false;
+}
+// Pitch-shifter window choices: smaller = less delay, larger = smoother sound on big shifts.
+export const PITCH_WINDOWS = { fast: 25, balanced: 35, smooth: 50 };
 export const cloneVoice = (v) => ({ ...DEFAULT_VOICE, ...v, eq: [...(v.eq || DEFAULT_VOICE.eq)], order: fixOrder(v.order) });
 function fixOrder(o) {
   const list = Array.isArray(o) ? o.filter((m) => DEFAULT_ORDER.includes(m)) : [];
@@ -37,6 +55,7 @@ export class Engine extends EventTarget {
     this.opts = {
       changerOn: true, intensity: 1, mode: 'open', vadDb: -45, noiseReduction: true, muted: false, pttHeld: false,
       monitor: false, monitorVol: 0.8, boardVol: 0.8, boardMonitor: true, inputVol: 1, master: 1, limiter: true, monitorAll: false,
+      limitDb: -3, limitRelease: 0.08, pitchWindow: 'balanced', maxVoices: 32, maxPerSound: 4,
       browserNS: true, echoCancel: false, autoGain: false,
     };
     this.devices = { input: 'default', output: 'default', monitor: 'default' };
@@ -47,8 +66,12 @@ export class Engine extends EventTarget {
     this.previewing = false;
     this.gateOpen = false;
     this.peakHold = { in: 0, out: 0 };
-    this.clipAt = { in: 0, out: 0 };
+    this.clipAt = { in: -1e9, out: -1e9 }; // not 0: "clipped in the last 1.2 s" was true right after launch
     this.getBlob = async () => null; // set by the app to load imported sound files
+    this.live = new Set(); // effect modules currently in the audio path
+    this.trig = { warm: [], cold: [] }; // soundboard trigger times (input event to playback scheduled), ms
+    this.renderStats = null;
+    this.measured = null;
   }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -57,9 +80,16 @@ export class Engine extends EventTarget {
     this.latency = latency;
     if (this.ctx) await this.teardown();
     // latency is a preset name or a custom buffer size in milliseconds
-    const hint = typeof latency === 'number' ? Math.min(0.5, Math.max(0.003, latency / 1000)) : LATENCY[latency] || 'interactive';
+    const hint = typeof latency === 'number' ? Math.min(0.5, Math.max(0.001, latency / 1000)) : LATENCY[latency] || 'interactive';
     const ctx = new AudioContext({ latencyHint: hint });
     this.ctx = ctx;
+    this.requestedHint = hint;
+    if (ctx.renderCapacity?.start) { // real render-thread load and underruns, where Chromium supports it
+      try {
+        ctx.renderCapacity.addEventListener('update', (e) => { this.renderStats = { averageLoad: e.averageLoad, peakLoad: e.peakLoad, underrunRatio: e.underrunRatio }; });
+        ctx.renderCapacity.start({ updateInterval: 1 });
+      } catch { /* not supported */ }
+    }
     await ctx.audioWorklet.addModule('worklet.js');
     this.build();
     this.applyVoice(this.voice, true);
@@ -77,6 +107,9 @@ export class Engine extends EventTarget {
     try { await this.ctx.close(); } catch {}
     this.ctx = null;
     this.buffers.clear();
+    this.live.clear();
+    this.irCache = null;
+    clearTimeout(this._bypassT);
     this._restartMic = hadMic;
   }
 
@@ -88,9 +121,11 @@ export class Engine extends EventTarget {
     this.inputGain = g();
     this.core = new AudioWorkletNode(c, 'vox-core', {
       numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 1, channelCountMode: 'explicit',
+      processorOptions: { windowMs: PITCH_WINDOWS[this.opts.pitchWindow] || 35 },
     });
     this.core.port.onmessage = (e) => {
-      if (e.data.open !== this.gateOpen) { this.gateOpen = e.data.open; this.emit('gate', this.gateOpen); }
+      if (typeof e.data === 'boolean') { if (e.data !== this.gateOpen) { this.gateOpen = e.data; this.emit('gate', this.gateOpen); } }
+      else if (e.data?.captured) { const r = this._capResolve; this._capResolve = null; r?.(e.data.captured, e.data.start); }
     };
     this.inputGain.connect(this.core);
     const split = c.createChannelSplitter(2);
@@ -134,7 +169,7 @@ export class Engine extends EventTarget {
     this.anOut = an();
     this.anRouted = an();
     // safety limiters so loud voices or stacked sounds never hard-clip the output
-    const limiter = () => { const l = c.createDynamicsCompressor(); l.threshold.value = -3; l.knee.value = 0; l.ratio.value = 20; l.attack.value = 0.001; l.release.value = 0.08; return l; };
+    const limiter = () => this.dyn({ thr: -3, ratio: 20, att: 0.0008, rel: 0.08, clip: true, ceiling: -0.5 });
     this.routedLimit = limiter();
     this.monitorLimit = limiter();
     this.routedBus.connect(this.routedLimit);
@@ -153,6 +188,10 @@ export class Engine extends EventTarget {
     this.monitorEl.srcObject = this.monitorDest.stream;
     this.monitorConn = null;
     this.bufTd = new Float32Array(2048);
+  }
+
+  dyn(opts) {
+    return new AudioWorkletNode(this.ctx, 'vox-dyn', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', processorOptions: opts });
   }
 
   makeModules() {
@@ -213,44 +252,79 @@ export class Engine extends EventTarget {
       w.i.connect(d); d.connect(lp).connect(fb).connect(d); d.connect(w.wet);
       m.echo = { in: w.i, out: w.o, nodes: { ...w, d, fb } };
     }
-    { // reverb: convolution with a generated room
-      const w = wetDry(), conv = c.createConvolver();
-      w.i.connect(conv).connect(w.wet);
-      m.reverb = { in: w.i, out: w.o, nodes: { ...w, conv }, size: 0 };
+    { // reverb: a small pool of ready convolvers, one per room size. Preparing a convolver costs
+      // Chromium up to ~30 ms of FFT work, so each size is prepared once and then reused, and a new
+      // size crossfades in instead of clicking.
+      const w = wetDry();
+      m.reverb = { in: w.i, out: w.o, nodes: w, size: 0, pool: new Map(), cur: null };
     }
-    { // compressor with make-up gain
-      const i = g(), comp = c.createDynamicsCompressor(), make = g(1);
-      comp.knee.value = 10; comp.attack.value = 0.003; comp.release.value = 0.2;
-      i.connect(comp).connect(make);
-      m.compressor = { in: i, out: make, nodes: { comp, make } };
+    { // compressor (zero lookahead, see vox-dyn in worklet.js)
+      const i = g(), comp = this.dyn({ thr: -10, ratio: 2, att: 0.003, rel: 0.2 });
+      i.connect(comp);
+      m.compressor = { in: i, out: comp, nodes: { comp } };
     }
     return m;
   }
 
+  // Connect only the active modules, in the chosen order. Graph changes made in one task are
+  // applied together at the next render quantum, so there is no gap or doubled signal.
   connectChain() {
     this.chainIn.disconnect();
     for (const k of DEFAULT_ORDER) this.mods[k].out.disconnect();
     let last = this.chainIn;
-    for (const k of this.voice.order) { last.connect(this.mods[k].in); last = this.mods[k].out; }
+    for (const k of this.voice.order) { if (!this.live.has(k)) continue; last.connect(this.mods[k].in); last = this.mods[k].out; }
     last.connect(this.chainOut);
+    this.chainKey = this.voice.order.filter((k) => this.live.has(k)).join();
   }
 
+  // Modules that turn on join the path at once (their wet level then glides up from zero).
+  // Modules that turn off leave the path after their level has glided down, so nothing clicks.
+  updateBypass(instant) {
+    const v = this.voice;
+    const want = new Set(DEFAULT_ORDER.filter((k) => moduleActive(k, v)));
+    let changed = false;
+    for (const k of want) if (!this.live.has(k)) { this.live.add(k); changed = true; }
+    const leaving = [...this.live].filter((k) => !want.has(k));
+    if (instant) { for (const k of leaving) this.live.delete(k); changed = changed || leaving.length > 0; }
+    const key = v.order.filter((k) => this.live.has(k)).join();
+    if (changed || key !== this.chainKey) this.connectChain();
+    clearTimeout(this._bypassT);
+    if (!instant && leaving.length) {
+      this._bypassT = setTimeout(() => {
+        if (!this.ctx) return;
+        let gone = false;
+        for (const k of [...this.live]) if (!moduleActive(k, this.voice)) { this.live.delete(k); gone = true; }
+        if (gone) this.connectChain();
+      }, 250);
+    }
+  }
+
+  // Generated room impulse response. Cached per size (switching between reverb presets reuses it),
+  // and built with a running decay factor instead of Math.exp per sample (about 4x faster).
   makeIR(seconds) {
-    const c = this.ctx, rate = c.sampleRate, len = Math.max(1, Math.floor(rate * seconds)), pre = Math.floor(rate * 0.012);
+    const key = seconds.toFixed(2);
+    if (!this.irCache) this.irCache = new Map();
+    if (this.irCache.has(key)) return this.irCache.get(key);
+    const c = this.ctx, rate = c.sampleRate, len = Math.max(1, Math.floor(rate * seconds)), pre = Math.floor(rate * 0.012), fade = Math.floor(rate * 0.004);
     const ir = c.createBuffer(2, len + pre, rate);
+    const k = Math.exp(-6.9 / (seconds * rate));
     for (let ch = 0; ch < 2; ch++) {
       const d = ir.getChannelData(ch);
+      let env = 1;
       for (let i = 0; i < len; i++) {
-        const t = i / rate;
-        d[i + pre] = (Math.random() * 2 - 1) * Math.exp((-6.9 * t) / seconds) * (i < rate * 0.004 ? i / (rate * 0.004) : 1);
+        d[i + pre] = (Math.random() * 2 - 1) * env * (i < fade ? i / fade : 1);
+        env *= k;
       }
     }
+    this.irCache.set(key, ir);
+    if (this.irCache.size > 6) this.irCache.delete(this.irCache.keys().next().value);
     return ir;
   }
 
+
   // Apply a full set of voice parameters. Changes glide over ~40 ms so switching presets never clicks.
-  applyVoice(v, instant = false) {
-    const prevOrder = this.voice.order.join();
+  applyVoice(v, instant = false, internal = false) {
+    if (this.previewing && !internal) { this._afterPreview = cloneVoice(v); return; } // applied when the preview ends
     this.voice = cloneVoice(v);
     v = this.voice;
     if (!this.ctx) return;
@@ -286,18 +360,36 @@ export class Engine extends EventTarget {
     set(this.mods.echo.nodes.d.delayTime, clamp(v.delay, 0.02, 1.5));
     set(this.mods.echo.nodes.fb.gain, clamp(v.feedback, 0, 0.9));
     wetMix(this.mods.reverb, v.reverb * 1.1, 0.45);
-    if (v.reverb > 0 && Math.abs(this.mods.reverb.size - v.reverbSize) > 0.05) {
-      this.mods.reverb.size = v.reverbSize;
-      this.mods.reverb.nodes.conv.buffer = this.makeIR(clamp(v.reverbSize, 0.3, 8));
+    const rv = this.mods.reverb;
+    if (v.reverb > 0 && Math.abs(rv.size - v.reverbSize) > 0.05) {
+      rv.size = v.reverbSize;
+      const key = clamp(v.reverbSize, 0.3, 8).toFixed(1);
+      let next = rv.pool.get(key);
+      if (!next) {
+        const cv = c.createConvolver(), gn = c.createGain();
+        gn.gain.value = 0;
+        cv.buffer = this.makeIR(+key);
+        rv.nodes.i.connect(cv).connect(gn).connect(rv.nodes.wet);
+        next = { cv, gn };
+        rv.pool.set(key, next);
+        if (rv.pool.size > 4) { // drop the least recently used room
+          const [oldKey, old] = rv.pool.entries().next().value;
+          if (old !== rv.cur) { old.cv.disconnect(); old.gn.disconnect(); rv.pool.delete(oldKey); }
+        }
+      } else { rv.pool.delete(key); rv.pool.set(key, next); }
+      if (next !== rv.cur) {
+        next.gn.gain.setTargetAtTime(1, t, rv.cur ? 0.03 : 0.001);
+        if (rv.cur) rv.cur.gn.gain.setTargetAtTime(0, t, 0.03);
+        rv.cur = next;
+      }
     }
 
-    const cp = this.mods.compressor.nodes, thrDb = -6 - v.compression * 36, ratioC = 1 + v.compression * 11;
-    set(cp.comp.threshold, thrDb); set(cp.comp.ratio, ratioC);
-    set(cp.make.gain, Math.pow(10, (-thrDb * (1 - 1 / ratioC) * 0.45) / 20));
+    const thrDb = -6 - v.compression * 36, ratioC = 1 + v.compression * 11;
+    this.mods.compressor.nodes.comp.port.postMessage({ thr: thrDb, ratio: ratioC, makeup: Math.pow(10, (-thrDb * (1 - 1 / ratioC) * 0.45) / 20) });
 
     set(this.vol.gain, clamp(v.volume, 0, 2));
     set(this.pan.pan, clamp(v.balance, -1, 1));
-    if (v.order.join() !== prevOrder || instant) this.connectChain();
+    this.updateBypass(instant);
   }
 
   setOpts(patch) { Object.assign(this.opts, patch); this.applyOpts(); }
@@ -317,13 +409,13 @@ export class Engine extends EventTarget {
     const all = o.monitorAll && !this.sameDevice();
     set(this.monitorAllGain.gain, all ? o.monitorVol : 0);
     set(this.routedBus.gain, o.master);
-    for (const l of [this.routedLimit, this.monitorLimit]) { set(l.threshold, o.limiter ? -3 : 0); set(l.ratio, o.limiter ? 20 : 1); }
+    for (const l of [this.routedLimit, this.monitorLimit]) l.port.postMessage({ on: !!o.limiter, thr: o.limitDb - 1, ceiling: Math.min(-0.1, o.limitDb + 0.5), rel: clamp(o.limitRelease, 0.01, 1) });
     set(this.boardMaster.gain, o.boardVol);
     set(this.boardMon.gain, o.boardMonitor && !all && !this.sameDevice() ? 1 : 0);
     let gateDb = -120, hold = 0.15;
     if (o.noiseReduction) gateDb = -52;
     if (o.mode === 'vad') { gateDb = Math.max(gateDb, o.vadDb); hold = 0.45; }
-    this.core.port.postMessage({ gateDb, hold });
+    this.core.port.postMessage({ gateDb, hold, windowMs: PITCH_WINDOWS[o.pitchWindow] || 35 });
   }
 
   sameDevice() { return (this.devices.monitor || 'default') === (this.devices.output || 'default'); }
@@ -407,10 +499,81 @@ export class Engine extends EventTarget {
     return { in: this.level(this.anIn, 'in'), out: this.level(this.anRouted, 'out') };
   }
 
+  // Delay the audio system reports (buffers + device). Pitch shifting adds its own window on top.
   latencyMs() {
     if (!this.ctx) return null;
-    return Math.round(((this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0)) * 1000 + 45 * (Math.abs(this.voice.pitch) > 0.01 ? 1 : 0));
+    return Math.round(((this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0)) * 1000);
   }
+
+  pitchDelayMs() { return Math.abs(this.voice.pitch) > 0.01 && this.opts.changerOn ? (PITCH_WINDOWS[this.opts.pitchWindow] || 35) / 2 : 0; }
+
+  // Everything here is either reported by Chromium/the OS or computed from known algorithm sizes.
+  // Nothing is invented: unsupported values are null.
+  latencyInfo() {
+    const c = this.ctx;
+    if (!c) return null;
+    const track = this.stream?.getAudioTracks()[0];
+    const ts = track?.getSettings?.() || {};
+    const ps = c.playoutStats;
+    const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+    return {
+      state: c.state, sampleRate: c.sampleRate, requested: this.requestedHint,
+      baseMs: (c.baseLatency || 0) * 1000, bufferFrames: Math.round((c.baseLatency || 0) * c.sampleRate),
+      outputMs: (c.outputLatency || 0) * 1000, inputMs: Number.isFinite(ts.latency) ? ts.latency * 1000 : null,
+      inputDevice: track?.label || null, pitchMs: this.pitchDelayMs(),
+      playout: ps ? { underrunEvents: ps.fallbackFramesEvents, underrunMs: ps.fallbackFramesDuration, totalMs: ps.totalFramesDuration, avgLatencyMs: ps.averageLatency } : null,
+      render: this.renderStats,
+      measured: this.measured,
+      trigger: { warmAvg: avg(this.trig.warm), warmMax: this.trig.warm.length ? Math.max(...this.trig.warm) : null, coldAvg: avg(this.trig.cold), count: this.trig.warm.length + this.trig.cold.length },
+      voices: this.playing.length, effects: [...this.live],
+    };
+  }
+
+  // Round-trip measurement: play short clicks to the headphones/speakers and listen for them on the
+  // microphone (hold the mic near the speaker, or use a loopback cable). Measured, not estimated.
+  async measureRoundTrip(runs = 5) {
+    if (!this.ctx) await this.init();
+    await this.resume();
+    if (!this.micOn && !this._loopTest) throw new Error('Start the microphone first.');
+    const results = [];
+    for (let i = 0; i < runs; i++) {
+      const r = await this._measureOnce();
+      if (r != null) results.push(r);
+      await new Promise((ok) => setTimeout(ok, 120));
+    }
+    if (results.length < Math.ceil(runs / 2)) throw new Error('The clicks were not heard clearly. Hold the microphone near the speaker or headphones (or use a loopback cable), raise the volume, and try again.');
+    results.sort((a, b) => a - b);
+    this.measured = { ms: results[Math.floor(results.length / 2)], min: results[0], max: results[results.length - 1], runs: results.length, at: Date.now() };
+    return this.measured;
+  }
+
+  _measureOnce() {
+    const c = this.ctx, sr = c.sampleRate;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { this._capResolve = null; resolve(null); }, 3000);
+      let clickFrame = 0;
+      this._capResolve = (cap, start) => {
+        clearTimeout(timer);
+        const rel = clickFrame - start;
+        if (rel < 64 || rel >= cap.length) return resolve(null);
+        let sum = 0;
+        for (let i = 0; i < rel; i++) sum += cap[i] * cap[i];
+        const floor = Math.sqrt(sum / rel), thr = Math.max(0.02, floor * 10);
+        for (let i = rel; i < cap.length; i++) if (Math.abs(cap[i]) > thr) return resolve(((start + i - clickFrame) / sr) * 1000);
+        resolve(null);
+      };
+      this.core.port.postMessage({ capture: true });
+      const len = Math.round(sr * 0.004), b = c.createBuffer(1, len, sr), d = b.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.sin((2 * Math.PI * 2000 * i) / sr) * Math.sin((Math.PI * i) / len) * 0.9;
+      const src = c.createBufferSource();
+      src.buffer = b;
+      src.connect(this.monitorBus);
+      const when = c.currentTime + 0.25;
+      clickFrame = Math.round(when * sr);
+      src.start(when);
+    });
+  }
+
 
   // ---------- voice previews with a recorded test line ----------
   async recordTestClip(seconds = 4) {
@@ -443,7 +606,8 @@ export class Engine extends EventTarget {
     if (this.micSrc) this.micSrc.disconnect();
     this.opts.changerOn = true;
     this.applyOpts();
-    this.applyVoice(voice, true);
+    this._afterPreview = null;
+    this.applyVoice(voice, true, true);
     const src = this.ctx.createBufferSource();
     src.buffer = this.testClip;
     src.connect(this.inputGain);
@@ -452,7 +616,8 @@ export class Engine extends EventTarget {
     await new Promise((r) => (src.onended = r));
     await new Promise((r) => setTimeout(r, 900));
     src.disconnect();
-    this.applyVoice(saved, true);
+    this.applyVoice(this._afterPreview || saved, true, true); // a preset picked during the preview wins
+    this._afterPreview = null;
     this.opts.changerOn = savedChanger;
     if (this.micSrc) this.micSrc.connect(this.inputGain);
     this.routeVoice.gain.setTargetAtTime(1, this.ctx.currentTime, 0.01);
@@ -463,32 +628,43 @@ export class Engine extends EventTarget {
   }
 
   // ---------- soundboard ----------
-  async bufferFor(sound) {
-    const key = sound.source.type === 'synth' ? 'synth:' + sound.source.key : 'file:' + sound.source.blobId;
-    if (this.buffers.has(key)) return this.buffers.get(key);
-    let buf;
-    if (sound.source.type === 'synth') buf = await renderSound(sound.source.key, this.ctx.sampleRate);
-    else {
-      const blob = await this.getBlob(sound.source.blobId);
-      if (!blob) throw new Error('The audio file for "' + sound.name + '" is missing.');
-      buf = await this.ctx.decodeAudioData(await blob.arrayBuffer());
-    }
-    this.buffers.set(key, buf);
-    return buf;
+  bufferFor(sound) {
+    const key = this.bufKey(sound);
+    if (this.buffers.has(key)) return Promise.resolve(this.buffers.get(key));
+    if (!this.decoding) this.decoding = new Map();
+    if (this.decoding.has(key)) return this.decoding.get(key); // one decode per sound, however many callers
+    const ctx = this.ctx;
+    const job = (async () => {
+      let buf;
+      if (sound.source.type === 'synth') buf = await renderSound(sound.source.key, ctx.sampleRate);
+      else {
+        const blob = await this.getBlob(sound.source.blobId);
+        if (!blob) throw new Error('The audio file for "' + sound.name + '" is missing.');
+        buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+      }
+      if (this.ctx === ctx) this.buffers.set(key, buf);
+      return buf;
+    })().finally(() => this.decoding.delete(key));
+    this.decoding.set(key, job);
+    return job;
   }
 
   forget(sound) {
-    const key = sound.source.type === 'synth' ? 'synth:' + sound.source.key : 'file:' + sound.source.blobId;
+    const key = this.bufKey(sound);
     this.buffers.delete(key);
   }
 
-  async play(sound, { preview = false, offset = null, mode = null } = {}) {
+  async play(sound, { preview = false, offset = null, mode = null, t0 = performance.now() } = {}) {
     if (!this.ctx) await this.init();
-    await this.resume();
+    if (this.ctx.state === 'suspended') await this.resume();
+    const key = this.bufKey(sound);
+    const cold = !this.buffers.has(key);
+    const buf = cold ? await this.bufferFor(sound) : this.buffers.get(key);
+    // apply the play mode only now, after any decoding, so fast repeated presses cannot slip past it
     const m = mode || sound.mode || 'overlap';
     if (m === 'restart') this.stop(sound.id);
     if (m === 'stopOthers') this.stopAll();
-    const buf = await this.bufferFor(sound);
+    this.limitVoices(sound);
     const start = clamp(sound.trimStart || 0, 0, buf.duration);
     const end = sound.trimEnd ? clamp(sound.trimEnd, start + 0.01, buf.duration) : buf.duration;
     const from = offset != null ? offset : start;
@@ -500,8 +676,11 @@ export class Engine extends EventTarget {
     const when = this.ctx.currentTime + (offset == null ? (sound.delay || 0) / 1000 : 0);
     if (sound.loop) { src.loop = true; src.loopStart = start; src.loopEnd = end; src.start(when, from); }
     else src.start(when, from, Math.max(0.01, end - from));
-    const inst = { id: sound.id, sound, src, gain, when, from, start, end, preview, paused: false };
+    const inst = { id: sound.id, sound, src, gain, when, from, start, end, preview, paused: false, prio: sound.priority ?? 1, born: performance.now() };
     this.playing.push(inst);
+    const list = cold ? this.trig.cold : this.trig.warm;
+    list.push(performance.now() - t0);
+    if (list.length > 50) list.shift();
     src.onended = () => {
       if (inst.paused) return;
       this.playing = this.playing.filter((x) => x !== inst);
@@ -509,6 +688,37 @@ export class Engine extends EventTarget {
     };
     this.emit('playing');
     return inst;
+  }
+
+  bufKey(sound) { return sound.source.type === 'synth' ? 'synth:' + sound.source.key : 'file:' + sound.source.blobId; }
+
+  // Runaway protection: at most maxPerSound copies of one sound and maxVoices sounds in total.
+  // When full, the lowest-priority, oldest sound stops first.
+  limitVoices(sound) {
+    const live = this.playing.filter((x) => !x.paused);
+    const mine = live.filter((x) => x.id === sound.id);
+    if (mine.length >= this.opts.maxPerSound) this.stopInst(mine[0]);
+    const all = this.playing.filter((x) => !x.paused);
+    if (all.length >= this.opts.maxVoices) {
+      const victim = all.slice().sort((a, b) => a.prio - b.prio || a.born - b.born)[0];
+      if (victim) this.stopInst(victim);
+    }
+  }
+
+  stopInst(inst) {
+    inst.paused = true;
+    try { inst.src.stop(); } catch {}
+    this.playing = this.playing.filter((x) => x !== inst);
+  }
+
+  // Decode sounds ahead of time, one at a time, so pressing a button never waits for decoding.
+  async preload(sounds) {
+    for (const s of sounds) {
+      if (!this.ctx) return;
+      if (this.buffers.has(this.bufKey(s))) continue;
+      try { await this.bufferFor(s); } catch { /* reported when played */ }
+      await new Promise((r) => setTimeout(r, 0));
+    }
   }
 
   position(inst) {

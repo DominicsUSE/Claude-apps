@@ -20,5 +20,6 @@ export const BUILTIN_PRESETS = [
   { id: 'retro', name: 'Retro 8-bit', icon: '🕹️', color: '#8b5cf6', desc: 'Old game console voice.', v: { pitch: 2, crush: 0.6, highCut: 6000 } },
   { id: 'megaphone', name: 'Megaphone', icon: '📢', color: '#dc2626', desc: 'Loud announcement horn.', v: { lowCut: 700, highCut: 3800, distortion: 0.45, compression: 0.85, volume: 0.9 } },
   { id: 'whisper', name: 'Whisper', icon: '🤫', color: '#94a3b8', desc: 'Breathy, secretive whisper.', v: { whisper: 0.9, lowCut: 300, treble: 4, compression: 0.6 } },
+  { id: 'boltz', name: 'Boltz-style streamer', icon: '⚡', color: '#f59e0b', desc: 'Hype gaming-streamer mic: bright, punchy, close and compressed. An effect style inspired by @thebigboltz, not his voice.', v: { pitch: 1, formant: 0.5, lowCut: 90, bass: 3, treble: 3.5, clarity: 0.75, compression: 0.9, distortion: 0.04, volume: 1.05 } },
   { id: 'cave', name: 'Cave', icon: '🦇', color: '#57534e', desc: 'Deep cave with long echoes.', v: { reverb: 0.75, reverbSize: 5, echo: 0.35, delay: 0.45, feedback: 0.4, bass: 2 } },
 ];

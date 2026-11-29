@@ -49,7 +49,7 @@ const server = http.createServer((req, res) => {
   if (outW <= 0) fail('output meter shows no signal');
   await shot('01-home');
 
-  for (const [view, label] of [['changer', 'Voice Changer'], ['board', 'Soundboard'], ['effects', 'Voice Effects'], ['library', 'Sound Library'], ['recorder', 'Recorder'], ['studio', 'Voice Studio'], ['presets', 'Presets'], ['favorites', 'Favorites'], ['privacy', 'Privacy & Security'], ['settings', 'Settings']]) {
+  for (const [view, label] of [['changer', 'Voice Changer'], ['studio', 'Voice Studio'], ['board', 'Soundboard'], ['library', 'Sound Library'], ['recorder', 'Recorder'], ['presets', 'Presets'], ['profiles', 'Profiles'], ['privacy', 'Privacy & Security'], ['settings', 'Settings'], ['home', 'Home']]) {
     await page.click(`.nav-item[data-view="${view}"]`);
     await page.waitForSelector(`.view h1:has-text("${label}")`);
     await page.waitForTimeout(250);
@@ -57,8 +57,8 @@ const server = http.createServer((req, res) => {
   }
 
   // voice effects: switch presets, studio slider changes engine
-  await page.click('.nav-item[data-view="effects"]');
-  await page.click('.card:has-text("Monster") >> text=Use');
+  await page.click('.nav-item[data-view="changer"]');
+  await page.click('.card:has-text("Monster") .card-main');
   if ((await state()).activePreset !== 'monster') fail('monster preset not applied');
   await page.click('.nav-item[data-view="studio"]');
   const pitchSlider = page.locator('label.ctl:has-text("Pitch") input[type=range]').first();
