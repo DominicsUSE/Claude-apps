@@ -30,7 +30,7 @@ Most of the delay you hear comes from Windows' shared-mode audio engine and the 
 | Compressor effect (most voices) | +6 ms | **0 ms** | Same zero-lookahead processor; voice-path probe |
 | Natural voice, mic input to "send to" output, inside VoxLab | ~12 ms | **0.16 ms** (first arrival), 0.85 ms (energy centre) | `test/bench.cjs` probe |
 | Robot voice | ~12 ms | **0.41 ms** | probe |
-| Pitch-shifted voices (Deep, Boltz-style) | +about 23 ms (45 ms window) | **13-14 ms** with "Balanced", about 12 ms with "Fast" | probe; pitch shifting needs a window of past audio, so it cannot be zero |
+| Pitch-shifted voices (Deep, Boltz-style) | +about 23 ms (45 ms window) | **8-14 ms** (first arrival 8-13 ms, energy centre 11-14 ms) with "Balanced" | probe, two runs; pitch shifting needs a window of past audio, so it cannot be zero |
 | Reverb voices (Cave) | — | 0.16 ms first arrival | probe (the energy centre is late only because of the reverb tail, which is the effect) |
 | Soundboard trigger (key/click to sound scheduled) | fired on release (+~100 ms on mouse) | **0.02-0.05 ms avg, 0.4 ms max** for decoded sounds | in-app timing over 40 presses (Linux and Windows) |
 
@@ -64,28 +64,28 @@ cleaner but adds more delay.
 
 ## 4. CPU and memory (desktop app, `test/bench.cjs`, 8 s per scenario)
 
-CPU is the sum over all VoxLab processes (100 % = one core), from `app.getAppMetrics()`. The container uses
-software rendering, so absolute numbers are higher than on a PC with a GPU; compare the rows.
+CPU is the sum over all VoxLab processes (100 % = one core), from `app.getAppMetrics()`, two runs. The
+container uses software rendering, so absolute numbers are higher than on a PC with a GPU; compare the rows.
 
 | Scenario | 2.0.0 behaviour | 3.0.0 |
 | --- | --- | --- |
-| Idle, mic off | 7.7 % | **3.6 %** |
-| Mic on, Natural voice | 17.4 % (all effects kept in the path) | **12.0 %** |
-| Mic on, Deep (pitch shift) | — | 12.6 % |
-| Mic on, Cave (reverb + echo) | — | 15.8 % |
-| Mic on + 8 looping sounds | — | 19.9 % |
+| Idle, mic off | 7.7 % | **3.6-3.7 %** |
+| Mic on, Natural voice | 16.1-17.4 % (all effects kept in the path) | **12.0-12.1 %** |
+| Mic on, Deep (pitch shift) | — | 12.3-12.6 % |
+| Mic on, Cave (reverb + echo) | — | 15.4-15.8 % |
+| Mic on + 8 looping sounds | — | 18.7-19.9 % |
 | Memory, all processes | — | 635-720 MB working set (Chromium baseline included) |
 
 ## 5. Responsiveness
 
 | Measure | Result |
 | --- | --- |
-| Startup: page navigation to app ready | 326 ms |
+| Startup: page navigation to app ready | 307-326 ms |
 | Page switch (render to next frame), all 10 pages | 31-45 ms (two display frames) |
 | Preset switch, any page, after first use of a room size | 2-13 ms |
 | First use of a new reverb room size (once per session) | ~45 ms (Chromium prepares the convolver) |
 | Vault unlock: longest UI stall during Argon2id | 7-11 ms (was 400-500 ms) |
-| 2-minute stress (754 preset switches, 377 sound triggers, 50 page switches) | **0 long tasks** (was 84), worst action 28 ms (was 83 ms) |
+| 2-minute stress (754 preset switches, 377 sound triggers, 50 page switches) | **0 long tasks** (was 84), worst action 28-37 ms (was 83 ms) |
 
 ## 6. Long session
 
@@ -99,7 +99,7 @@ real hardware is still recommended.
 | Target | Result |
 | --- | --- |
 | Soundboard trigger < 20 ms (software) | **Met**: 0.4 ms max |
-| UI interaction < 100 ms | **Met**: worst 28 ms in stress; one-time 45 ms per new room size |
+| UI interaction < 100 ms | **Met**: worst 28-37 ms in stress; one-time 45 ms per new room size |
 | Page switch < 200 ms | **Met**: ≤ 45 ms |
 | No interruption on preset switch | **Met in tests**: parameters glide, effects cross-fade; needs a listening check on real hardware |
 | < 10 ms round trip | **Not met through Chromium**: VoxLab's own processing is < 1 ms for most voices, but Windows shared-mode buffers set the floor. Needs the native WASAPI exclusive/ASIO engine described in section 1 |

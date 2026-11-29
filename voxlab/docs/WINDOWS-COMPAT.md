@@ -16,7 +16,25 @@ rights in a session without a person at the screen.
 
 ## Results
 
-RESULTS_TABLE
+Final run: [run 5](https://github.com/DominicsUSE/Claude-apps/actions/runs/46318701577), same app code as
+the delivered exe. Every step passed on both machines.
+
+| Test | Windows Server 2022 | Windows Server 2025 |
+| --- | --- | --- |
+| Static scan, crypto test vectors, DSP cost + pitch accuracy | Pass | Pass |
+| Browser tests: smoke (every page and feature), 28 regression tests, 14 layouts × 10 pages | Pass | Pass |
+| Desktop app: preload bridge, no Node in the page, mic via permission handler, hotkey validation, global hotkeys, quick access window on top, data folder, Remove all data | Pass | Pass |
+| Network check: Windows TCP table polled for every VoxLab process during a full run; DNS cache | Pass: 0 outbound connections; DNS cache only the runner's own names | Pass: 0 outbound connections |
+| Desktop tests again with Windows Firewall blocking all outbound traffic for the app | Pass | Pass |
+| Build the single portable exe; read its Electron fuses | Pass (fuses as intended) | Pass |
+| Launch the packaged, hardened `VoxLab.exe` | Pass: window in about 1.5 s, renderer ready, `%APPDATA%\VoxLab` created | Pass |
+| Launch the single portable `VoxLab-3.0.0.exe` | Pass: window within about 12 s on first launch (it unpacks itself first) | Pass: within about 9 s |
+
+Run history: runs 1-3 failed on the two Windows-only problems below, which were fixed and pass from run 4
+on. In run 2, the network check on Server 2025 once timed out waiting for the vault to be created; it did not
+happen in runs 3-5 or on Server 2022 and could not be reproduced, so it is recorded here as an intermittent,
+unexplained failure. Timings come from the CI step timestamps (fixed waits subtracted), so they are
+approximate.
 
 ## Problems found only on Windows, and fixed
 
