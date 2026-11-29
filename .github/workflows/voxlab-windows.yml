@@ -49,24 +49,29 @@ jobs:
           "Windows $([Environment]::OSVersion.Version), $env:PROCESSOR_ARCHITECTURE, $((Get-CimInstance Win32_Processor).Name)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
       - name: Static scan and crypto tests
+        if: ${{ !cancelled() }}
         run: |
           node test/static-scan.cjs; if ($LASTEXITCODE) { exit 1 }
           node test/vault.test.cjs; if ($LASTEXITCODE) { exit 1 }
           node test/dsp-bench.cjs; if ($LASTEXITCODE) { exit 1 }
 
       - name: Browser tests (every page, regressions, layouts)
+        if: ${{ !cancelled() }}
         run: |
           node test/smoke.cjs $env:SHOTS; if ($LASTEXITCODE) { exit 1 }
           node test/regression.cjs; if ($LASTEXITCODE) { exit 1 }
           node test/responsive.cjs; if ($LASTEXITCODE) { exit 1 }
 
       - name: Desktop app tests on Windows
+        if: ${{ !cancelled() }}
         run: node test/electron.cjs
 
       - name: Windows network check
+        if: ${{ !cancelled() }}
         run: node test/network-win.cjs
 
       - name: Desktop app tests with Windows Firewall blocking all outbound traffic
+        if: ${{ !cancelled() }}
         run: |
           $electron = node -p "require('electron')"
           New-NetFirewallRule -DisplayName "VoxLab test block" -Direction Outbound -Program $electron -Action Block | Out-Null
@@ -74,6 +79,7 @@ jobs:
           "- Desktop tests passed with outbound traffic blocked by Windows Firewall" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
       - name: Build the portable exe
+        if: ${{ !cancelled() }}
         run: |
           npx electron-builder --win portable --x64
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

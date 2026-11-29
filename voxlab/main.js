@@ -283,7 +283,8 @@ app.on("quit", () => {
   if (process.platform === "win32") {
     const quoted = dir.replace(/'/g, "''");
     spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
-      `Start-Sleep -Seconds 2; Remove-Item -LiteralPath '${quoted}' -Recurse -Force -ErrorAction SilentlyContinue`],
+      // Chromium's helper processes can hold files for a moment after VoxLab exits: retry for up to 15 s
+      `for ($i = 0; $i -lt 15; $i++) { Start-Sleep -Seconds 1; Remove-Item -LiteralPath '${quoted}' -Recurse -Force -ErrorAction SilentlyContinue; if (-not (Test-Path -LiteralPath '${quoted}')) { break } }`],
     { detached: true, stdio: "ignore", windowsHide: true }).unref();
   } else {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }

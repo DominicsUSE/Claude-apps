@@ -36,8 +36,9 @@ const launch = (dataDir) => electron.launch({
   const closed = new Promise((r) => app.on('close', r));
   await win.evaluate(() => window.voxlab.wipeAndQuit()).catch(() => {});
   await closed;
-  await new Promise((r) => setTimeout(r, 1500));
-  if (fs.existsSync(dataDir)) throw new Error('data folder still exists after wipe: ' + fs.readdirSync(dataDir).join(', '));
+  // on Windows the folder is removed by a helper once every Chromium process has let go (up to ~15 s)
+  for (let i = 0; i < 40 && fs.existsSync(dataDir); i++) await new Promise((r) => setTimeout(r, 500));
+  if (fs.existsSync(dataDir)) throw new Error('data folder still exists 20 s after wipe: ' + fs.readdirSync(dataDir).join(', '));
   if (errors.length) throw new Error(errors.join('\n'));
   console.log('ELECTRON OK', JSON.stringify({ hotkeys: reg, compact: top, wiped: true }));
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

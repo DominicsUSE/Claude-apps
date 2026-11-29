@@ -166,9 +166,49 @@ const serve = require('./serve.cjs');
     catch (e) { return { error: e.message }; }
     finally { E.monitorLimit.disconnect(d); d.disconnect(); E._loopTest = false; E.micSrc?.connect(E.inputGain); }
   });
-  // the test loop itself needs one 128-frame block (a Web Audio rule for feedback loops); nothing else may add delay
-  const expect = 100 + (128 / lt.sr) * 1000;
-  check('latency: loopback tool measures a known delay exactly (no hidden delay in the output path)', Math.abs(lt.ms - expect) < 1.5, `measured ${lt.ms?.toFixed(2)} ms, expected ${expect.toFixed(2)} ms`);
+  // Web Audio may add one 128-frame block to a feedback loop like this test's; nothing else may add delay.
+  // (2.0.0 measured 106-109 ms here: Chromium's compressor lookahead in the output limiter.)
+  const block = (128 / lt.sr) * 1000;
+  check('latency: loopback tool measures a known delay exactly (no hidden delay in the output path)', lt.ms >= 99.5 && lt.ms <= 100 + block + 0.5, `measured ${lt.ms?.toFixed(2)} ms for a 100 ms loop (allowed up to ${(100 + block + 0.5).toFixed(2)})`);
+
+  // ---------- bug: every slider move rebuilt the whole top bar (stutter while dragging) ----------
+  const tb = await ev(async () => {
+    const { act } = await import('./app.js');
+    const first = document.querySelector('#topbar > *');
+    for (let i = 0; i < 20; i++) act.setAudio({ master: 0.5 + i / 100, intensity: 1 - i / 100 });
+    return document.querySelector('#topbar > *') === first;
+  });
+  check('bug: dragging volume sliders does not rebuild the top bar', tb);
+
+  // ---------- bug: changing the audio buffer while recording silently destroyed the recording ----------
+  const br = await ev(async () => {
+    const { act, E, S } = await import('./app.js');
+    S.settings.recSource = 'board';
+    await act.startRecording();
+    await act.setBuffer(512);
+    const st = E.recState;
+    await act.stopRecording();
+    return st;
+  });
+  check('bug: audio buffer cannot be changed during a recording', br === 'recording', 'state after change: ' + br);
+
+  // ---------- bug: unplugging the mic during a recording kept recording silence ----------
+  const ml = await ev(async () => {
+    const { act, E, S } = await import('./app.js');
+    const { recordings } = await import('./store.js');
+    if (!E.micOn) await act.startMic();
+    S.settings.recSource = 'voice';
+    const n0 = (await recordings.all()).length;
+    await act.startRecording();
+    await new Promise((r) => setTimeout(r, 600));
+    E.stream.getAudioTracks()[0].dispatchEvent(new Event('ended')); // what Chromium fires when the device goes away
+    await new Promise((r) => setTimeout(r, 1500));
+    const n1 = (await recordings.all()).length;
+    return { state: E.recState, saved: n1 - n0, mic: E.micOn, banner: document.getElementById('banner').textContent };
+  });
+  check('bug: mic disconnect stops and saves the recording and offers a fix', ml.state === 'idle' && ml.saved === 1 && !ml.mic && /disconnected/i.test(ml.banner), JSON.stringify(ml));
+  await page.click('.topbar >> text=Start mic');
+  await page.waitForSelector('.topbar >> text=Mic live');
 
   // ---------- bug: stale hotkey capture grabbed the next key after the dialog closed ----------
   await page.click('.nav-item[data-view="board"]');
