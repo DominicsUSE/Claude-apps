@@ -38,9 +38,10 @@ approximate.
 
 ## Problems found only on Windows, and fixed
 
-1. **"Remove all VoxLab data" left the folder behind.** The delete helper ran once, 2 s after exit,
-   while Chromium helper processes could still hold files. It now deletes what it can before quitting and
-   retries after exit until the folder is gone. (`docs/BUGS.md` #22)
+1. **"Remove all VoxLab data" left the folder behind.** The delete helper was started by VoxLab, so it
+   belonged to VoxLab's process tree, and ending that tree after exit also ended the helper; it also tried
+   only once. VoxLab now deletes what it can before quitting, starts the helper outside its process tree,
+   and the helper retries until the folder is gone. Confirmed by diagnostics in runs 3-4. (`docs/BUGS.md` #22)
 2. **A "wpad" DNS lookup during a run.** Chromium followed Windows' "automatically detect proxy settings".
    VoxLab now never looks for or uses a proxy. (`docs/BUGS.md` #23)
 
