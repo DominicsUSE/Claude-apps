@@ -1,0 +1,30 @@
+{
+  "name": "voxlab",
+  "productName": "VoxLab",
+  "version": "1.0.0",
+  "description": "Voice changer, soundboard, recorder and voice studio in one app",
+  "author": "VoxLab",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "38.8.6",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "com.voxlab.app",
+    "productName": "VoxLab",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "app/**/*", "package.json"],
+    "win": {
+      "icon": "build/icon.png",
+      "signAndEditExecutable": true,
+      "target": [{ "target": "portable", "arch": ["x64"] }]
+    },
+    "portable": { "artifactName": "VoxLab-${version}.exe" },
+    "compression": "maximum"
+  }
+}

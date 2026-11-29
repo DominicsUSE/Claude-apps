@@ -1,0 +1,548 @@
+// VoxLab app core: state, actions, hotkeys, shell and the live update loop.
+import { Engine, DEFAULT_VOICE, cloneVoice } from './engine.js';
+import { LIBRARY, durationOf } from './synth.js';
+import { BUILTIN_PRESETS } from './presets.js';
+import { loadState, saveState, blobs, uid } from './store.js';
+import { h, icon, btn, toast, closeMenu, modalOpen } from './ui.js';
+import { VIEWS, renderCompact, startOnboarding } from './views.js';
+
+export const CATEGORIES = ['Memes', 'Funny', 'Reactions', 'Gaming', 'Cartoon', 'Animals', 'Music', 'Notifications', 'Movie', 'Background', 'Custom'];
+export const CAT_COLORS = {
+  Memes: '#f43f5e', Funny: '#f97316', Reactions: '#eab308', Gaming: '#8b5cf6', Cartoon: '#ec4899', Animals: '#22c55e',
+  Music: '#06b6d4', Notifications: '#3b82f6', Movie: '#ef4444', Background: '#14b8a6', Custom: '#64748b',
+};
+export const NAV = [
+  ['home', 'Home', 'home'], ['changer', 'Voice Changer', 'mic'], ['board', 'Soundboard', 'grid'], ['effects', 'Voice Effects', 'sparkles'],
+  ['library', 'Sound Library', 'library'], ['recorder', 'Recorder', 'rec'], ['studio', 'Voice Studio', 'sliders'],
+  ['presets', 'Presets & Profiles', 'layers'], ['favorites', 'Favorites', 'star'], ['settings', 'Settings', 'gear'],
+];
+export const HOTKEY_ACTIONS = [
+  ['ptt', 'Push-to-talk (hold)'], ['mute', 'Mute / unmute microphone'], ['toggleChanger', 'Voice changer on / off'],
+  ['toggleMic', 'Start / stop microphone'], ['stopAll', 'Stop all sounds'], ['nextPreset', 'Next voice preset'],
+  ['prevPreset', 'Previous voice preset'], ['nextPage', 'Next soundboard page'], ['prevPage', 'Previous soundboard page'],
+  ['random', 'Play a random sound'], ['compact', 'Quick access mode'],
+];
+export const WIDGETS = [
+  ['live', 'Live voice'], ['presets', 'Quick voices'], ['sounds', 'Favorite sounds'], ['recent', 'Recently played'],
+  ['devices', 'Audio devices'], ['profiles', 'Audio profiles'], ['recorder', 'Quick recorder'],
+];
+
+export const desktop = window.voxlab || null; // provided by the desktop app (Electron preload)
+
+function soundFromLibrary(key, extra = {}) {
+  const lib = LIBRARY.find((l) => l.key === key);
+  return {
+    id: uid(), name: lib.name, icon: lib.icon, color: CAT_COLORS[lib.category] || '#64748b', category: lib.category, tags: [...lib.tags],
+    desc: lib.desc, volume: 1, loop: !!lib.loop, delay: 0, mode: 'overlap', favorite: false, hotkey: '', image: '',
+    source: { type: 'synth', key }, duration: durationOf(key), size: 0, format: 'Generated', plays: 0, lastPlayed: 0, trimStart: 0, trimEnd: 0, ...extra,
+  };
+}
+export { soundFromLibrary };
+
+function defaultState() {
+  const sounds = {};
+  const page = (id, name, keys) => ({
+    id, name, size: 'm',
+    sounds: keys.map(([k, hk], i) => { const s = soundFromLibrary(k, { hotkey: hk || '', favorite: id === 'main' && i < 6 }); sounds[s.id] = s; return s.id; }),
+  });
+  const pages = [
+    page('main', 'Main', [['airhorn', 'num1'], ['rimshot', 'num2'], ['sadtrombone', 'num3'], ['buzzer', 'num4'], ['ding', 'num5'], ['applause', 'num6'], ['drumroll', 'num7'], ['sting', 'num8'], ['crickets', 'num9'], ['scratch'], ['tada'], ['boing']]),
+    page('gaming', 'Gaming', [['laser'], ['coin'], ['powerup'], ['gameover'], ['victory'], ['explosion'], ['whoosh'], ['siren']]),
+  ];
+  return {
+    version: 1, onboarded: false, view: 'home',
+    settings: {
+      theme: 'dark', accent: '#8b5cf6', contrast: false, scale: 1, motion: true, buttons: 'rounded', mode: 'beginner', latency: 'low',
+      globalHotkeys: true, micOnLaunch: false, newSoundMode: 'overlap', recQuality: 128000, recSource: 'voice',
+      widgets: WIDGETS.map(([id]) => ({ id, on: true, wide: id === 'live' })),
+    },
+    devices: { input: 'default', output: 'default', monitor: 'default' },
+    audio: { changerOn: true, intensity: 1, mode: 'open', vadDb: -45, noiseReduction: true, monitor: false, monitorVol: 0.8, boardVol: 0.8, boardMonitor: true, inputVol: 1, browserNS: true, echoCancel: false, autoGain: false },
+    activePreset: 'natural', voice: cloneVoice({ ...DEFAULT_VOICE, ...BUILTIN_PRESETS[0].v }), edited: false,
+    presets: [], presetFolders: ['My voices'], favPresets: ['deep', 'robot', 'monster', 'chipmunk', 'radio', 'cave'], presetHotkeys: {}, recentPresets: [],
+    sounds, pages, activePage: 'main', categories: [...CATEGORIES], sequences: [],
+    hotkeys: { ptt: 'F8', mute: 'Ctrl+Shift+M', toggleChanger: 'Ctrl+Shift+V', toggleMic: '', stopAll: 'Ctrl+Shift+S', nextPreset: 'Ctrl+Shift+Right', prevPreset: 'Ctrl+Shift+Left', nextPage: 'Ctrl+Shift+Down', prevPage: 'Ctrl+Shift+Up', random: 'Ctrl+Shift+R', compact: 'Ctrl+Shift+Q' },
+    profiles: [], recFolders: ['General'], abSlots: { A: null, B: null },
+  };
+}
+
+function migrate(s) {
+  const d = defaultState();
+  if (!s || s.version !== 1) return d;
+  s.settings = { ...d.settings, ...s.settings };
+  s.audio = { ...d.audio, ...s.audio };
+  s.devices = { ...d.devices, ...s.devices };
+  s.hotkeys = { ...d.hotkeys, ...s.hotkeys };
+  s.voice = cloneVoice(s.voice || {});
+  for (const k of Object.keys(d)) if (s[k] === undefined) s[k] = d[k];
+  const known = new Set(s.settings.widgets.map((w) => w.id));
+  for (const w of d.settings.widgets) if (!known.has(w.id)) s.settings.widgets.push(w);
+  return s;
+}
+
+export const S = migrate(loadState());
+export const E = new Engine();
+export const UI = { banner: null, devices: { inputs: [], outputs: [] }, recStart: 0, recPausedFor: 0, recPauseAt: 0, globalFailed: [], capture: false, testClip: false, studioTab: null, boardEdit: false, search: '', filter: 'all', libCat: 'All', libTab: 'sounds', recFolder: 'All', presetFolder: 'All', dashEdit: false };
+export const save = () => saveState(S);
+
+// ---------- presets ----------
+export function allPresets() {
+  return [
+    ...BUILTIN_PRESETS.map((p) => ({ ...p, builtin: true, voice: cloneVoice({ ...DEFAULT_VOICE, ...p.v }) })),
+    ...S.presets.map((p) => ({ ...p, voice: cloneVoice(p.voice) })),
+  ];
+}
+export const presetById = (id) => allPresets().find((p) => p.id === id);
+
+// ---------- actions ----------
+export const act = {
+  async startMic() {
+    try {
+      await E.startMic();
+      await refreshDevices();
+      setBanner(null);
+    } catch (err) {
+      const msg = err.name === 'NotAllowedError' ? 'Microphone access was blocked. Allow VoxLab to use the microphone in Windows Settings > Privacy & security > Microphone, then try again.'
+        : err.name === 'NotFoundError' ? 'No microphone was found. Plug one in, then press Start mic again.'
+        : err.name === 'NotReadableError' ? 'The microphone is busy or failed to start. Close other apps that use it exclusively, or pick another microphone.'
+        : 'Could not start the microphone: ' + err.message;
+      setBanner({ text: msg, kind: 'error', action: ['Troubleshoot', () => go('settings', 'troubleshoot')] });
+    }
+    refresh();
+  },
+  stopMic() { E.stopMic(); refresh(); },
+  toggleMic() { return E.micOn ? act.stopMic() : act.startMic(); },
+  setAudio(patch, rerender = false) {
+    Object.assign(S.audio, patch);
+    E.setOpts(patch);
+    save();
+    if (patch.browserNS !== undefined || patch.echoCancel !== undefined || patch.autoGain !== undefined) { if (E.micOn) act.startMic(); }
+    updateTop();
+    if (rerender) refresh();
+  },
+  toggleChanger() { act.setAudio({ changerOn: !S.audio.changerOn }, true); toast(S.audio.changerOn ? 'Voice changer on' : 'Voice changer off (clean mic)'); },
+  toggleMute() { act.setAudio({ muted: !E.opts.muted }, true); },
+  setVoice(patch) { Object.assign(S.voice, patch); S.edited = true; E.applyVoice(S.voice); save(); updateTop(); },
+  applyPreset(id, quiet = false) {
+    const p = presetById(id);
+    if (!p) return;
+    S.activePreset = id;
+    S.voice = cloneVoice(p.voice);
+    S.edited = false;
+    S.recentPresets = [id, ...S.recentPresets.filter((x) => x !== id)].slice(0, 8);
+    E.applyVoice(S.voice);
+    save();
+    if (!quiet) toast('Voice: ' + p.name);
+    refresh();
+  },
+  cyclePreset(dir) {
+    const list = allPresets(), i = list.findIndex((p) => p.id === S.activePreset);
+    act.applyPreset(list[(i + dir + list.length) % list.length].id);
+  },
+  async previewPreset(id) {
+    const p = presetById(id);
+    if (!UI.testClip) { toast('Record a 4-second test line first, then you can preview any voice.'); go('changer'); return; }
+    await E.previewVoice(p.voice);
+  },
+  async recordTestClip() {
+    try {
+      UI.recordingTest = true; refresh();
+      await E.recordTestClip(4);
+      UI.testClip = true;
+      toast('Test line saved. Press Preview on any voice to hear it.');
+    } catch (err) { toast('Could not record a test line: ' + err.message, 'error'); }
+    UI.recordingTest = false;
+    refresh();
+  },
+  async playSound(id, opts = {}) {
+    const s = S.sounds[id];
+    if (!s) return;
+    try {
+      if (!opts.preview) { s.plays = (s.plays || 0) + 1; s.lastPlayed = Date.now(); save(); }
+      await E.play(s, opts);
+    } catch (err) { toast(err.message || 'Could not play this sound.', 'error'); }
+  },
+  padPress(id) {
+    const s = S.sounds[id];
+    if (!s) return;
+    const prog = E.progress(id);
+    if (prog?.paused) return E.resumeSound(id);
+    if (s.loop && E.isPlaying(id)) return E.stop(id); // looping sounds toggle
+    act.playSound(id);
+  },
+  stopAll() { E.stopAll(); },
+  random() {
+    const page = curPage();
+    const ids = page?.sounds || [];
+    if (!ids.length) return;
+    act.playSound(ids[Math.floor(Math.random() * ids.length)]);
+  },
+  playSequence(id) {
+    const q = S.sequences.find((x) => x.id === id);
+    if (q) E.playSequence(q.steps, (sid) => S.sounds[sid]);
+  },
+  setPage(idOrDir) {
+    if (typeof idOrDir === 'number') { const i = S.pages.findIndex((p) => p.id === S.activePage); S.activePage = S.pages[(i + idOrDir + S.pages.length) % S.pages.length].id; toast('Page: ' + curPage().name); }
+    else S.activePage = idOrDir;
+    save(); refresh();
+  },
+  compact(on = !document.body.classList.contains('compact')) {
+    document.body.classList.toggle('compact', on);
+    desktop?.setCompact(on);
+    refresh();
+  },
+  applyProfile(id) {
+    const p = S.profiles.find((x) => x.id === id);
+    if (!p) return;
+    const snap = p.snapshot;
+    S.audio = { ...S.audio, ...snap.audio };
+    E.setOpts(S.audio);
+    S.voice = cloneVoice(snap.voice);
+    S.activePreset = snap.activePreset;
+    S.edited = !!snap.edited;
+    E.applyVoice(S.voice);
+    if (snap.activePage && S.pages.some((x) => x.id === snap.activePage)) S.activePage = snap.activePage;
+    if (snap.devices) { S.devices = { ...S.devices, ...snap.devices }; E.setDevices(S.devices); }
+    save(); toast('Profile: ' + p.name); refresh();
+  },
+  snapshot() {
+    const { muted, pttHeld, ...audio } = { ...S.audio };
+    return { audio, voice: cloneVoice(S.voice), activePreset: S.activePreset, edited: S.edited, activePage: S.activePage, devices: { ...S.devices } };
+  },
+  async setLatency(v) {
+    S.settings.latency = v; save();
+    await E.init(v);
+    toast('Audio buffer updated. Latency is now about ' + (E.latencyMs() ?? '?') + ' ms.');
+    refresh();
+  },
+};
+
+export const curPage = () => S.pages.find((p) => p.id === S.activePage) || S.pages[0];
+
+// ---------- devices ----------
+export async function refreshDevices() {
+  try {
+    const list = await navigator.mediaDevices.enumerateDevices();
+    const name = (d, i, kind) => d.label || `${kind} ${i + 1}`;
+    UI.devices.inputs = list.filter((d) => d.kind === 'audioinput' && d.deviceId !== 'communications').map((d, i) => [d.deviceId, name(d, i, 'Microphone')]);
+    UI.devices.outputs = list.filter((d) => d.kind === 'audiooutput' && d.deviceId !== 'communications').map((d, i) => [d.deviceId, name(d, i, 'Speaker')]);
+  } catch { /* enumerateDevices unavailable */ }
+}
+
+export async function setDevice(kind, id) {
+  S.devices[kind] = id;
+  save();
+  await E.setDevices({ [kind]: id });
+  S.devices = { ...E.devices };
+  refresh();
+}
+
+// ---------- hotkeys ----------
+const CODE_MAP = {
+  NumpadAdd: 'numadd', NumpadSubtract: 'numsub', NumpadMultiply: 'nummult', NumpadDivide: 'numdiv', NumpadDecimal: 'numdec',
+  Space: 'Space', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Insert: 'Insert', Delete: 'Delete',
+  Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Pause: 'Pause', ScrollLock: 'Scrolllock',
+};
+export function keyFromEvent(e) {
+  const c = e.code;
+  let k = null;
+  if (/^Key[A-Z]$/.test(c)) k = c.slice(3);
+  else if (/^Digit\d$/.test(c)) k = c.slice(5);
+  else if (/^Numpad\d$/.test(c)) k = 'num' + c.slice(6);
+  else if (/^F([1-9]|1\d|2[0-4])$/.test(c)) k = c;
+  else k = CODE_MAP[c] || null;
+  if (!k) return null;
+  return [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Super', k].filter(Boolean).join('+');
+}
+export const showKey = (acc) => (acc || '').replace(/num(\d)/, 'Num $1').replace('numadd', 'Num +').replace('numsub', 'Num −').replace('nummult', 'Num ×').replace('numdiv', 'Num ÷').replace('numdec', 'Num .').replace(/\+/g, ' + ').replace(' +  + ', ' + +');
+export const globalSafe = (acc) => !!acc && (/(^|\+)(Ctrl|Alt|Super)\+/.test(acc) || /(^|\+)(F\d+|num\w+|Pause|Scrolllock)$/.test(acc));
+
+export function bindings() {
+  const list = [];
+  for (const [id, label] of HOTKEY_ACTIONS) if (S.hotkeys[id]) list.push({ key: 'act:' + id, acc: S.hotkeys[id], label, run: () => runAction(id) });
+  for (const s of Object.values(S.sounds)) if (s.hotkey) list.push({ key: 'snd:' + s.id, acc: s.hotkey, label: 'Play "' + s.name + '"', run: () => act.padPress(s.id) });
+  for (const q of S.sequences) if (q.hotkey) list.push({ key: 'seq:' + q.id, acc: q.hotkey, label: 'Sequence "' + q.name + '"', run: () => act.playSequence(q.id) });
+  for (const [pid, acc] of Object.entries(S.presetHotkeys)) { const p = presetById(pid); if (p && acc) list.push({ key: 'pre:' + pid, acc, label: 'Voice "' + p.name + '"', run: () => act.applyPreset(pid) }); }
+  return list;
+}
+export const findConflict = (acc, exceptKey) => bindings().find((b) => b.acc === acc && b.key !== exceptKey);
+
+function runAction(id) {
+  const map = {
+    mute: act.toggleMute, toggleChanger: act.toggleChanger, toggleMic: act.toggleMic, stopAll: act.stopAll,
+    nextPreset: () => act.cyclePreset(1), prevPreset: () => act.cyclePreset(-1), nextPage: () => act.setPage(1), prevPage: () => act.setPage(-1),
+    random: act.random, compact: () => act.compact(),
+    ptt: () => setPtt(!E.opts.pttHeld), // global shortcuts only report key presses, so globally PTT toggles
+  };
+  map[id]?.();
+}
+function setPtt(on) { if (E.opts.pttHeld !== on) { E.setOpts({ pttHeld: on }); updateTop(); document.querySelectorAll('.hold-btn').forEach((b) => b.classList.toggle('held', on)); } }
+export { setPtt };
+
+let globalSet = new Set();
+let regTimer = null;
+export function registerHotkeys() {
+  clearTimeout(regTimer);
+  regTimer = setTimeout(async () => {
+    if (!desktop) return;
+    const accs = S.settings.globalHotkeys ? [...new Set(bindings().map((b) => b.acc).filter(globalSafe))] : [];
+    try {
+      const res = await desktop.setHotkeys(accs);
+      globalSet = new Set(res.ok);
+      UI.globalFailed = res.failed;
+      if (res.failed.length) toast('Some hotkeys are used by another app and only work inside VoxLab: ' + res.failed.map(showKey).join(', '));
+    } catch (err) { console.error(err); }
+  }, 150);
+}
+
+function onKey(e, down) {
+  if (UI.capture) return;
+  const t = e.target;
+  const typing = t && (t.tagName === 'INPUT' && !['range', 'checkbox', 'color'].includes(t.type) || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
+  if (typing || modalOpen()) return;
+  const acc = keyFromEvent(e);
+  if (!acc) return;
+  if (acc === S.hotkeys.ptt) {
+    e.preventDefault();
+    if (!e.repeat) setPtt(down);
+    return;
+  }
+  if (!down || e.repeat) return;
+  if (globalSet.has(acc)) return; // the desktop app handles it as a global shortcut
+  const b = bindings().find((x) => x.acc === acc);
+  if (b) { e.preventDefault(); b.run(); }
+}
+
+function onGlobalHotkey(acc) {
+  const b = bindings().find((x) => x.acc === acc);
+  if (b) b.run();
+}
+
+// ---------- rendering ----------
+let viewArg = null;
+export function go(view, arg = null) { S.view = view; viewArg = arg; save(); closeMenu(); refresh(true); }
+
+export function setBanner(b) { UI.banner = b; renderBanner(); }
+
+function renderBanner() {
+  const el = document.getElementById('banner');
+  el.replaceChildren();
+  el.className = 'hidden';
+  if (!UI.banner) return;
+  el.className = 'banner ' + (UI.banner.kind || '');
+  el.setAttribute('role', 'alert');
+  el.append(h('span', {}, UI.banner.text), h('span', { class: 'spacer' }));
+  if (UI.banner.action) el.append(btn(UI.banner.action[0], UI.banner.action[1], { size: 'sm' }));
+  el.append(btn('', () => setBanner(null), { icon: 'x', kind: 'ghost', size: 'sm', aria: 'Dismiss' }));
+}
+
+function buildSidebar() {
+  const nav = h('nav', { class: 'nav', 'aria-label': 'Sections' }, NAV.map(([id, label, ic]) =>
+    h('button', { type: 'button', class: 'nav-item', 'data-view': id, onclick: () => go(id) }, icon(ic), h('span', {}, label))));
+  const foot = h('div', { class: 'side-foot' },
+    h('div', { class: 'tiny muted' }, 'Profile'),
+    h('select', { id: 'profileSel', 'aria-label': 'Audio profile', onchange: (e) => { if (e.target.value) act.applyProfile(e.target.value); e.target.value = ''; } }),
+    h('div', { class: 'tiny faint', id: 'latencyNote' }, ''),
+  );
+  return h('aside', { class: 'sidebar' },
+    h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, icon('logo')), h('div', {}, h('b', {}, 'VoxLab'), h('small', {}, 'voice changer & soundboard'))),
+    nav, foot);
+}
+
+function updateSidebar() {
+  document.querySelectorAll('.nav-item').forEach((b) => b.setAttribute('aria-current', b.dataset.view === S.view ? 'page' : 'false'));
+  const sel = document.getElementById('profileSel');
+  if (sel) {
+    sel.replaceChildren(h('option', { value: '' }, S.profiles.length ? 'Switch profile…' : 'No profiles yet'), ...S.profiles.map((p) => h('option', { value: p.id }, (p.icon || '🎛️') + ' ' + p.name)));
+  }
+  const ln = document.getElementById('latencyNote');
+  if (ln) ln.textContent = E.ctx ? `Audio ${E.ctx.sampleRate / 1000} kHz · about ${E.latencyMs()} ms delay` : 'Audio engine starting…';
+}
+
+export function updateTop() {
+  const top = document.getElementById('topbar');
+  if (!top) return;
+  const p = presetById(S.activePreset);
+  const recState = E.recState;
+  top.replaceChildren(...[
+    h('div', { class: 'top-group' },
+      h('button', { type: 'button', class: 'btn' + (E.micOn ? ' live' : ' primary'), onclick: act.toggleMic, title: E.micOn ? 'Microphone is on. Click to turn it off.' : 'Start the microphone' },
+        h('span', { class: 'dot' + (E.micOn ? ' on' : '') }), E.micOn ? 'Mic live' : 'Start mic'),
+      h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(S.audio.changerOn), onclick: act.toggleChanger, title: 'Voice changer on/off' },
+        h('span', { class: 'track' }), h('span', { class: 'small' }, 'Changer')),
+      btn(E.opts.muted ? 'Muted' : '', act.toggleMute, { icon: E.opts.muted ? 'micOff' : 'mic', kind: E.opts.muted ? 'danger' : 'ghost', aria: E.opts.muted ? 'Unmute microphone' : 'Mute microphone', title: E.opts.muted ? 'Unmute microphone' : 'Mute microphone' }),
+      S.audio.mode === 'ptt' ? h('span', { class: 'chip', title: 'Push-to-talk' }, h('span', { class: 'talk-dot' + (E.opts.pttHeld ? ' on' : ''), id: 'pttDot' }), 'PTT ', h('span', { class: 'kbd' }, showKey(S.hotkeys.ptt) || 'no key')) : null,
+    ),
+    h('div', { class: 'top-sep' }),
+    h('button', { type: 'button', class: 'chip', onclick: () => go('effects'), title: 'Current voice' }, h('span', {}, p?.icon || '🎛️'), (p?.name || 'Custom') + (S.edited ? ' (edited)' : '')),
+    h('div', { class: 'mini-meters', title: 'Input and output level' },
+      h('span', { class: 'tiny faint' }, 'IN'), h('div', { class: 'meter' }, h('i', { 'data-meter': 'in' })),
+      h('span', { class: 'tiny faint' }, 'OUT'), h('div', { class: 'meter' }, h('i', { 'data-meter': 'out' })),
+      h('span', { class: 'led', 'data-led': 'any' }, 'CLIP'),
+      h('span', { class: 'talk-dot', 'data-talk': '1', title: 'Lights up when your voice is going through' })),
+    h('div', { class: 'spacer' }),
+    recState !== 'idle' ? h('button', { type: 'button', class: 'rec-pill', onclick: () => go('recorder'), title: 'Recording in progress' }, h('span', { class: 'dot on' }), recState === 'paused' ? 'PAUSED ' : 'REC ', h('span', { id: 'recTime' }, '0:00')) : null,
+    btn('Stop sounds', act.stopAll, { icon: 'stop', kind: 'ghost', size: 'sm', title: 'Stop all sounds (' + (showKey(S.hotkeys.stopAll) || 'no key') + ')' }),
+    btn('', () => act.compact(true), { icon: 'minimize', kind: 'ghost', aria: 'Quick access mode (small window on top)', title: 'Quick access mode: small window that stays on top' }),
+  ].filter(Boolean));
+}
+
+let lastView = null;
+export function refresh(scrollTop = false) {
+  if (document.body.classList.contains('compact')) { renderCompact(document.getElementById('compact')); updateTop(); return; }
+  const view = document.getElementById('view');
+  const keep = scrollTop || lastView !== S.view ? 0 : view.scrollTop;
+  const fn = VIEWS[S.view] || VIEWS.home;
+  view.replaceChildren(fn(viewArg));
+  viewArg = null;
+  lastView = S.view;
+  view.scrollTop = keep;
+  updateTop();
+  updateSidebar();
+  updatePads();
+}
+
+export function updatePads() {
+  document.querySelectorAll('.pad[data-id]').forEach((p) => {
+    const prog = E.progress(p.dataset.id);
+    p.classList.toggle('playing', !!prog && !prog.paused);
+    p.classList.toggle('paused', !!prog?.paused);
+    p.setAttribute('aria-pressed', String(!!prog));
+  });
+}
+
+export function applyAppearance() {
+  const r = document.documentElement, st = S.settings;
+  const theme = st.theme === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : st.theme;
+  r.dataset.theme = theme;
+  r.dataset.contrast = st.contrast ? 'on' : 'off';
+  r.dataset.motion = st.motion ? 'on' : 'off';
+  r.dataset.buttons = st.buttons;
+  r.style.setProperty('--accent', st.accent);
+  r.style.setProperty('--scale', st.scale);
+  const rgb = parseInt(st.accent.slice(1), 16), lum = (((rgb >> 16) & 255) * 0.299 + ((rgb >> 8) & 255) * 0.587 + (rgb & 255) * 0.114) / 255;
+  r.style.setProperty('--accent-ink', lum > 0.62 ? '#111' : '#fff');
+}
+
+// ---------- live loop: meters, visualizers, pad progress, record timer ----------
+let lastClipToast = 0;
+function loop() {
+  requestAnimationFrame(loop);
+  if (document.hidden || !E.ctx) return;
+  const lv = E.levels();
+  if (!lv) return;
+  const pct = (db) => Math.max(0, Math.min(100, ((db + 60) / 60) * 100));
+  document.querySelectorAll('[data-meter="in"]').forEach((m) => (m.style.width = pct(lv.in.peak) + '%'));
+  document.querySelectorAll('[data-meter="out"]').forEach((m) => (m.style.width = pct(lv.out.peak) + '%'));
+  document.querySelectorAll('[data-db="in"]').forEach((m) => (m.textContent = lv.in.peak > -100 ? Math.round(lv.in.peak) + ' dB' : '–∞'));
+  document.querySelectorAll('[data-db="out"]').forEach((m) => (m.textContent = lv.out.peak > -100 ? Math.round(lv.out.peak) + ' dB' : '–∞'));
+  document.querySelectorAll('[data-led="in"]').forEach((m) => m.classList.toggle('on', lv.in.clip));
+  document.querySelectorAll('[data-led="out"]').forEach((m) => m.classList.toggle('on', lv.out.clip));
+  document.querySelectorAll('[data-led="any"]').forEach((m) => m.classList.toggle('on', lv.in.clip || lv.out.clip));
+  const talking = E.micOn && E.gateOpen && !E.opts.muted && (S.audio.mode !== 'ptt' || E.opts.pttHeld) && lv.in.peak > -55;
+  document.querySelectorAll('[data-talk]').forEach((m) => m.classList.toggle('on', talking));
+  document.querySelectorAll('.mic-orb.on').forEach((m) => m.style.setProperty('--lvl', Math.max(0, (lv.in.rms + 50) / 50).toFixed(2)));
+  if ((lv.in.clip || lv.out.clip) && performance.now() - lastClipToast > 20000) {
+    lastClipToast = performance.now();
+    toast(lv.in.clip ? 'Your microphone is clipping (too loud). Lower Input volume or move back from the mic.' : 'Output is clipping. Lower the voice volume or soundboard volume.', 'error');
+  }
+  document.querySelectorAll('.pad[data-id]').forEach((p) => {
+    const prog = E.progress(p.dataset.id), bar = p.querySelector('.pad-prog');
+    if (bar) bar.style.width = prog ? Math.round(Math.min(1, prog.p) * 100) + '%' : '0';
+  });
+  const rt = document.getElementById('recTime');
+  if (rt && UI.recStart) {
+    const paused = E.recState === 'paused' ? performance.now() - UI.recPauseAt : 0;
+    const s = (performance.now() - UI.recStart - UI.recPausedFor - paused) / 1000;
+    rt.textContent = Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+  }
+  document.querySelectorAll('canvas[data-viz]').forEach(drawViz);
+}
+
+const fbuf = new Uint8Array(1024), tbuf = new Float32Array(2048);
+function drawViz(cv) {
+  const dpr = devicePixelRatio || 1, w = cv.clientWidth, hh = cv.clientHeight;
+  if (!w || !hh) return;
+  if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = hh * dpr; }
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, hh);
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#8b5cf6';
+  if (cv.dataset.viz === 'wave') {
+    E.anOut.getFloatTimeDomainData(tbuf);
+    g.strokeStyle = accent; g.lineWidth = 2; g.beginPath();
+    for (let x = 0; x < w; x++) { const v = tbuf[Math.floor((x / w) * tbuf.length)]; const y = hh / 2 - v * hh * 0.45; x ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke();
+    return;
+  }
+  const bars = Math.max(24, Math.min(96, Math.floor(w / 9))), bw = w / bars, mid = hh * 0.62;
+  const draw = (an, up, color, alpha) => {
+    an.getByteFrequencyData(fbuf);
+    g.fillStyle = color; g.globalAlpha = alpha;
+    for (let i = 0; i < bars; i++) {
+      const idx = Math.floor(Math.pow(i / bars, 1.7) * 380) + 1;
+      const v = fbuf[idx] / 255, bh = Math.max(1.5, v * (up ? mid - 6 : hh - mid - 4));
+      const x = i * bw + 1.5, rw = Math.max(1, bw - 3);
+      if (up) g.fillRect(x, mid - bh, rw, bh); else g.fillRect(x, mid + 2, rw, bh);
+    }
+    g.globalAlpha = 1;
+  };
+  draw(E.anRouted, true, accent, 0.95);
+  draw(E.anIn, false, '#22d3ee', 0.55);
+}
+
+// ---------- start ----------
+async function start() {
+  applyAppearance();
+  const app = document.getElementById('app');
+  app.replaceChildren(
+    h('div', { class: 'shell' }, buildSidebar(),
+      h('div', { class: 'main' }, h('header', { class: 'topbar', id: 'topbar' }), h('div', { id: 'banner', class: 'hidden' }), h('main', { class: 'view', id: 'view', tabindex: '-1' }))),
+    h('div', { class: 'compact-ui', id: 'compact' }),
+  );
+  E.getBlob = (id) => blobs.get(id);
+  E.voice = cloneVoice(S.voice);
+  Object.assign(E.opts, S.audio, { muted: false, pttHeld: false });
+  Object.assign(E.devices, S.devices);
+  E.addEventListener('mic', () => { updateTop(); refresh(); });
+  E.addEventListener('micLost', () => setBanner({ text: 'Your microphone was disconnected.', kind: 'error', action: ['Reconnect', () => act.startMic()] }));
+  E.addEventListener('warning', (e) => toast(e.detail, 'error'));
+  E.addEventListener('playing', updatePads);
+  E.addEventListener('rec', () => updateTop());
+  E.addEventListener('preview', () => refresh());
+  addEventListener('keydown', (e) => onKey(e, true));
+  addEventListener('keyup', (e) => onKey(e, false));
+  addEventListener('blur', () => { if (S.audio.mode === 'ptt' && !globalSet.has(S.hotkeys.ptt)) setPtt(false); });
+  addEventListener('voxlab-save-error', () => toast('Could not save settings: storage is full. Remove some imported sounds or recordings.', 'error'));
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyAppearance);
+  desktop?.onHotkey(onGlobalHotkey);
+  desktop?.onCompactExit?.(() => act.compact(false));
+  const unlock = () => E.resume();
+  addEventListener('pointerdown', unlock);
+  addEventListener('keydown', unlock);
+
+  refresh(true);
+  try {
+    await E.init(S.settings.latency);
+  } catch (err) {
+    setBanner({ text: 'The audio engine could not start: ' + err.message, kind: 'error' });
+  }
+  S.devices = { ...E.devices };
+  await refreshDevices();
+  navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
+    await refreshDevices();
+    const ids = (l) => l.map((d) => d[0]);
+    const lost = [];
+    if (S.devices.output !== 'default' && !ids(UI.devices.outputs).includes(S.devices.output)) { lost.push('output'); await setDevice('output', 'default'); }
+    if (S.devices.monitor !== 'default' && !ids(UI.devices.outputs).includes(S.devices.monitor)) { lost.push('headphones'); await setDevice('monitor', 'default'); }
+    if (lost.length) setBanner({ text: 'An audio device was disconnected (' + lost.join(', ') + '). VoxLab switched to the default device.', kind: '' });
+    else refresh();
+  });
+  registerHotkeys();
+  requestAnimationFrame(loop);
+  refresh();
+  if (!S.onboarded) startOnboarding();
+  else if (S.settings.micOnLaunch) act.startMic();
+}
+
+start();
