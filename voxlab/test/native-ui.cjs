@@ -39,7 +39,7 @@ const MOCK = () => {
           const side = (name, mode) => ({ name, mode, rate: 48000, channels: 2, bits: 32, float: true, periodFrames: 128, periodMs: 2.667, bufferFrames: 256, streamLatencyMs: 0 });
           emit({ event: 'started', rate: 48000, input: side('Headset Mic', args[2]), output: side('CABLE Input', args[2]), pitchWindowFrames: 1152 });
           levelTimer = setInterval(() => listeners.forEach((fn) => fn({ event: 'levels', in: -20, out: -18, clipIn: false, clipOut: false, gate: true })), 33);
-          setTimeout(() => emit({ event: 'stats', underruns: 0, drops: 0, inputGlitches: 0, outputStarved: 0, loadAvg: 1.2, loadMax: 3.4, bufferMs: 1.5 }), 50);
+          setTimeout(() => emit({ event: 'stats', underruns: 0, drops: 0, inputGlitches: 0, outputStarved: 0, loadAvg: 1.2, loadMax: 3.4, bufferMs: 1.5, outputQueueMs: 5.333 }), 50);
         }
         if (cmd === 'stop') { clearInterval(levelTimer); emit({ event: 'stopped' }); }
         if (cmd === 'measure') emit({ event: 'measured', ok: true, ms: 8.4, min: 8.1, max: 8.9, runs: args[0] || 5 });
@@ -109,7 +109,7 @@ const MOCK = () => {
   // Latency monitor rows.
   await page.waitForTimeout(1200);
   const lat = await page.locator('#sec-latency').innerText();
-  check('latency monitor shows native values', /Native \(WASAPI\)/.test(lat) && /128 frames \(2\.67 ms\), lowlat/.test(lat) && /1\.5 ms/.test(lat), lat.replace(/\s+/g, ' ').slice(120, 420));
+  check('latency monitor shows native values', /Native \(WASAPI\)/.test(lat) && /128 frames \(2\.67 ms\), lowlat/.test(lat) && /1\.5 ms/.test(lat) && /Output queue\s*5\.3 ms/.test(lat), lat.replace(/\s+/g, ' ').slice(120, 420));
   check('meters follow native levels', await page.evaluate(() => import('./app.js').then((m) => m.E.levels().in.peak > -25)));
 
   await page.click('text=Measure round trip');

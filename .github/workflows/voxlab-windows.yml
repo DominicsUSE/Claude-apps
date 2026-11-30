@@ -65,6 +65,12 @@ jobs:
       - name: Windows audio and a virtual audio cable
         continue-on-error: true
         run: |
+          # Windows privacy setting "Let desktop apps access your microphone" (off on the runner image)
+          foreach ($k in "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone",
+                         "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone",
+                         "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\NonPackaged") {
+            New-Item -Path $k -Force | Out-Null; Set-ItemProperty -Path $k -Name Value -Value Allow
+          }
           Set-Service Audiosrv -StartupType Automatic; Set-Service AudioEndpointBuilder -StartupType Automatic
           Start-Service AudioEndpointBuilder; Start-Service Audiosrv
           $dir = Join-Path $env:RUNNER_TEMP vbcable
@@ -101,7 +107,7 @@ jobs:
           else {
             "- Native engine live tests on $(($r.outputs | ForEach-Object name) -join ', '): $($r.passed)/$($r.total) passed" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
             foreach ($x in $r.runs) {
-              if ($x.started) { "  - $($x.label): output $($x.started.output.periodFrames) frames ($([math]::Round($x.started.output.periodMs, 2)) ms), input $($x.started.input.periodFrames) frames, round trip $(if ($x.measured.ok) { [math]::Round($x.measured.ms, 2).ToString() + ' ms' } else { 'not measured' }), dropouts $($x.stats.underruns + $x.stats.outputStarved)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
+              if ($x.started) { "  - $($x.label): output $($x.started.output.periodFrames) frames ($([math]::Round($x.started.output.periodMs, 2)) ms), input $($x.started.input.periodFrames) frames, round trip $(if ($x.measured.ok) { [math]::Round($x.measured.ms, 2).ToString() + ' ms' } else { 'not measured' }), output queue $([math]::Round($x.stats.outputQueueMs, 2)) ms, dropouts $($x.stats.underruns + $x.stats.outputStarved)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
               elseif ($x.unavailable) { "  - $($x.label): not available on this device ($($x.unavailable))" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
               else { "  - $($x.label): failed ($($x.error))" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
             }

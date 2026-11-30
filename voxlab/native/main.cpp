@@ -417,6 +417,11 @@ struct Engine {
   std::atomic<long> underruns{0}, drops{0}, discont{0}, starved{0};
   std::atomic<float> loadAvg{0}, loadMax{0};
   std::atomic<double> targetMs{0};
+  // Shared mode: how much audio to keep queued in the output buffer. Filling the whole WASAPI buffer on every
+  // event would add its full length as delay (with IAudioClient3 it can be many periods), so the queue is held
+  // at two periods and only grows by a period when the output actually runs dry.
+  UINT32 outQueue = 0;
+  std::atomic<double> outQueueMs{0};
   // round-trip measurement
   std::atomic<int> measureRuns{0};
   int mPhase = 0; uint64_t mClickFrame = 0; double mTClick = 0, mFloorSum = 0; long mFloorN = 0; int mClickPos = -1; int mWait = 0;
@@ -556,8 +561,10 @@ struct Engine {
       else {
         UINT32 pad = 0; HRESULT hr = out.ac->GetCurrentPadding(&pad);
         if (hr == AUDCLNT_E_DEVICE_INVALIDATED) { lostWhich = "output"; lost = true; break; }
-        if (pad == 0) starved++;
-        frames = out.bufFrames - pad;
+        const bool settled = renderFrames > (uint64_t)out.fmt.rate / 4; // ignore the empty buffer at start-up
+        if (pad == 0 && settled) { starved++; if (outQueue + out.periodFrames <= out.bufFrames) outQueue += out.periodFrames; }
+        frames = pad < outQueue ? std::min(out.bufFrames - pad, outQueue - pad) : 0;
+        outQueueMs.store(1000.0 * outQueue / out.fmt.rate);
         if (!frames) continue;
       }
       if (!render(frames)) { lost = true; break; }
@@ -596,7 +603,12 @@ static void startEngine(const std::vector<std::string>& a) {
   e->dsp.prepare((float)e->out.fmt.rate);
   { std::lock_guard<std::mutex> lk(gParamMx); e->local = gParams; e->seenSeq = gParamSeq.load(); }
   e->dsp.update(e->local, true);
-  e->target = e->in.periodFrames + std::max<UINT32>(32, e->in.periodFrames / 4);
+  // Input arrives in mic-period chunks and leaves in output-period chunks, so the backlog swings by one mic
+  // period. Its average must cover half that swing plus one output period, plus a little jitter; the target
+  // grows by itself (render()) if the input ever runs dry.
+  e->target = e->in.periodFrames / 2.0 + e->out.periodFrames * (double)e->in.fmt.rate / e->out.fmt.rate + 32;
+  e->outQueue = e->out.exclusive ? e->out.bufFrames : std::min(e->out.bufFrames, 2 * e->out.periodFrames);
+  e->outQueueMs = 1000.0 * e->outQueue / e->out.fmt.rate;
   e->running = true;
   gEngine = e;
   e->th = std::thread([e] { e->loop(); });
@@ -698,7 +710,7 @@ int main(int argc, char** argv) {
         lastStats = now;
         emit("{\"event\":\"stats\",\"underruns\":" + std::to_string(e->underruns.load()) + ",\"drops\":" + std::to_string(e->drops.load()) +
              ",\"inputGlitches\":" + std::to_string(e->discont.load()) + ",\"outputStarved\":" + std::to_string(e->starved.load()) +
-             ",\"loadAvg\":" + num(e->loadAvg.load()) + ",\"loadMax\":" + num(e->loadMax.exchange(0)) + ",\"bufferMs\":" + num(e->targetMs.load()) + "}");
+             ",\"loadAvg\":" + num(e->loadAvg.load()) + ",\"loadMax\":" + num(e->loadMax.exchange(0)) + ",\"bufferMs\":" + num(e->targetMs.load()) + ",\"outputQueueMs\":" + num(e->outQueueMs.load()) + "}");
       }
     }
 #endif

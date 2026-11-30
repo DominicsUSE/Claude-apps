@@ -50,7 +50,7 @@ async function run(h, label, input, output, mode, period, optional = false) {
   check(`${label}: level events flow (about 30/s)`, levels.length > 60, `${levels.length} in 3.2 s`);
   check(`${label}: stats events flow`, stats.length >= 2, `${stats.length}`);
   const last = stats[stats.length - 1] || {};
-  check(`${label}: audio thread keeps up`, last.loadMax != null && last.loadMax < 80, `load avg ${last.loadAvg?.toFixed(1)}%, peak ${last.loadMax?.toFixed(1)}%, input buffer ${last.bufferMs?.toFixed(2)} ms`);
+  check(`${label}: audio thread keeps up`, last.loadMax != null && last.loadMax < 80, `load avg ${last.loadAvg?.toFixed(1)}%, peak ${last.loadMax?.toFixed(1)}%, input buffer ${last.bufferMs?.toFixed(2)} ms, output queue ${last.outputQueueMs?.toFixed(2)} ms`);
   h.send('measure 7');
   let m;
   try { m = await h.wait((x) => x.event === 'measured' || x.event === 'error', 30000); } catch { m = { ok: false, message: 'no answer' }; }
