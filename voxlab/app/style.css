@@ -276,7 +276,7 @@ details.adv[open] summary h2::before { transform: rotate(90deg); }
 .board { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(var(--pad, 132px), 1fr)); }
 .board[data-size="s"] { --pad: 104px; }
 .board[data-size="l"] { --pad: 172px; }
-.pad { position: relative; aspect-ratio: 1 / 0.8; min-width: 0; border-radius: var(--r-lg); border: 1px solid var(--border); border-top: 3px solid var(--c); background: color-mix(in oklab, var(--c) 7%, var(--s3)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 18px 8px 24px; text-align: center; overflow: hidden; user-select: none; cursor: pointer; transition: background 0.1s, border-color 0.1s, transform 0.05s; }
+.pad { position: relative; aspect-ratio: 1 / 0.8; min-width: 0; border-radius: var(--r-lg); border: 1px solid var(--border); box-shadow: inset 0 3px 0 var(--c); background: color-mix(in oklab, var(--c) 7%, var(--s3)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 18px 8px 24px; text-align: center; overflow: hidden; user-select: none; cursor: pointer; transition: background 0.1s, border-color 0.1s, transform 0.05s; }
 .pad:hover { background: color-mix(in oklab, var(--c) 13%, var(--s3)); }
 .pad:active { transform: scale(0.98); }
 .pad .pad-ico { font-size: 1.75rem; line-height: 1; }
@@ -366,8 +366,8 @@ dialog.modal[open] { animation: dlg-in 0.14s var(--ease); }
 .modal-foot { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--border); flex-wrap: wrap; flex: none; }
 .modal-foot .btn.danger:first-child { margin-right: auto; }
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 6px; z-index: 80; pointer-events: none; max-width: min(380px, calc(100vw - 32px)); }
-.toast { padding: 10px 14px; border-radius: var(--r-md); background: var(--s2); border: 1px solid var(--border-strong); box-shadow: var(--shadow-pop); font-size: 0.88rem; border-left: 3px solid var(--ok); animation: toast-in 0.16s var(--ease); }
-.toast.error { border-left-color: var(--danger); }
+.toast { padding: 10px 14px; border-radius: var(--r-md); background: var(--s2); border: 1px solid var(--border-strong); box-shadow: var(--shadow-pop); font-size: 0.88rem; animation: toast-in 0.16s var(--ease); }
+.toast.error { border-color: color-mix(in oklab, var(--danger) 55%, var(--border-strong)); background: color-mix(in oklab, var(--danger) 12%, var(--s2)); }
 @keyframes toast-in { from { transform: translateY(6px); opacity: 0; } }
 .onboard-step { display: flex; flex-direction: column; gap: 14px; }
 .step-dots { display: flex; gap: 6px; }
