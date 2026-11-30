@@ -1195,7 +1195,6 @@ function viewSettings(section) {
       const per = (x) => `${x.periodFrames} frames (${x.periodMs.toFixed(2)} ms), ${x.mode}, ${x.bits}-bit ${x.float ? 'float' : 'PCM'}, ${x.channels} ch`;
       const pitchMs = Math.abs(S.voice.pitch) > 0.01 && S.audio.changerOn ? (i.pitchWindowFrames / i.rate / 2) * 1000 : 0;
       const outQ = st.outputQueueMs ?? (i.output.mode === 'exclusive' ? (i.output.bufferFrames / i.output.rate) * 1000 : 2 * i.output.periodMs);
-      const est = i.input.periodMs + (st.bufferMs || 0) + outQ + pitchMs;
       return latRows.replaceChildren(
         ...row('Engine', 'Native (WASAPI) · ' + (i.rate / 1000).toFixed(1) + ' kHz'),
         ...row('Microphone', i.input.name), ...row('Mic period', per(i.input), 'Reported by Windows for this stream'),
@@ -1204,10 +1203,10 @@ function viewSettings(section) {
         ...row('Input safety buffer', st.bufferMs != null ? ms(st.bufferMs) : 'starting', 'Grows by itself only if the microphone and output clocks drift apart'),
         ...row('Output queue', ms(outQ), 'Audio waiting in the output buffer. Two periods; grows by itself only if the output runs dry'),
         ...row('Pitch shifter', pitchMs ? ms(pitchMs) + ' (algorithm)' : 'not in use'),
-        ...row('Estimated one-way', ms(est) + ' + converters', 'Mic period + safety buffer + output queue + pitch window. The sound card\'s converters and driver add more. An estimate, not a measurement.'),
         ...row('Measured round trip', m ? `${m.ms.toFixed(1)} ms (median of ${m.runs}, ${m.min.toFixed(1)}–${m.max.toFixed(1)})` : 'not measured yet', 'A click handed to the output buffer, timed until it is read back from the microphone buffer: every buffer your voice waits in, plus the path between the devices'),
-        ...row('Path between devices', m?.deviceMs != null ? ms(m.deviceMs) : 'not measured yet', 'Part of the round trip outside VoxLab, timed with the audio device clocks: converters and air (speaker to mic), or the virtual cable'),
-        ...row('Your voice delay', m ? `about ${(m.ms + (st.bufferMs || 0) + pitchMs - (m.deviceMs || 0)).toFixed(1)} ms + converters` : 'measure first', 'Round trip + input safety buffer + pitch window, minus the speaker-to-mic path that your voice does not take'),
+        ...row('Path between devices', m?.deviceMs != null ? ms(m.deviceMs) + ' (as reported by the drivers)' : 'not measured yet', 'Part of the round trip outside VoxLab, timed with the audio device clocks: converters and air (speaker to mic), or a virtual cable. Some drivers, especially virtual ones, report these clocks loosely.'),
+        ...row('Inside VoxLab', ms(i.input.periodMs + (st.bufferMs || 0) + outQ + pitchMs), 'Mic period + input safety buffer + output queue + pitch window: the time your voice spends in VoxLab\'s buffers'),
+        ...row('Your voice delay', m ? `about ${(m.ms + (st.bufferMs || 0) + pitchMs).toFixed(1)} ms` : 'measure first', 'Measured round trip + input safety buffer + pitch window. Slightly high: it includes the speaker-to-mic path (about 0.3 ms per 10 cm), which your voice does not take.'),
         ...row('Dropouts', `${st.underruns ?? 0} input underruns, ${st.outputStarved ?? 0} output starved, ${st.inputGlitches ?? 0} reported by Windows`),
         ...row('Audio thread load', st.loadAvg != null ? `${st.loadAvg.toFixed(1)}% avg, ${st.loadMax.toFixed(1)}% peak` : 'starting'),
         ...row('Sounds playing', String(li.voices) + ' (standard engine)'));

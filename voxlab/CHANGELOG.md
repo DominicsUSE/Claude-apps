@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.1.0 (2026-11-30)
+
+**Native low-latency engine (Windows)**
+- New option in Settings > Audio engine: *Native low latency (WASAPI)*. A small separate program,
+  `voxlab-audio.exe`, captures, processes and plays your voice with WASAPI and the smallest buffers your driver
+  allows. VoxLab keeps running if it stops, and offers a restart.
+- Three Windows modes: low-latency shared (`IAudioClient3`, other apps keep working), exclusive (lowest delay)
+  and standard shared. Choose the period (smallest, 128, 256, 480 frames) and the native microphone and output.
+- Pro Audio thread scheduling, clock-drift control between mic and output, an output queue held at two
+  periods, and buffers that grow only when Windows actually runs dry.
+- Latency monitor for the native engine: the periods and formats Windows gave, safety buffer, output queue,
+  dropouts, audio-thread load, time inside VoxLab, and a measured round trip that covers every buffer.
+- Measured on Windows (virtual cable): 9.2 ms inside VoxLab in exclusive mode with 0 dropouts. See
+  `docs/PERFORMANCE.md` for what this means for total delay.
+- Limits: with the native engine the soundboard, previews and recordings use the standard engine; voice
+  recording and "hear myself" need the standard engine; reverb is algorithmic.
+
+**Tests**
+- `test/native.test.cjs` (helper protocol and voice DSP), `test/native-ui.cjs` (settings, sync, latency rows,
+  errors), `test/native-live.cjs` (real WASAPI streams on Windows through VB-CABLE in all modes). The desktop
+  test now checks the app-to-helper IPC on Windows. The static scan covers the helper's source and the DLLs it
+  imports.
+
 ## 3.0.0 (2026-11-29)
 
 **Audio**

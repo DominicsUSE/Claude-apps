@@ -1,4 +1,4 @@
-# VoxLab 3.0.0 performance, latency and resource report
+# VoxLab 3.1.0 performance, latency and resource report
 
 All numbers below were measured by the scripts in `test/` and can be re-run. Nothing here is estimated
 unless it says "estimate". Where a value depends on hardware, the hardware is named.
@@ -17,10 +17,66 @@ inside VoxLab measure your own setup.
 | Option | Evaluated | Decision |
 | --- | --- | --- |
 | Web Audio + AudioWorklet (Chromium, WASAPI shared mode on Windows) | Measured below | **Kept.** VoxLab's own processing adds under 1 ms for voices without pitch shifting, and uses under 3 % of the real-time budget. |
-| WASAPI exclusive mode / ASIO through a native module | Not implemented | It would need a native C++ audio engine, compiled and tested on Windows with real audio interfaces. It cannot be built or verified in this environment, and an untested native audio engine is the main crash risk in apps like this. Exclusive mode also takes the device away from Discord and other apps. This is the remaining path to sub-10 ms round trips. |
+| Native WASAPI engine (3.1.0) | Built and tested on Windows, see section 1a | **Added as an option** (Settings > Audio engine > Native low latency). Runs in a separate helper process so a crash there cannot take VoxLab down. |
+| ASIO | Not implemented | Needs the Steinberg ASIO SDK (licence) and per-interface drivers; WASAPI exclusive mode reaches similar buffer sizes on most hardware. |
 
 Most of the delay you hear comes from Windows' shared-mode audio engine and the device driver (usually
 10 ms buffers each way), not from VoxLab. Bluetooth headsets add 100-200 ms that no software can remove.
+
+## 1a. Native WASAPI engine (3.1.0)
+
+**How it works.** `voxlab-audio.exe` (about 1.1 MB, C++, statically linked, no dependencies beyond Windows) opens the microphone and
+the output with WASAPI and runs one audio thread with Windows' "Pro Audio" scheduling (MMCSS):
+
+- *Low-latency shared* (default): `IAudioClient3` with the smallest shared period the driver offers (often
+  128 frames / 2.67 ms on Windows 10/11 inbox drivers). Other apps keep using the device. Falls back to
+  standard shared mode if the driver has no small periods.
+- *Exclusive*: event-driven exclusive mode with the device's minimum period, format negotiation (32-bit float,
+  24/32-bit and 16-bit PCM) and the documented re-try for aligned buffer sizes. Other apps lose the device
+  while it runs.
+- *Standard shared*: Windows' 10 ms engine period.
+
+Mic and output run on separate clocks, so captured audio goes through a small ring with a resampler that
+keeps the backlog at a target: half a mic period plus one output period plus 32 frames. The target grows
+only if the input runs dry. In shared mode the output keeps two periods queued, and that grows only if the
+output starves. The voice effects are a C++ port of the standard engine with the same settings. Voices
+without pitch shifting add 0 samples of delay (`test/native.test.cjs`). Reverb is algorithmic here, so it
+sounds slightly different from the standard engine.
+
+**Measured on Windows** ([CI run](https://github.com/DominicsUSE/Claude-apps/actions/runs/46385059237), GitHub Windows Server 2022 and 2025 VMs, 48 kHz). The
+runners have no sound card, so the loop is VB-CABLE: the helper plays into "CABLE Input" and records from
+"CABLE Output". *Inside VoxLab* means mic period + input safety buffer + output queue, as reported by the
+helper. *Round trip* is a click timed from the moment VoxLab hands it to the output buffer until VoxLab reads
+it back from the mic buffer (median of 7). *Cable* is the part between the devices, timed with the device
+clocks.
+
+| Mode (periods the cable allowed) | Inside VoxLab | Round trip through VB-CABLE | Cable (device clocks) | Dropouts in about 6 s | Audio thread load |
+| --- | --- | --- | --- | --- | --- |
+| Exclusive, smallest (mic 144 / out 96 frames = 3.0 / 2.0 ms) | **9.2 ms** (3.0 + 4.2 + 2.0) both machines | 20.6 ms / 15.2 ms | 23.2 / 14.0 ms | 0 / 0 | ≤ 1.8 % peak |
+| Exclusive, 128-frame output | 10.5 ms / 11.8 ms | 18.9 ms / 13.2 ms | 20.4 / 13.6 ms | 0 / 2 (the input buffer grew 4.8 → 6.2 ms by itself) | ≤ 2.2 % |
+| Low-latency shared (mic 480 = the cable's minimum, out 128) | 26.3 ms / 29.7 ms | 71.1 ms / 74.4 ms | 44.6 / 50.8 ms | 4 / 9, all while the input buffer settled at start | ≤ 0.7 % |
+| Standard shared (480 / 480) | 45.7 ms / 51.0 ms | 106.4 ms / 118.9 ms | 58.1 / 63.2 ms | 10 / 15 at start (output queue settling) | ≤ 0.6 % |
+
+Values are Server 2022 / Server 2025. Exclusive mode gave the cable's own minimum periods; low-latency shared
+could not go below 480 frames on the cable's recording side. In exclusive mode on the virtual cable, the
+device-clock time was sometimes larger than the whole software round trip, so those driver clocks are loose.
+Treat that column as indicative only.
+
+**What this means for "under 10 ms".**
+
+- **VoxLab's own part is under 10 ms in exclusive mode**: 9.2 ms at the smallest periods the cable offered.
+  On hardware with 2 ms (96-frame) exclusive periods on both sides, the same formula gives about 7.7 ms.
+- **Your total mic-to-ear delay** adds your sound card's converters and driver, often 1-5 ms on USB
+  headsets and interfaces. A total under 10 ms needs exclusive mode, hardware with about 2-3 ms periods, and
+  a voice without pitch shifting. **This was not verified on physical hardware**: the runners have no sound
+  card. Settings > Latency monitor > Measure round trip measures it on your PC.
+- **Through VB-CABLE (Discord, games)**, the cable itself added 14-63 ms in these tests, so under 10 ms is not
+  possible through it here. Physical routing does not have this cost: a second sound card, an interface's
+  loopback, or "hear myself" on the same headset.
+- **Pitch-shifted voices cannot be under 10 ms** in either engine: the pitch shifter needs 12-25 ms of past
+  audio.
+- Low-latency shared mode depends on the driver offering small shared periods. Many inbox Windows 10/11 drivers
+  do; VB-CABLE's recording side does not.
 
 ## 2. Latency: what changed and what was measured
 
@@ -102,6 +158,6 @@ real hardware is still recommended.
 | UI interaction < 100 ms | **Met**: worst 28-37 ms in stress; one-time 45 ms per new room size |
 | Page switch < 200 ms | **Met**: ≤ 45 ms |
 | No interruption on preset switch | **Met in tests**: parameters glide, effects cross-fade; needs a listening check on real hardware |
-| < 10 ms round trip | **Not met through Chromium**: VoxLab's own processing is < 1 ms for most voices, but Windows shared-mode buffers set the floor. Needs the native WASAPI exclusive/ASIO engine described in section 1 |
-| No underruns | **Not measurable here** (no sound card; Chromium does not report underruns) |
+| < 10 ms round trip | **VoxLab's part met** with the native engine in exclusive mode: 9.2 ms of buffering, 0 dropouts on Windows (virtual cable). **Total mic-to-ear not verified**: it adds the sound card's converters, needs hardware with about 2-3 ms periods and a voice without pitch shifting, and is not reachable through VB-CABLE (+14-63 ms measured). Not reachable through Chromium (standard engine) |
+| No underruns | Standard engine: **not measurable** (Chromium does not report underruns). Native engine: **0 in exclusive mode at the smallest periods** on both Windows runners. Shared modes had 4-15 at start while the buffers adapted |
 | Stable memory | **Met over 2 minutes**; longer soak not done |

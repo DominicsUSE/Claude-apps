@@ -117,7 +117,7 @@ const MOCK = () => {
   check('measure uses the native engine', (await log()).some(([c]) => c === 'measure'));
   await page.waitForTimeout(1100);
   const lat2 = (await page.locator('#sec-latency').innerText()).replace(/\s+/g, ' ');
-  check('round trip, device path and voice delay shown', /Path between devices 1\.2 ms/.test(lat2) && /Your voice delay about 8\.7 ms/.test(lat2), lat2.match(/Measured round trip.{0,160}/)?.[0]);
+  check('round trip, device path and voice delay shown', /Path between devices 1\.2 ms/.test(lat2) && /Your voice delay about 9\.9 ms/.test(lat2) && /Inside VoxLab 9\.5 ms/.test(lat2), lat2.match(/Measured round trip.{0,160}/)?.[0]);
 
   // Mode change restarts with the new mode.
   await page.evaluate(() => window.__nativeLog.length = 0);

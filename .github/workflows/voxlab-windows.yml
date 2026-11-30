@@ -153,6 +153,8 @@ jobs:
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
           "- Built $($exe.Name) ($([math]::Round($exe.Length / 1MB)) MB), SHA-256 $hash" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           npx --yes @electron/fuses read --app dist/win-unpacked/VoxLab.exe
+          if (-not (Test-Path dist/win-unpacked/resources/voxlab-audio.exe)) { throw "The native helper is missing from the package" }
+          "- Package includes resources/voxlab-audio.exe" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
       - name: Launch the packaged, hardened app
         if: ${{ !cancelled() }}

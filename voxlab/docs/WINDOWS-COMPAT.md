@@ -1,4 +1,4 @@
-# VoxLab 3.0.0 Windows compatibility report
+# VoxLab 3.1.0 Windows compatibility report
 
 ## Where VoxLab was tested on Windows
 
@@ -11,8 +11,33 @@ machines:
 | windows-2025 | Windows Server 2025 10.0.26100 (Windows 11 code base) | AMD EPYC 9V45 |
 
 These are real Windows installations (virtual machines), not emulation. They have **no sound card,
-microphone or speakers**, so audio uses Chromium's fake capture device, and they run with administrator
+microphone or speakers**. The standard engine uses Chromium's fake capture device. They run with administrator
 rights in a session without a person at the screen.
+
+For the native engine, CI starts the Windows Audio service and installs VB-CABLE, a signed virtual audio
+cable. Its "CABLE Input" playback device feeds its "CABLE Output" recording device, so the native engine runs
+through Windows' real audio stack. CI also turns on "Let desktop apps access your microphone", which is off
+on the runner image.
+
+## 3.1.0 native engine on Windows
+
+[CI run 46385059237](https://github.com/DominicsUSE/Claude-apps/actions/runs/46385059237): the helper was built on each runner with MinGW-w64 and tested there.
+
+| Test | Windows Server 2022 | Windows Server 2025 |
+| --- | --- | --- |
+| Build `voxlab-audio.exe`; imports only KERNEL32, ole32, AVRT, msvcrt | Pass | Pass |
+| Protocol + voice DSP tests (`test/native.test.cjs`) | 20/20 | 20/20 |
+| Native settings UI (`test/native-ui.cjs`) | 24/24 | 24/24 |
+| Device list: VB-CABLE found with its WASAPI periods (recording: shared min 480, exclusive min 144 frames; playback: shared min 128, exclusive min 96) | Pass | Pass |
+| Low-latency shared, standard shared, exclusive (smallest and 128 frames): start, level/stats events, round trip measured, clean stop | Pass | Pass |
+| Settings changed 40 times while streaming: no errors | Pass | Pass |
+| Desktop app talks to the real helper (device list through the app) | Pass | Pass |
+| Packaged exe includes the helper (`resources/voxlab-audio.exe`) | Pass | Pass |
+
+First native run: the microphone failed with "Access was denied". The runner image blocks desktop apps from
+the microphone. VoxLab showed the right message, which points to Windows Settings > Privacy & security >
+Microphone, and the run passed once access was allowed. Latency and dropout numbers are in
+[PERFORMANCE.md](PERFORMANCE.md) section 1a.
 
 ## Results
 
@@ -50,6 +75,7 @@ approximate.
 | Area | Status |
 | --- | --- |
 | Real microphones (USB headsets, laptop mics), real speakers/headphones | Not tested: runners have no audio hardware |
+| Native engine with real sound cards: small shared periods, exclusive mode, total mic-to-ear delay, dropouts under load | Not tested on hardware. Tested only through VB-CABLE on the runners |
 | Bluetooth audio devices | Not tested |
 | Sample rates other than the default (44.1/48/96 kHz devices) and different drivers | Not tested |
 | Windows microphone privacy setting (Settings > Privacy > Microphone) on/off | Not tested: runners have no microphone. VoxLab shows a specific message when access is blocked |

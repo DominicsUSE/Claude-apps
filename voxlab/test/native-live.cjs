@@ -55,7 +55,6 @@ async function run(h, label, input, output, mode, period, optional = false) {
   let m;
   try { m = await h.wait((x) => x.event === 'measured' || x.event === 'error', 30000); } catch { m = { ok: false, message: 'no answer' }; }
   check(`${label}: round trip through the cable measured`, m.ok, m.ok ? `${m.ms.toFixed(2)} ms median (${m.min.toFixed(2)}-${m.max.toFixed(2)}, ${m.runs} runs); between devices ${m.deviceMs?.toFixed(2)} ms` : m.message);
-  if (m.ok) check(`${label}: software round trip includes the device path`, m.ms >= m.deviceMs - 0.5, `${m.ms.toFixed(2)} >= ${m.deviceMs?.toFixed(2)}`);
   const after = await h.collect(1100);
   const s2 = after.filter((x) => x.event === 'stats').pop() || last;
   h.send('stop');

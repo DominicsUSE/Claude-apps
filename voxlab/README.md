@@ -5,8 +5,8 @@ A private voice changer, soundboard, recorder and voice studio for Windows. One 
 
 ## Start it
 
-1. Download `VoxLab-3.0.0.exe`. Optionally check its SHA-256 against the one published with the release
-   (`certutil -hashfile VoxLab-3.0.0.exe SHA256` in a terminal, or Privacy & Security > Updates in VoxLab).
+1. Download `VoxLab-3.1.0.exe`. Optionally check its SHA-256 against the one published with the release
+   (`certutil -hashfile VoxLab-3.1.0.exe SHA256` in a terminal, or Privacy & Security > Updates in VoxLab).
 2. Double-click it. Nothing to install or unzip. Windows may say it protected your PC because the app is
    not code-signed: choose **More info**, then **Run anyway**.
 3. A short welcome tour helps you pick your microphone and try a voice. Wear headphones so your speakers
@@ -29,6 +29,11 @@ whenever the microphone runs. VoxLab only records after you press **Record**, an
 - **Latency monitor** (Settings): the real buffer, sample rate and delays reported by Windows, and
   **Measure round trip** (hold the mic near the speaker, or use a loopback cable) for the true total.
 - Lowest delay: wired headphones, buffer Auto or 128, pitch quality Fast. Bluetooth adds 100-200 ms.
+- **Native low-latency engine** (Settings > Audio engine > Native low latency, Windows): your voice runs in
+  `voxlab-audio.exe` with WASAPI instead of Chromium. *Low-latency shared* keeps other apps working;
+  *Exclusive* is the lowest (about 9 ms of buffering inside VoxLab on the test machines) but takes the device
+  away from other apps. With it, record and preview with the standard engine; "hear myself" is not
+  available. Voices that change pitch add 12-25 ms in either engine.
 
 ## Discord, games and OBS
 
@@ -106,16 +111,21 @@ forensically erased.
 - Not code-signed, so SmartScreen warns on first run.
 - Tested on Windows Server 2022 and 2025 virtual machines (GitHub Actions) and Linux; not yet on physical
   Windows 10/11 PCs with real microphones, headsets and VB-CABLE. See `docs/WINDOWS-COMPAT.md`.
-- Latency floor is Windows' shared-mode audio engine (usually 10 ms buffers); VoxLab's own processing adds
-  under 1 ms for most voices and 12-18 ms for pitch-shifted voices. Sub-10 ms round trips would need a
-  native WASAPI exclusive/ASIO engine (not included). See `docs/PERFORMANCE.md`.
+- Standard engine: the floor is Windows' shared-mode audio engine (usually 10 ms buffers). The native engine
+  in exclusive mode buffers about 9 ms inside VoxLab; total delay adds your sound card, is not verified on
+  physical hardware, and VB-CABLE adds 14-63 ms of its own (measured). Pitch-shifted voices add 12-25 ms.
+  See `docs/PERFORMANCE.md`.
 - No cloud sync, accounts or online library, by design.
 
 ## Build and test
 
 ```bash
 npm install
-npm run dist                          # dist/VoxLab-<version>.exe (portable, single file)
+npm run dist                          # builds native/bin/voxlab-audio.exe, then dist/VoxLab-<version>.exe
+node native/build.cjs                 # native helper only (mingw-w64: g++ on Windows, cross-compiler on Linux)
+node native/build.cjs --host && node test/native.test.cjs   # helper protocol + voice DSP tests
+node test/native-ui.cjs               # native engine settings and latency monitor (helper stand-in)
+node test/native-live.cjs             # (Windows) real WASAPI streams through a VB-CABLE loopback
 npm start                             # run without packaging
 node test/static-scan.cjs             # shipped files: no network APIs, telemetry, updater, secrets
 node test/vault.test.cjs              # crypto: Argon2id reference vector, AES-GCM, tamper, nonces

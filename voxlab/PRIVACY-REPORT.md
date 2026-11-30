@@ -1,4 +1,4 @@
-# VoxLab privacy verification report (3.0.0)
+# VoxLab privacy verification report (3.1.0)
 
 This report lists what was tested, how, and what remains outside VoxLab's control. Every test is in
 `test/` and can be re-run by anyone.
@@ -21,6 +21,18 @@ This report lists what was tested, how, and what remains outside VoxLab's contro
 | Data stays in one documented folder | Electron `userData`; portable mode moves it next to the exe | `test/electron.cjs`, `test/portable.sh` (packaged build) | Correct folder; moves both ways; no copies left behind |
 | "Remove all VoxLab data" removes it | Clears storage, then deletes the data folder after quitting | `test/electron.cjs` | Folder gone |
 | Hardened release build | Electron fuses | `npx @electron/fuses read` on `VoxLab.exe` | RunAsNode, NODE_OPTIONS and inspect flags disabled; OnlyLoadAppFromAsar and cookie encryption enabled |
+
+## 3.1.0: the native audio helper
+
+3.1.0 adds `voxlab-audio.exe`, a separate program that VoxLab starts for the native engine.
+
+| Check | Result |
+| --- | --- |
+| DLLs the helper imports (read from the built exe, `test/static-scan.cjs` and CI `objdump -p`) | `KERNEL32`, `ole32`, `AVRT`, `msvcrt` only. No `ws2_32`, `winhttp`, `wininet`, `urlmon`, `dnsapi` or any other networking DLL, so it cannot open a connection |
+| Helper source scan | No socket, HTTP, DNS or download calls and no URLs. It writes no files. It reads files only in the offline test mode (`--process`) used by `test/native.test.cjs`, and the app never starts it that way |
+| What the app can send it | Fixed line commands built in `main.js` from validated values: device ids (letters, digits, `{}.#_-`), mode names, numbers and known setting names. Anything else is refused before it reaches the helper (`test/electron.cjs`) |
+| What it sends back | Device names, levels, buffer sizes, dropout counts, round-trip timings. No audio leaves the helper except to the output device you chose |
+| Windows network check and firewall test | Run with the helper built and available. 0 outbound connections from any VoxLab process (`docs/WINDOWS-COMPAT.md`) |
 
 ## 3.0.0 privacy regression check
 
