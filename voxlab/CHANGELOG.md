@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.3.0 (2026-11-30)
+
+- Pitch shifter (both engines) matches splice points on audio already played: the crossfade no longer adds
+  delay. Average 2.8-6.1 ms (about half the voice's pitch period), 1.5-4.4 ms measured from outside.
+- Native engine measures the real voice path (PC clock, conservative) and shows it live in Settings with the
+  pitch shifter included; device-clock timing shown as a second value.
+- Native buffers: input safety margin 16 frames, shared output queue one period + 1 ms, both adaptive.
+- "Set up lowest latency" button: native engine, exclusive mode, smallest periods.
+- Measured on Windows (VB-CABLE): 6.9-7.2 ms voice path in exclusive mode; with pitch about 10 ms for higher
+  voices and 11-13 ms for typical voices on that cable's 3 / 2 ms periods. See `docs/PERFORMANCE.md` section 0.
+
 ## 3.2.0 (2026-11-30)
 
 **Low-latency pitch shifter (both engines)**

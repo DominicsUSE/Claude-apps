@@ -1,4 +1,4 @@
-# VoxLab 3.2.0 performance, latency and resource report
+# VoxLab 3.3.0 performance, latency and resource report
 
 All numbers below were measured by the scripts in `test/` and can be re-run. Nothing here is estimated
 unless it says "estimate". Where a value depends on hardware, the hardware is named.
@@ -81,6 +81,49 @@ whole software round trip, so these virtual-driver clocks are loose: treat that 
   is reachable only for voices without pitch shifting.
 - Low-latency shared mode depends on the driver offering small shared periods. Many inbox Windows 10/11 drivers
   do; VB-CABLE's recording side does not.
+
+## 0. Pitch voices under 10 ms? (3.3.0 summary)
+
+3.3.0 cuts both parts of the delay and measures the result in the app:
+
+1. **Pitch shifter at about half a voice period.** Splice points are matched on audio that has already been
+   played, so the crossfade no longer adds delay. At large upward shifts the crossfade is shortened so the
+   fading-out read head runs at most 1 ms ahead. Average delay: **2.8-6.1 ms** at 100-220 Hz, -12 to +12
+   semitones (about P/2 for a pitch period P), and **1.5-4.4 ms** measured from outside (`test/dsp-bench.cjs`,
+   `test/native.test.cjs`). A seamless splice must move by a whole waveform period, so about P/2 is the floor
+   for this kind of shifter.
+2. **Smaller native buffers.** The input safety margin went from 32 to 16 frames. In shared mode the output
+   queue is now one period + 1 ms (was two periods). Both grow by themselves if Windows runs dry.
+3. **Measured voice path.** The helper times each sample from its recording to its playback with the PC clock
+   (QPC), plus the audio queued ahead of it. This is conservative: it assumes the sample was recorded at the
+   latest, just before Windows delivered it. Settings shows it live, pitch shifter included. The drivers'
+   own device-clock timing is shown next to it; on VB-CABLE it read lower than VoxLab's own buffers, so it is
+   not used for the headline.
+
+**Measured on Windows** ([CI run 46412886159](https://github.com/DominicsUSE/Claude-apps/actions/runs/46412886159), VB-CABLE loopback, Server 2022 / 2025):
+
+| Mode (cable's periods) | Voice path, PC clock | + pitch shifter for a 220 / 150 / 100 Hz voice | Dropouts |
+| --- | --- | --- | --- |
+| Exclusive, smallest (mic 3.0 ms / out 2.0 ms) | **7.2 / 6.9 ms** | **≈ 9.7-10.5** / ≈ 10.8-11.6 / ≈ 12.5-13.3 ms | 0 / 0 |
+| Exclusive, 128-frame output | 8.3 / 9.0 ms | ≈ 11-12 / 12-13 / 14-15 ms | 0 / 0 |
+| Low-latency shared (mic 10 ms, the cable's minimum) | 18.0 / 21.7 ms | +2.8-6.1 ms | at start only |
+| Standard shared | 36.9 / 44.6 ms | +2.8-6.1 ms | at start only |
+
+The pitch figures are the shifter's measured averages from the offline tests (it needs a voice, which the
+loopback cannot supply), added to the live buffer measurement.
+
+**Verdict.**
+
+- **On these test machines' virtual cable** (3 ms / 2 ms minimum periods), pitch voices land at about 10 ms
+  for higher voices (220 Hz) and 11-13 ms for typical and low voices. Under 10 ms for every pitch voice is
+  **not reached on this hardware**.
+- **On a sound card with 1.33 ms (64-frame) exclusive periods**, the same structure gives about 4 ms of
+  buffers. Pitch voices then come in under 10 ms for voices down to about 90 Hz. This is calculated, **not
+  measured**: the runners have no such hardware. The in-app readout shows the real value on your PC.
+- The floor is structural: the input buffer must cover half a mic period plus one output period, and a
+  seamless pitch splice needs about half a voice period. Only smaller periods (hardware) lower the first part.
+- Your sound card's converters add about 1-3 ms on top. VB-CABLE adds 10-60 ms of its own when you route to
+  Discord through it.
 
 ## 2a. Low-latency pitch shifter (3.2.0)
 

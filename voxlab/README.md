@@ -33,7 +33,9 @@ whenever the microphone runs. VoxLab only records after you press **Record**, an
   `voxlab-audio.exe` with WASAPI instead of Chromium. *Low-latency shared* keeps other apps working;
   *Exclusive* is the lowest (about 9 ms of buffering inside VoxLab on the test machines) but takes the device
   away from other apps. With it, record and preview with the standard engine; "hear myself" is not
-  available. Voices that change pitch add about 3-8 ms (the pitch shifter) in either engine.
+  available. Voices that change pitch add about half their pitch period (about 3-6 ms) in either engine.
+  Settings shows your measured voice delay live. **Set up lowest latency** picks exclusive mode and the smallest
+  periods. Pitch voices under 10 ms need a sound card with about 1-2 ms periods.
 
 ## Discord, games and OBS
 
