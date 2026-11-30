@@ -21,13 +21,14 @@ on the runner image.
 
 ## 3.1.0 native engine on Windows
 
-[CI run 46385059237](https://github.com/DominicsUSE/Claude-apps/actions/runs/46385059237): the helper was built on each runner with MinGW-w64 and tested there.
+[CI run 46386808991](https://github.com/DominicsUSE/Claude-apps/actions/runs/46386808991) (every step passed on both machines): the helper was built on each runner with MinGW-w64 and tested there.
 
 | Test | Windows Server 2022 | Windows Server 2025 |
 | --- | --- | --- |
 | Build `voxlab-audio.exe`; imports only KERNEL32, ole32, AVRT, msvcrt | Pass | Pass |
 | Protocol + voice DSP tests (`test/native.test.cjs`) | 20/20 | 20/20 |
 | Native settings UI (`test/native-ui.cjs`) | 24/24 | 24/24 |
+| Live WASAPI tests (`test/native-live.cjs`) | 28/28 | 28/28 |
 | Device list: VB-CABLE found with its WASAPI periods (recording: shared min 480, exclusive min 144 frames; playback: shared min 128, exclusive min 96) | Pass | Pass |
 | Low-latency shared, standard shared, exclusive (smallest and 128 frames): start, level/stats events, round trip measured, clean stop | Pass | Pass |
 | Settings changed 40 times while streaming: no errors | Pass | Pass |
@@ -41,8 +42,10 @@ Microphone, and the run passed once access was allowed. Latency and dropout numb
 
 ## Results
 
-Final run: [run 5](https://github.com/DominicsUSE/Claude-apps/actions/runs/46318701577), same app code as
-the delivered exe. Every step passed on both machines.
+3.0.0 final run: [run 5](https://github.com/DominicsUSE/Claude-apps/actions/runs/46318701577). Every step passed on both
+machines. For 3.1.0 every step below passed again in
+[run 46386808991](https://github.com/DominicsUSE/Claude-apps/actions/runs/46386808991), the build of the delivered exe, with the
+native helper built and available to the app.
 
 | Test | Windows Server 2022 | Windows Server 2025 |
 | --- | --- | --- |
@@ -53,7 +56,7 @@ the delivered exe. Every step passed on both machines.
 | Desktop tests again with Windows Firewall blocking all outbound traffic for the app | Pass | Pass |
 | Build the single portable exe; read its Electron fuses | Pass (fuses as intended) | Pass |
 | Launch the packaged, hardened `VoxLab.exe` | Pass: window in about 1.5 s, renderer ready, `%APPDATA%\VoxLab` created | Pass |
-| Launch the single portable `VoxLab-3.0.0.exe` | Pass: window within about 12 s on first launch (it unpacks itself first) | Pass: within about 9 s |
+| Launch the single portable `VoxLab-<version>.exe` | Pass: window within about 12 s on first launch (it unpacks itself first) | Pass: within about 9 s |
 
 Run history: runs 1-3 failed on the two Windows-only problems below, which were fixed and pass from run 4
 on. In run 2, the network check on Server 2025 once timed out waiting for the vault to be created; it did not

@@ -43,24 +43,27 @@ output starves. The voice effects are a C++ port of the standard engine with the
 without pitch shifting add 0 samples of delay (`test/native.test.cjs`). Reverb is algorithmic here, so it
 sounds slightly different from the standard engine.
 
-**Measured on Windows** ([CI run](https://github.com/DominicsUSE/Claude-apps/actions/runs/46385059237), GitHub Windows Server 2022 and 2025 VMs, 48 kHz). The
-runners have no sound card, so the loop is VB-CABLE: the helper plays into "CABLE Input" and records from
-"CABLE Output". *Inside VoxLab* means mic period + input safety buffer + output queue, as reported by the
-helper. *Round trip* is a click timed from the moment VoxLab hands it to the output buffer until VoxLab reads
-it back from the mic buffer (median of 7). *Cable* is the part between the devices, timed with the device
-clocks.
+**Measured on Windows** (CI runs [46385059237](https://github.com/DominicsUSE/Claude-apps/actions/runs/46385059237)
+and [46386808991](https://github.com/DominicsUSE/Claude-apps/actions/runs/46386808991): GitHub Windows Server 2022
+and 2025 VMs, 48 kHz, 4 runs per mode). The runners have no sound card, so the loop is VB-CABLE: the helper
+plays into "CABLE Input" and records from "CABLE Output".
 
-| Mode (periods the cable allowed) | Inside VoxLab | Round trip through VB-CABLE | Cable (device clocks) | Dropouts in about 6 s | Audio thread load |
+- *Inside VoxLab*: mic period + input safety buffer + output queue, as the helper reports them.
+- *Round trip*: a click timed from the moment VoxLab hands it to the output buffer until VoxLab reads it back
+  from the mic buffer (median of 7).
+- *Cable*: the part between the devices, timed with the device clocks.
+
+| Mode (periods the cable allowed) | Inside VoxLab | Round trip through VB-CABLE | Cable (device clocks) | Dropouts in about 6 s | Audio thread peak load |
 | --- | --- | --- | --- | --- | --- |
-| Exclusive, smallest (mic 144 / out 96 frames = 3.0 / 2.0 ms) | **9.2 ms** (3.0 + 4.2 + 2.0) both machines | 20.6 ms / 15.2 ms | 23.2 / 14.0 ms | 0 / 0 | ≤ 1.8 % peak |
-| Exclusive, 128-frame output | 10.5 ms / 11.8 ms | 18.9 ms / 13.2 ms | 20.4 / 13.6 ms | 0 / 2 (the input buffer grew 4.8 → 6.2 ms by itself) | ≤ 2.2 % |
-| Low-latency shared (mic 480 = the cable's minimum, out 128) | 26.3 ms / 29.7 ms | 71.1 ms / 74.4 ms | 44.6 / 50.8 ms | 4 / 9, all while the input buffer settled at start | ≤ 0.7 % |
-| Standard shared (480 / 480) | 45.7 ms / 51.0 ms | 106.4 ms / 118.9 ms | 58.1 / 63.2 ms | 10 / 15 at start (output queue settling) | ≤ 0.6 % |
+| Exclusive, smallest (mic 144 / out 96 frames = 3.0 / 2.0 ms) | **9.2 ms in all 4 runs** (3.0 + 4.2 + 2.0) | 15.2-29.9 ms | 14.0-32.5 ms | **0 in all 4 runs** | ≤ 2.1 % |
+| Exclusive, 128-frame output | 10.5-13.2 ms | 13.2-30.6 ms | 13.6-31.4 ms | 0-4 (the input buffer then grew by itself) | ≤ 2.2 % |
+| Low-latency shared (mic 480 = the cable's minimum, out 128) | 26.3-29.7 ms | 71.1-74.4 ms | 44.6-50.8 ms | 4-9, all while the input buffer settled at start | ≤ 0.7 % |
+| Standard shared (480 / 480) | 45.7-55.7 ms | 100.7-118.9 ms | 52.4-63.2 ms | 6-15 at start, while the buffers settled | ≤ 0.9 % |
 
-Values are Server 2022 / Server 2025. Exclusive mode gave the cable's own minimum periods; low-latency shared
-could not go below 480 frames on the cable's recording side. In exclusive mode on the virtual cable, the
-device-clock time was sometimes larger than the whole software round trip, so those driver clocks are loose.
-Treat that column as indicative only.
+Exclusive mode got the cable's own minimum periods. Low-latency shared could not go below 480 frames on the
+cable's recording side. VB-CABLE's own delay changed from run to run (14-33 ms in exclusive mode), while
+VoxLab's part stayed the same. In exclusive mode the device-clock time was sometimes a little larger than the
+whole software round trip, so these virtual-driver clocks are loose: treat that column as indicative.
 
 **What this means for "under 10 ms".**
 
@@ -158,6 +161,6 @@ real hardware is still recommended.
 | UI interaction < 100 ms | **Met**: worst 28-37 ms in stress; one-time 45 ms per new room size |
 | Page switch < 200 ms | **Met**: ≤ 45 ms |
 | No interruption on preset switch | **Met in tests**: parameters glide, effects cross-fade; needs a listening check on real hardware |
-| < 10 ms round trip | **VoxLab's part met** with the native engine in exclusive mode: 9.2 ms of buffering, 0 dropouts on Windows (virtual cable). **Total mic-to-ear not verified**: it adds the sound card's converters, needs hardware with about 2-3 ms periods and a voice without pitch shifting, and is not reachable through VB-CABLE (+14-63 ms measured). Not reachable through Chromium (standard engine) |
-| No underruns | Standard engine: **not measurable** (Chromium does not report underruns). Native engine: **0 in exclusive mode at the smallest periods** on both Windows runners. Shared modes had 4-15 at start while the buffers adapted |
+| < 10 ms round trip | **VoxLab's part met** with the native engine in exclusive mode: 9.2 ms of buffering and 0 dropouts in all 4 Windows runs (virtual cable). **Total mic-to-ear not verified**: it adds the sound card's converters, needs hardware with about 2-3 ms periods and a voice without pitch shifting, and is not reachable through VB-CABLE (+14-63 ms measured). Not reachable through Chromium (standard engine) |
+| No underruns | Standard engine: **not measurable** (Chromium does not report underruns). Native engine: **0 in exclusive mode at the smallest periods** in all 4 Windows runs. Shared modes had 4-15 at start while the buffers adapted |
 | Stable memory | **Met over 2 minutes**; longer soak not done |
