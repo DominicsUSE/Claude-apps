@@ -51,7 +51,7 @@ async function run(h, label, input, output, mode, period, optional = false) {
   check(`${label}: stats events flow`, stats.length >= 2, `${stats.length}`);
   const last = stats[stats.length - 1] || {};
   check(`${label}: audio thread keeps up`, last.loadMax != null && last.loadMax < 80, `load avg ${last.loadAvg?.toFixed(1)}%, peak ${last.loadMax?.toFixed(1)}%, input buffer ${last.bufferMs?.toFixed(2)} ms, output queue ${last.outputQueueMs?.toFixed(2)} ms`);
-  check(`${label}: voice path measured with the device clocks`, last.voicePathMs > 0 && last.voicePathMs < 500, `${last.voicePathMs?.toFixed(2)} ms from recorded to played`);
+  check(`${label}: voice path measured with the device clocks`, last.voicePathMs > 0 && last.voicePathMs < 500, `PC clock ${last.voicePathMs?.toFixed(2)} ms, device clocks ${last.deviceVoicePathMs?.toFixed(2)} ms`);
   h.send('measure 7');
   let m;
   try { m = await h.wait((x) => x.event === 'measured' || x.event === 'error', 30000); } catch { m = { ok: false, message: 'no answer' }; }

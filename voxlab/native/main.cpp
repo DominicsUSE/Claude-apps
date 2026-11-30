@@ -429,8 +429,9 @@ struct Engine {
   UINT32 outQueue = 0;
   // Measured voice path: when each captured sample was recorded (capture clock) and when it plays (output clock),
   // both in QPC time. capIdx/capQpc remember where each capture packet starts in the ring.
-  uint64_t capIdx[256] = {}; double capQpc[256] = {}; unsigned capHead = 0;
-  UINT64 clockFreq = 0; double vpEma = 0; std::atomic<double> voicePathMs{0};
+  // capDel is when VoxLab received the packet (QPC, 100 ns); capQpc is the driver's timestamp of its first sample.
+  uint64_t capIdx[256] = {}; double capQpc[256] = {}, capDel[256] = {}; UINT32 capN[256] = {}; unsigned capHead = 0;
+  UINT64 clockFreq = 0; double vpEma = 0, vpDevEma = 0; std::atomic<double> voicePathMs{0}, deviceVoicePathMs{0};
   std::atomic<double> outQueueMs{0};
   std::atomic<double> pitchMs{0}; // pitch shifter's average delay (0 when not shifting)
   // round-trip measurement
@@ -463,7 +464,7 @@ struct Engine {
       LARGE_INTEGER nowQ; QueryPerformanceCounter(&nowQ);
       const double now100 = nowQ.QuadPart * 1e7 / qpcFreq;
       if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) discont++;
-      if (!(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) && qpc) { capIdx[capHead & 255] = rw; capQpc[capHead & 255] = (double)qpc; capHead++; }
+      { const unsigned j = capHead & 255; capIdx[j] = rw; capN[j] = frames; capDel[j] = now100; capQpc[j] = (!(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) && qpc) ? (double)qpc : 0; capHead++; }
       const int bpf = in.fmt.ch * in.fmt.container / 8, bps = in.fmt.container / 8;
       for (UINT32 i = 0; i < frames; i++) {
         float x = 0;
@@ -488,7 +489,7 @@ struct Engine {
     return true;
   }
 
-  bool render(UINT32 frames) {
+  bool render(UINT32 frames, UINT32 pad) {
     BYTE* data = nullptr;
     HRESULT hr = out.rc->GetBuffer(frames, &data);
     if (hr == AUDCLNT_E_DEVICE_INVALIDATED) { lostWhich = "output"; return false; }
@@ -501,7 +502,7 @@ struct Engine {
     const double fill = (double)rw - rpos;
     if (!primed) { if (fill >= target) primed = true; }
     double step = baseStep;
-    if (primed) measureVoicePath();
+    if (primed) measureVoicePath(t0.QuadPart * 1e7 / qpcFreq, pad);
     if (primed) {
       const double err = (fill - target) / target;
       adj = adj * 0.98 + vox::clampf((float)(err * 0.002), -0.004f, 0.004f) * 0.02;
@@ -554,24 +555,29 @@ struct Engine {
     return true;
   }
 
-  // Voice path for the samples about to be rendered: recorded at tCap (capture device clock), played at tPlay
-  // (output device clock, first frame of this buffer). Excludes the pitch shifter, which reports separately.
-  void measureVoicePath() {
-    if (!out.clock || !clockFreq) return;
-    double tCap = -1;
+  // Voice path for the first sample about to be rendered, in two ways:
+  //  - PC clock (main value, driver-independent): the sample is assumed recorded just before VoxLab received its
+  //    packet (so its age is a lower bound by the driver's own capture buffering), and it plays after the audio
+  //    already queued ahead of it: exclusive mode, the buffer playing now (one period); shared mode, the queued
+  //    frames plus one period of Windows' audio engine.
+  //  - device clocks (secondary): the driver's capture timestamp to the output clock's play time. Some drivers,
+  //    virtual ones especially, report these loosely.
+  // Both exclude the pitch shifter, which reports separately.
+  void measureVoicePath(double now100, UINT32 pad) {
     const uint64_t idx = (uint64_t)rpos;
-    for (unsigned k = 0; k < 256 && k < capHead; k++) {
-      const unsigned j = (capHead - 1 - k) & 255;
-      if (capIdx[j] <= idx) { tCap = capQpc[j] + (rpos - (double)capIdx[j]) * 1e7 / in.fmt.rate; break; }
-    }
+    int j = -1;
+    for (unsigned k = 0; k < 256 && k < capHead; k++) { const unsigned c = (capHead - 1 - k) & 255; if (capIdx[c] <= idx) { j = (int)c; break; } }
+    if (j < 0) return;
+    const double tRec = capDel[j] - ((double)capIdx[j] + capN[j] - rpos) * 1e7 / in.fmt.rate;
+    const double outWait = out.exclusive ? (double)out.periodFrames / out.fmt.rate : (double)(pad + out.periodFrames) / out.fmt.rate;
+    const double ms = (now100 - tRec) / 1e4 + outWait * 1000;
+    if (ms > 0 && ms < 1000) { vpEma = vpEma ? vpEma + (ms - vpEma) * 0.02 : ms; voicePathMs.store(vpEma); }
     UINT64 pos = 0, qpcPos = 0;
-    if (tCap < 0 || FAILED(out.clock->GetPosition(&pos, &qpcPos)) || !qpcPos) return;
-    const double posFrames = (double)pos * out.fmt.rate / clockFreq;
-    const double tPlay = (double)qpcPos + ((double)renderFrames - posFrames) * 1e7 / out.fmt.rate;
-    const double ms = (tPlay - tCap) / 1e4;
-    if (ms <= 0 || ms > 1000) return;
-    vpEma = vpEma ? vpEma + (ms - vpEma) * 0.02 : ms;
-    voicePathMs.store(vpEma);
+    if (!capQpc[j] || !out.clock || !clockFreq || FAILED(out.clock->GetPosition(&pos, &qpcPos)) || !qpcPos) return;
+    const double tCap = capQpc[j] + (rpos - (double)capIdx[j]) * 1e7 / in.fmt.rate;
+    const double tPlay = (double)qpcPos + ((double)renderFrames - (double)pos * out.fmt.rate / clockFreq) * 1e7 / out.fmt.rate;
+    const double dms = (tPlay - tCap) / 1e4;
+    if (dms > 0 && dms < 1000) { vpDevEma = vpDevEma ? vpDevEma + (dms - vpDevEma) * 0.02 : dms; deviceVoicePathMs.store(vpDevEma); }
   }
 
   // measurement sequencing, advanced once per render period
@@ -597,10 +603,10 @@ struct Engine {
       if (!drainCapture()) { lost = true; break; }
       const bool renderDue = r == WAIT_OBJECT_0 + 1 || WaitForSingleObject(out.ev, 0) == WAIT_OBJECT_0;
       if (!renderDue) continue;
-      UINT32 frames;
+      UINT32 frames, pad = 0;
       if (out.exclusive) frames = out.bufFrames;
       else {
-        UINT32 pad = 0; HRESULT hr = out.ac->GetCurrentPadding(&pad);
+        HRESULT hr = out.ac->GetCurrentPadding(&pad);
         if (hr == AUDCLNT_E_DEVICE_INVALIDATED) { lostWhich = "output"; lost = true; break; }
         const bool settled = renderFrames > (uint64_t)out.fmt.rate / 4; // ignore the empty buffer at start-up
         if (pad == 0 && settled) { starved++; outQueue = std::min(out.bufFrames, outQueue + (UINT32)(out.fmt.rate / 1000)); } // ran dry: 1 ms more
@@ -608,7 +614,7 @@ struct Engine {
         outQueueMs.store(1000.0 * outQueue / out.fmt.rate);
         if (!frames) continue;
       }
-      if (!render(frames)) { lost = true; break; }
+      if (!render(frames, out.exclusive ? 0 : pad)) { lost = true; break; }
       stepMeasure();
     }
     in.ac->Stop(); out.ac->Stop();
@@ -753,7 +759,7 @@ int main(int argc, char** argv) {
         lastStats = now;
         emit("{\"event\":\"stats\",\"underruns\":" + std::to_string(e->underruns.load()) + ",\"drops\":" + std::to_string(e->drops.load()) +
              ",\"inputGlitches\":" + std::to_string(e->discont.load()) + ",\"outputStarved\":" + std::to_string(e->starved.load()) +
-             ",\"loadAvg\":" + num(e->loadAvg.load()) + ",\"loadMax\":" + num(e->loadMax.exchange(0)) + ",\"bufferMs\":" + num(e->targetMs.load()) + ",\"outputQueueMs\":" + num(e->outQueueMs.load()) + ",\"pitchMs\":" + num(e->pitchMs.load()) + ",\"voicePathMs\":" + num(e->voicePathMs.load()) + "}");
+             ",\"loadAvg\":" + num(e->loadAvg.load()) + ",\"loadMax\":" + num(e->loadMax.exchange(0)) + ",\"bufferMs\":" + num(e->targetMs.load()) + ",\"outputQueueMs\":" + num(e->outQueueMs.load()) + ",\"pitchMs\":" + num(e->pitchMs.load()) + ",\"voicePathMs\":" + num(e->voicePathMs.load()) + ",\"deviceVoicePathMs\":" + num(e->deviceVoicePathMs.load()) + "}");
       }
     }
 #endif
