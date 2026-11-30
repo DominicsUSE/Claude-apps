@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.3.1 (2026-11-30)
+
+- Style: soundboard pad category colour drawn as an inset bar that follows the rounded corners; error toasts
+  tinted red instead of a coloured side border.
+
 ## 3.3.0 (2026-11-30)
 
 - Pitch shifter (both engines) matches splice points on audio already played: the crossfade no longer adds

@@ -7,6 +7,9 @@ import { loadRecs, recBlob, dropRecCache } from './recs.js';
 import { h, icon, btn, toggle, modal, closeModal, confirmBox, toast, fmtTime, fmtSize, download, pickFiles } from './ui.js';
 
 export const RELEASES = [
+  { v: '3.3.1', date: '2026-11-30', notes: [
+    'Soundboard pads show their category colour as a bar inside the rounded edge; error messages are tinted red instead of a side stripe.',
+  ] },
   { v: '3.3.0', date: '2026-11-30', notes: [
     'Pitch shifter delay cut again to about half your voice\'s pitch period (about 3-6 ms): it now matches on audio already played, so the crossfade adds no delay.',
     'Native engine measures your real voice delay with the audio device clocks and shows it live, with the pitch shifter included.',
