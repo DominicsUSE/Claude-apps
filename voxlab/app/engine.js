@@ -35,7 +35,8 @@ export function moduleActive(k, v) {
   return false;
 }
 // Pitch-shifter window choices: smaller = less delay, larger = smoother sound on big shifts.
-export const PITCH_WINDOWS = { fast: 25, balanced: 35, smooth: 50 };
+// Pitch shifter splice crossfade (ms). Longer is smoother on rough voices and adds about the same delay.
+export const PITCH_XFADE = { fast: 1.5, balanced: 2.5, smooth: 4 };
 export const cloneVoice = (v) => ({ ...DEFAULT_VOICE, ...v, eq: [...(v.eq || DEFAULT_VOICE.eq)], order: fixOrder(v.order) });
 function fixOrder(o) {
   const list = Array.isArray(o) ? o.filter((m) => DEFAULT_ORDER.includes(m)) : [];
@@ -121,10 +122,11 @@ export class Engine extends EventTarget {
     this.inputGain = g();
     this.core = new AudioWorkletNode(c, 'vox-core', {
       numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 1, channelCountMode: 'explicit',
-      processorOptions: { windowMs: PITCH_WINDOWS[this.opts.pitchWindow] || 35 },
+      processorOptions: { xfadeMs: PITCH_XFADE[this.opts.pitchWindow] || 2.5 },
     });
     this.core.port.onmessage = (e) => {
       if (typeof e.data === 'boolean') { if (e.data !== this.gateOpen) { this.gateOpen = e.data; this.emit('gate', this.gateOpen); } }
+      else if (e.data?.pitchMs !== undefined) this.pitchMsLive = e.data.pitchMs;
       else if (e.data?.captured) { const r = this._capResolve; this._capResolve = null; r?.(e.data.captured, e.data.start); }
     };
     this.inputGain.connect(this.core);
@@ -416,7 +418,7 @@ export class Engine extends EventTarget {
     let gateDb = -120, hold = 0.15;
     if (o.noiseReduction) gateDb = -52;
     if (o.mode === 'vad') { gateDb = Math.max(gateDb, o.vadDb); hold = 0.45; }
-    this.core.port.postMessage({ gateDb, hold, windowMs: PITCH_WINDOWS[o.pitchWindow] || 35 });
+    this.core.port.postMessage({ gateDb, hold, xfadeMs: PITCH_XFADE[o.pitchWindow] || 2.5 });
   }
 
   sameDevice() { return (this.devices.monitor || 'default') === (this.devices.output || 'default'); }
@@ -508,7 +510,12 @@ export class Engine extends EventTarget {
     return Math.round(((this.ctx.baseLatency || 0) + (this.ctx.outputLatency || 0)) * 1000);
   }
 
-  pitchDelayMs() { return Math.abs(this.voice.pitch) > 0.01 && this.opts.changerOn ? (PITCH_WINDOWS[this.opts.pitchWindow] || 35) / 2 : 0; }
+  // The shifter reports its real average delay (it depends on the voice's own pitch); before the first report,
+  // the estimate for a typical speaking voice (150 Hz): crossfade + safety + half a period.
+  pitchDelayMs() {
+    if (!(Math.abs(this.voice.pitch) > 0.01 && this.opts.changerOn)) return 0;
+    return this.pitchMsLive > 0 ? this.pitchMsLive : (PITCH_XFADE[this.opts.pitchWindow] || 2.5) + 3.4;
+  }
 
   // Everything here is either reported by Chromium/the OS or computed from known algorithm sizes.
   // Nothing is invented: unsupported values are null.

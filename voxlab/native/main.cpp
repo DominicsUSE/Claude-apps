@@ -70,7 +70,7 @@ static void emitError(const std::string& msg) { emit("{\"event\":\"error\",\"mes
 
 // ---------- parameters ----------
 static const char* kModuleNames[vox::kModules] = {"filter", "eq", "formant", "distortion", "chorus", "flanger", "echo", "reverb", "compressor"};
-static const char* kPitchWindows[3][2] = {{"fast", "25"}, {"balanced", "35"}, {"smooth", "50"}};
+static const char* kPitchWindows[3][2] = {{"fast", "1.5"}, {"balanced", "2.5"}, {"smooth", "4"}}; // splice crossfade, ms
 
 static bool setParam(vox::Params& p, const std::string& k, const std::string& v) {
   auto f = [&](float& dst, float lo, float hi) { char* e; double d = std::strtod(v.c_str(), &e); if (e == v.c_str() || !std::isfinite(d)) return false; dst = vox::clampf((float)d, lo, hi); return true; };
@@ -111,7 +111,7 @@ static bool setParam(vox::Params& p, const std::string& k, const std::string& v)
   if (k == "mode") { p.mode = v == "ptt" ? 1 : v == "vad" ? 2 : 0; return true; }
   if (k == "pitchWindow") {
     for (auto& w : kPitchWindows) {
-      if (v == w[0]) { p.pitchWindowMs = (float)std::atof(w[1]); return true; }
+      if (v == w[0]) { p.pitchXfadeMs = (float)std::atof(w[1]); return true; }
     }
     return false;
   }
@@ -163,8 +163,14 @@ static int offlineProcess(int argc, char** argv) {
   in2.read((char*)mono.data(), (std::streamsize)(mono.size() * 4));
   vox::Processor dsp; dsp.prepare(sr); dsp.update(p, true);
   std::vector<float> out(mono.size() * 2);
-  for (size_t i = 0; i < mono.size(); i += 128) { const int n = (int)std::min<size_t>(128, mono.size() - i); dsp.process(mono.data() + i, out.data() + 2 * i, n); }
+  double pd = 0; long pn = 0;
+  for (size_t i = 0; i < mono.size(); i += 128) {
+    const int n = (int)std::min<size_t>(128, mono.size() - i);
+    dsp.process(mono.data() + i, out.data() + 2 * i, n);
+    if (i > mono.size() / 4) { pd += dsp.pitchDelayMs(); pn++; }
+  }
   std::ofstream o(argv[3], std::ios::binary); o.write((const char*)out.data(), (std::streamsize)(out.size() * 4));
+  std::printf("{\"pitchDelayMs\":%.3f}\n", pn ? pd / pn : 0.0); // the shifter's own average delay report
   return 0;
 }
 
@@ -422,6 +428,7 @@ struct Engine {
   // at two periods and only grows by a period when the output actually runs dry.
   UINT32 outQueue = 0;
   std::atomic<double> outQueueMs{0};
+  std::atomic<double> pitchMs{0}; // pitch shifter's average delay (0 when not shifting)
   // round-trip measurement
   std::atomic<int> measureRuns{0};
   int mPhase = 0; uint64_t mClickFrame = 0; double mTClick = 0, mFloorSum = 0; long mFloorN = 0; int mClickPos = -1; int mWait = 0;
@@ -537,6 +544,7 @@ struct Engine {
     if (op > outPeak.load()) outPeak.store(op);
     gate.store(dsp.gateOpen);
     targetMs.store(target / in.fmt.rate * 1000);
+    pitchMs.store(dsp.pitchDelayMs());
     return true;
   }
 
@@ -626,7 +634,7 @@ static void startEngine(const std::vector<std::string>& a) {
        ",\"output\":{\"name\":" + jstr(e->out.name) + ",\"mode\":" + jstr(e->out.modeUsed) + ",\"rate\":" + std::to_string(e->out.fmt.rate) + ",\"channels\":" + std::to_string(e->out.fmt.ch) +
        ",\"bits\":" + std::to_string(e->out.fmt.bits) + ",\"float\":" + (e->out.fmt.isFloat ? "true" : "false") + ",\"periodFrames\":" + std::to_string(e->out.periodFrames) +
        ",\"periodMs\":" + ms(e->out.periodFrames, e->out.fmt.rate) + ",\"bufferFrames\":" + std::to_string(e->out.bufFrames) + ",\"streamLatencyMs\":" + num(e->out.latencyMs) + "}" +
-       ",\"pitchWindowFrames\":" + std::to_string(e->dsp.window()) + "}");
+       ",\"pitchXfadeMs\":" + num(e->local.pitchXfadeMs) + "}");
 }
 #endif  // _WIN32
 
@@ -717,7 +725,7 @@ int main(int argc, char** argv) {
         lastStats = now;
         emit("{\"event\":\"stats\",\"underruns\":" + std::to_string(e->underruns.load()) + ",\"drops\":" + std::to_string(e->drops.load()) +
              ",\"inputGlitches\":" + std::to_string(e->discont.load()) + ",\"outputStarved\":" + std::to_string(e->starved.load()) +
-             ",\"loadAvg\":" + num(e->loadAvg.load()) + ",\"loadMax\":" + num(e->loadMax.exchange(0)) + ",\"bufferMs\":" + num(e->targetMs.load()) + ",\"outputQueueMs\":" + num(e->outQueueMs.load()) + "}");
+             ",\"loadAvg\":" + num(e->loadAvg.load()) + ",\"loadMax\":" + num(e->loadMax.exchange(0)) + ",\"bufferMs\":" + num(e->targetMs.load()) + ",\"outputQueueMs\":" + num(e->outQueueMs.load()) + ",\"pitchMs\":" + num(e->pitchMs.load()) + "}");
       }
     }
 #endif

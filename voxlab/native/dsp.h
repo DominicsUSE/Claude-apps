@@ -147,7 +147,7 @@ struct Params {
   // audio options
   bool changerOn = true, muted = false, pttHeld = false, noiseReduction = true, limiter = true;
   int mode = 0; // 0 open mic, 1 push-to-talk, 2 voice activation
-  float intensity = 1, vadDb = -45, inputVol = 1, master = 1, limitDb = -3, limitRelease = 0.08f, pitchWindowMs = 35;
+  float intensity = 1, vadDb = -45, inputVol = 1, master = 1, limitDb = -3, limitRelease = 0.08f, pitchXfadeMs = 2.5f;
 };
 
 inline bool moduleActive(int k, const Params& v) {
@@ -171,15 +171,111 @@ struct Smooth {
   inline float next(float g) { v += (t - v) * g; return v; }
 };
 
+// Low-latency pitch shifter (the same algorithm as Shifter in app/worklet.js).
+// One read head moves through a short delay line at the pitch ratio. When the delay runs out (pitch up) or
+// grows past about one pitch period (pitch down), the head jumps by a whole waveform period to the spot that
+// matches best (energy-matched cross-correlation, as in WSOLA) and crossfades there. The delay stays near
+// crossfade + half a pitch period (about 4-9 ms for speech) instead of half of a fixed 25-50 ms window, and
+// because splices land on matching waveform they do not warble. No allocation after prepare().
+class Shifter {
+ public:
+  void prepare(float sampleRate) {
+    sr = sampleRate;
+    buf.assign(kSize, 0.0f);
+    tmin = (int)std::lround(sr * 0.002); tmax = (int)std::lround(sr * 0.015);
+    cor.assign(tmax + 1, 0.0f);
+    period = (int)std::lround(sr * 0.006); half = (int)std::lround(sr * 0.0005);
+    for (int i = 0; i <= kWinN; i++) { const double v = std::sin(kPi * i / kWinN); win[i] = (float)(v * v); }
+    w = 0; rp = op = 0; fade = 0; mix = 0; avg = 0;
+    setXfade(2.5f);
+  }
+  void setXfade(float ms) { L = std::max(16, std::min((int)(sr * 0.005f), (int)std::lround(sr * ms / 1000.0f))); dmin = L + 4; }
+  double avgDelayMs() const { return avg / sr * 1000.0; }
+
+  float process(float x, double r, bool on) {
+    buf[(size_t)(w & kMask)] = x;
+    w++;
+    if (!on && mix <= 0) { rp = (double)(w - 1 - dmin); fade = 0; avg = 0; return x; }
+    r = std::min(2.0, std::max(0.5, r));
+    mix = on ? std::min(1.0f, mix + 1.0f / L) : std::max(0.0f, mix - 1.0f / L);
+    float y = read(rp);
+    if (fade > 0) {
+      const float g = win[(int)((float)(L - fade) / L * (kWinN / 2))];
+      y = y * g + read(op) * (1 - g);
+      op += r; fade--;
+    }
+    rp += r;
+    const double d = (double)(w - 1) - rp; // current delay in samples
+    if (std::fabs(x) > 1e-3f) avg += (d - avg) * 0.0005; // average while there is voice, not over silent gaps
+    if (fade == 0) {
+      if (d < 1 || d > kSize / 2) rp = (double)(w - 1 - dmin); // never expected; keeps the head valid
+      else if (r > 1.0005 && d < dmin) { // pitch up: delay ran out, jump back about one period
+        const int lo = std::max(tmin, (int)std::ceil(L * (r - 1)) + 2);
+        const int J = search((int64_t)std::floor(rp), lo, std::max(lo, tmax), -1, true);
+        op = rp; rp -= J; fade = L; period = J;
+      } else if (r < 0.9995 && d > dmin + period + half) { // pitch down: delay grew by a period
+        // measure the period on the audio just behind the head (full range), then skip forward by the best match
+        // within half a millisecond of it
+        const int64_t base = (int64_t)std::floor(rp); const int room = (int)std::floor(d - dmin);
+        const int P = search(base, tmin, tmax, -1, true);
+        period = P;
+        if (room >= P + half || room >= tmax) {
+          const int J = search(base, std::max(tmin, P - half), std::min(room, P + half), 1, false);
+          op = rp; rp += J; fade = L;
+        }
+      }
+    }
+    return x * (1 - mix) + y * mix;
+  }
+
+ private:
+  static constexpr int kSize = 1 << 15, kWinN = 4096;
+  static constexpr int64_t kMask = kSize - 1;
+  inline float at(int64_t i) const { return buf[(size_t)(i & kMask)]; }
+  inline float read(double pos) const { const int64_t i = (int64_t)std::floor(pos); const float f = (float)(pos - (double)i); const float a = at(i); return a + (at(i + 1) - a) * f; }
+
+  // Best jump J in [lo, hi]: compares the next L samples at the read head (base) with the L samples J earlier
+  // (dir -1) or later (dir +1). first = true: the smallest J within 90 % of the best match, moved to the top of
+  // its peak (one waveform period rather than two); first = false: the best match. Sets lastC.
+  int search(int64_t base, int lo, int hi, int dir, bool first) {
+    double ea = 0, eb = 0; float best = -2; int bestJ = lo;
+    for (int k = 0; k < L; k++) { const double v = at(base + k); ea += v * v; }
+    if (ea < 1e-9 * L) { lastC = 1; return lo; } // silence: any jump is clean; take the shortest
+    int64_t st = base + (int64_t)dir * lo;
+    for (int k = 0; k < L; k++) { const double v = at(st + k); eb += v * v; }
+    for (int J = lo; J <= hi; J++) {
+      double xy = 0;
+      for (int k = 0; k < L; k++) xy += (double)at(base + k) * at(st + k);
+      const float c = (float)(2 * xy / (ea + eb + 1e-12)); // like normalised correlation, but a quieter or louder segment (e.g. the silence before a word) also scores low
+      cor[J] = c;
+      if (c > best) { best = c; bestJ = J; }
+      if (dir < 0) { const double v = at(st - 1), u = at(st - 1 + L); eb += v * v - u * u; st--; }
+      else { const double v = at(st), u = at(st + L); eb += u * u - v * v; st++; }
+      if (eb < 0) eb = 0;
+    }
+    lastC = best;
+    if (best < 0.1f) return lo; // nothing matches (e.g. the start of a word): take the shortest jump
+    if (!first) return bestJ;
+    const float thr = best * 0.9f; // first lag over the threshold, then up to the top of that peak
+    for (int J = lo; J <= hi; J++) if (cor[J] >= thr) { while (J < hi && cor[J + 1] > cor[J]) J++; return J; }
+    return bestJ;
+  }
+
+  float sr = 48000;
+  std::vector<float> buf, cor;
+  float win[kWinN + 1] = {};
+  int64_t w = 0; double rp = 0, op = 0, avg = 0;
+  int fade = 0, L = 120, dmin = 124, tmin = 96, tmax = 720, period = 288, half = 24;
+  float mix = 0, lastC = 0;
+};
+
 class Processor {
  public:
   void prepare(float sampleRate) {
     sr = sampleRate;
     glide = 1.0f - std::exp(-1.0f / (sr * 0.03f));
     glideFast = 1.0f - std::exp(-1.0f / (sr * 0.01f));
-    pitchBuf.assign(1 << 15, 0.0f);
-    pmask = (1 << 15) - 1;
-    for (int i = 0; i <= kWinN; i++) { const float s = std::sin(kPi * i / kWinN); win[i] = s * s; }
+    shifter.prepare(sr);
     ch1.prepare((int)(sr * 0.1f)); ch2.prepare((int)(sr * 0.1f));
     fl.prepare((int)(sr * 0.05f));
     echoLine.prepare((int)(sr * 2.0f));
@@ -219,7 +315,7 @@ class Processor {
     comp.set(sr, thrDb, ratioC, 0.003f, 0.2f, std::pow(10.0f, (-thrDb * (1 - 1 / ratioC) * 0.45f) / 20.0f), false, 0);
     lim.on = p.limiter;
     lim.set(sr, p.limitDb - 1, 20, 0.0008f, clampf(p.limitRelease, 0.01f, 1), 1, true, std::min(-0.1f, p.limitDb + 0.5f));
-    W = std::max(64, std::min(16384, (int)(sr * p.pitchWindowMs / 1000.0f)));
+    shifter.setXfade(p.pitchXfadeMs);
     // gate
     float gateDb = -120, hold = 0.15f;
     if (p.noiseReduction) gateDb = -52;
@@ -257,7 +353,6 @@ class Processor {
     pitch += (targetPitch - pitch) * 0.25f;
     if (std::fabs(pitch - targetPitch) < 1e-4f) pitch = targetPitch;
     const bool shifting = std::fabs(pitch - 1) > 0.001f;
-    const float dphase = (1 - pitch) / W;
     const float ringInc = 2 * kPi * P.ringFreq / sr;
     float inPeak = 0, outPeak = 0;
     for (int i = 0; i < n; i++) {
@@ -274,24 +369,7 @@ class Processor {
       } else { gate = 1; holdLeft = 1; }
       gateOpen = holdLeft > 0;
       const float dry = x;
-      // pitch shifter: two crossfaded read heads
-      pitchBuf[pw] = x;
-      if (shifting) {
-        phase += dphase;
-        phase -= std::floor(phase);
-        float y = 0;
-        for (int h = 0; h < 2; h++) {
-          float ph = phase + h * 0.5f;
-          if (ph >= 1) ph -= 1;
-          const float r = (float)pw - (ph * W + 1);
-          const int ri = (int)std::floor(r);
-          const float fr = r - ri;
-          const float s0 = pitchBuf[ri & pmask], s1 = pitchBuf[(ri + 1) & pmask];
-          y += (s0 + (s1 - s0) * fr) * win[(int)(ph * kWinN)];
-        }
-        x = y;
-      }
-      pw = (pw + 1) & pmask;
+      x = shifter.process(x, pitch, shifting);
       // robot, whisper, retro
       const float ringA = sRing.next(glide);
       if (ringA > 1e-4f) { ringPh += ringInc; if (ringPh > 2 * kPi) ringPh -= 2 * kPi; x = x * (1 - ringA) + x * std::sin(ringPh) * ringA; }
@@ -323,7 +401,7 @@ class Processor {
 
   float lastOutPeak = 0;
   bool gateOpen = false;
-  int window() const { return W; }
+  double pitchDelayMs() const { return shifter.avgDelayMs(); }
 
  private:
   inline float noise() { noiseState ^= noiseState << 13; noiseState ^= noiseState >> 17; noiseState ^= noiseState << 5; return (noiseState / 4294967296.0f) * 2 - 1; }
@@ -379,9 +457,7 @@ class Processor {
   // gate
   bool gateOn = false; float gateThr = 0, holdS = 0, holdLeft = 0, env = 0, gate = 1;
   // pitch
-  static constexpr int kWinN = 4096;
-  float win[kWinN + 1] = {};
-  std::vector<float> pitchBuf; int pmask = 0, pw = 0, W = 1680; float phase = 0, pitch = 1, targetPitch = 1;
+  Shifter shifter; float pitch = 1, targetPitch = 1;
   float ringPh = 0; uint32_t noiseState = 1; int crushCount = 0; float crushHeld = 0;
   // modules
   Biquad hp1, hp2, lp1, lp2, eqLow, eqHigh, pres, eqB[5], fpk[3], ftLo, ftHi, distTone, echoLp;

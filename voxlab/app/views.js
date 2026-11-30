@@ -2,7 +2,7 @@
 import { S, E, UI, act, save, go, refresh, updateTop, updatePads, curPage, allPresets, presetById, refreshDevices, setDevice, registerHotkeys,
   keyFromEvent, showKey, globalSafe, findConflict, bindings, setPtt, desktop, CATEGORIES, CAT_COLORS, HOTKEY_ACTIONS, WIDGETS, soundFromLibrary,
   applyAppearance, setBanner, native } from './app.js';
-import { DEFAULT_VOICE, DEFAULT_ORDER, MODULE_NAMES, EQ_BANDS, PITCH_WINDOWS, cloneVoice, encodeWav, moduleActive } from './engine.js';
+import { DEFAULT_VOICE, DEFAULT_ORDER, MODULE_NAMES, EQ_BANDS, cloneVoice, encodeWav, moduleActive } from './engine.js';
 import { LIBRARY, LICENSE, durationOf } from './synth.js';
 import { blobs, recordings, uid, saveState, clearState, blobToDataURL, dataURLToBlob } from './store.js';
 import { vault } from './vault.js';
@@ -1012,7 +1012,7 @@ function nativeControls() {
             : 'Standard 10 ms Windows periods. Use if the others crackle.'),
         h('div', { class: 'eyebrow' }, 'Period'),
         seg([['0', 'Smallest'], ['128', '128'], ['256', '256'], ['480', '480']], String(st.nativePeriod), (v) => act.setNativeOption({ settings: { nativePeriod: +v } }), 'Native period'),
-        h('p', { class: 'tiny faint' }, 'With the native engine: your voice and its effects run natively; the soundboard, test-line previews and voice recording use the standard engine (record the soundboard here, or switch engine to record your voice). Hear myself is not available. Pitch shifting needs its own window (12-25 ms), so voices that change pitch cannot be under 10 ms.')),
+        h('p', { class: 'tiny faint' }, 'With the native engine: your voice and its effects run natively; the soundboard, test-line previews and voice recording use the standard engine (record the soundboard here, or switch engine to record your voice). Hear myself is not available. Voices that change pitch add about 4-8 ms for the pitch shifter.')),
     h('div', { class: 'divider' }));
 }
 
@@ -1168,7 +1168,7 @@ function viewSettings(section) {
       h('p', { class: 'tiny faint' }, 'Auto is recommended: Chromium picks the smallest size your device runs reliably. Choose a larger buffer if you hear crackles.'),
       h('div', { class: 'divider' }),
       h('div', { class: 'eyebrow' }, 'Pitch shifter'),
-      seg([['fast', 'Fast (12 ms)'], ['balanced', 'Balanced (18 ms)'], ['smooth', 'Smooth (25 ms)']], S.audio.pitchWindow, (v) => act.setAudio({ pitchWindow: v }), 'Pitch shifter window'),
+      seg([['fast', 'Fast (about 5 ms)'], ['balanced', 'Balanced (about 6 ms)'], ['smooth', 'Smooth (about 7 ms)']], S.audio.pitchWindow, (v) => act.setAudio({ pitchWindow: v }), 'Pitch shifter quality'),
       h('p', { class: 'tiny faint' }, 'Only used when a voice changes pitch. Fast adds the least delay; Smooth sounds cleaner on big pitch shifts.'),
       h('div', { class: 'divider' }),
       slider({ label: 'Master volume (everything you send)', value: S.audio.master, min: 0, max: 1.5, step: 0.01, fmt: pctf, onInput: (v) => act.setAudio({ master: v }) }),
@@ -1193,7 +1193,7 @@ function viewSettings(section) {
     if (E.nativeRunning && native.info) {
       const i = native.info, st = native.stats || {}, m = native.measured;
       const per = (x) => `${x.periodFrames} frames (${x.periodMs.toFixed(2)} ms), ${x.mode}, ${x.bits}-bit ${x.float ? 'float' : 'PCM'}, ${x.channels} ch`;
-      const pitchMs = Math.abs(S.voice.pitch) > 0.01 && S.audio.changerOn ? (i.pitchWindowFrames / i.rate / 2) * 1000 : 0;
+      const pitchMs = Math.abs(S.voice.pitch) > 0.01 && S.audio.changerOn ? st.pitchMs || 0 : 0;
       const outQ = st.outputQueueMs ?? (i.output.mode === 'exclusive' ? (i.output.bufferFrames / i.output.rate) * 1000 : 2 * i.output.periodMs);
       return latRows.replaceChildren(
         ...row('Engine', 'Native (WASAPI) · ' + (i.rate / 1000).toFixed(1) + ' kHz'),
@@ -1202,11 +1202,11 @@ function viewSettings(section) {
         ...row('Windows stream latency', `in ${ms(i.input.streamLatencyMs)}, out ${ms(i.output.streamLatencyMs)}`, 'IAudioClient::GetStreamLatency'),
         ...row('Input safety buffer', st.bufferMs != null ? ms(st.bufferMs) : 'starting', 'Grows by itself only if the microphone and output clocks drift apart'),
         ...row('Output queue', ms(outQ), 'Audio waiting in the output buffer. Two periods; grows by itself only if the output runs dry'),
-        ...row('Pitch shifter', pitchMs ? ms(pitchMs) + ' (algorithm)' : 'not in use'),
+        ...row('Pitch shifter', pitchMs ? ms(pitchMs) + ' (average, reported by the shifter)' : 'not in use', 'Follows your voice: about crossfade + half a pitch period'),
         ...row('Measured round trip', m ? `${m.ms.toFixed(1)} ms (median of ${m.runs}, ${m.min.toFixed(1)}–${m.max.toFixed(1)})` : 'not measured yet', 'A click handed to the output buffer, timed until it is read back from the microphone buffer: every buffer your voice waits in, plus the path between the devices'),
         ...row('Path between devices', m?.deviceMs != null ? ms(m.deviceMs) + ' (as reported by the drivers)' : 'not measured yet', 'Part of the round trip outside VoxLab, timed with the audio device clocks: converters and air (speaker to mic), or a virtual cable. Some drivers, especially virtual ones, report these clocks loosely.'),
-        ...row('Inside VoxLab', ms(i.input.periodMs + (st.bufferMs || 0) + outQ + pitchMs), 'Mic period + input safety buffer + output queue + pitch window: the time your voice spends in VoxLab\'s buffers'),
-        ...row('Your voice delay', m ? `about ${(m.ms + (st.bufferMs || 0) + pitchMs).toFixed(1)} ms` : 'measure first', 'Measured round trip + input safety buffer + pitch window. Slightly high: it includes the speaker-to-mic path (about 0.3 ms per 10 cm), which your voice does not take.'),
+        ...row('Inside VoxLab', ms(i.input.periodMs + (st.bufferMs || 0) + outQ + pitchMs), 'Mic period + input safety buffer + output queue + pitch shifter: the time your voice spends in VoxLab\'s buffers'),
+        ...row('Your voice delay', m ? `about ${(m.ms + (st.bufferMs || 0) + pitchMs).toFixed(1)} ms` : 'measure first', 'Measured round trip + input safety buffer + pitch shifter. Slightly high: it includes the speaker-to-mic path (about 0.3 ms per 10 cm), which your voice does not take.'),
         ...row('Dropouts', `${st.underruns ?? 0} input underruns, ${st.outputStarved ?? 0} output starved, ${st.inputGlitches ?? 0} reported by Windows`),
         ...row('Audio thread load', st.loadAvg != null ? `${st.loadAvg.toFixed(1)}% avg, ${st.loadMax.toFixed(1)}% peak` : 'starting'),
         ...row('Sounds playing', String(li.voices) + ' (standard engine)'));
@@ -1219,7 +1219,7 @@ function viewSettings(section) {
       ...row('Processing buffer', `${li.bufferFrames} frames (${ms(li.baseMs)})`, 'AudioContext.baseLatency, reported by Chromium'),
       ...row('Output latency', ms(li.outputMs), 'AudioContext.outputLatency, reported by the audio system'),
       ...row('Input latency', ms(li.inputMs), 'Reported by the microphone track when available'),
-      ...row('Pitch shifter', li.pitchMs ? ms(li.pitchMs) + ' (algorithm)' : 'not in use'),
+      ...row('Pitch shifter', li.pitchMs ? ms(li.pitchMs) + ' (average, reported by the shifter)' : 'not in use', 'Follows your voice: about crossfade + half a pitch period'),
       ...row('Estimated one-way', ms(li.baseMs + li.outputMs + (li.inputMs || 0) + li.pitchMs), 'Sum of the values above. An estimate, not a measurement.'),
       ...row('Measured round trip', li.measured ? `${li.measured.ms.toFixed(1)} ms (median of ${li.measured.runs}, ${li.measured.min.toFixed(1)}–${li.measured.max.toFixed(1)})` : 'not measured yet'),
       ...row('Dropouts (underruns)', li.playout ? `${li.playout.underrunEvents} (${li.playout.underrunMs.toFixed(0)} ms of ${(li.playout.totalMs / 1000).toFixed(0)} s)` : li.render ? `${(li.render.underrunRatio * 100).toFixed(2)}% of blocks` : 'not reported by this Chromium', 'AudioContext.playoutStats or renderCapacity'),

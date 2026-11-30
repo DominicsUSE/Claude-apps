@@ -7,6 +7,11 @@ import { loadRecs, recBlob, dropRecCache } from './recs.js';
 import { h, icon, btn, toggle, modal, closeModal, confirmBox, toast, fmtTime, fmtSize, download, pickFiles } from './ui.js';
 
 export const RELEASES = [
+  { v: '3.2.0', date: '2026-11-30', notes: [
+    'Low-latency pitch shifter: voices that change pitch now add about 3-8 ms instead of 12-25 ms, in both engines.',
+    'It splices at your voice\'s own pitch period, so the pitch is exact and there is no grain-rate warble.',
+    'The latency monitor shows the pitch shifter\'s real delay, which follows your voice.',
+  ] },
   { v: '3.1.0', date: '2026-11-30', notes: [
     'Native low-latency engine (Windows): your voice runs in a small separate audio program using WASAPI with the smallest buffers your driver allows.',
     'Low-latency shared mode (other apps keep working), exclusive mode (lowest delay) and standard shared mode.',

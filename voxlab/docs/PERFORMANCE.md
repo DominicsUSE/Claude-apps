@@ -1,4 +1,4 @@
-# VoxLab 3.1.0 performance, latency and resource report
+# VoxLab 3.2.0 performance, latency and resource report
 
 All numbers below were measured by the scripts in `test/` and can be re-run. Nothing here is estimated
 unless it says "estimate". Where a value depends on hardware, the hardware is named.
@@ -76,10 +76,38 @@ whole software round trip, so these virtual-driver clocks are loose: treat that 
 - **Through VB-CABLE (Discord, games)**, the cable itself added 14-63 ms in these tests, so under 10 ms is not
   possible through it here. Physical routing does not have this cost: a second sound card, an interface's
   loopback, or "hear myself" on the same headset.
-- **Pitch-shifted voices cannot be under 10 ms** in either engine: the pitch shifter needs 12-25 ms of past
-  audio.
+- **Pitch-shifted voices** add the pitch shifter's own delay: about 3-8 ms since 3.2.0 (was 12-25 ms), see
+  section 2a. In exclusive mode that puts VoxLab's part at about 12-17 ms for a pitched voice, so under 10 ms
+  is reachable only for voices without pitch shifting.
 - Low-latency shared mode depends on the driver offering small shared periods. Many inbox Windows 10/11 drivers
   do; VB-CABLE's recording side does not.
+
+## 2a. Low-latency pitch shifter (3.2.0)
+
+**Before:** two read heads crossfaded over a fixed window (25 / 35 / 50 ms). The average delay was half the
+window, 12.5-25 ms, whatever the voice. The splices fell anywhere in the waveform, which adds a grain-rate warble.
+
+**Now (both engines, same algorithm):** one read head moves through a short delay line at the pitch ratio.
+When the delay runs out (pitch up) or grows by one pitch period (pitch down), the head jumps by a whole
+waveform period. The jump target is the spot that best matches what is playing, found by energy-matched
+cross-correlation over 2-15 ms (500-67 Hz voices), and the head crossfades there over 1.5 / 2.5 / 4 ms (Fast /
+Balanced / Smooth). The delay therefore stays near crossfade + half of your voice's pitch period. Splices
+land on matching waveform, so the pitch is exact and there is no grain warble. In silence, and at the start of
+a word where nothing matches yet, the shifter takes the jump that keeps the delay lowest.
+
+| Measurement | Old (35 ms window) | New (Balanced) | How |
+| --- | --- | --- | --- |
+| Average delay, voice-like signals at 100 / 150 / 220 Hz, -12 to +12 semitones | 17.5 ms | **3.6-8.2 ms** (worst: 100 Hz voice) | `test/dsp-bench.cjs` (web) and `test/native.test.cjs` (native), the shifter's own average while there is voice |
+| Delay measured from outside: syllable envelope cross-correlation (80 ms syllables) | — | **2.9-7.2 ms** | Same tests. The envelope survives pitch shifting, so this does not rely on the shifter's report. It weights word starts, where the delay is lowest, so the reported average is the higher, conservative number |
+| Real app, voice path inside VoxLab (mic input to "send to" output), click probe | Deep 10.4 ms first arrival / 11.4 ms energy centre; Boltz-style 8.0 / 13.3 ms | **Deep 5.5 / 6.2 ms; Boltz-style 2.8 / 4.1 ms** | `test/bench.cjs` in the desktop app (Electron, container) |
+| Whole-app CPU with Deep voice on (8 s) | 12.3 % | 10.3 % | `test/bench.cjs` (same container, run-to-run noise about ±2 %) |
+| 200 Hz tone ×2 / ×0.5 | 429 / 86 Hz (target ± one grain rate) | **400 / 100 Hz**, 98 % of the energy within 6 Hz | Goertzel scan |
+| +7 semitones (native) | — | 300 Hz (target 299.7) | `test/native.test.cjs` |
+| Audio thread cost per 128-frame block (container Xeon) | 24-27 µs (1.0 %) | 53-60 µs (2.0-2.3 %) | `test/dsp-bench.cjs`. The correlation search costs more than the old window, still a small share of the 2.67 ms budget |
+
+Real speech was only checked as spectrograms of synthesized speech (espeak-ng), old vs new at ±5 semitones:
+the harmonics are as clean as before and the speech arrives earlier. **No listening test was done.** Rough or
+breathy voices may splice less cleanly than steady vowels. If you hear roughness, use Smooth.
 
 ## 2. Latency: what changed and what was measured
 
@@ -89,7 +117,7 @@ whole software round trip, so these virtual-driver clocks are loose: treat that 
 | Compressor effect (most voices) | +6 ms | **0 ms** | Same zero-lookahead processor; voice-path probe |
 | Natural voice, mic input to "send to" output, inside VoxLab | ~12 ms | **0.16 ms** (first arrival), 0.85 ms (energy centre) | `test/bench.cjs` probe |
 | Robot voice | ~12 ms | **0.41 ms** | probe |
-| Pitch-shifted voices (Deep, Boltz-style) | +about 23 ms (45 ms window) | **8-14 ms** (first arrival 8-13 ms, energy centre 11-14 ms) with "Balanced" | probe, two runs; pitch shifting needs a window of past audio, so it cannot be zero |
+| Pitch-shifted voices (Deep, Boltz-style) | +about 23 ms (45 ms window) | **8-14 ms** (first arrival 8-13 ms, energy centre 11-14 ms) with "Balanced". **3.2.0: 2.8-5.5 ms first arrival, 4.1-6.2 ms energy centre** (section 2a) | probe, two runs; pitch shifting needs a window of past audio, so it cannot be zero |
 | Reverb voices (Cave) | — | 0.16 ms first arrival | probe (the energy centre is late only because of the reverb tail, which is the effect) |
 | Soundboard trigger (key/click to sound scheduled) | fired on release (+~100 ms on mouse) | **0.02-0.05 ms avg, 0.4 ms max** for decoded sounds | in-app timing over 40 presses (Linux and Windows) |
 
@@ -117,9 +145,9 @@ showing a number it cannot know.
 | Compressor (zero lookahead) | 20.7 µs (0.8 %) | 25.8 µs (1.0 %) | 23.0 µs (0.9 %) |
 | Output limiter | 3.0 µs (0.1 %) | 2.4 µs (0.09 %) | 2.0 µs (0.07 %) |
 
-Pitch accuracy check: a 200 Hz tone comes out at 429 Hz (×2) and 86 Hz (×0.5). That is the target plus or
-minus one grain rate (28.6 / 14.3 Hz), which is how granular pitch shifting works; a phase vocoder would be
-cleaner but adds more delay.
+Pitch accuracy check (3.2.0): a 200 Hz tone comes out at exactly 400 Hz (×2) and 100 Hz (×0.5). The 3.0.0
+granular shifter gave 429 / 86 Hz. The pitch shift rows above are from 3.0.0; the 3.2.0 shifter costs about 2×
+as much (section 2a).
 
 ## 4. CPU and memory (desktop app, `test/bench.cjs`, 8 s per scenario)
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.2.0 (2026-11-30)
+
+**Low-latency pitch shifter (both engines)**
+- New pitch shifter: one read head that jumps by whole waveform periods to the best-matching spot
+  (energy-matched cross-correlation) and crossfades there. Average delay about 3-8 ms for voices at 100-220 Hz,
+  -12 to +12 semitones; the old fixed-window shifter averaged 12.5-25 ms.
+- Exact pitch (a 200 Hz tone becomes exactly 400 / 100 Hz) and no grain-rate warble.
+- Pitch quality Fast / Balanced / Smooth now sets the splice crossfade (1.5 / 2.5 / 4 ms).
+- The latency monitor shows the shifter's real average delay, which follows your voice.
+- Tests: pitch accuracy and purity, and delay measured both by the shifter and from outside (syllable envelope),
+  in `test/dsp-bench.cjs` and `test/native.test.cjs`.
+
 ## 3.1.0 (2026-11-30)
 
 **Native low-latency engine (Windows)**

@@ -5,8 +5,8 @@ A private voice changer, soundboard, recorder and voice studio for Windows. One 
 
 ## Start it
 
-1. Download `VoxLab-3.1.0.exe`. Optionally check its SHA-256 against the one published with the release
-   (`certutil -hashfile VoxLab-3.1.0.exe SHA256` in a terminal, or Privacy & Security > Updates in VoxLab).
+1. Download `VoxLab-3.2.0.exe`. Optionally check its SHA-256 against the one published with the release
+   (`certutil -hashfile VoxLab-3.2.0.exe SHA256` in a terminal, or Privacy & Security > Updates in VoxLab).
 2. Double-click it. Nothing to install or unzip. Windows may say it protected your PC because the app is
    not code-signed: choose **More info**, then **Run anyway**.
 3. A short welcome tour helps you pick your microphone and try a voice. Wear headphones so your speakers
@@ -33,7 +33,7 @@ whenever the microphone runs. VoxLab only records after you press **Record**, an
   `voxlab-audio.exe` with WASAPI instead of Chromium. *Low-latency shared* keeps other apps working;
   *Exclusive* is the lowest (about 9 ms of buffering inside VoxLab on the test machines) but takes the device
   away from other apps. With it, record and preview with the standard engine; "hear myself" is not
-  available. Voices that change pitch add 12-25 ms in either engine.
+  available. Voices that change pitch add about 3-8 ms (the pitch shifter) in either engine.
 
 ## Discord, games and OBS
 
@@ -113,7 +113,7 @@ forensically erased.
   Windows 10/11 PCs with real microphones, headsets and VB-CABLE. See `docs/WINDOWS-COMPAT.md`.
 - Standard engine: the floor is Windows' shared-mode audio engine (usually 10 ms buffers). The native engine
   in exclusive mode buffers about 9 ms inside VoxLab; total delay adds your sound card, is not verified on
-  physical hardware, and VB-CABLE adds 14-63 ms of its own (measured). Pitch-shifted voices add 12-25 ms.
+  physical hardware, and VB-CABLE adds 14-63 ms of its own (measured). Pitch-shifted voices add about 3-8 ms.
   See `docs/PERFORMANCE.md`.
 - No cloud sync, accounts or online library, by design.
 

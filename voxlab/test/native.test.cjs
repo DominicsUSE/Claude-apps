@@ -6,18 +6,37 @@ const fs = require('fs'), os = require('os'), path = require('path');
 const BIN = path.join(__dirname, '..', 'native', 'bin', process.platform === 'win32' ? 'voxlab-audio.exe' : 'voxlab-audio-host');
 const SR = 48000;
 const results = [];
+let pitchLatency = null;
 const check = (name, ok, detail = '') => results.push({ name, ok: !!ok, detail });
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'voxlab-native-'));
 
 function run(input, params = []) {
   const inF = path.join(tmp, 'in.f32'), outF = path.join(tmp, 'out.f32');
   fs.writeFileSync(inF, Buffer.from(new Float32Array(input).buffer));
-  execFileSync(BIN, ['--process', inF, outF, String(SR), ...params]);
+  const report = JSON.parse(execFileSync(BIN, ['--process', inF, outF, String(SR), ...params]).toString().trim() || '{}');
   const b = fs.readFileSync(outF);
   const st = new Float32Array(b.buffer, b.byteOffset, b.length / 4);
   const L = new Float32Array(st.length / 2), R = new Float32Array(st.length / 2);
   for (let i = 0; i < L.length; i++) { L[i] = st[2 * i]; R[i] = st[2 * i + 1]; }
-  return { L, R };
+  return { L, R, pitchDelayMs: report.pitchDelayMs };
+}
+// Voice-like test signal: harmonics of f0 with slight vibrato, in 80 ms "syllables" every 200 ms.
+const syllables = (f0, sec) => { let ph = 0; return Array.from({ length: Math.round(SR * sec) }, (_, n) => {
+  ph += (2 * Math.PI * f0 * (1 + 0.02 * Math.sin((2 * Math.PI * 5 * n) / SR))) / SR;
+  let v = 0; for (let k = 1; k <= 12; k++) v += Math.sin(k * ph) / k;
+  const t = (n % (SR * 0.2)) / SR, e = t < 0.01 ? Math.sin((Math.PI / 2) * t / 0.01) ** 2 : t < 0.08 ? 1 : t < 0.09 ? Math.cos((Math.PI / 2) * (t - 0.08) / 0.01) ** 2 : 0;
+  return 0.3 * v * e; }); };
+// Delay measured from the outside: the syllable envelope survives pitch shifting, so cross-correlating the
+// input and output envelopes (same smoothing on both) gives the real delay without trusting the shifter.
+function envelopeDelayMs(input, output) {
+  const env = (x) => { const e = new Float32Array(x.length); let v = 0; for (let i = 0; i < x.length; i++) { v += (Math.abs(x[i]) - v) * 0.01; e[i] = v; } return e; };
+  const a = env(input), b = env(output), from = Math.round(SR * 0.5);
+  let best = -1, bl = 0;
+  for (let lag = 0; lag <= Math.round(SR * 0.03); lag++) {
+    let xy = 0; for (let i = from; i < a.length - lag; i++) xy += a[i] * b[i + lag];
+    if (xy > best) { best = xy; bl = lag; }
+  }
+  return (bl / SR) * 1000;
 }
 const sine = (f, sec, amp = 0.5) => Array.from({ length: Math.round(SR * sec) }, (_, i) => amp * Math.sin((2 * Math.PI * f * i) / SR));
 const rms = (a, from = 0, to = a.length) => { let s = 0; for (let i = from; i < to; i++) s += a[i] * a[i]; return Math.sqrt(s / Math.max(1, to - from)); };
@@ -62,12 +81,26 @@ const clean = ['noiseReduction=0', 'compression=0', 'limiter=0'];
   o = run(imp, ['compression=0.3', 'noiseReduction=0', 'clarity=0.2']); // Natural
   check('dsp: Natural voice (EQ + compressor) adds no delay', Math.abs(peakIdx(o.L) - 1000) <= 3, `${peakIdx(o.L) - 1000} samples`);
 
-  for (const [ratio, st, target] of [[2, 12, 400], [0.5, -12, 100]]) {
+  for (const [st, target] of [[12, 400], [-12, 100], [7, 299.7]]) {
     o = run(sine(200, 2), [`pitch=${st}`, ...clean]);
-    const grain = (Math.abs(ratio - 1) * SR) / Math.round(SR * 0.035);
     const f = goertzelPeak(o.L, SR / 2);
-    check(`dsp: pitch ${st > 0 ? '+' : ''}${st} semitones moves 200 Hz to ${target} Hz`, Math.abs(f - target) <= grain + 2, `${f} Hz (granular tolerance ${grain.toFixed(1)} Hz)`);
+    check(`dsp: pitch ${st > 0 ? '+' : ''}${st} semitones moves 200 Hz to ${target} Hz`, Math.abs(f - target) <= 3, `${f} Hz`);
   }
+  // low-latency pitch shifter: delay at typical speaking pitches, measured from outside and as reported
+  const lat = [];
+  for (const f0 of [100, 150, 220]) for (const st of [-12, -5, 5, 12]) {
+    const x = syllables(f0, 3);
+    o = run(x, [`pitch=${st}`, ...clean]);
+    lat.push({ f0, st, measured: envelopeDelayMs(x, o.L), reported: o.pitchDelayMs });
+  }
+  const worst = Math.max(...lat.map((l) => l.measured));
+  check('dsp: pitch shifter delay under 10 ms for voices at 100-220 Hz, -12 to +12 semitones (envelope measurement)', worst < 10,
+    lat.map((l) => `${l.f0}Hz ${l.st > 0 ? '+' : ''}${l.st}: ${l.measured.toFixed(1)}`).join(', ') + ` ms; worst ${worst.toFixed(1)} ms`);
+  // The shifter reports its average delay over the whole voice; the envelope measurement is weighted towards word
+  // starts, where the delay is lowest. So the report (shown in the latency monitor) must never be the lower one.
+  check('dsp: the reported delay (latency monitor) never understates the measured delay, and stays under 10 ms', lat.every((l) => l.reported >= l.measured - 1 && l.reported < 10),
+    lat.map((l) => `${l.reported.toFixed(1)}/${l.measured.toFixed(1)}`).join(' '));
+  pitchLatency = lat;
 
   o = run(sine(440, 1, 2.0), ['limiter=1', 'limitDb=-3', 'noiseReduction=0', 'compression=0']);
   const pk = Math.max(...o.L.slice(SR / 4).map(Math.abs));
@@ -110,7 +143,7 @@ const clean = ['noiseReduction=0', 'compression=0', 'limiter=0'];
 
   fs.rmSync(tmp, { recursive: true, force: true });
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  (' + r.detail + ')' : ''}`);
-  fs.writeFileSync(path.join(__dirname, 'native-result.json'), JSON.stringify({ results, bench, platform: process.platform, ranAt: new Date().toISOString() }, null, 2));
+  fs.writeFileSync(path.join(__dirname, 'native-result.json'), JSON.stringify({ results, pitchLatency, bench, platform: process.platform, ranAt: new Date().toISOString() }, null, 2));
   const failed = results.filter((r) => !r.ok).length;
   console.log(`${results.length - failed}/${results.length} passed`);
   process.exit(failed ? 1 : 0);
