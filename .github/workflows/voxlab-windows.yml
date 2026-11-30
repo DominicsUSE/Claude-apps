@@ -1,7 +1,9 @@
 # Tests VoxLab on real Windows machines (GitHub-hosted Windows Server 2022 and 2025 VMs):
 # browser tests, desktop-app tests, a Windows network check, the same tests with Windows Firewall
 # blocking all outbound traffic for the app, then builds the portable exe and launches the packaged,
-# hardened build. Results go to the run summary; screenshots and the exe are attached to the run.
+# hardened build. The native WASAPI helper (voxlab-audio.exe) is built on the runner and tested with real
+# Windows audio devices when a virtual audio cable can be installed (the runners have no sound hardware).
+# Results go to the run summary; screenshots and the exe are attached to the run.
 name: VoxLab Windows tests
 
 on:
@@ -47,6 +49,64 @@ jobs:
           npx playwright install chromium
           "## ${{ matrix.name }}" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           "Windows $([Environment]::OSVersion.Version), $env:PROCESSOR_ARCHITECTURE, $((Get-CimInstance Win32_Processor).Name)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Build the native audio helper
+        run: |
+          if (Test-Path C:\mingw64\bin) { $env:PATH = "C:\mingw64\bin;$env:PATH" }
+          g++ --version | Select-Object -First 1
+          node native/build.cjs; if ($LASTEXITCODE) { exit 1 }
+          $exe = Get-Item native/bin/voxlab-audio.exe
+          $imports = (& objdump -p $exe.FullName | Select-String "DLL Name") -join ", "
+          "- Built voxlab-audio.exe ($([math]::Round($exe.Length / 1KB)) KB). Imports: $imports" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      # Windows Server ships with the audio service off. VB-CABLE (a free virtual audio cable) gives a playback
+      # device whose sound comes back on a recording device, so the native engine runs through Windows' real
+      # audio stack. Its driver is signed; trusting its publisher lets the setup run without a prompt.
+      - name: Windows audio and a virtual audio cable
+        continue-on-error: true
+        run: |
+          Set-Service Audiosrv -StartupType Automatic; Set-Service AudioEndpointBuilder -StartupType Automatic
+          Start-Service AudioEndpointBuilder; Start-Service Audiosrv
+          $dir = Join-Path $env:RUNNER_TEMP vbcable
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $ok = $false
+          foreach ($v in 45, 44, 43) {
+            try { Invoke-WebRequest "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack$v.zip" -OutFile "$dir\pack.zip"; $ok = $true; break } catch { "Pack $v not found" }
+          }
+          if (-not $ok) { throw "Could not download VB-CABLE" }
+          Expand-Archive "$dir\pack.zip" "$dir\x" -Force
+          $signed = Get-ChildItem "$dir\x" -Include *.cat, *.sys -Recurse | Select-Object -First 1
+          $cert = (Get-AuthenticodeSignature $signed.FullName).SignerCertificate
+          if ($cert) { $store = New-Object System.Security.Cryptography.X509Certificates.X509Store "TrustedPublisher", "LocalMachine"; $store.Open("ReadWrite"); $store.Add($cert); $store.Close(); "Trusted $($cert.Subject)" }
+          $setup = Get-ChildItem "$dir\x" -Filter VBCABLE_Setup_x64.exe -Recurse | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "-i", "-h" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "VB-CABLE setup did not finish" }
+          Start-Sleep 5
+          Restart-Service Audiosrv -Force
+          Start-Sleep 3
+          $devs = Get-CimInstance Win32_SoundDevice | ForEach-Object Name
+          "Sound devices: $($devs -join ', ')"
+          "- Audio service started. Sound devices: $(if ($devs) { $devs -join ', ' } else { 'none' })" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Native engine tests (protocol, DSP, live WASAPI)
+        if: ${{ !cancelled() }}
+        run: |
+          if (Test-Path C:\mingw64\bin) { $env:PATH = "C:\mingw64\bin;$env:PATH" }
+          node native/build.cjs --host; if ($LASTEXITCODE) { exit 1 }
+          node test/native.test.cjs; if ($LASTEXITCODE) { exit 1 }
+          node test/native-ui.cjs; if ($LASTEXITCODE) { exit 1 }
+          node test/native-live.cjs; $live = $LASTEXITCODE
+          $r = Get-Content test/native-live-result.json -Raw | ConvertFrom-Json
+          if ($r.skipped) { "- Native engine: protocol, DSP and UI tests passed; live stream tests skipped (no audio devices)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
+          else {
+            "- Native engine live tests on $(($r.outputs | ForEach-Object name) -join ', '): $($r.passed)/$($r.total) passed" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            foreach ($x in $r.runs) {
+              if ($x.started) { "  - $($x.label): output $($x.started.output.periodFrames) frames ($([math]::Round($x.started.output.periodMs, 2)) ms), input $($x.started.input.periodFrames) frames, round trip $(if ($x.measured.ok) { [math]::Round($x.measured.ms, 2).ToString() + ' ms' } else { 'not measured' }), dropouts $($x.stats.underruns + $x.stats.outputStarved)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
+              elseif ($x.unavailable) { "  - $($x.label): not available on this device ($($x.unavailable))" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
+              else { "  - $($x.label): failed ($($x.error))" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
+            }
+          }
+          if ($live) { exit 1 }
 
       - name: Static scan and crypto tests
         if: ${{ !cancelled() }}
@@ -128,7 +188,7 @@ jobs:
       - name: Results
         if: always()
         run: |
-          foreach ($f in "network-win-result.json", "regression-result.json", "responsive-result.json", "dsp-bench-result.json") { if (Test-Path "test/$f") { "<details><summary>$f</summary>`n`n``````json`n$(Get-Content test/$f -Raw)`n```````n</details>" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY } }
+          foreach ($f in "native-live-result.json", "native-result.json", "network-win-result.json", "regression-result.json", "responsive-result.json", "dsp-bench-result.json") { if (Test-Path "test/$f") { "<details><summary>$f</summary>`n`n``````json`n$(Get-Content test/$f -Raw)`n```````n</details>" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY } }
 
       - uses: actions/upload-artifact@v4
         if: always()

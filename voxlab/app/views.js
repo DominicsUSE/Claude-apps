@@ -1,7 +1,7 @@
 // VoxLab screens. Each view function returns a fresh DOM tree built from the current state.
 import { S, E, UI, act, save, go, refresh, updateTop, updatePads, curPage, allPresets, presetById, refreshDevices, setDevice, registerHotkeys,
   keyFromEvent, showKey, globalSafe, findConflict, bindings, setPtt, desktop, CATEGORIES, CAT_COLORS, HOTKEY_ACTIONS, WIDGETS, soundFromLibrary,
-  applyAppearance, setBanner } from './app.js';
+  applyAppearance, setBanner, native } from './app.js';
 import { DEFAULT_VOICE, DEFAULT_ORDER, MODULE_NAMES, EQ_BANDS, PITCH_WINDOWS, cloneVoice, encodeWav, moduleActive } from './engine.js';
 import { LIBRARY, LICENSE, durationOf } from './synth.js';
 import { blobs, recordings, uid, saveState, clearState, blobToDataURL, dataURLToBlob } from './store.js';
@@ -219,6 +219,10 @@ export function deviceName(kind) {
   return d ? d[1].replace(/^Default - /, '') : 'System default';
 }
 function healthLine() {
+  if (E.nativeRunning && native.info) {
+    const i = native.info, st = native.stats;
+    return `Native ${i.output.mode} · ${(i.rate / 1000).toFixed(1)} kHz · ${i.input.periodFrames}/${i.output.periodFrames} frames · ${st ? st.underruns + st.outputStarved + ' dropouts' : 'starting'}`;
+  }
   const li = E.latencyInfo();
   if (!li) return 'Starting…';
   if (li.state !== 'running') return 'Audio paused: click anywhere to resume';
@@ -981,6 +985,37 @@ function viewProfiles() {
   return h('div', {}, head('Profiles', 'A profile saves your whole setup and switches it in one click.'), profiles);
 }
 
+// ---------- native engine controls ----------
+function nativeControls() {
+  const st = S.settings;
+  if (!native.available) {
+    return desktop ? h('p', { class: 'tiny faint' }, 'Native low-latency engine: available in the Windows app.') : null;
+  }
+  const opts = (list) => [['default', 'Windows default'], ...list.map((d) => [d.id, d.name + (d.default ? ' (default)' : '')])];
+  const dev = (kind) => (kind === 'in' ? native.devices.inputs : native.devices.outputs).find((d) => d.id === S.devices[kind === 'in' ? 'nativeIn' : 'nativeOut']) || (kind === 'in' ? native.devices.inputs : native.devices.outputs).find((d) => d.default);
+  const di = dev('in'), dout = dev('out');
+  const frames = (d) => (d ? `smallest shared period ${d.sharedMinFrames || '?'} frames (${d.sharedMinFrames ? ((d.sharedMinFrames / d.rate) * 1000).toFixed(2) : '?'} ms), exclusive ${d.exclusiveMinFrames || '?'} frames` : '');
+  return h('div', { class: 'stack' },
+    h('div', { class: 'eyebrow' }, 'Engine'),
+    seg([['web', 'Standard (Web Audio)'], ['native', 'Native low latency (WASAPI)']], st.engine, (v) => act.setEngine(v), 'Audio engine'),
+    st.engine !== 'native' ? h('p', { class: 'tiny faint' }, 'The native engine runs your voice outside Chromium with small Windows audio buffers, for the lowest delay your hardware allows.') :
+      h('div', { class: 'stack' },
+        h('div', { class: 'row', style: { alignItems: 'flex-end' } },
+          h('div', { style: { flex: 1, minWidth: '200px' } }, select('Microphone (native)', opts(native.devices.inputs), S.devices.nativeIn, (v) => act.setNativeOption({ devices: { nativeIn: v } }))),
+          h('div', { style: { flex: 1, minWidth: '200px' } }, select('Send to (native)', opts(native.devices.outputs), S.devices.nativeOut, (v) => act.setNativeOption({ devices: { nativeOut: v } }))),
+          btn('Refresh', async () => { try { await native.listDevices(); refresh(); } catch (err) { toast(err.message, 'error'); } }, { size: 'sm', icon: 'restart' })),
+        h('p', { class: 'tiny faint' }, [di ? 'Mic: ' + frames(di) : '', dout ? ' · Output: ' + frames(dout) : ''].join('')),
+        h('div', { class: 'eyebrow' }, 'Windows audio mode'),
+        seg([['lowlat', 'Low-latency shared (recommended)'], ['exclusive', 'Exclusive (lowest)'], ['shared', 'Standard shared']], st.nativeMode, (v) => act.setNativeOption({ settings: { nativeMode: v } }), 'Windows audio mode'),
+        h('p', { class: 'tiny faint' }, st.nativeMode === 'exclusive' ? 'Exclusive mode takes over the microphone and output device: other apps (and VoxLab\'s soundboard on the same device) cannot use them while it runs.'
+          : st.nativeMode === 'lowlat' ? 'Uses the smallest period your driver allows in shared mode (often 2.7 ms on Windows 10/11). Other apps keep working. Falls back to standard shared if the driver does not support it.'
+            : 'Standard 10 ms Windows periods. Use if the others crackle.'),
+        h('div', { class: 'eyebrow' }, 'Period'),
+        seg([['0', 'Smallest'], ['128', '128'], ['256', '256'], ['480', '480']], String(st.nativePeriod), (v) => act.setNativeOption({ settings: { nativePeriod: +v } }), 'Native period'),
+        h('p', { class: 'tiny faint' }, 'With the native engine: your voice and its effects run natively; the soundboard, test-line previews and voice recording use the standard engine (record the soundboard here, or switch engine to record your voice). Hear myself is not available. Pitch shifting needs its own window (12-25 ms), so voices that change pitch cannot be under 10 ms.')),
+    h('div', { class: 'divider' }));
+}
+
 // ---------- SETTINGS ----------
 function cableDevice() { return UI.devices.outputs.find(([, n]) => /cable|vb-audio|voicemeeter|blackhole|loopback|virtual/i.test(n)); }
 
@@ -1125,7 +1160,8 @@ function viewSettings(section) {
   const engine = h('section', { class: 'panel', id: 'sec-engine' },
     h('div', { class: 'panel-head' }, h('div', {}, h('h2', {}, 'Audio engine'), h('p', {}, 'Buffer size trades delay for stability. The audio system may round your choice up; the real value is shown below.'))),
     h('div', { class: 'stack' },
-      h('div', { class: 'eyebrow' }, 'Buffer (frames)'),
+      nativeControls(),
+      h('div', { class: 'eyebrow' }, st.engine === 'native' && native.available ? 'Standard engine buffer (soundboard, previews)' : 'Buffer (frames)'),
       seg(bufOpts.map(([v, t]) => [String(v), t]), String(st.buffer), (v) => act.setBuffer(/^\d+$/.test(v) ? +v : v), 'Audio buffer'),
       st.buffer === 'custom' ? h('div', { class: 'row', style: { alignItems: 'flex-end' } }, h('div', { style: { flex: 1 } }, slider({ label: 'Buffer size', value: st.latencyMs, min: 1, max: 200, step: 1, fmt: (v) => v + ' ms', onInput: (v) => { st.latencyMs = v; save(); } })),
         btn('Apply', () => act.setBuffer('custom'), { size: 'sm' })) : null,
@@ -1154,6 +1190,24 @@ function viewSettings(section) {
     if (!li) return latRows.replaceChildren(h('dt', {}, 'Engine'), h('dd', {}, 'Starting…'));
     const ms = (v) => (v == null ? 'not reported' : v.toFixed(1) + ' ms');
     const row = (k, v, tip) => [h('dt', { title: tip || null }, k), h('dd', {}, v)];
+    if (E.nativeRunning && native.info) {
+      const i = native.info, st = native.stats || {}, m = native.measured;
+      const per = (x) => `${x.periodFrames} frames (${x.periodMs.toFixed(2)} ms), ${x.mode}, ${x.bits}-bit ${x.float ? 'float' : 'PCM'}, ${x.channels} ch`;
+      const pitchMs = Math.abs(S.voice.pitch) > 0.01 && S.audio.changerOn ? (i.pitchWindowFrames / i.rate / 2) * 1000 : 0;
+      const est = i.input.periodMs + (st.bufferMs || 0) + (i.output.bufferFrames / i.output.rate) * 1000 + pitchMs;
+      return latRows.replaceChildren(
+        ...row('Engine', 'Native (WASAPI) · ' + (i.rate / 1000).toFixed(1) + ' kHz'),
+        ...row('Microphone', i.input.name), ...row('Mic period', per(i.input), 'Reported by Windows for this stream'),
+        ...row('Send to', i.output.name), ...row('Output period', per(i.output) + ` · buffer ${i.output.bufferFrames} frames`, 'Reported by Windows for this stream'),
+        ...row('Windows stream latency', `in ${ms(i.input.streamLatencyMs)}, out ${ms(i.output.streamLatencyMs)}`, 'IAudioClient::GetStreamLatency'),
+        ...row('Input safety buffer', st.bufferMs != null ? ms(st.bufferMs) : 'starting', 'Grows by itself only if the microphone and output clocks drift apart'),
+        ...row('Pitch shifter', pitchMs ? ms(pitchMs) + ' (algorithm)' : 'not in use'),
+        ...row('Estimated one-way', ms(est), 'Mic period + safety buffer + output buffer + pitch window. An estimate, not a measurement.'),
+        ...row('Measured round trip', m ? `${m.ms.toFixed(1)} ms (median of ${m.runs}, ${m.min.toFixed(1)}–${m.max.toFixed(1)})` : 'not measured yet', 'Click out, listen in, timed with the audio device clocks'),
+        ...row('Dropouts', `${st.underruns ?? 0} input underruns, ${st.outputStarved ?? 0} output starved, ${st.inputGlitches ?? 0} reported by Windows`),
+        ...row('Audio thread load', st.loadAvg != null ? `${st.loadAvg.toFixed(1)}% avg, ${st.loadMax.toFixed(1)}% peak` : 'starting'),
+        ...row('Sounds playing', String(li.voices) + ' (standard engine)'));
+    }
     latRows.replaceChildren(
       ...row('Status', li.state === 'running' ? 'Running' : li.state),
       ...row('Microphone', li.inputDevice || (E.micOn ? deviceName('input') : 'Off')),
@@ -1180,7 +1234,7 @@ function viewSettings(section) {
     h('div', { class: 'divider' }),
     h('div', { class: 'row' }, btn('Measure round trip', async () => {
       measureOut.textContent = 'Measuring: VoxLab plays 5 short clicks to your headphones/speakers and listens with the microphone…';
-      try { const m = await E.measureRoundTrip(5); measureOut.textContent = `Measured round trip: ${m.ms.toFixed(1)} ms (median of ${m.runs}).`; }
+      try { const m = E.nativeRunning ? await native.measure(5) : await E.measureRoundTrip(5); measureOut.textContent = `Measured round trip: ${m.ms.toFixed(1)} ms (median of ${m.runs}).`; }
       catch (err) { measureOut.textContent = err.message; }
       fillLat();
     }, { icon: 'activity' }), h('span', { class: 'tiny faint' }, 'Needs the mic on. Hold it near the speaker or use a loopback cable. Wireless headsets add 100+ ms.')),

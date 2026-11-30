@@ -21,6 +21,26 @@ for (const f of files) {
   for (const [name, re] of rules) if (re.test(text)) findings.push(`${f}: ${name}: ${text.match(re)[0]}`);
   for (const m of text.matchAll(/(?:https?|wss?):\/\/[^\s"'`)<>]+/g)) { urls.add(m[0]); if (!urlAllow.test(m[0])) findings.push(`${f}: unexpected URL ${m[0]}`); }
 }
-console.log(`Scanned ${files.length} files. URLs found: ${[...urls].join(', ') || 'none'}`);
+// Native audio helper (voxlab-audio.exe): its source must not touch sockets, HTTP or downloads,
+// and the built exe must not import any networking DLL.
+const nativeFiles = fs.readdirSync(path.join(ROOT, 'native')).filter((f) => /\.(cpp|h|cjs)$/.test(f)).map((f) => path.join('native', f));
+const nativeRules = [
+  ['socket / HTTP API in the native helper', /\b(WSAStartup|socket\s*\(|connect\s*\(|WinHttp\w*|Internet(Open|Connect)\w*|URLDownload\w*|HttpSendRequest\w*|getaddrinfo|gethostbyname|curl_)\b/],
+  ['file write in the native helper outside offline test mode', /\b(CreateFile[AW]?|_wfopen)\b/],
+];
+for (const f of nativeFiles) {
+  const text = fs.readFileSync(path.join(ROOT, f), 'utf8');
+  for (const [name, re] of nativeRules) if (re.test(text)) findings.push(`${f}: ${name}: ${text.match(re)[0]}`);
+  for (const m of text.matchAll(/(?:https?|wss?):\/\/[^\s"'`)<>]+/g)) findings.push(`${f}: unexpected URL ${m[0]}`);
+}
+const exe = path.join(ROOT, 'native', 'bin', 'voxlab-audio.exe');
+if (fs.existsSync(exe)) {
+  // Read the PE import table names straight from the file: any DLL name ending in .dll is listed in plain ASCII.
+  const dlls = [...new Set((fs.readFileSync(exe).toString('latin1').match(/[A-Za-z0-9_\-]+\.dll/gi) || []).map((d) => d.toLowerCase()))];
+  const bad = dlls.filter((d) => /^(ws2_32|wsock32|winhttp|wininet|urlmon|iphlpapi|dnsapi|mswsock|winsock)\.dll$/.test(d));
+  console.log(`voxlab-audio.exe imports: ${dlls.join(', ')}`);
+  if (bad.length) findings.push(`native/bin/voxlab-audio.exe: imports networking DLL ${bad.join(', ')}`);
+}
+console.log(`Scanned ${files.length + nativeFiles.length} files. URLs found: ${[...urls].join(', ') || 'none'}`);
 if (findings.length) { console.error('SCAN FAIL\n' + findings.join('\n')); process.exit(1); }
 console.log('SCAN OK: no network APIs, telemetry, updater, crash reporter, remote content or secrets');

@@ -324,6 +324,7 @@ export class Engine extends EventTarget {
 
   // Apply a full set of voice parameters. Changes glide over ~40 ms so switching presets never clicks.
   applyVoice(v, instant = false, internal = false) {
+    if (!internal) this.onParams?.(); // the native engine (if running) follows every voice change
     if (this.previewing && !internal) { this._afterPreview = cloneVoice(v); return; } // applied when the preview ends
     this.voice = cloneVoice(v);
     v = this.voice;
@@ -392,7 +393,7 @@ export class Engine extends EventTarget {
     this.updateBypass(instant);
   }
 
-  setOpts(patch) { Object.assign(this.opts, patch); this.applyOpts(); }
+  setOpts(patch) { Object.assign(this.opts, patch); this.applyOpts(); this.onParams?.(); }
 
   applyOpts() {
     if (!this.ctx) return;
@@ -482,7 +483,7 @@ export class Engine extends EventTarget {
     if (!silent) this.emit('mic', false);
   }
 
-  get micOn() { return !!this.stream; }
+  get micOn() { return !!this.stream || !!this.nativeRunning; }
 
   // ---------- meters ----------
   level(an, key) {
@@ -496,6 +497,8 @@ export class Engine extends EventTarget {
 
   levels() {
     if (!this.ctx) return null;
+    const n = this.nativeLevels?.(); // native engine running: its voice levels, plus the soundboard from here
+    if (n) { const web = this.level(this.anRouted, 'out'); return { in: n.in, out: web.peak > n.out.peak ? web : n.out }; }
     return { in: this.level(this.anIn, 'in'), out: this.level(this.anRouted, 'out') };
   }
 

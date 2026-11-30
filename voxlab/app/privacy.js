@@ -7,6 +7,12 @@ import { loadRecs, recBlob, dropRecCache } from './recs.js';
 import { h, icon, btn, toggle, modal, closeModal, confirmBox, toast, fmtTime, fmtSize, download, pickFiles } from './ui.js';
 
 export const RELEASES = [
+  { v: '3.1.0', date: '2026-11-30', notes: [
+    'Native low-latency engine (Windows): your voice runs in a small separate audio program using WASAPI with the smallest buffers your driver allows.',
+    'Low-latency shared mode (other apps keep working), exclusive mode (lowest delay) and standard shared mode.',
+    'Live dropout counters, audio-thread load and a round-trip measurement timed with the audio device clocks.',
+    'The native helper has no network code and runs isolated: if it stops, VoxLab keeps running and offers a restart.',
+  ] },
   { v: '3.0.0', date: '2026-11-29', notes: [
     'Redesigned interface: one design system, new Home, Voice Changer and Soundboard, 10 clear sections.',
     'About 12 ms less delay: the compressor and output limiter no longer add lookahead delay.',

@@ -29,6 +29,27 @@ const launch = (dataDir) => electron.launch({
   const top = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; return { onTop: w.isAlwaysOnTop(), size: w.getSize() }; });
   if (!top.onTop) throw new Error('quick access window not on top');
   await win.click('[aria-label="Exit quick access mode"]');
+  // Native engine bridge: on Windows with the helper built, the page reaches voxlab-audio.exe through main.js;
+  // invalid arguments are refused before they reach the helper.
+  const nativeAvail = await win.evaluate(() => window.voxlab.native.available());
+  const helperBuilt = fs.existsSync(path.join(__dirname, '..', 'native', 'bin', 'voxlab-audio.exe'));
+  if (nativeAvail !== (process.platform === 'win32' && helperBuilt)) throw new Error('native.available() wrong: ' + nativeAvail);
+  const refused = await win.evaluate(() => Promise.all([
+    window.voxlab.native.cmd('start', ['x y', 'default', 'lowlat', 0]).then(() => 'sent', (e) => 'refused'),
+    window.voxlab.native.cmd('start', ['default', 'default', 'turbo', 0]).then(() => 'sent', (e) => 'refused'),
+    window.voxlab.native.cmd('set', [{ pitch: '1; rm' }]).then(() => 'sent', (e) => 'refused'),
+    window.voxlab.native.cmd('format-disk', []).then(() => 'sent', (e) => 'refused'),
+  ]));
+  if (refused.some((r) => r !== 'refused')) throw new Error('native IPC accepted bad input: ' + refused.join(','));
+  let nativeDevices = null;
+  if (nativeAvail) {
+    nativeDevices = await win.evaluate(() => new Promise((resolve) => {
+      window.voxlab.native.onEvent((e) => { if (e.event === 'devices') resolve({ inputs: e.inputs.length, outputs: e.outputs.length }); });
+      window.voxlab.native.cmd('devices');
+      setTimeout(() => resolve('timeout'), 8000);
+    }));
+    if (nativeDevices === 'timeout') throw new Error('native helper did not answer through the app');
+  }
   const info = await win.evaluate(() => window.voxlab.info());
   if (path.resolve(info.dataDir) !== path.resolve(dataDir)) throw new Error('data dir mismatch: ' + info.dataDir);
   if (fs.readdirSync(dataDir).length === 0) throw new Error('nothing stored in the data folder');
@@ -50,5 +71,5 @@ const launch = (dataDir) => electron.launch({
     throw new Error('data folder still exists 20 s after wipe: ' + (fs.existsSync(dataDir) ? fs.readdirSync(dataDir).join(', ') : '(gone after direct delete)') + diag);
   }
   if (errors.length) throw new Error(errors.join('\n'));
-  console.log('ELECTRON OK', JSON.stringify({ hotkeys: reg, compact: top, wiped: true }));
+  console.log('ELECTRON OK', JSON.stringify({ hotkeys: reg, compact: top, native: nativeAvail ? nativeDevices : 'not available here', wiped: true }));
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

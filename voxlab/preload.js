@@ -15,4 +15,9 @@ contextBridge.exposeInMainWorld("voxlab", {
   clearCache: () => ipcRenderer.invoke("data:clear-cache"),
   wipeAndQuit: () => ipcRenderer.invoke("data:wipe"),
   openLink: (url) => ipcRenderer.invoke("link:open", url),
+  native: {
+    available: () => ipcRenderer.invoke("native:available"),
+    cmd: (cmd, args) => ipcRenderer.invoke("native:cmd", cmd, args),
+    onEvent: (fn) => ipcRenderer.on("native-event", (_e, ev) => fn(ev)),
+  },
 });

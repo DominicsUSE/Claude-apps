@@ -5,6 +5,8 @@ import { BUILTIN_PRESETS } from './presets.js';
 import { loadState, saveState, blobs, recordings, uid } from './store.js';
 import { vault } from './vault.js';
 import { protectRec, dropRecCache } from './recs.js';
+import { native } from './native.js';
+export { native };
 import { h, icon, btn, toast, closeMenu, modalOpen } from './ui.js';
 import { VIEWS, renderCompact, startOnboarding } from './views.js';
 
@@ -55,12 +57,12 @@ export function defaultState() {
     version: 1, onboarded: false, view: 'home',
     settings: {
       theme: 'dark', accent: '#7c6cf2', contrast: false, scale: 1, motion: true, buttons: 'rounded', mode: 'beginner', latency: 'low',
-      globalHotkeys: true, micOnLaunch: false, newSoundMode: 'overlap', recQuality: 128000, recSource: 'voice', latencyMs: 20, buffer: 'auto',
+      globalHotkeys: true, micOnLaunch: false, newSoundMode: 'overlap', recQuality: 128000, recSource: 'voice', latencyMs: 20, buffer: 'auto', engine: 'web', nativeMode: 'lowlat', nativePeriod: 0,
       allowLinks: true, protectNewRecs: false,
       panel: { pads: 'favorites', page: 'main', count: 12, showPreset: true, showMaster: true, noFocus: false, opacity: 1 },
       widgets: WIDGETS.map(([id]) => ({ id, on: true, wide: id === 'live' })),
     },
-    devices: { input: 'default', output: 'default', monitor: 'default' },
+    devices: { input: 'default', output: 'default', monitor: 'default', nativeIn: 'default', nativeOut: 'default' },
     audio: { changerOn: true, intensity: 1, mode: 'open', vadDb: -45, noiseReduction: true, monitor: false, monitorVol: 0.8, boardVol: 0.8, boardMonitor: true, inputVol: 1, master: 1, limiter: true, monitorAll: false, limitDb: -3, limitRelease: 0.08, pitchWindow: 'balanced', maxVoices: 32, maxPerSound: 4, browserNS: true, echoCancel: false, autoGain: false },
     activePreset: 'natural', voice: cloneVoice({ ...DEFAULT_VOICE, ...BUILTIN_PRESETS[0].v }), edited: false,
     presets: [], presetFolders: ['My voices'], favPresets: ['deep', 'robot', 'monster', 'chipmunk', 'radio', 'cave'], presetHotkeys: {}, recentPresets: [],
@@ -110,6 +112,7 @@ export const presetById = (id) => allPresets().find((p) => p.id === id);
 // ---------- actions ----------
 export const act = {
   async startMic() {
+    if (useNative()) return act.startNative();
     try {
       await E.startMic();
       await refreshDevices();
@@ -123,7 +126,41 @@ export const act = {
     }
     refresh();
   },
-  stopMic() { E.stopMic(); refresh(); },
+  stopMic() {
+    if (E.nativeRunning) { E.nativeRunning = false; native.stop(); E.emit('mic', false); }
+    E.stopMic();
+    refresh();
+  },
+  // Native engine: voxlab-audio.exe captures, processes and plays the voice itself (WASAPI).
+  async startNative() {
+    E.stopMic(true);
+    if (!E.ctx) await E.init(bufferHint());
+    try {
+      await native.start(S.devices.nativeIn, S.devices.nativeOut, S.settings.nativeMode, S.settings.nativePeriod, S.voice, E.opts);
+      E.nativeRunning = true;
+      setBanner(null);
+      E.emit('mic', true);
+    } catch (err) {
+      E.nativeRunning = false;
+      setBanner({ text: 'The native engine could not start: ' + err.message, kind: 'error', action: ['Use the standard engine', () => act.setEngine('web')] });
+    }
+    refresh();
+  },
+  async setEngine(v) {
+    const live = E.micOn;
+    if (live) act.stopMic();
+    S.settings.engine = v;
+    save();
+    if (v === 'native' && native.available && !native.devices.inputs.length) { try { await native.listDevices(); } catch (err) { toast(err.message, 'error'); } }
+    if (live) await act.startMic();
+    refresh();
+  },
+  async setNativeOption(patch) {
+    Object.assign(S.settings, patch.settings || {});
+    Object.assign(S.devices, patch.devices || {});
+    save();
+    if (E.nativeRunning) { act.stopMic(); await act.startMic(); } else refresh();
+  },
   toggleMic() { return E.micOn ? act.stopMic() : act.startMic(); },
   setAudio(patch, rerender = false) {
     Object.assign(S.audio, patch);
@@ -166,6 +203,7 @@ export const act = {
     await E.previewVoice(p.voice);
   },
   async recordTestClip() {
+    if (E.nativeRunning) { toast('Test-line previews use the standard engine. Switch engine in Settings > Audio engine to record one.'); return; }
     try {
       UI.recordingTest = true; refresh();
       await E.recordTestClip(4);
@@ -244,6 +282,7 @@ export const act = {
   async startRecording() {
     const src = S.settings.recSource;
     const needsMic = src === 'mic' || src === 'voice';
+    if (needsMic && (E.nativeRunning || useNative())) { toast('With the native engine, record the soundboard here. To record your voice, switch to the standard engine (Settings > Audio engine).', 'error'); return; }
     UI.recProtect = !!(S.vault && S.settings.protectNewRecs);
     if (UI.recProtect) {
       const { ensureUnlocked } = await import('./privacy.js');
@@ -294,6 +333,7 @@ export function bufferHint() {
   if (typeof b === 'number') return (b / (E.ctx?.sampleRate || 48000)) * 1000;
   return 'low';
 }
+export const useNative = () => S.settings.engine === 'native' && native.available;
 export const curPage = () => S.pages.find((p) => p.id === S.activePage) || S.pages[0];
 
 // ---------- devices ----------
@@ -638,6 +678,29 @@ async function start() {
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyAppearance);
   desktop?.onHotkey(onGlobalHotkey);
   desktop?.onNetBlocked((n) => { UI.blocked = n; updateSidebar(); });
+  if (await native.init()) {
+    let queued = false;
+    E.onParams = () => { // forward setting changes to the native engine, at most every 10 ms
+      if (!E.nativeRunning || queued) return;
+      queued = true;
+      setTimeout(() => { queued = false; native.sync(S.voice, E.opts).catch(() => {}); }, 10);
+    };
+    E.nativeLevels = () => {
+      if (!E.nativeRunning) return null;
+      const now = performance.now(), l = native.levels;
+      return { in: { peak: l.in, rms: l.in - 6, clip: now - native.clipAt.in < 1200 }, out: { peak: l.out, rms: l.out - 6, clip: now - native.clipAt.out < 1200 } };
+    };
+    native.on((e) => {
+      if (e.event === 'levels') { if (e.gate !== E.gateOpen) E.gateOpen = e.gate; }
+      else if ((e.event === 'lost' || e.event === 'exit') && E.nativeRunning) {
+        E.nativeRunning = false;
+        E.emit('mic', false);
+        setBanner({ text: e.event === 'lost' ? `Your ${e.which === 'output' ? 'output device' : 'microphone'} was disconnected. The native engine stopped safely.` : 'The native engine stopped unexpectedly. VoxLab itself is fine.',
+          kind: 'error', action: ['Restart', () => act.startMic()] });
+      }
+    });
+    if (S.settings.engine === 'native') native.listDevices().catch(() => {});
+  }
   if (desktop) {
     try { UI.info = await desktop.info(); UI.blocked = UI.info.blockedCount; if (UI.info.dataNote) toast(UI.info.dataNote); } catch (err) { console.error(err); }
   }

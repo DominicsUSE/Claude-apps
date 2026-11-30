@@ -99,6 +99,58 @@ async function handle(req) {
 }
 
 let win = null;
+
+// ---------- native low-latency engine (Windows) ----------
+// voxlab-audio.exe is a separate process: if native audio code ever crashes, only it stops and VoxLab
+// keeps running. It gets one validated command per line and answers with JSON lines. No network code.
+const NATIVE_BIN = app.isPackaged ? path.join(process.resourcesPath, "voxlab-audio.exe") : path.join(__dirname, "native", "bin", "voxlab-audio.exe");
+const NATIVE_KEYS = new Set(["pitch", "formant", "bass", "treble", "clarity", "eq", "lowCut", "highCut", "distortion", "chorus", "flanger", "echo", "delay", "feedback",
+  "reverb", "reverbSize", "compression", "ring", "ringFreq", "whisper", "crush", "volume", "balance", "order", "changerOn", "intensity", "muted", "pttHeld",
+  "mode", "vadDb", "noiseReduction", "inputVol", "master", "limiter", "limitDb", "limitRelease", "pitchWindow"]);
+let nativeProc = null;
+let nativeBuf = "";
+const nativeAvailable = () => process.platform === "win32" && fs.existsSync(NATIVE_BIN);
+function nativeProcess() {
+  if (nativeProc) return nativeProc;
+  nativeProc = spawn(NATIVE_BIN, [], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
+  nativeProc.stdout.setEncoding("utf8");
+  nativeProc.stdout.on("data", (d) => {
+    nativeBuf += d;
+    let i;
+    while ((i = nativeBuf.indexOf("\n")) >= 0) {
+      const line = nativeBuf.slice(0, i).trim();
+      nativeBuf = nativeBuf.slice(i + 1);
+      if (!line) continue;
+      try { const ev = JSON.parse(line); if (win && !win.isDestroyed()) win.webContents.send("native-event", ev); } catch { /* ignore malformed line */ }
+    }
+  });
+  const proc = nativeProc;
+  proc.on("exit", (code) => { if (nativeProc === proc) { nativeProc = null; nativeBuf = ""; } if (win && !win.isDestroyed()) win.webContents.send("native-event", { event: "exit", code }); });
+  proc.on("error", (err) => { if (win && !win.isDestroyed()) win.webContents.send("native-event", { event: "error", message: "Could not start the native engine: " + err.message }); });
+  return nativeProc;
+}
+function nativeLine(cmd, args) {
+  const isId = (v) => typeof v === "string" && (v === "default" || /^[A-Za-z0-9{}.#_-]{1,200}$/.test(v));
+  if (cmd === "devices" || cmd === "stop" || cmd === "ping") return cmd;
+  if (cmd === "measure") return "measure " + Math.max(1, Math.min(20, Number(args?.[0]) | 0 || 5));
+  if (cmd === "start") {
+    const [input, output, mode, period] = Array.isArray(args) ? args : [];
+    if (!isId(input) || !isId(output) || !["lowlat", "exclusive", "shared"].includes(mode)) throw new Error("Invalid start arguments");
+    return `start ${input} ${output} ${mode} ${Math.max(0, Math.min(4096, Number(period) | 0))}`;
+  }
+  if (cmd === "set") {
+    const pairs = args?.[0];
+    if (!pairs || typeof pairs !== "object") throw new Error("Invalid settings");
+    const parts = [];
+    for (const [k, v] of Object.entries(pairs)) {
+      const val = typeof v === "boolean" ? (v ? "1" : "0") : String(v);
+      if (!NATIVE_KEYS.has(k) || !/^[A-Za-z0-9.,-]{1,200}$/.test(val)) throw new Error("Invalid setting " + k);
+      parts.push(k, val);
+    }
+    return parts.length ? "set " + parts.join(" ") : null;
+  }
+  throw new Error("Unknown native command");
+}
 let fullBounds = null;
 let wipeDir = null;
 
@@ -276,10 +328,21 @@ app.whenReady().then(() => {
 
   handleIpc("link:open", (_e, url) => { if (typeof url === "string") openLink(url); });
 
+  handleIpc("native:available", () => nativeAvailable());
+  handleIpc("native:cmd", (_e, cmd, args) => {
+    if (!nativeAvailable()) throw new Error("The native engine is only available in the Windows app.");
+    const line = nativeLine(cmd, args);
+    if (line) nativeProcess().stdin.write(line + "\n");
+    return true;
+  });
+
   createWindow();
 });
 
-app.on("will-quit", () => globalShortcut.unregisterAll());
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+  if (nativeProc) { try { nativeProc.stdin.write("quit\n"); } catch { /* already gone */ } const p = nativeProc; setTimeout(() => { try { p.kill(); } catch { /* exited */ } }, 1500).unref(); }
+});
 app.on("window-all-closed", () => app.quit());
 
 // After "Remove all VoxLab data", delete the data folder once this process has released its files.
