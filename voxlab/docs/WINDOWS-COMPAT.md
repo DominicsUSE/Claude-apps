@@ -1,4 +1,4 @@
-# VoxLab 3.1.0 Windows compatibility report
+# VoxLab 3.2.0 Windows compatibility report
 
 ## Where VoxLab was tested on Windows
 
@@ -26,7 +26,7 @@ on the runner image.
 | Test | Windows Server 2022 | Windows Server 2025 |
 | --- | --- | --- |
 | Build `voxlab-audio.exe`; imports only KERNEL32, ole32, AVRT, msvcrt | Pass | Pass |
-| Protocol + voice DSP tests (`test/native.test.cjs`) | 20/20 | 20/20 |
+| Protocol + voice DSP tests (`test/native.test.cjs`), incl. the 3.2.0 pitch shifter delay and accuracy | 23/23 | 23/23 |
 | Native settings UI (`test/native-ui.cjs`) | 24/24 | 24/24 |
 | Live WASAPI tests (`test/native-live.cjs`) | 28/28 | 28/28 |
 | Device list: VB-CABLE found with its WASAPI periods (recording: shared min 480, exclusive min 144 frames; playback: shared min 128, exclusive min 96) | Pass | Pass |
@@ -44,8 +44,12 @@ Microphone, and the run passed once access was allowed. Latency and dropout numb
 
 3.0.0 final run: [run 5](https://github.com/DominicsUSE/Claude-apps/actions/runs/46318701577). Every step passed on both
 machines. For 3.1.0 every step below passed again in
-[run 46386808991](https://github.com/DominicsUSE/Claude-apps/actions/runs/46386808991), the build of the delivered exe, with the
-native helper built and available to the app.
+[run 46386808991](https://github.com/DominicsUSE/Claude-apps/actions/runs/46386808991), with the native helper built and
+available to the app. For 3.2.0 (new pitch shifter) every step passed in
+[run 46404853512](https://github.com/DominicsUSE/Claude-apps/actions/runs/46404853512), including building and launching the
+portable exe from that commit on both machines. The delivered `VoxLab-3.2.0.exe` was built from the same commit
+with the same electron-builder configuration in the Linux development container (the CI copy could not be
+downloaded there).
 
 | Test | Windows Server 2022 | Windows Server 2025 |
 | --- | --- | --- |

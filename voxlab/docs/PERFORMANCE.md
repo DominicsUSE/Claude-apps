@@ -87,6 +87,9 @@ whole software round trip, so these virtual-driver clocks are loose: treat that 
 **Before:** two read heads crossfaded over a fixed window (25 / 35 / 50 ms). The average delay was half the
 window, 12.5-25 ms, whatever the voice. The splices fell anywhere in the waveform, which adds a grain-rate warble.
 
+Windows CI ([run 46404853512](https://github.com/DominicsUSE/Claude-apps/actions/runs/46404853512)) gave the same delay and pitch results on Server 2022 and 2025 in both
+engines.
+
 **Now (both engines, same algorithm):** one read head moves through a short delay line at the pitch ratio.
 When the delay runs out (pitch up) or grows by one pitch period (pitch down), the head jumps by a whole
 waveform period. The jump target is the spot that best matches what is playing, found by energy-matched
@@ -103,7 +106,7 @@ a word where nothing matches yet, the shifter takes the jump that keeps the dela
 | Whole-app CPU with Deep voice on (8 s) | 12.3 % | 10.3 % | `test/bench.cjs` (same container, run-to-run noise about ±2 %) |
 | 200 Hz tone ×2 / ×0.5 | 429 / 86 Hz (target ± one grain rate) | **400 / 100 Hz**, 98 % of the energy within 6 Hz | Goertzel scan |
 | +7 semitones (native) | — | 300 Hz (target 299.7) | `test/native.test.cjs` |
-| Audio thread cost per 128-frame block (container Xeon) | 24-27 µs (1.0 %) | 53-60 µs (2.0-2.3 %) | `test/dsp-bench.cjs`. The correlation search costs more than the old window, still a small share of the 2.67 ms budget |
+| Audio thread cost per 128-frame block | Xeon 24-27 µs (1.0 %); Windows runners 38.5-45.5 µs (1.4-1.7 %) | Xeon 53-60 µs (2.0-2.3 %); Windows runners 83.5-87.7 µs (3.1-3.3 %) | `test/dsp-bench.cjs`. The correlation search costs about twice the old window. Still a small share of the 2.67 ms budget |
 
 Real speech was only checked as spectrograms of synthesized speech (espeak-ng), old vs new at ±5 semitones:
 the harmonics are as clean as before and the speech arrives earlier. **No listening test was done.** Rough or
