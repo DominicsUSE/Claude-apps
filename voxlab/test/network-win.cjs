@@ -52,8 +52,10 @@ const local = (a) => /^(127\.|::1$|0\.0\.0\.0$|::$|::ffff:127\.)/.test(a);
   await win.locator('dialog[open] input[type=password]').nth(0).fill('windows test pw');
   await win.locator('dialog[open] input[type=password]').nth(1).fill('windows test pw');
   await btn('dialog[open]', 'Create vault').click();
-  await win.waitForSelector('.toast:has-text("Vault created"), .toast.error', { timeout: 30000 });
-  const vaultToast = await win.evaluate(() => document.querySelector('.toasts')?.innerText || '');
+  // Chromium's fake microphone is a loud beep, so a real "clipping" warning can appear here once the machine has
+  // an audio device; only a vault message counts.
+  await win.waitForSelector('.toast:has-text("Vault created"), .toast.error:not(:has-text("clipping"))', { timeout: 30000 });
+  const vaultToast = await win.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.innerText).filter((t) => !/clipping/.test(t)).join(' / '));
   if (!/Vault created/.test(vaultToast)) throw new Error('vault creation failed: ' + vaultToast);
   await win.waitForTimeout(3000);
   const blocked = (await win.evaluate(() => window.voxlab.netLog())).count;

@@ -425,7 +425,11 @@ struct Engine {
   // round-trip measurement
   std::atomic<int> measureRuns{0};
   int mPhase = 0; uint64_t mClickFrame = 0; double mTClick = 0, mFloorSum = 0; long mFloorN = 0; int mClickPos = -1; int mWait = 0;
-  std::mutex resMx; std::vector<double> results; std::atomic<bool> measureDone{false}; std::atomic<int> measureFailed{0};
+  // Two timings per click: "results" is the software round trip (handed to the output buffer -> read back from the
+  // capture buffer), which includes every buffer the voice waits in; "hwResults" uses the device clocks and covers
+  // only the path between the devices (converters + air, or the virtual cable).
+  double mTWrite = 0;
+  std::mutex resMx; std::vector<double> results, hwResults; std::atomic<bool> measureDone{false}; std::atomic<int> measureFailed{0};
   uint64_t renderFrames = 0;
   double qpcFreq = 1;
 
@@ -445,6 +449,8 @@ struct Engine {
       BYTE* data; UINT32 frames; DWORD flags; UINT64 devPos, qpc;
       hr = in.cc->GetBuffer(&data, &frames, &flags, &devPos, &qpc);
       if (FAILED(hr)) break;
+      LARGE_INTEGER nowQ; QueryPerformanceCounter(&nowQ);
+      const double now100 = nowQ.QuadPart * 1e7 / qpcFreq;
       if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) discont++;
       const int bpf = in.fmt.ch * in.fmt.container / 8, bps = in.fmt.container / 8;
       for (UINT32 i = 0; i < frames; i++) {
@@ -456,7 +462,7 @@ struct Engine {
           const double t = qpc + i * 1e7 / in.fmt.rate;
           const double floor = mFloorN ? mFloorSum / mFloorN : 0;
           if (t > mTClick && std::fabs(x) > std::max(0.02, floor * 10)) {
-            { std::lock_guard<std::mutex> lk(resMx); results.push_back((t - mTClick) / 1e4); }
+            { std::lock_guard<std::mutex> lk(resMx); results.push_back((now100 - mTWrite) / 1e4); hwResults.push_back((t - mTClick) / 1e4); }
             mPhase = 4; mWait = 0;
           }
         }
@@ -500,7 +506,7 @@ struct Engine {
       op = std::max(op, dsp.lastOutPeak);
       if (mPhase) for (int i = 0; i < 2 * n; i++) st[i] = 0; // quiet during a measurement
       if (mPhase == 2 && mClickPos < 0) { // write the click at the start of this chunk
-        mClickPos = (int)off; mClickFrame = renderFrames + off;
+        mClickPos = (int)off; mClickFrame = renderFrames + off; mTWrite = t0.QuadPart * 1e7 / qpcFreq;
         const int len = (int)(out.fmt.rate * 0.004);
         for (int i = 0; i < std::min(n, len); i++) { const float v = 0.9f * std::sin(2 * vox::kPi * 2000 * i / out.fmt.rate) * std::sin(vox::kPi * i / len); st[2 * i] = st[2 * i + 1] = v; }
       }
@@ -646,7 +652,7 @@ static void handle(const std::string& line) {
   if (c == "stop") { stopEngine(); return; }
   if (c == "measure") {
     if (!gEngine) { emitError("Start the native engine first."); return; }
-    { std::lock_guard<std::mutex> lk(gEngine->resMx); gEngine->results.clear(); }
+    { std::lock_guard<std::mutex> lk(gEngine->resMx); gEngine->results.clear(); gEngine->hwResults.clear(); }
     gEngine->measureFailed = 0; gEngine->measureDone = false;
     gEngine->measureRuns = a.size() > 1 ? std::max(1, std::min(20, std::atoi(a[1].c_str()))) : 5;
     return;
@@ -698,11 +704,12 @@ int main(int argc, char** argv) {
       emit("{\"event\":\"levels\",\"in\":" + num(vox::linToDb(ip), 1) + ",\"out\":" + num(vox::linToDb(op), 1) + ",\"clipIn\":" + (ip >= 0.99f ? "true" : "false") +
            ",\"clipOut\":" + (op >= 0.99f ? "true" : "false") + ",\"gate\":" + (e->gate.load() ? "true" : "false") + "}");
       if (e->measureDone.exchange(false)) {
-        std::vector<double> r; { std::lock_guard<std::mutex> lk(e->resMx); r = e->results; }
+        std::vector<double> r, hw; { std::lock_guard<std::mutex> lk(e->resMx); r = e->results; hw = e->hwResults; }
         if (r.empty()) emit("{\"event\":\"measured\",\"ok\":false,\"message\":\"The clicks were not heard. Hold the microphone near the speaker or use a loopback cable, and raise the volume.\"}");
         else {
-          std::sort(r.begin(), r.end());
-          emit("{\"event\":\"measured\",\"ok\":true,\"ms\":" + num(r[r.size() / 2]) + ",\"min\":" + num(r.front()) + ",\"max\":" + num(r.back()) + ",\"runs\":" + std::to_string(r.size()) + "}");
+          std::sort(r.begin(), r.end()); std::sort(hw.begin(), hw.end());
+          emit("{\"event\":\"measured\",\"ok\":true,\"ms\":" + num(r[r.size() / 2]) + ",\"min\":" + num(r.front()) + ",\"max\":" + num(r.back()) +
+               ",\"runs\":" + std::to_string(r.size()) + ",\"deviceMs\":" + num(hw[hw.size() / 2]) + "}");
         }
       }
       const auto now = std::chrono::steady_clock::now();

@@ -42,7 +42,7 @@ const MOCK = () => {
           setTimeout(() => emit({ event: 'stats', underruns: 0, drops: 0, inputGlitches: 0, outputStarved: 0, loadAvg: 1.2, loadMax: 3.4, bufferMs: 1.5, outputQueueMs: 5.333 }), 50);
         }
         if (cmd === 'stop') { clearInterval(levelTimer); emit({ event: 'stopped' }); }
-        if (cmd === 'measure') emit({ event: 'measured', ok: true, ms: 8.4, min: 8.1, max: 8.9, runs: args[0] || 5 });
+        if (cmd === 'measure') emit({ event: 'measured', ok: true, ms: 8.4, min: 8.1, max: 8.9, runs: args[0] || 5, deviceMs: 1.2 });
         return true;
       },
     },
@@ -115,6 +115,9 @@ const MOCK = () => {
   await page.click('text=Measure round trip');
   await page.waitForSelector('text=Measured round trip: 8.4 ms (median of 5).');
   check('measure uses the native engine', (await log()).some(([c]) => c === 'measure'));
+  await page.waitForTimeout(1100);
+  const lat2 = (await page.locator('#sec-latency').innerText()).replace(/\s+/g, ' ');
+  check('round trip, device path and voice delay shown', /Path between devices 1\.2 ms/.test(lat2) && /Your voice delay about 8\.7 ms/.test(lat2), lat2.match(/Measured round trip.{0,160}/)?.[0]);
 
   // Mode change restarts with the new mode.
   await page.evaluate(() => window.__nativeLog.length = 0);
