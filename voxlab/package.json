@@ -1,7 +1,7 @@
 {
   "name": "voxlab",
   "productName": "VoxLab",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "description": "Private voice changer, soundboard, recorder and voice studio. Offline, no account, no tracking.",
   "author": "VoxLab",
   "main": "main.js",

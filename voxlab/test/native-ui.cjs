@@ -39,7 +39,7 @@ const MOCK = () => {
           const side = (name, mode) => ({ name, mode, rate: 48000, channels: 2, bits: 32, float: true, periodFrames: 128, periodMs: 2.667, bufferFrames: 256, streamLatencyMs: 0 });
           emit({ event: 'started', rate: 48000, input: side('Headset Mic', args[2]), output: side('CABLE Input', args[2]), pitchXfadeMs: 2.5 });
           levelTimer = setInterval(() => listeners.forEach((fn) => fn({ event: 'levels', in: -20, out: -18, clipIn: false, clipOut: false, gate: true })), 33);
-          setTimeout(() => emit({ event: 'stats', underruns: 0, drops: 0, inputGlitches: 0, outputStarved: 0, loadAvg: 1.2, loadMax: 3.4, bufferMs: 1.5, outputQueueMs: 5.333, pitchMs: 0 }), 50);
+          setTimeout(() => emit({ event: 'stats', underruns: 0, drops: 0, inputGlitches: 0, outputStarved: 0, loadAvg: 1.2, loadMax: 3.4, bufferMs: 1.5, outputQueueMs: 5.333, pitchMs: 3.9, voicePathMs: 5.2 }), 50);
         }
         if (cmd === 'stop') { clearInterval(levelTimer); emit({ event: 'stopped' }); }
         if (cmd === 'measure') emit({ event: 'measured', ok: true, ms: 8.4, min: 8.1, max: 8.9, runs: args[0] || 5, deviceMs: 1.2 });
@@ -117,9 +117,26 @@ const MOCK = () => {
   check('measure uses the native engine', (await log()).some(([c]) => c === 'measure'));
   await page.waitForTimeout(1100);
   const lat2 = (await page.locator('#sec-latency').innerText()).replace(/\s+/g, ' ');
-  check('round trip, device path and voice delay shown', /Path between devices 1\.2 ms/.test(lat2) && /Your voice delay about 9\.9 ms/.test(lat2) && /Inside VoxLab 9\.5 ms/.test(lat2), lat2.match(/Measured round trip.{0,160}/)?.[0]);
+  check('round trip, device path and voice delay shown', /Path between devices 1\.2 ms/.test(lat2) && /Your voice delay about 9\.9 ms/.test(lat2) && /Inside VoxLab \(estimate\) 9\.5 ms/.test(lat2), lat2.match(/Measured round trip.{0,160}/)?.[0]);
+
+  // Measured voice path readout (pitch voice: buffers + shifter).
+  await page.evaluate(() => import('./app.js').then((m) => m.act.applyPreset('deep')));
+  await page.waitForTimeout(1200);
+  const head = await page.locator('text=Your voice in VoxLab').first().innerText().catch(() => '');
+  check('measured voice delay shown with the pitch shifter', /9\.1 ms/.test(head) && /buffers 5\.2 ms \+ pitch shifter 3\.9 ms/.test(head) && /under 10 ms/.test(head), head);
+  const lat3 = (await page.locator('#sec-latency').innerText()).replace(/\s+/g, ' ');
+  check('latency monitor shows the measured voice path', /Voice path \(measured\) 5\.2 ms \+ pitch shifter 3\.9 ms = 9\.1 ms/.test(lat3), lat3.match(/Voice path.{0,80}/)?.[0]);
+
+  // One-click lowest latency: exclusive mode, smallest period.
+  await page.evaluate(() => window.__nativeLog.length = 0);
+  await page.click('text=Set up lowest latency');
+  await page.waitForTimeout(500);
+  check('Set up lowest latency restarts in exclusive mode with the smallest period', (await log()).some(([c, a]) => c === 'start' && a[2] === 'exclusive' && a[3] === 0));
 
   // Mode change restarts with the new mode.
+  await page.evaluate(() => window.__nativeLog.length = 0);
+  await page.click('text=Low-latency shared (recommended)');
+  await page.waitForTimeout(400);
   await page.evaluate(() => window.__nativeLog.length = 0);
   await page.click('text=Exclusive (lowest)');
   await page.waitForTimeout(400);

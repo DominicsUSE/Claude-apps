@@ -15,8 +15,8 @@ for (let i = 0; i <= WIN_N; i++) { const s = Math.sin((Math.PI * i) / WIN_N); WI
 // One read head moves through a short delay line at the pitch ratio. When the delay runs out (pitch up) or
 // grows past about one pitch period (pitch down), the head jumps by a whole waveform period to the spot that
 // matches best (energy-matched cross-correlation, as in WSOLA) and crossfades there. The delay stays near
-// crossfade + half a pitch period (about 4-9 ms for speech) instead of half of a fixed 25-50 ms window, and
-// because splices land on matching waveform they do not warble. Allocation-free after construction.
+// half a pitch period (about 2.5-6 ms for speech) instead of half of a fixed 25-50 ms window, and because
+// splices land on matching waveform they do not warble. Allocation-free after construction.
 class Shifter {
   constructor(sr) {
     this.size = 1 << 15; this.mask = this.size - 1; this.buf = new Float32Array(this.size);
@@ -25,23 +25,26 @@ class Shifter {
     this.cor = new Float32Array(this.tmax + 1);
     this.seg = new Float32Array(Math.ceil(sr * 0.005) + 16); // the reference segment, copied once per search
     this.period = Math.round(sr * 0.006); this.half = Math.round(sr * 0.0005);
-    this.w = 0; this.rp = 0; this.op = 0; this.fade = 0; this.mix = 0; this.avg = 0; this.lastC = 0;
+    this.w = 0; this.rp = 0; this.op = 0; this.fade = 0; this.fl = 1; this.mix = 0; this.avg = 0; this.lastC = 0;
+    this.ahead = Math.round(sr * 0.001); // pitch up: the fading-out head may run at most 1 ms ahead
     this.setXfade(sr, 2.5);
   }
 
-  setXfade(sr, ms) { this.L = Math.max(16, Math.min(this.seg.length, Math.round((sr * ms) / 1000))); this.dmin = this.L + 4; }
+  setXfade(sr, ms) { this.L = Math.max(16, Math.min(this.seg.length, Math.round((sr * ms) / 1000))); }
 
   read(pos) { const i = Math.floor(pos), f = pos - i, b = this.buf, m = this.mask, a = b[i & m]; return a + (b[(i + 1) & m] - a) * f; }
 
-  // Best jump J in [lo, hi]: compares the next L samples at the read head (base) with the L samples J earlier
-  // (dir -1) or later (dir +1). first = true: the smallest J within 90 % of the best match, moved to the top of
+  // Best jump J in [lo, hi]: compares the L samples just before the read head (base) - audio that has already
+  // been played - with the L samples J earlier (dir -1) or later (dir +1). Matching on the past means the head
+  // never has to stay a crossfade ahead of the newest audio, so the crossfade adds no delay. first = true: the smallest J within 90 % of the best match, moved to the top of
   // its peak (one waveform period rather than two); first = false: the best match. Sets lastC.
   search(base, lo, hi, dir, first) {
     const b = this.buf, m = this.mask, L = this.L, cor = this.cor, A = this.seg, size = this.size;
+    const ref = base - L;
     let ea = 0;
-    for (let k = 0; k < L; k++) { const v = b[(base + k) & m]; A[k] = v; ea += v * v; }
+    for (let k = 0; k < L; k++) { const v = b[(ref + k) & m]; A[k] = v; ea += v * v; }
     if (ea < 1e-9 * L) { this.lastC = 1; return lo; } // silence: any jump is clean; take the shortest
-    let st = base + dir * lo, eb = 0, best = -2, bestJ = lo;
+    let st = ref + dir * lo, eb = 0, best = -2, bestJ = lo;
     for (let k = 0; k < L; k++) { const v = b[(st + k) & m]; eb += v * v; }
     for (let J = lo; J <= hi; J++) {
       let xy = 0;
@@ -68,13 +71,17 @@ class Shifter {
   process(x, r, on) {
     this.buf[this.w & this.mask] = x;
     this.w++;
-    if (!on && this.mix <= 0) { this.rp = this.w - 1 - this.dmin; this.fade = 0; this.avg = 0; return x; }
+    if (!on && this.mix <= 0) { this.rp = this.w - 3; this.fade = 0; this.avg = 0; return x; }
     if (r > 2) r = 2; else if (r < 0.5) r = 0.5;
     const L = this.L;
+    // Pitch up: during a crossfade the fading-out head runs ahead by fl*(r-1), so the crossfade is shortened at
+    // large ratios to keep that under 1 ms. The smallest safe delay is that run-ahead plus 2 samples.
+    const fl = r > 1 ? Math.max(16, Math.min(L, Math.floor(this.ahead / (r - 1)))) : L;
+    const dmin = r > 1 ? Math.ceil(fl * (r - 1)) + 2 : 2;
     this.mix = on ? Math.min(1, this.mix + 1 / L) : Math.max(0, this.mix - 1 / L);
     let y = this.read(this.rp);
     if (this.fade > 0) {
-      const g = WIN[(((L - this.fade) / L) * (WIN_N / 2)) | 0];
+      const g = WIN[(((this.fl - this.fade) / this.fl) * (WIN_N / 2)) | 0];
       y = y * g + this.read(this.op) * (1 - g);
       this.op += r;
       this.fade--;
@@ -83,20 +90,20 @@ class Shifter {
     const d = this.w - 1 - this.rp; // current delay in samples
     if (x > 1e-3 || x < -1e-3) this.avg += (d - this.avg) * 0.0005; // average while there is voice, not over silent gaps
     if (this.fade === 0) {
-      if (d < 1 || d > this.size / 2) this.rp = this.w - 1 - this.dmin; // never expected; keeps the head valid
-      else if (r > 1.0005 && d < this.dmin) { // pitch up: delay ran out, jump back about one period
-        const lo = Math.max(this.tmin, Math.ceil(L * (r - 1)) + 2);
+      if (d < 1 || d > this.size / 2) this.rp = this.w - 1 - dmin; // never expected; keeps the head valid
+      else if (r > 1.0005 && d < dmin) { // pitch up: delay ran out, jump back about one period
+        const lo = Math.max(this.tmin, Math.ceil((fl + 1) * (r - 1)) + 1);
         const J = this.search(Math.floor(this.rp), lo, Math.max(lo, this.tmax), -1, true);
-        this.op = this.rp; this.rp -= J; this.fade = L; this.period = J;
-      } else if (r < 0.9995 && d > this.dmin + this.period + this.half) { // pitch down: delay grew by a period
+        this.op = this.rp; this.rp -= J; this.fade = this.fl = fl; this.period = J;
+      } else if (r < 0.9995 && d > dmin + this.period + this.half) { // pitch down: delay grew by a period
         // measure the period on the audio just behind the head (full range), then skip forward by the best match
         // within half a millisecond of it
-        const base = Math.floor(this.rp), room = Math.floor(d - this.dmin);
+        const base = Math.floor(this.rp), room = Math.floor(d - dmin);
         const P = this.search(base, this.tmin, this.tmax, -1, true);
         this.period = P;
         if (room >= P + this.half || room >= this.tmax) {
           const J = this.search(base, Math.max(this.tmin, P - this.half), Math.min(room, P + this.half), 1, false);
-          this.op = this.rp; this.rp += J; this.fade = L;
+          this.op = this.rp; this.rp += J; this.fade = this.fl = L;
         }
       }
     }

@@ -986,6 +986,20 @@ function viewProfiles() {
 }
 
 // ---------- native engine controls ----------
+// Live readout of the measured voice delay while the native engine runs (refreshes itself).
+function nativeHeadline() {
+  const el = h('p', { class: 'small', role: 'status' });
+  const fill = () => {
+    const st = native.stats;
+    if (!E.nativeRunning || !st?.voicePathMs) { el.textContent = E.nativeRunning ? 'Measuring your voice delay…' : 'Start the mic to measure your voice delay.'; return; }
+    const pitch = Math.abs(S.voice.pitch) > 0.01 && S.audio.changerOn ? st.pitchMs || 0 : 0, total = st.voicePathMs + pitch;
+    el.textContent = `Your voice in VoxLab: ${total.toFixed(1)} ms (measured: buffers ${st.voicePathMs.toFixed(1)} ms${pitch ? ` + pitch shifter ${pitch.toFixed(1)} ms` : ''}) ${total < 10 ? '· under 10 ms' : '· over 10 ms: try Set up lowest latency'}. Your sound card's converters add about 1-3 ms.`;
+  };
+  fill();
+  const t = setInterval(() => { if (!el.isConnected) return clearInterval(t); fill(); }, 500);
+  return el;
+}
+
 function nativeControls() {
   const st = S.settings;
   if (!native.available) {
@@ -1005,6 +1019,9 @@ function nativeControls() {
           h('div', { style: { flex: 1, minWidth: '200px' } }, select('Send to (native)', opts(native.devices.outputs), S.devices.nativeOut, (v) => act.setNativeOption({ devices: { nativeOut: v } }))),
           btn('Refresh', async () => { try { await native.listDevices(); refresh(); } catch (err) { toast(err.message, 'error'); } }, { size: 'sm', icon: 'restart' })),
         h('p', { class: 'tiny faint' }, [di ? 'Mic: ' + frames(di) : '', dout ? ' · Output: ' + frames(dout) : ''].join('')),
+        nativeHeadline(),
+        h('div', { class: 'row' }, btn('Set up lowest latency', () => act.lowestLatency(), { size: 'sm', icon: 'activity' }),
+          h('span', { class: 'tiny faint' }, 'Exclusive mode, smallest periods. For under 10 ms with pitch voices your sound card needs about 1-2 ms periods.')),
         h('div', { class: 'eyebrow' }, 'Windows audio mode'),
         seg([['lowlat', 'Low-latency shared (recommended)'], ['exclusive', 'Exclusive (lowest)'], ['shared', 'Standard shared']], st.nativeMode, (v) => act.setNativeOption({ settings: { nativeMode: v } }), 'Windows audio mode'),
         h('p', { class: 'tiny faint' }, st.nativeMode === 'exclusive' ? 'Exclusive mode takes over the microphone and output device: other apps (and VoxLab\'s soundboard on the same device) cannot use them while it runs.'
@@ -1201,11 +1218,12 @@ function viewSettings(section) {
         ...row('Send to', i.output.name), ...row('Output period', per(i.output) + ` · buffer ${i.output.bufferFrames} frames`, 'Reported by Windows for this stream'),
         ...row('Windows stream latency', `in ${ms(i.input.streamLatencyMs)}, out ${ms(i.output.streamLatencyMs)}`, 'IAudioClient::GetStreamLatency'),
         ...row('Input safety buffer', st.bufferMs != null ? ms(st.bufferMs) : 'starting', 'Grows by itself only if the microphone and output clocks drift apart'),
-        ...row('Output queue', ms(outQ), 'Audio waiting in the output buffer. Two periods; grows by itself only if the output runs dry'),
-        ...row('Pitch shifter', pitchMs ? ms(pitchMs) + ' (average, reported by the shifter)' : 'not in use', 'Follows your voice: about crossfade + half a pitch period'),
+        ...row('Output queue', ms(outQ), 'Audio waiting in the output buffer. Exclusive: one period. Shared: one period + 1 ms, growing by itself only if the output runs dry'),
+        ...row('Pitch shifter', pitchMs ? ms(pitchMs) + ' (average, reported by the shifter)' : 'not in use', 'Follows your voice: about half of its pitch period'),
+        ...row('Voice path (measured)', st.voicePathMs ? ms(st.voicePathMs) + ' + pitch shifter ' + ms(pitchMs) + ' = ' + ms(st.voicePathMs + pitchMs) : 'starting', 'From when the microphone recorded a sample to when the output device plays it, timed with both devices\' clocks. Excludes only the converters in your sound card.'),
         ...row('Measured round trip', m ? `${m.ms.toFixed(1)} ms (median of ${m.runs}, ${m.min.toFixed(1)}–${m.max.toFixed(1)})` : 'not measured yet', 'A click handed to the output buffer, timed until it is read back from the microphone buffer: every buffer your voice waits in, plus the path between the devices'),
         ...row('Path between devices', m?.deviceMs != null ? ms(m.deviceMs) + ' (as reported by the drivers)' : 'not measured yet', 'Part of the round trip outside VoxLab, timed with the audio device clocks: converters and air (speaker to mic), or a virtual cable. Some drivers, especially virtual ones, report these clocks loosely.'),
-        ...row('Inside VoxLab', ms(i.input.periodMs + (st.bufferMs || 0) + outQ + pitchMs), 'Mic period + input safety buffer + output queue + pitch shifter: the time your voice spends in VoxLab\'s buffers'),
+        ...row('Inside VoxLab (estimate)', ms(i.input.periodMs + (st.bufferMs || 0) + outQ + pitchMs), 'Mic period + input safety buffer + output queue + pitch shifter, from the sizes Windows reported'),
         ...row('Your voice delay', m ? `about ${(m.ms + (st.bufferMs || 0) + pitchMs).toFixed(1)} ms` : 'measure first', 'Measured round trip + input safety buffer + pitch shifter. Slightly high: it includes the speaker-to-mic path (about 0.3 ms per 10 cm), which your voice does not take.'),
         ...row('Dropouts', `${st.underruns ?? 0} input underruns, ${st.outputStarved ?? 0} output starved, ${st.inputGlitches ?? 0} reported by Windows`),
         ...row('Audio thread load', st.loadAvg != null ? `${st.loadAvg.toFixed(1)}% avg, ${st.loadMax.toFixed(1)}% peak` : 'starting'),

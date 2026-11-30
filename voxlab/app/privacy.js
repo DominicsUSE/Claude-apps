@@ -7,6 +7,12 @@ import { loadRecs, recBlob, dropRecCache } from './recs.js';
 import { h, icon, btn, toggle, modal, closeModal, confirmBox, toast, fmtTime, fmtSize, download, pickFiles } from './ui.js';
 
 export const RELEASES = [
+  { v: '3.3.0', date: '2026-11-30', notes: [
+    'Pitch shifter delay cut again to about half your voice\'s pitch period (about 3-6 ms): it now matches on audio already played, so the crossfade adds no delay.',
+    'Native engine measures your real voice delay with the audio device clocks and shows it live, with the pitch shifter included.',
+    'Smaller native buffers: input safety margin halved, shared-mode output queue one period + 1 ms (both grow by themselves if needed).',
+    'One-click "Set up lowest latency" (native engine, exclusive mode, smallest periods).',
+  ] },
   { v: '3.2.0', date: '2026-11-30', notes: [
     'Low-latency pitch shifter: voices that change pitch now add about 3-8 ms instead of 12-25 ms, in both engines.',
     'It splices at your voice\'s own pitch period, so the pitch is exact and there is no grain-rate warble.',

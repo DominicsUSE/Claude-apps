@@ -155,6 +155,17 @@ export const act = {
     if (live) await act.startMic();
     refresh();
   },
+  // One click: native engine, exclusive mode, smallest periods the devices allow.
+  async lowestLatency() {
+    const wasLive = E.micOn;
+    S.settings.engine = 'native'; S.settings.nativeMode = 'exclusive'; S.settings.nativePeriod = 0;
+    save();
+    if (E.micOn) act.stopMic();
+    if (!native.devices.inputs.length) { try { await native.listDevices(); } catch { /* shown when starting */ } }
+    if (wasLive) await act.startMic();
+    toast('Lowest latency: native engine, exclusive mode, smallest periods. Other apps cannot use these devices while it runs.');
+    refresh();
+  },
   async setNativeOption(patch) {
     Object.assign(S.settings, patch.settings || {});
     Object.assign(S.devices, patch.devices || {});

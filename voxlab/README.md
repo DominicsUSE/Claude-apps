@@ -5,8 +5,8 @@ A private voice changer, soundboard, recorder and voice studio for Windows. One 
 
 ## Start it
 
-1. Download `VoxLab-3.2.0.exe`. Optionally check its SHA-256 against the one published with the release
-   (`certutil -hashfile VoxLab-3.2.0.exe SHA256` in a terminal, or Privacy & Security > Updates in VoxLab).
+1. Download `VoxLab-3.3.0.exe`. Optionally check its SHA-256 against the one published with the release
+   (`certutil -hashfile VoxLab-3.3.0.exe SHA256` in a terminal, or Privacy & Security > Updates in VoxLab).
 2. Double-click it. Nothing to install or unzip. Windows may say it protected your PC because the app is
    not code-signed: choose **More info**, then **Run anyway**.
 3. A short welcome tour helps you pick your microphone and try a voice. Wear headphones so your speakers

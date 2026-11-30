@@ -175,8 +175,8 @@ struct Smooth {
 // One read head moves through a short delay line at the pitch ratio. When the delay runs out (pitch up) or
 // grows past about one pitch period (pitch down), the head jumps by a whole waveform period to the spot that
 // matches best (energy-matched cross-correlation, as in WSOLA) and crossfades there. The delay stays near
-// crossfade + half a pitch period (about 4-9 ms for speech) instead of half of a fixed 25-50 ms window, and
-// because splices land on matching waveform they do not warble. No allocation after prepare().
+// half a pitch period (about 2.5-6 ms for speech) instead of half of a fixed 25-50 ms window, and because
+// splices land on matching waveform they do not warble. No allocation after prepare().
 class Shifter {
  public:
   void prepare(float sampleRate) {
@@ -186,21 +186,26 @@ class Shifter {
     cor.assign(tmax + 1, 0.0f);
     period = (int)std::lround(sr * 0.006); half = (int)std::lround(sr * 0.0005);
     for (int i = 0; i <= kWinN; i++) { const double v = std::sin(kPi * i / kWinN); win[i] = (float)(v * v); }
-    w = 0; rp = op = 0; fade = 0; mix = 0; avg = 0;
+    w = 0; rp = op = 0; fade = 0; fl = 1; mix = 0; avg = 0;
+    ahead = (int)std::lround(sr * 0.001); // pitch up: the fading-out head may run at most 1 ms ahead
     setXfade(2.5f);
   }
-  void setXfade(float ms) { L = std::max(16, std::min((int)(sr * 0.005f), (int)std::lround(sr * ms / 1000.0f))); dmin = L + 4; }
+  void setXfade(float ms) { L = std::max(16, std::min((int)(sr * 0.005f), (int)std::lround(sr * ms / 1000.0f))); }
   double avgDelayMs() const { return avg / sr * 1000.0; }
 
   float process(float x, double r, bool on) {
     buf[(size_t)(w & kMask)] = x;
     w++;
-    if (!on && mix <= 0) { rp = (double)(w - 1 - dmin); fade = 0; avg = 0; return x; }
+    if (!on && mix <= 0) { rp = (double)(w - 3); fade = 0; avg = 0; return x; }
     r = std::min(2.0, std::max(0.5, r));
+    // Pitch up: during a crossfade the fading-out head runs ahead by f*(r-1), so the crossfade is shortened at
+    // large ratios to keep that under 1 ms. The smallest safe delay is that run-ahead plus 2 samples.
+    const int f = r > 1 ? std::max(16, std::min(L, (int)std::floor(ahead / (r - 1)))) : L;
+    const int dmin = r > 1 ? (int)std::ceil(f * (r - 1)) + 2 : 2;
     mix = on ? std::min(1.0f, mix + 1.0f / L) : std::max(0.0f, mix - 1.0f / L);
     float y = read(rp);
     if (fade > 0) {
-      const float g = win[(int)((float)(L - fade) / L * (kWinN / 2))];
+      const float g = win[(int)((float)(fl - fade) / fl * (kWinN / 2))];
       y = y * g + read(op) * (1 - g);
       op += r; fade--;
     }
@@ -210,9 +215,9 @@ class Shifter {
     if (fade == 0) {
       if (d < 1 || d > kSize / 2) rp = (double)(w - 1 - dmin); // never expected; keeps the head valid
       else if (r > 1.0005 && d < dmin) { // pitch up: delay ran out, jump back about one period
-        const int lo = std::max(tmin, (int)std::ceil(L * (r - 1)) + 2);
+        const int lo = std::max(tmin, (int)std::ceil((f + 1) * (r - 1)) + 1);
         const int J = search((int64_t)std::floor(rp), lo, std::max(lo, tmax), -1, true);
-        op = rp; rp -= J; fade = L; period = J;
+        op = rp; rp -= J; fade = fl = f; period = J;
       } else if (r < 0.9995 && d > dmin + period + half) { // pitch down: delay grew by a period
         // measure the period on the audio just behind the head (full range), then skip forward by the best match
         // within half a millisecond of it
@@ -221,7 +226,7 @@ class Shifter {
         period = P;
         if (room >= P + half || room >= tmax) {
           const int J = search(base, std::max(tmin, P - half), std::min(room, P + half), 1, false);
-          op = rp; rp += J; fade = L;
+          op = rp; rp += J; fade = fl = L;
         }
       }
     }
@@ -234,18 +239,20 @@ class Shifter {
   inline float at(int64_t i) const { return buf[(size_t)(i & kMask)]; }
   inline float read(double pos) const { const int64_t i = (int64_t)std::floor(pos); const float f = (float)(pos - (double)i); const float a = at(i); return a + (at(i + 1) - a) * f; }
 
-  // Best jump J in [lo, hi]: compares the next L samples at the read head (base) with the L samples J earlier
-  // (dir -1) or later (dir +1). first = true: the smallest J within 90 % of the best match, moved to the top of
+  // Best jump J in [lo, hi]: compares the L samples just before the read head (base) - audio that has already
+  // been played - with the L samples J earlier (dir -1) or later (dir +1). Matching on the past means the head
+  // never has to stay a crossfade ahead of the newest audio, so the crossfade adds no delay. first = true: the smallest J within 90 % of the best match, moved to the top of
   // its peak (one waveform period rather than two); first = false: the best match. Sets lastC.
   int search(int64_t base, int lo, int hi, int dir, bool first) {
     double ea = 0, eb = 0; float best = -2; int bestJ = lo;
-    for (int k = 0; k < L; k++) { const double v = at(base + k); ea += v * v; }
+    const int64_t ref = base - L;
+    for (int k = 0; k < L; k++) { const double v = at(ref + k); ea += v * v; }
     if (ea < 1e-9 * L) { lastC = 1; return lo; } // silence: any jump is clean; take the shortest
-    int64_t st = base + (int64_t)dir * lo;
+    int64_t st = ref + (int64_t)dir * lo;
     for (int k = 0; k < L; k++) { const double v = at(st + k); eb += v * v; }
     for (int J = lo; J <= hi; J++) {
       double xy = 0;
-      for (int k = 0; k < L; k++) xy += (double)at(base + k) * at(st + k);
+      for (int k = 0; k < L; k++) xy += (double)at(ref + k) * at(st + k);
       const float c = (float)(2 * xy / (ea + eb + 1e-12)); // like normalised correlation, but a quieter or louder segment (e.g. the silence before a word) also scores low
       cor[J] = c;
       if (c > best) { best = c; bestJ = J; }
@@ -265,7 +272,7 @@ class Shifter {
   std::vector<float> buf, cor;
   float win[kWinN + 1] = {};
   int64_t w = 0; double rp = 0, op = 0, avg = 0;
-  int fade = 0, L = 120, dmin = 124, tmin = 96, tmax = 720, period = 288, half = 24;
+  int fade = 0, fl = 1, ahead = 48, L = 120, tmin = 96, tmax = 720, period = 288, half = 24;
   float mix = 0, lastC = 0;
 };
 

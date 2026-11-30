@@ -427,6 +427,10 @@ struct Engine {
   // event would add its full length as delay (with IAudioClient3 it can be many periods), so the queue is held
   // at two periods and only grows by a period when the output actually runs dry.
   UINT32 outQueue = 0;
+  // Measured voice path: when each captured sample was recorded (capture clock) and when it plays (output clock),
+  // both in QPC time. capIdx/capQpc remember where each capture packet starts in the ring.
+  uint64_t capIdx[256] = {}; double capQpc[256] = {}; unsigned capHead = 0;
+  UINT64 clockFreq = 0; double vpEma = 0; std::atomic<double> voicePathMs{0};
   std::atomic<double> outQueueMs{0};
   std::atomic<double> pitchMs{0}; // pitch shifter's average delay (0 when not shifting)
   // round-trip measurement
@@ -459,6 +463,7 @@ struct Engine {
       LARGE_INTEGER nowQ; QueryPerformanceCounter(&nowQ);
       const double now100 = nowQ.QuadPart * 1e7 / qpcFreq;
       if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) discont++;
+      if (!(flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) && qpc) { capIdx[capHead & 255] = rw; capQpc[capHead & 255] = (double)qpc; capHead++; }
       const int bpf = in.fmt.ch * in.fmt.container / 8, bps = in.fmt.container / 8;
       for (UINT32 i = 0; i < frames; i++) {
         float x = 0;
@@ -496,11 +501,12 @@ struct Engine {
     const double fill = (double)rw - rpos;
     if (!primed) { if (fill >= target) primed = true; }
     double step = baseStep;
+    if (primed) measureVoicePath();
     if (primed) {
       const double err = (fill - target) / target;
       adj = adj * 0.98 + vox::clampf((float)(err * 0.002), -0.004f, 0.004f) * 0.02;
       step = baseStep * (1.0 + adj);
-      if (fill < frames * baseStep + 2) { underruns++; if (target < in.periodFrames * 4 + 512) target += 32; } // grow the safety margin
+      if (fill < frames * baseStep + 2) { underruns++; if (target < in.periodFrames * 4 + 512) target += 16; } // grow the safety margin
       if (fill > target * 4 + 1024) { rpos = rw - target; drops++; }
     }
     float mono[512], st[1024];
@@ -548,6 +554,26 @@ struct Engine {
     return true;
   }
 
+  // Voice path for the samples about to be rendered: recorded at tCap (capture device clock), played at tPlay
+  // (output device clock, first frame of this buffer). Excludes the pitch shifter, which reports separately.
+  void measureVoicePath() {
+    if (!out.clock || !clockFreq) return;
+    double tCap = -1;
+    const uint64_t idx = (uint64_t)rpos;
+    for (unsigned k = 0; k < 256 && k < capHead; k++) {
+      const unsigned j = (capHead - 1 - k) & 255;
+      if (capIdx[j] <= idx) { tCap = capQpc[j] + (rpos - (double)capIdx[j]) * 1e7 / in.fmt.rate; break; }
+    }
+    UINT64 pos = 0, qpcPos = 0;
+    if (tCap < 0 || FAILED(out.clock->GetPosition(&pos, &qpcPos)) || !qpcPos) return;
+    const double posFrames = (double)pos * out.fmt.rate / clockFreq;
+    const double tPlay = (double)qpcPos + ((double)renderFrames - posFrames) * 1e7 / out.fmt.rate;
+    const double ms = (tPlay - tCap) / 1e4;
+    if (ms <= 0 || ms > 1000) return;
+    vpEma = vpEma ? vpEma + (ms - vpEma) * 0.02 : ms;
+    voicePathMs.store(vpEma);
+  }
+
   // measurement sequencing, advanced once per render period
   void stepMeasure() {
     if (mPhase == 0 && measureRuns.load() > 0) { mPhase = 1; mFloorSum = 0; mFloorN = 0; mWait = 0; mClickPos = -1; }
@@ -563,6 +589,7 @@ struct Engine {
     if (av) AvSetMmThreadPriority(av, AVRT_PRIORITY_CRITICAL);
     LARGE_INTEGER f; QueryPerformanceFrequency(&f); qpcFreq = (double)f.QuadPart;
     HANDLE evs[2] = {in.ev, out.ev};
+    if (out.clock) out.clock->GetFrequency(&clockFreq);
     in.ac->Start(); out.ac->Start();
     while (running.load()) {
       const DWORD r = WaitForMultipleObjects(2, evs, FALSE, 500);
@@ -576,7 +603,7 @@ struct Engine {
         UINT32 pad = 0; HRESULT hr = out.ac->GetCurrentPadding(&pad);
         if (hr == AUDCLNT_E_DEVICE_INVALIDATED) { lostWhich = "output"; lost = true; break; }
         const bool settled = renderFrames > (uint64_t)out.fmt.rate / 4; // ignore the empty buffer at start-up
-        if (pad == 0 && settled) { starved++; if (outQueue + out.periodFrames <= out.bufFrames) outQueue += out.periodFrames; }
+        if (pad == 0 && settled) { starved++; outQueue = std::min(out.bufFrames, outQueue + (UINT32)(out.fmt.rate / 1000)); } // ran dry: 1 ms more
         frames = pad < outQueue ? std::min(out.bufFrames - pad, outQueue - pad) : 0;
         outQueueMs.store(1000.0 * outQueue / out.fmt.rate);
         if (!frames) continue;
@@ -620,8 +647,9 @@ static void startEngine(const std::vector<std::string>& a) {
   // Input arrives in mic-period chunks and leaves in output-period chunks, so the backlog swings by one mic
   // period. Its average must cover half that swing plus one output period, plus a little jitter; the target
   // grows by itself (render()) if the input ever runs dry.
-  e->target = e->in.periodFrames / 2.0 + e->out.periodFrames * (double)e->in.fmt.rate / e->out.fmt.rate + 32;
-  e->outQueue = e->out.exclusive ? e->out.bufFrames : std::min(e->out.bufFrames, 2 * e->out.periodFrames);
+  e->target = e->in.periodFrames / 2.0 + e->out.periodFrames * (double)e->in.fmt.rate / e->out.fmt.rate + 16;
+  // shared mode: one period plus 1 ms queued (grows by 1 ms each time the output actually runs dry)
+  e->outQueue = e->out.exclusive ? e->out.bufFrames : std::min(e->out.bufFrames, e->out.periodFrames + (UINT32)(e->out.fmt.rate / 1000));
   e->outQueueMs = 1000.0 * e->outQueue / e->out.fmt.rate;
   e->running = true;
   gEngine = e;
@@ -725,7 +753,7 @@ int main(int argc, char** argv) {
         lastStats = now;
         emit("{\"event\":\"stats\",\"underruns\":" + std::to_string(e->underruns.load()) + ",\"drops\":" + std::to_string(e->drops.load()) +
              ",\"inputGlitches\":" + std::to_string(e->discont.load()) + ",\"outputStarved\":" + std::to_string(e->starved.load()) +
-             ",\"loadAvg\":" + num(e->loadAvg.load()) + ",\"loadMax\":" + num(e->loadMax.exchange(0)) + ",\"bufferMs\":" + num(e->targetMs.load()) + ",\"outputQueueMs\":" + num(e->outQueueMs.load()) + ",\"pitchMs\":" + num(e->pitchMs.load()) + "}");
+             ",\"loadAvg\":" + num(e->loadAvg.load()) + ",\"loadMax\":" + num(e->loadMax.exchange(0)) + ",\"bufferMs\":" + num(e->targetMs.load()) + ",\"outputQueueMs\":" + num(e->outQueueMs.load()) + ",\"pitchMs\":" + num(e->pitchMs.load()) + ",\"voicePathMs\":" + num(e->voicePathMs.load()) + "}");
       }
     }
 #endif
