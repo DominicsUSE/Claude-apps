@@ -2,6 +2,8 @@ package serverlist
 
 import (
 	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
@@ -59,8 +61,14 @@ func server(id, key string) Server {
 		Lat: 54.7, Lon: 25.3, Provider: "Home", Ownership: "home", PublicKey: key, IPv4: "203.0.113.1", Port: 51820}
 }
 
-const keyA = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
-const keyB = "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw="
+// WireGuard public keys for the fixtures: any 32 bytes will do.
+var keyA, keyB = randomKey(), randomKey()
+
+func randomKey() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return base64.StdEncoding.EncodeToString(b)
+}
 
 func kept(t *testing.T, l *List, roots []ed25519.PublicKey, st *TrustState) map[string]string {
 	t.Helper()

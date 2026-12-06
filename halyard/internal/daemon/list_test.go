@@ -65,6 +65,22 @@ func (f *fixture) daemon(t *testing.T, dir string) *Daemon {
 	return d
 }
 
+// needsStore skips a test that restarts the daemon when this process
+// cannot read back its own key store: on Windows the store is SYSTEM-only
+// and CI runs as an elevated administrator (the service itself is SYSTEM).
+func needsStore(t *testing.T) {
+	ks, err := keystore.Open(filepath.Join(t.TempDir(), "probe"))
+	if err == nil {
+		err = ks.Put("probe", []byte("x"))
+	}
+	if err == nil {
+		_, err = ks.Get("probe")
+	}
+	if err != nil {
+		t.Skipf("key store not readable outside the service account: %v", err)
+	}
+}
+
 // A compromised control plane can sign lists, but cannot certify servers:
 // with root keys pinned, an uncertified server is ignored.
 func TestAcceptListCertificates(t *testing.T) {
@@ -101,6 +117,7 @@ func TestListRollbackScenarios(t *testing.T) {
 		}
 	})
 	t.Run("service restart: memory survives in the key store", func(t *testing.T) {
+		needsStore(t)
 		dir := t.TempDir()
 		f.daemon(t, dir).acceptList(newer)
 		if err := f.daemon(t, dir).acceptList(old); err == nil {
@@ -108,6 +125,7 @@ func TestListRollbackScenarios(t *testing.T) {
 		}
 	})
 	t.Run("deleted cache (servers.json) does not reset it", func(t *testing.T) {
+		needsStore(t)
 		dir := t.TempDir()
 		f.daemon(t, dir).acceptList(newer)
 		os.Remove(filepath.Join(dir, "servers.json"))
@@ -116,6 +134,7 @@ func TestListRollbackScenarios(t *testing.T) {
 		}
 	})
 	t.Run("restored backup of the cache: the old list is still refused", func(t *testing.T) {
+		needsStore(t)
 		dir := t.TempDir()
 		d := f.daemon(t, dir)
 		d.acceptList(newer)
@@ -132,6 +151,7 @@ func TestListRollbackScenarios(t *testing.T) {
 		}
 	})
 	t.Run("documented limit: wiping the key store too allows a list younger than 6 h", func(t *testing.T) {
+		needsStore(t)
 		dir := t.TempDir()
 		f.daemon(t, dir).acceptList(newer)
 		os.RemoveAll(filepath.Join(dir, "secrets")) // needs administrator rights
