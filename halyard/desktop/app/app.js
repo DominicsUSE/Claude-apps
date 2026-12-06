@@ -19,6 +19,27 @@ const HOSTING = {
   rented: "Rented server", "free-tier": "Free cloud tier", community: "Community-hosted",
 };
 const hostingLabel = o => HOSTING[o] || o || "Unknown hosting";
+
+// How much of a server's description rests on what. Halyard can check a
+// signature, not a claim: even a certified location is the operator's
+// statement, made with their offline key. Nothing here is "verified" by
+// Halyard itself.
+const BASIS = {
+  operator: ["location: operator's word", "The operator states this location. Halyard cannot check it."],
+  provider: ["location: provider's word", "The operator relays the hosting provider's stated location. Halyard cannot check it."],
+  independent: ["location: evidence cited", "The operator states this location was checked independently. Halyard cannot confirm that check."],
+  unknown: ["location unknown", "The operator does not know where this machine is."],
+};
+function trustInfo(s) {
+  const t = s.trust;
+  if (!t || !t.certified) {
+    return { tag: "uncertified", title: "No root certificate is pinned for this network: every detail shown is as listed by the control plane, which could change it.", basis: "Not certified: as listed by the control plane" };
+  }
+  const [tag, title] = BASIS[t.locationBasis] || BASIS.unknown;
+  const ev = t.locationEvidence ? ` Evidence cited: ${t.locationEvidence}.` : "";
+  return { tag, title: `${title}${ev} Certificate ${t.serial} from root ${t.root}, valid until ${new Date(t.expires * 1000).toLocaleDateString()}.`,
+    basis: `${tag[0].toUpperCase()}${tag.slice(1)}${ev ? ` (${t.locationEvidence})` : ""}; certified by the operator's offline root key` };
+}
 let locFilter = "all", locDisplay = "list";
 const open = new Set();
 
@@ -241,7 +262,8 @@ function renderLocations() {
           el("li", {},
             el("span", {}, s.city, " ", el("span", { class: "sid" }, s.id),
               s.virtual ? el("span", { class: "tag virtual", title: `This server is physically in ${s.physicalCountry}` }, `virtual, in ${s.physicalCountry}`) : null,
-              el("span", { class: "tag", title: `Hosting provider: ${s.provider}` }, hostingLabel(s.ownership))),
+              el("span", { class: "tag", title: `Hosting provider, as declared: ${s.provider}` }, hostingLabel(s.ownership)),
+              el("span", { class: "tag basis", title: trustInfo(s).title }, trustInfo(s).tag)),
             el("span", { class: "num" }, latText(s.latencyMs)),
             loadBar(s.load),
             el("button", { class: "btn small", onclick: () => connectTo(s.id) }, s.id === current ? "Connected" : "Connect"),
@@ -261,7 +283,7 @@ function renderLocations() {
   const countries = new Set(servers.map(s => s.country)).size;
   const virt = servers.filter(s => s.virtual).length;
   $("#loc-note").textContent = servers.length
-    ? `${servers.length} servers online in ${countries} countries. ${virt ? `${virt} virtual location${virt > 1 ? "s are" : " is"} hosted in another country and marked as such. ` : "Every location is a physical server in that country. "}Latency is measured from this computer; load is reported by each server.`
+    ? `${servers.length} servers online in ${countries} countries. ${virt ? `${virt} virtual location${virt > 1 ? "s are" : " is"} hosted in another country and marked as such. ` : "No location is marked virtual. "}Locations, providers and hosting types are the operator's statements; each row says what backs them. Latency is measured from this computer; load is reported by each server.`
     : "";
   renderUnavailable();
   if (locDisplay === "map") renderMap();
@@ -343,8 +365,9 @@ function renderSecurity() {
     ["IPv6 leak protection", yes(p.ipv6Protected)],
     ["Protocol", "WireGuard"],
     ["Location", s.server ? `${s.server.city}, ${s.server.countryName}${s.server.virtual ? `, virtual (hosted in ${s.server.physicalCountry})` : ""}` : s.profile === "custom" ? "Your own server" : "None"],
-    ["Hosting provider", s.server ? `${s.server.provider} (${hostingLabel(s.server.ownership)})` : "None"],
-    ["Server storage", s.server ? (s.server.diskless ? "Verified RAM-only" : "Disk-based, no traffic logs") : "None"],
+    ["Location basis", s.server ? trustInfo(s.server).basis : "None"],
+    ["Hosting provider", s.server ? `${s.server.provider} (${hostingLabel(s.server.ownership)}), as declared by the operator` : "None"],
+    ["Server storage", s.server ? (s.server.diskless ? "RAM-only, as declared by the operator (not verified)" : "Uses a disk, as declared by the operator; traffic logging is configured off") : "None"],
     ["Encrypted", yes(s.state === "connected", "Yes, ChaCha20-Poly1305", "No")],
     ["Diagnostics", settings && settings.diagnostics ? "On: last 200 log lines kept in memory on this computer, never sent" : "Off: nothing is collected"],
     ["Analytics and telemetry", "None built in"],

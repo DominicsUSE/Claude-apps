@@ -41,3 +41,14 @@ test("preload exposes only a fixed bridge", () => {
   const keys = [...p.matchAll(/^\s{2}(\w+):/gm)].map(m => m[1]).sort();
   assert.deepStrictEqual(keys, ["call", "leakTest", "onDaemonDown", "onStatus", "openRecoveryGuide", "setTheme", "settingsChanged"]);
 });
+
+// Halyard checks signatures, not claims. The interface must not present an
+// operator's statement (location, RAM-only, provider) as verified, and must
+// say what backs each location.
+test("no unverified claim is presented as verified", () => {
+  const s = read("app/app.js") + read("app/index.html");
+  assert.doesNotMatch(s, /Verified RAM-only|verified diskless|independently verified|Every location is a physical server/i);
+  assert.match(s, /as declared by the operator \(not verified\)/);
+  for (const basis of ["operator", "provider", "independent", "unknown"]) assert.match(read("app/app.js"), new RegExp(`\\b${basis}: \\[`), basis);
+  assert.match(read("app/app.js"), /uncertified/);
+});
