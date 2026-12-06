@@ -1,0 +1,726 @@
+// Package control is the Halyard control plane: the server registry, device
+// registration and the node peer feed. It is deliberately separate from the
+// VPN servers that carry traffic: it never sees user traffic, and the VPN
+// servers never see account identifiers.
+package control
+
+import (
+	"crypto/ed25519"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/serverlist"
+)
+
+type Config struct {
+	Pepper           []byte // HMAC key for account numbers and tokens (secret)
+	SigningKey       ed25519.PrivateKey
+	OpenRegistration bool          // allow POST /v1/accounts (test networks; payments come later)
+	MaxDevices       int           // per account
+	ListTTL          time.Duration // how long a signed list stays valid
+	NodeStaleAfter   time.Duration // a node with no heartbeat for this long is hidden
+	DNSv4, DNSv6     string
+}
+
+type Server struct {
+	cfg       Config
+	st        *Store
+	limiter   *limiter
+	mux       *http.ServeMux
+	listMu    sync.Mutex
+	cached    []byte
+	cacheAt   time.Time
+	listDirty atomic.Bool
+}
+
+func New(cfg Config, st *Store) *Server {
+	if cfg.MaxDevices == 0 {
+		cfg.MaxDevices = 5
+	}
+	if cfg.ListTTL == 0 {
+		cfg.ListTTL = 6 * time.Hour
+	}
+	if cfg.NodeStaleAfter == 0 {
+		cfg.NodeStaleAfter = 90 * time.Second
+	}
+	if cfg.DNSv4 == "" {
+		cfg.DNSv4, cfg.DNSv6 = "10.64.0.1", "fd68:616c::1"
+	}
+	s := &Server{cfg: cfg, st: st, limiter: newLimiter(), mux: http.NewServeMux()}
+	r := s.mux.HandleFunc
+	r("GET /v1/relays", s.limit(10, s.relays))
+	r("POST /v1/accounts", s.limit(1, s.createAccount))
+	r("GET /v1/devices", s.limit(5, s.account(s.listDevices)))
+	r("POST /v1/devices", s.limit(2, s.account(s.addDevice)))
+	r("PUT /v1/devices/{key}", s.limit(2, s.account(s.rotateDevice)))
+	r("DELETE /v1/devices/{key}", s.limit(5, s.account(s.removeDevice)))
+	r("GET /v1/node/peers", s.node(s.nodePeers))
+	r("POST /v1/node/heartbeat", s.node(s.nodeHeartbeat))
+	r("POST /v1/admin/session", s.limit(1, s.adminLogin))
+	r("GET /v1/admin/nodes", s.admin("auditor", s.adminListNodes))
+	r("POST /v1/admin/nodes", s.admin("operator", s.adminAddNode))
+	r("PATCH /v1/admin/nodes/{id}", s.admin("operator", s.adminPatchNode))
+	r("POST /v1/admin/nodes/{id}/token", s.admin("operator", s.adminRotateNodeToken))
+	r("DELETE /v1/admin/nodes/{id}", s.admin("operator", s.adminDeleteNode))
+	r("POST /v1/admin/devices/revoke", s.admin("operator", s.adminRevokeDevice))
+	r("GET /v1/admin/audit", s.admin("auditor", s.adminAudit))
+	r("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	return s
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	s.mux.ServeHTTP(w, r)
+}
+
+// ---- helpers ----
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func readJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
+}
+
+func randomToken() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func clientIP(r *http.Request) string {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return h
+}
+
+func (s *Server) limit(perMin float64, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.limiter.allow(clientIP(r)+r.Pattern, perMin) {
+			w.Header().Set("Retry-After", "60")
+			fail(w, http.StatusTooManyRequests, "rate limited")
+			return
+		}
+		h(w, r)
+	}
+}
+
+// ---- relays ----
+
+// invalidateList is lock-free: callers hold s.st.mu, which relays takes
+// while holding listMu.
+func (s *Server) invalidateList() { s.listDirty.Store(true) }
+
+func (s *Server) relays(w http.ResponseWriter, r *http.Request) {
+	s.listMu.Lock()
+	defer s.listMu.Unlock()
+	if s.listDirty.Swap(false) || s.cached == nil || time.Since(s.cacheAt) > 15*time.Second {
+		env, err := s.signedList()
+		if err != nil {
+			log.Printf("sign list: %v", err)
+			fail(w, 500, "internal error")
+			return
+		}
+		s.cached, _ = json.Marshal(env)
+		s.cacheAt = time.Now()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(s.cached)
+}
+
+// signedList includes only nodes an operator enabled AND that sent a healthy
+// heartbeat recently. A country appears in the app only while a real,
+// reachable server there is reporting in.
+func (s *Server) signedList() (*serverlist.Envelope, error) {
+	s.st.mu.Lock()
+	now := time.Now()
+	l := &serverlist.List{Version: 1, GeneratedAt: now.UTC(), Expires: now.Add(s.cfg.ListTTL).UTC(), DNSv4: s.cfg.DNSv4, DNSv6: s.cfg.DNSv6}
+	for _, n := range s.st.d.Nodes {
+		if n.Enabled && n.PublicKey != "" && now.Sub(n.LastHeartbeat) < s.cfg.NodeStaleAfter {
+			l.Servers = append(l.Servers, n.Server)
+		}
+	}
+	s.st.mu.Unlock()
+	slices.SortFunc(l.Servers, func(a, b serverlist.Server) int { return strings.Compare(a.ID, b.ID) })
+	return serverlist.Sign(l, s.cfg.SigningKey)
+}
+
+// ---- accounts & devices ----
+
+func newAccountNumber() string {
+	var b strings.Builder
+	for i := 0; i < 16; i++ {
+		n, _ := rand.Int(rand.Reader, big.NewInt(10))
+		b.WriteByte(byte('0' + n.Int64())) // #nosec G115 -- n is in [0,10)
+	}
+	return b.String()
+}
+
+var accountRe = regexp.MustCompile(`^[0-9]{16}$`)
+
+func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.OpenRegistration {
+		fail(w, http.StatusForbidden, "registration is closed")
+		return
+	}
+	num := newAccountNumber()
+	s.st.mu.Lock()
+	s.st.d.Accounts[hashToken(s.cfg.Pepper, "acct:"+num)] = &Account{Created: today()}
+	err := s.st.save()
+	s.st.mu.Unlock()
+	if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"account": num})
+}
+
+type accountHandler func(w http.ResponseWriter, r *http.Request, acct string, a *Account)
+
+// account authenticates "Authorization: Account <16 digits>". The store lock
+// is held for the whole handler so device changes are atomic.
+func (s *Server) account(h accountHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		num, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Account ")
+		if !ok || !accountRe.MatchString(num) {
+			fail(w, http.StatusUnauthorized, "account number required")
+			return
+		}
+		id := hashToken(s.cfg.Pepper, "acct:"+num)
+		s.st.mu.Lock()
+		defer s.st.mu.Unlock()
+		a := s.st.d.Accounts[id]
+		if a == nil {
+			fail(w, http.StatusUnauthorized, "unknown account")
+			return
+		}
+		h(w, r, id, a)
+	}
+}
+
+type deviceView struct {
+	PublicKey string `json:"publicKey"`
+	IPv4      string `json:"ipv4"`
+	IPv6      string `json:"ipv6"`
+	Created   string `json:"created"`
+}
+
+func (s *Server) view(key string, d *Device) deviceView {
+	v4, v6 := addrsFor(d.Index)
+	return deviceView{key, v4.String(), v6.String(), d.Created}
+}
+
+func (s *Server) listDevices(w http.ResponseWriter, r *http.Request, _ string, a *Account) {
+	out := []deviceView{}
+	for _, k := range a.Devices {
+		out = append(out, s.view(k, s.st.d.Devices[k]))
+	}
+	writeJSON(w, 200, out)
+}
+
+func parseWGKey(s string) (string, bool) {
+	k, err := wgtypes.ParseKey(s)
+	if err != nil || k == (wgtypes.Key{}) {
+		return "", false
+	}
+	return k.String(), true
+}
+
+func (s *Server) addDevice(w http.ResponseWriter, r *http.Request, id string, a *Account) {
+	var req struct {
+		PublicKey string `json:"publicKey"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	key, ok := parseWGKey(req.PublicKey)
+	if !ok {
+		fail(w, 400, "invalid public key")
+		return
+	}
+	if d, exists := s.st.d.Devices[key]; exists {
+		if d.Account == id {
+			writeJSON(w, 200, s.view(key, d))
+		} else {
+			fail(w, 409, "key already registered")
+		}
+		return
+	}
+	if len(a.Devices) >= s.cfg.MaxDevices {
+		fail(w, 409, fmt.Sprintf("device limit (%d) reached; revoke a device first", s.cfg.MaxDevices))
+		return
+	}
+	if s.st.d.NextIndex >= maxIndex {
+		fail(w, 503, "address space exhausted")
+		return
+	}
+	d := &Device{Account: id, Index: s.st.d.NextIndex, Created: today()}
+	s.st.d.NextIndex++
+	s.st.d.Devices[key] = d
+	a.Devices = append(a.Devices, key)
+	s.st.d.Revision++
+	if err := s.st.save(); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, 201, s.view(key, d))
+}
+
+// rotateDevice swaps a device's key, keeping its addresses, so key rotation
+// does not change anything the user sees.
+func (s *Server) rotateDevice(w http.ResponseWriter, r *http.Request, id string, a *Account) {
+	old, ok := parseWGKey(r.PathValue("key"))
+	if !ok {
+		fail(w, 400, "invalid public key")
+		return
+	}
+	var req struct {
+		PublicKey string `json:"publicKey"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	nk, ok := parseWGKey(req.PublicKey)
+	if !ok {
+		fail(w, 400, "invalid public key")
+		return
+	}
+	d := s.st.d.Devices[old]
+	if d == nil || d.Account != id {
+		fail(w, 404, "no such device")
+		return
+	}
+	if _, taken := s.st.d.Devices[nk]; taken {
+		fail(w, 409, "key already registered")
+		return
+	}
+	delete(s.st.d.Devices, old)
+	s.st.d.Devices[nk] = d
+	a.Devices[slices.Index(a.Devices, old)] = nk
+	s.st.d.Revision++
+	if err := s.st.save(); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, 200, s.view(nk, d))
+}
+
+func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request, id string, a *Account) {
+	key, ok := parseWGKey(r.PathValue("key"))
+	d := s.st.d.Devices[key]
+	if !ok || d == nil || d.Account != id {
+		fail(w, 404, "no such device")
+		return
+	}
+	s.deleteDeviceLocked(key)
+	if err := s.st.save(); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (s *Server) deleteDeviceLocked(key string) {
+	d := s.st.d.Devices[key]
+	if a := s.st.d.Accounts[d.Account]; a != nil {
+		a.Devices = slices.DeleteFunc(a.Devices, func(k string) bool { return k == key })
+	}
+	delete(s.st.d.Devices, key)
+	s.st.d.Revision++
+}
+
+// ---- node feed ----
+
+type nodeHandler func(w http.ResponseWriter, r *http.Request, n *Node)
+
+func (s *Server) node(h nodeHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || tok == "" {
+			fail(w, 401, "node token required")
+			return
+		}
+		th := hashToken(s.cfg.Pepper, "node:"+tok)
+		s.st.mu.Lock()
+		defer s.st.mu.Unlock()
+		for _, n := range s.st.d.Nodes {
+			if subtle.ConstantTimeCompare([]byte(n.TokenHash), []byte(th)) == 1 {
+				h(w, r, n)
+				return
+			}
+		}
+		fail(w, 401, "invalid node token")
+	}
+}
+
+type PeerEntry struct {
+	PublicKey string `json:"publicKey"`
+	IPv4      string `json:"ipv4"`
+	IPv6      string `json:"ipv6"`
+}
+
+type PeerFeed struct {
+	Revision uint64      `json:"revision"`
+	Peers    []PeerEntry `json:"peers"`
+	// Other nodes this node forwards multihop traffic to: port -> exit.
+	Multihop []MultihopRoute `json:"multihop"`
+}
+
+type MultihopRoute struct {
+	Port     int    `json:"port"`
+	IPv4     string `json:"ipv4"`
+	ExitPort int    `json:"exitPort"`
+}
+
+// nodePeers gives every node the full device list (keys and tunnel
+// addresses only). Nodes learn nothing about accounts.
+func (s *Server) nodePeers(w http.ResponseWriter, r *http.Request, n *Node) {
+	if r.URL.Query().Get("since") == fmt.Sprint(s.st.d.Revision) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	f := PeerFeed{Revision: s.st.d.Revision, Peers: make([]PeerEntry, 0, len(s.st.d.Devices))}
+	for k, d := range s.st.d.Devices {
+		v4, v6 := addrsFor(d.Index)
+		f.Peers = append(f.Peers, PeerEntry{k, v4.String(), v6.String()})
+	}
+	for _, o := range s.st.d.Nodes {
+		if o.ID != n.ID && o.Enabled && o.MultihopPort > 0 {
+			f.Multihop = append(f.Multihop, MultihopRoute{Port: o.MultihopPort, IPv4: o.IPv4, ExitPort: o.Port})
+		}
+	}
+	writeJSON(w, 200, f)
+}
+
+type Heartbeat struct {
+	PublicKey string `json:"publicKey"`
+	Peers     int    `json:"peers"` // peers with a handshake in the last 3 minutes
+	Load      int    `json:"load"`  // 0-100
+	Healthy   bool   `json:"healthy"`
+}
+
+func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request, n *Node) {
+	var hb Heartbeat
+	if err := readJSON(r, &hb); err != nil || hb.Load < 0 || hb.Load > 100 || hb.Peers < 0 {
+		fail(w, 400, "invalid heartbeat")
+		return
+	}
+	key, ok := parseWGKey(hb.PublicKey)
+	if !ok {
+		fail(w, 400, "invalid public key")
+		return
+	}
+	if key != n.PublicKey {
+		// A node rotated its key (or a stolen token is in use: the audit
+		// trail makes either visible to operators).
+		s.st.auditLocked("node:"+n.ID, "node.key_changed", n.ID)
+		n.PublicKey = key
+		s.st.save()
+	}
+	n.Load, n.Peers = hb.Load, hb.Peers
+	wasListed := time.Since(n.LastHeartbeat) < s.cfg.NodeStaleAfter
+	if hb.Healthy {
+		n.LastHeartbeat = time.Now()
+	}
+	if wasListed != hb.Healthy {
+		s.invalidateList() // a node joined or left: don't serve a stale list
+	}
+	w.WriteHeader(204)
+}
+
+// ---- admin ----
+
+var roles = map[string]int{"auditor": 1, "operator": 2, "owner": 3}
+
+const sessionTTL = 15 * time.Minute
+
+func (s *Server) sessionMAC(payload string) string {
+	m := hmac.New(sha256.New, s.cfg.Pepper)
+	m.Write([]byte("session:" + payload))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+// adminLogin needs the admin's token AND a current TOTP code, and returns a
+// 15-minute session. Admin tokens are stored only as HMACs.
+func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct{ Name, Token, TOTP string }
+	if err := readJSON(r, &req); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	s.st.mu.Lock()
+	defer s.st.mu.Unlock()
+	a := s.st.d.Admins[req.Name]
+	if a == nil || subtle.ConstantTimeCompare([]byte(a.TokenHash), []byte(hashToken(s.cfg.Pepper, "admin:"+req.Token))) != 1 || !verifyTOTP(a.TOTPSecret, req.TOTP, time.Now()) {
+		if a != nil {
+			s.st.auditLocked(req.Name, "admin.login_failed", "")
+			s.st.save()
+		}
+		fail(w, 401, "invalid credentials")
+		return
+	}
+	exp := time.Now().Add(sessionTTL).Unix()
+	payload := fmt.Sprintf("%s|%s|%d", req.Name, a.Role, exp)
+	s.st.auditLocked(req.Name, "admin.login", "")
+	s.st.save()
+	writeJSON(w, 200, map[string]any{"session": base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + s.sessionMAC(payload), "expires": exp})
+}
+
+type adminHandler func(w http.ResponseWriter, r *http.Request, actor string)
+
+func (s *Server) admin(minRole string, h adminHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		p64, mac, ok := strings.Cut(tok, ".")
+		raw, err := base64.RawURLEncoding.DecodeString(p64)
+		if !ok || err != nil || !hmac.Equal([]byte(mac), []byte(s.sessionMAC(string(raw)))) {
+			fail(w, 401, "admin session required")
+			return
+		}
+		parts := strings.Split(string(raw), "|")
+		var exp int64
+		if len(parts) != 3 || func() bool { _, err := fmt.Sscan(parts[2], &exp); return err != nil }() || time.Now().Unix() > exp {
+			fail(w, 401, "session expired")
+			return
+		}
+		s.st.mu.Lock()
+		defer s.st.mu.Unlock()
+		a := s.st.d.Admins[parts[0]]
+		// Role comes from the store, not the token, so demotion is immediate.
+		if a == nil || roles[a.Role] < roles[minRole] {
+			fail(w, 403, "insufficient role")
+			return
+		}
+		h(w, r, parts[0])
+	}
+}
+
+func (s *Server) adminListNodes(w http.ResponseWriter, r *http.Request, _ string) {
+	type nv struct {
+		*Node
+		TokenHash string `json:"tokenHash,omitempty"`
+		Online    bool   `json:"online"`
+	}
+	out := []nv{}
+	for _, n := range s.st.d.Nodes {
+		out = append(out, nv{Node: n, Online: time.Since(n.LastHeartbeat) < s.cfg.NodeStaleAfter})
+	}
+	slices.SortFunc(out, func(a, b nv) int { return strings.Compare(a.ID, b.ID) })
+	writeJSON(w, 200, out)
+}
+
+var nodeIDRe = regexp.MustCompile(`^[a-z]{2}-[a-z]{3}-[0-9]{3}$`)
+var ccRe = regexp.MustCompile(`^[A-Z]{2}$`)
+
+func validateServer(sv *serverlist.Server) error {
+	if !nodeIDRe.MatchString(sv.ID) {
+		return errors.New("id must look like lt-vno-001")
+	}
+	if !ccRe.MatchString(sv.Country) || !ccRe.MatchString(sv.PhysicalCountry) {
+		return errors.New("country and physicalCountry must be ISO 3166 alpha-2")
+	}
+	if ip := net.ParseIP(sv.IPv4); ip == nil || ip.To4() == nil {
+		return errors.New("invalid ipv4")
+	}
+	if sv.IPv6 != "" && net.ParseIP(sv.IPv6) == nil {
+		return errors.New("invalid ipv6")
+	}
+	if sv.Port < 1 || sv.Port > 65535 || sv.PingPort < 0 || sv.PingPort > 65535 || sv.MultihopPort < 0 || sv.MultihopPort > 65535 {
+		return errors.New("invalid port")
+	}
+	if sv.City == "" || sv.CountryName == "" || sv.Provider == "" {
+		return errors.New("city, countryName and provider are required")
+	}
+	if sv.PublicKey != "" {
+		if _, ok := parseWGKey(sv.PublicKey); !ok {
+			return errors.New("invalid publicKey")
+		}
+	}
+	return nil
+}
+
+func (s *Server) adminAddNode(w http.ResponseWriter, r *http.Request, actor string) {
+	var sv serverlist.Server
+	if err := readJSON(r, &sv); err != nil {
+		fail(w, 400, "invalid request: "+err.Error())
+		return
+	}
+	if sv.Protocols == nil {
+		sv.Protocols = []string{"wireguard"}
+	}
+	if sv.Ownership == "" {
+		sv.Ownership = "rented"
+	}
+	sv.Diskless = false // only set after verification, via PATCH
+	if err := validateServer(&sv); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if _, exists := s.st.d.Nodes[sv.ID]; exists {
+		fail(w, 409, "node exists")
+		return
+	}
+	tok := randomToken()
+	// New nodes start disabled: an operator enables them after checking them.
+	s.st.d.Nodes[sv.ID] = &Node{Server: sv, TokenHash: hashToken(s.cfg.Pepper, "node:"+tok)}
+	s.st.auditLocked(actor, "node.add", sv.ID)
+	if err := s.st.save(); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, 201, map[string]string{"id": sv.ID, "nodeToken": tok})
+}
+
+func (s *Server) adminPatchNode(w http.ResponseWriter, r *http.Request, actor string) {
+	defer s.invalidateList()
+	n := s.st.d.Nodes[r.PathValue("id")]
+	if n == nil {
+		fail(w, 404, "no such node")
+		return
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	var patch struct {
+		Enabled *bool `json:"enabled"`
+	}
+	json.Unmarshal(body, &patch)
+	updated := n.Server
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	delete(fields, "enabled")
+	delete(fields, "id")
+	if len(fields) > 0 {
+		b, _ := json.Marshal(fields)
+		if err := json.Unmarshal(b, &updated); err != nil {
+			fail(w, 400, "invalid request")
+			return
+		}
+		if err := validateServer(&updated); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+		n.Server = updated
+		s.st.auditLocked(actor, "node.update", n.ID)
+	}
+	if patch.Enabled != nil {
+		n.Enabled = *patch.Enabled
+		s.st.auditLocked(actor, map[bool]string{true: "node.enable", false: "node.disable"}[n.Enabled], n.ID)
+	}
+	s.st.d.Revision++
+	if err := s.st.save(); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, 200, n.Server)
+}
+
+func (s *Server) adminRotateNodeToken(w http.ResponseWriter, r *http.Request, actor string) {
+	n := s.st.d.Nodes[r.PathValue("id")]
+	if n == nil {
+		fail(w, 404, "no such node")
+		return
+	}
+	tok := randomToken()
+	n.TokenHash = hashToken(s.cfg.Pepper, "node:"+tok)
+	s.st.auditLocked(actor, "node.token_rotated", n.ID)
+	s.st.save()
+	writeJSON(w, 200, map[string]string{"nodeToken": tok})
+}
+
+func (s *Server) adminDeleteNode(w http.ResponseWriter, r *http.Request, actor string) {
+	defer s.invalidateList()
+	id := r.PathValue("id")
+	if s.st.d.Nodes[id] == nil {
+		fail(w, 404, "no such node")
+		return
+	}
+	delete(s.st.d.Nodes, id)
+	s.st.auditLocked(actor, "node.delete", id)
+	s.st.d.Revision++
+	s.st.save()
+	w.WriteHeader(204)
+}
+
+func (s *Server) adminRevokeDevice(w http.ResponseWriter, r *http.Request, actor string) {
+	var req struct{ PublicKey string }
+	if err := readJSON(r, &req); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	key, ok := parseWGKey(req.PublicKey)
+	if !ok || s.st.d.Devices[key] == nil {
+		fail(w, 404, "no such device")
+		return
+	}
+	s.deleteDeviceLocked(key)
+	s.st.auditLocked(actor, "device.revoke", key[:8]+"…")
+	s.st.save()
+	w.WriteHeader(204)
+}
+
+func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request, _ string) {
+	writeJSON(w, 200, s.st.d.Audit)
+}
+
+// ---- bootstrap ----
+
+// AddAdmin creates an administrator and returns the token and TOTP secret.
+// It is run from the server's command line, never over the API, so the first
+// owner cannot be created remotely.
+func (st *Store) AddAdmin(pepper []byte, name, role string) (token, totpSecret string, err error) {
+	if _, ok := roles[role]; !ok {
+		return "", "", errors.New("role must be owner, operator or auditor")
+	}
+	if !regexp.MustCompile(`^[a-z][a-z0-9_-]{2,31}$`).MatchString(name) {
+		return "", "", errors.New("invalid admin name")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, ok := st.d.Admins[name]; ok {
+		return "", "", errors.New("admin exists")
+	}
+	token, totpSecret = randomToken(), newTOTPSecret()
+	st.d.Admins[name] = &Admin{Role: role, TokenHash: hashToken(pepper, "admin:"+token), TOTPSecret: totpSecret}
+	st.auditLocked("cli", "admin.add", name+":"+role)
+	return token, totpSecret, st.save()
+}

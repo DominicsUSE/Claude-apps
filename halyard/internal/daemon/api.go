@@ -1,0 +1,255 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"runtime"
+	"time"
+)
+
+// Handler is the IPC API used by the desktop app and the CLI.
+func (d *Daemon) Handler() http.Handler {
+	m := http.NewServeMux()
+	ok := func(w http.ResponseWriter, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		if v == nil {
+			v = map[string]bool{"ok": true}
+		}
+		json.NewEncoder(w).Encode(v)
+	}
+	bad := func(w http.ResponseWriter, err error) {
+		w.Header().Set("Content-Type", "application/json")
+		code := http.StatusBadRequest
+		if errors.Is(err, ErrBusy) {
+			code = http.StatusConflict
+		}
+		w.WriteHeader(code)
+		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+	}
+	body := func(r *http.Request, v any) error {
+		dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+		dec.DisallowUnknownFields()
+		return dec.Decode(v)
+	}
+	ctx := func(r *http.Request, t time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(r.Context(), t)
+	}
+
+	m.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { ok(w, d.Status()) })
+	m.HandleFunc("GET /v1/servers", func(w http.ResponseWriter, r *http.Request) {
+		c, cancel := ctx(r, 30*time.Second)
+		defer cancel()
+		if err := d.refreshIfStale(c); err != nil {
+			bad(w, err)
+			return
+		}
+		v := d.Servers()
+		if v == nil {
+			v = []ServerView{}
+		}
+		ok(w, v)
+	})
+	m.HandleFunc("POST /v1/servers/refresh", func(w http.ResponseWriter, r *http.Request) {
+		c, cancel := ctx(r, 30*time.Second)
+		defer cancel()
+		if err := d.RefreshServers(c); err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, nil)
+	})
+	m.HandleFunc("POST /v1/servers/probe", func(w http.ResponseWriter, r *http.Request) {
+		c, cancel := ctx(r, 30*time.Second)
+		defer cancel()
+		if err := d.refreshIfStale(c); err != nil {
+			bad(w, err)
+			return
+		}
+		if err := d.Probe(c); err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, d.Servers())
+	})
+	m.HandleFunc("POST /v1/connect", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Target string `json:"target"`
+			Custom bool   `json:"custom"`
+		}
+		if err := body(r, &req); err != nil {
+			bad(w, err)
+			return
+		}
+		if err := d.Connect(req.Target, req.Custom); err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, d.Status())
+	})
+	m.HandleFunc("POST /v1/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		if err := d.Disconnect(); err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, d.Status())
+	})
+	m.HandleFunc("GET /v1/settings", func(w http.ResponseWriter, r *http.Request) { ok(w, d.Settings()) })
+	m.HandleFunc("PUT /v1/settings", func(w http.ResponseWriter, r *http.Request) {
+		var s Settings
+		if err := body(r, &s); err != nil {
+			bad(w, err)
+			return
+		}
+		if err := d.SetSettings(s); err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, d.Settings())
+	})
+	m.HandleFunc("POST /v1/networks/trust", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Trust bool }
+		if err := body(r, &req); err != nil {
+			bad(w, err)
+			return
+		}
+		ssid, err := d.TrustCurrentNetwork(req.Trust)
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, map[string]string{"network": ssid})
+	})
+	m.HandleFunc("POST /v1/account/login", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Account string }
+		if err := body(r, &req); err != nil {
+			bad(w, err)
+			return
+		}
+		c, cancel := ctx(r, 30*time.Second)
+		defer cancel()
+		if err := d.Login(c, req.Account); err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, nil)
+	})
+	m.HandleFunc("POST /v1/account/create", func(w http.ResponseWriter, r *http.Request) {
+		c, cancel := ctx(r, 30*time.Second)
+		defer cancel()
+		acct, err := d.CreateAccount(c)
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		// Shown once so the user can write it down; the daemon keeps it only
+		// in the keystore and never returns it again.
+		ok(w, map[string]string{"account": acct})
+	})
+	m.HandleFunc("POST /v1/account/logout", func(w http.ResponseWriter, r *http.Request) {
+		c, cancel := ctx(r, 30*time.Second)
+		defer cancel()
+		d.Logout(c)
+		ok(w, nil)
+	})
+	m.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
+		c, cancel := ctx(r, 30*time.Second)
+		defer cancel()
+		v, err := d.Devices(c)
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, v)
+	})
+	m.HandleFunc("POST /v1/devices/revoke", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ PublicKey string }
+		if err := body(r, &req); err != nil {
+			bad(w, err)
+			return
+		}
+		c, cancel := ctx(r, 30*time.Second)
+		defer cancel()
+		if err := d.RevokeDevice(c, req.PublicKey); err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, nil)
+	})
+	m.HandleFunc("POST /v1/keys/rotate", func(w http.ResponseWriter, r *http.Request) {
+		c, cancel := ctx(r, 30*time.Second)
+		defer cancel()
+		if err := d.RotateKey(c); err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, d.Status())
+	})
+	m.HandleFunc("POST /v1/custom", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Config string }
+		if err := body(r, &req); err != nil {
+			bad(w, err)
+			return
+		}
+		if err := d.ImportConfig(req.Config); err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, nil)
+	})
+	m.HandleFunc("DELETE /v1/custom", func(w http.ResponseWriter, r *http.Request) {
+		d.RemoveCustom()
+		ok(w, nil)
+	})
+	m.HandleFunc("POST /v1/speedtest", func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Target string }
+		if err := body(r, &req); err != nil {
+			bad(w, err)
+			return
+		}
+		c, cancel := ctx(r, 60*time.Second)
+		defer cancel()
+		res, err := d.SpeedTest(c, req.Target)
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		ok(w, res)
+	})
+	m.HandleFunc("GET /v1/speedtest", func(w http.ResponseWriter, r *http.Request) { ok(w, d.SpeedResults()) })
+	m.HandleFunc("GET /v1/diagnostics", func(w http.ResponseWriter, r *http.Request) {
+		st := d.Status()
+		st.DevicePublic = "" // not needed for support
+		ok(w, map[string]any{
+			"version": d.opts.Version, "os": runtime.GOOS + "/" + runtime.GOARCH,
+			"status": st, "settings": d.Settings(), "logs": d.Logs(),
+			"note": "Contains no keys, account number or IP addresses of yours. Review before sharing.",
+		})
+	})
+	m.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
+		fl, okf := w.(http.Flusher)
+		if !okf {
+			http.Error(w, "streaming unsupported", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		ch, unsub := d.Subscribe()
+		defer unsub()
+		b, _ := json.Marshal(d.Status())
+		fmt.Fprintf(w, "data: %s\n\n", b)
+		fl.Flush()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case b := <-ch:
+				fmt.Fprintf(w, "data: %s\n\n", b)
+				fl.Flush()
+			}
+		}
+	})
+	return m
+}

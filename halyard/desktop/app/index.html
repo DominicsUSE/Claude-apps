@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Halyard VPN</title>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <nav class="nav" aria-label="Main">
+    <div class="brand"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="8" y="1.5" width="2" height="17" rx="1"/><path d="M10 3.5 16.5 13H10z"/></svg>Halyard</div>
+    <button class="nav-item" data-view="home" aria-current="page">Home</button>
+    <button class="nav-item" data-view="locations">Locations</button>
+    <button class="nav-item" data-view="security">Security</button>
+    <button class="nav-item" data-view="speed">Speed test</button>
+    <button class="nav-item" data-view="settings">Settings</button>
+    <button class="nav-item" data-view="help">Help and diagnostics</button>
+    <button class="nav-item" data-view="about">About</button>
+    <div class="nav-foot" id="nav-state"></div>
+  </nav>
+
+  <main class="main">
+    <div class="banner" id="banner" hidden></div>
+
+    <!-- HOME -->
+    <section class="view" id="view-home">
+      <div class="hero">
+        <div class="mast" id="mast" data-state="disconnected" aria-hidden="true">
+          <div class="mast-line"></div>
+          <div class="pennant"></div>
+        </div>
+        <div class="hero-body">
+          <p class="state" id="h-state">Disconnected</p>
+          <h1 class="place" id="h-place">Not protected</h1>
+          <p class="sub" id="h-sub">Your traffic goes directly through your internet provider.</p>
+          <div class="actions">
+            <button class="btn primary big" id="h-connect">Quick connect</button>
+            <button class="btn" data-goto="locations">Change location</button>
+          </div>
+          <p class="hint" id="h-target"></p>
+        </div>
+      </div>
+
+      <div class="columns">
+        <div>
+          <h2>Connection</h2>
+          <dl class="facts" id="h-facts"></dl>
+        </div>
+        <div>
+          <h2>Protection</h2>
+          <dl class="facts" id="h-prot"></dl>
+          <div class="quick">
+            <button class="btn small" data-goto="speed">Speed test</button>
+            <button class="btn small" data-goto="security">Privacy check</button>
+            <button class="btn small" data-goto="settings">Settings</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOCATIONS -->
+    <section class="view" id="view-locations" hidden>
+      <header class="view-head">
+        <h1>Locations</h1>
+        <div class="tools">
+          <input type="search" id="loc-search" placeholder="Search country or city" aria-label="Search locations">
+          <select id="loc-sort" aria-label="Sort by">
+            <option value="name">Name</option>
+            <option value="latency">Lowest latency</option>
+            <option value="load">Lowest load</option>
+          </select>
+          <div class="seg" role="tablist" aria-label="Filter">
+            <button role="tab" data-filter="all" aria-selected="true">All</button>
+            <button role="tab" data-filter="fav" aria-selected="false">Favorites</button>
+            <button role="tab" data-filter="recent" aria-selected="false">Recent</button>
+          </div>
+          <div class="seg" aria-label="Display">
+            <button data-display="list" aria-pressed="true">List</button>
+            <button data-display="map" aria-pressed="false">Map</button>
+          </div>
+          <button class="btn small" id="loc-probe" title="Measure latency to every server">Measure latency</button>
+        </div>
+      </header>
+      <div id="loc-recommended" class="recommended"></div>
+      <div id="loc-map" class="map" hidden></div>
+      <ul id="loc-list" class="loc-list"></ul>
+      <p class="fineprint" id="loc-note"></p>
+    </section>
+
+    <!-- SECURITY -->
+    <section class="view" id="view-security" hidden>
+      <header class="view-head"><h1>Security and privacy</h1></header>
+      <div class="columns">
+        <div>
+          <h2>Right now</h2>
+          <dl class="facts" id="sec-now"></dl>
+        </div>
+        <div>
+          <h2>Privacy check</h2>
+          <p class="body">Checks what websites can see from this computer: your public address, IPv6, and which DNS resolver answers for you. It contacts Cloudflare (1.1.1.1) and Google DNS, only when you run it.</p>
+          <button class="btn primary" id="sec-run">Run privacy check</button>
+          <ul class="checks" id="sec-results"></ul>
+        </div>
+      </div>
+      <h2>This device's key</h2>
+      <dl class="facts" id="sec-key"></dl>
+      <button class="btn small" id="sec-rotate">Rotate key now</button>
+      <div class="columns prose">
+        <div>
+          <h2>What Halyard protects</h2>
+          <ul>
+            <li>Your internet provider and the Wi-Fi operator see only encrypted traffic to a Halyard server, not the sites you visit or your DNS lookups.</li>
+            <li>Websites see the server's address instead of yours.</li>
+            <li>With the kill switch on, nothing leaves outside the tunnel if the connection drops.</li>
+          </ul>
+        </div>
+        <div>
+          <h2>What it does not</h2>
+          <ul>
+            <li>It does not make you anonymous. Sites still recognise you by logins, cookies and browser fingerprinting.</li>
+            <li>It does not protect against malware, phishing or a compromised computer.</li>
+            <li>The VPN server operator could see your traffic's destinations while it is connected. Halyard servers keep no logs of it; see the transparency report.</li>
+            <li>Someone who can watch both your connection and the server's can try to correlate traffic timing. Multihop makes this harder, not impossible.</li>
+          </ul>
+        </div>
+      </div>
+      <h2>External services this app uses</h2>
+      <table class="table">
+        <thead><tr><th>Service</th><th>When</th><th>What it learns</th></tr></thead>
+        <tbody>
+          <tr><td>Halyard control plane</td><td>Loading servers, logging in, key rotation</td><td>Your account number (as a hash), this device's public key. Not your traffic or which server you use.</td></tr>
+          <tr><td>Halyard VPN servers</td><td>While connected; latency measurement</td><td>Your IP address while connected (needed to send replies), your traffic's destinations. No logs kept.</td></tr>
+          <tr><td>Cloudflare (1.1.1.1, speed.cloudflare.com)</td><td>Only when you run the privacy check or the Cloudflare speed test</td><td>The address you connect from (the VPN server's, when connected).</td></tr>
+          <tr><td>Google DNS (o-o.myaddr.l.google.com)</td><td>Only during the privacy check</td><td>Which resolver asked.</td></tr>
+        </tbody>
+      </table>
+      <p class="fineprint">No analytics, advertising or crash-reporting services are built in. Halyard has not had an independent security audit yet.</p>
+    </section>
+
+    <!-- SPEED -->
+    <section class="view" id="view-speed" hidden>
+      <header class="view-head"><h1>Speed test</h1></header>
+      <p class="body">Measures download, upload, latency, jitter and packet loss with real transfers. Run it once disconnected and once connected to compare. Results depend on your internet provider, Wi-Fi, this computer, the server's load and the path between you.</p>
+      <div class="actions">
+        <button class="btn primary" id="sp-vpn">Test the VPN server</button>
+        <button class="btn" id="sp-cf">Test via Cloudflare</button>
+      </div>
+      <p class="hint">"VPN server" measures the tunnel to the server you are connected to, with no third party. "Cloudflare" measures to speed.cloudflare.com and works connected or not.</p>
+      <div id="sp-progress" class="progress" hidden><span></span></div>
+      <table class="table" id="sp-table" hidden>
+        <thead><tr><th>Test</th><th>Download</th><th>Upload</th><th>Latency</th><th>Jitter</th><th>Loss</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings" hidden>
+      <header class="view-head"><h1>Settings</h1></header>
+      <form id="settings" class="settings" autocomplete="off">
+        <fieldset>
+          <legend>Kill switch</legend>
+          <label class="radio"><input type="radio" name="killSwitch" value="on"><span><b>On</b> Blocks all internet traffic outside the VPN while connected, reconnecting or switching servers. Normal internet returns when you choose Disconnect.</span></label>
+          <label class="radio"><input type="radio" name="killSwitch" value="always"><span><b>Always</b> Also blocks after you disconnect and when the app is closed, until you turn this off. Nothing gets out without the VPN.</span></label>
+          <label class="radio"><input type="radio" name="killSwitch" value="off"><span><b>Off</b> Traffic may go out unprotected if the VPN drops.</span></label>
+          <p class="hint">Locked out? Set this to On or Off. If the app will not open, see Help and diagnostics for recovery steps.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Connection</legend>
+          <label class="check"><input type="checkbox" name="autoConnect"><span>Connect when Halyard starts</span></label>
+          <label class="check"><input type="checkbox" name="autoReconnect"><span>Reconnect automatically after a dropped connection, switching server if needed</span></label>
+          <label class="check"><input type="checkbox" name="autoConnectUntrusted"><span>Connect automatically on Wi-Fi networks I have not marked as trusted</span></label>
+          <div class="row"><button type="button" class="btn small" id="trust-net">Trust this Wi-Fi network</button><button type="button" class="btn small" id="untrust-net">Stop trusting it</button><span class="hint" id="trust-count"></span></div>
+          <label class="check"><input type="checkbox" name="allowLAN"><span>Allow access to devices on my local network (printers, file shares). Linux only for now.</span></label>
+        </fieldset>
+        <fieldset>
+          <legend>DNS</legend>
+          <p class="hint">Lookups always go to the resolver on the VPN server you are connected to. It keeps no query log.</p>
+          <label class="radio"><input type="radio" name="dnsBlocking" value="0"><span><b>Standard</b> No filtering.</span></label>
+          <label class="radio"><input type="radio" name="dnsBlocking" value="1"><span><b>Block ads and trackers</b> Known tracking domains do not resolve. A few sites may break.</span></label>
+          <label class="radio"><input type="radio" name="dnsBlocking" value="2"><span><b>Also block malware</b> Adds known malicious domains.</span></label>
+        </fieldset>
+        <fieldset>
+          <legend>Advanced</legend>
+          <label class="check"><input type="checkbox" name="multihop"><span><b>Multihop</b> Traffic enters through one server and leaves through another, in a different country. The exit server never sees your address. Expect higher latency and lower speed.</span></label>
+          <label class="field">Entry server <select name="multihopEntry" id="mh-entry"><option value="">Automatic</option></select></label>
+          <label class="field">Rotate this device's key every <input type="number" name="keyRotationDays" min="1" max="90"> days</label>
+          <label class="field">Exclude these addresses from the VPN (Linux only, one range per line)<textarea name="exclude" rows="2" placeholder="192.0.2.0/24"></textarea></label>
+          <p class="hint">Per-app split tunnelling on Windows needs a signed network driver and is not available yet.</p>
+          <label class="field">Protocol <select disabled><option>WireGuard</option></select></label>
+          <p class="hint">WireGuard is the only protocol. OpenVPN is not offered: it is slower and adds a large codebase, for compatibility few people need.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Account</legend>
+          <div id="acct"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Your own WireGuard server</legend>
+          <p class="hint">Import a WireGuard configuration file from a server you run. Halyard's kill switch and leak protection apply to it too.</p>
+          <div class="row"><input type="file" id="conf-file" accept=".conf"><button type="button" class="btn small" id="conf-connect" hidden>Connect to it</button><button type="button" class="btn small" id="conf-remove" hidden>Remove</button></div>
+        </fieldset>
+        <fieldset>
+          <legend>App</legend>
+          <label class="check"><input type="checkbox" name="notifications"><span>Show notifications for connections, disconnections and security warnings</span></label>
+          <label class="field">Appearance <select name="theme"><option value="system">Match Windows</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+          <label class="check"><input type="checkbox" name="diagnostics"><span>Keep a diagnostic log on this computer (last 200 lines, in memory, never sent)</span></label>
+        </fieldset>
+      </form>
+    </section>
+
+    <!-- HELP -->
+    <section class="view" id="view-help" hidden>
+      <header class="view-head"><h1>Help and diagnostics</h1></header>
+      <div class="columns prose">
+        <div>
+          <h2>If you lose internet access</h2>
+          <ol>
+            <li>Open Halyard and connect, or set the kill switch to On or Off in Settings.</li>
+            <li>If the app does not open: restart Windows. The kill switch "always" setting stays, but the app then opens normally.</li>
+            <li>Still blocked: open Windows Services, stop "Halyard VPN", and the block is lifted. Uninstalling Halyard also removes it.</li>
+          </ol>
+          <button class="btn small" id="recovery-open">Open the recovery guide</button>
+          <h2>Cannot connect</h2>
+          <ul>
+            <li>Try another location. A server that fails is skipped automatically next time.</li>
+            <li>Some networks block VPNs (UDP port 51820). Try another network to confirm.</li>
+            <li>Check the account is logged in and has a free device slot in Settings.</li>
+          </ul>
+        </div>
+        <div>
+          <h2>Diagnostics</h2>
+          <p class="body">The report contains the app version, settings, connection state and, if you turned it on, the diagnostic log. It never contains your keys, account number or IP address. Nothing is sent: copy it into a support message yourself.</p>
+          <button class="btn" id="diag-load">Show report</button>
+          <button class="btn small" id="diag-copy" hidden>Copy</button>
+          <pre class="diag" id="diag" hidden></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABOUT -->
+    <section class="view" id="view-about" hidden>
+      <header class="view-head"><h1>About Halyard</h1></header>
+      <div class="prose narrow">
+        <p>Halyard is a WireGuard VPN. The app on this computer controls the Halyard service, which holds this device's keys, runs the tunnel and enforces the kill switch with the Windows Filtering Platform.</p>
+        <p>Encryption is WireGuard's own: Curve25519 key exchange, ChaCha20-Poly1305 for data, BLAKE2s hashing, rekeyed every two minutes. Halyard does not implement any cryptography itself.</p>
+        <p>The server list is signed by the network operator and checked here before use, so nobody in between can add a server or swap a server's key. A location appears only while a real server there is online; locations hosted in another country are marked virtual.</p>
+        <p>Halyard has not been independently audited. The source code, test reports and the infrastructure transparency report are published with each release.</p>
+        <dl class="facts" id="about-facts"></dl>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="world.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

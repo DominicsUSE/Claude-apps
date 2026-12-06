@@ -1,0 +1,279 @@
+// Package probe measures real network quality. Nothing here estimates or
+// invents a number: every value comes from packets or bytes actually timed.
+//
+// Server side (on VPN nodes):
+//   - EchoServer: a UDP echo used for latency, jitter and loss. On the public
+//     address it lets the client rank servers before connecting (WireGuard
+//     itself does not answer unauthenticated packets). It replies only to
+//     the 16-byte probe format and is rate-limited per source.
+//   - SpeedHandler: HTTP download/upload endpoints on the tunnel address, so
+//     a speed test through the VPN involves no third party.
+package probe
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/http"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+)
+
+const magic = 0x48594c44 // "HYLD"
+
+// ---- server ----
+
+func EchoServer(conn net.PacketConn) {
+	type rate struct {
+		n     int
+		reset time.Time
+	}
+	limits := map[string]*rate{}
+	buf := make([]byte, 64)
+	for {
+		n, addr, err := conn.ReadFrom(buf)
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			continue
+		}
+		if n != 16 || binary.BigEndian.Uint32(buf) != magic {
+			continue // not a probe: silently ignore (no amplification, no fingerprinting help)
+		}
+		host, _, _ := net.SplitHostPort(addr.String())
+		now := time.Now()
+		r := limits[host]
+		if r == nil || now.After(r.reset) {
+			if len(limits) > 50000 {
+				limits = map[string]*rate{}
+			}
+			r = &rate{reset: now.Add(time.Second)}
+			limits[host] = r
+		}
+		if r.n++; r.n > 50 {
+			continue
+		}
+		conn.WriteTo(buf[:16], addr)
+	}
+}
+
+const maxDownload = 1 << 30
+
+func SpeedHandler() http.Handler {
+	mux := http.NewServeMux()
+	zeros := make([]byte, 64<<10)
+	rand.Read(zeros) // incompressible
+	mux.HandleFunc("GET /down", func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.ParseInt(r.URL.Query().Get("bytes"), 10, 64)
+		if err != nil || n <= 0 || n > maxDownload {
+			http.Error(w, "bytes must be 1.."+strconv.Itoa(maxDownload), 400)
+			return
+		}
+		w.Header().Set("Content-Length", strconv.FormatInt(n, 10))
+		w.Header().Set("Content-Type", "application/octet-stream")
+		for n > 0 {
+			c := int64(len(zeros))
+			if n < c {
+				c = n
+			}
+			if _, err := w.Write(zeros[:c]); err != nil {
+				return
+			}
+			n -= c
+		}
+	})
+	mux.HandleFunc("POST /up", func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, io.LimitReader(r.Body, maxDownload))
+		fmt.Fprintf(w, "%d", n)
+	})
+	return mux
+}
+
+// ---- client ----
+
+type Latency struct {
+	Sent     int     `json:"sent"`
+	Received int     `json:"received"`
+	LossPct  float64 `json:"lossPct"`
+	MinMs    float64 `json:"minMs"`
+	AvgMs    float64 `json:"avgMs"`
+	MedianMs float64 `json:"medianMs"`
+	JitterMs float64 `json:"jitterMs"` // mean absolute difference between consecutive RTTs (RFC 3550 style)
+}
+
+// UDPLatency sends count probes spaced by interval and waits up to timeout
+// for stragglers. Probes carry a sequence number so reordered or duplicate
+// replies are matched correctly.
+func UDPLatency(ctx context.Context, addr string, count int, interval, timeout time.Duration) (Latency, error) {
+	res := Latency{Sent: count}
+	c, err := net.Dial("udp", addr)
+	if err != nil {
+		return res, err
+	}
+	defer c.Close()
+	sent := make([]time.Time, count)
+	rtts := make([]float64, count)
+	for i := range rtts {
+		rtts[i] = -1
+	}
+	var mu sync.Mutex
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buf := make([]byte, 64)
+		for {
+			c.SetReadDeadline(time.Now().Add(timeout))
+			n, err := c.Read(buf)
+			if err != nil {
+				return
+			}
+			if n != 16 || binary.BigEndian.Uint32(buf) != magic {
+				continue
+			}
+			seq := int(binary.BigEndian.Uint32(buf[4:]))
+			mu.Lock()
+			if seq >= 0 && seq < count && rtts[seq] < 0 && !sent[seq].IsZero() {
+				rtts[seq] = float64(time.Since(sent[seq]).Microseconds()) / 1000
+			}
+			mu.Unlock()
+		}
+	}()
+	pkt := make([]byte, 16)
+	binary.BigEndian.PutUint32(pkt, magic)
+	rand.Read(pkt[8:])
+	for i := 0; i < count; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		binary.BigEndian.PutUint32(pkt[4:], uint32(i))
+		mu.Lock()
+		sent[i] = time.Now()
+		mu.Unlock()
+		c.Write(pkt)
+		time.Sleep(interval)
+	}
+	<-done
+	var got []float64
+	var jit float64
+	prev := -1.0
+	for _, r := range rtts {
+		if r < 0 {
+			continue
+		}
+		got = append(got, r)
+		if prev >= 0 {
+			jit += math.Abs(r - prev)
+		}
+		prev = r
+	}
+	res.Received = len(got)
+	res.LossPct = 100 * float64(count-len(got)) / float64(count)
+	if len(got) == 0 {
+		return res, errors.New("no replies")
+	}
+	if len(got) > 1 {
+		res.JitterMs = round(jit / float64(len(got)-1))
+	}
+	sort.Float64s(got)
+	sum := 0.0
+	for _, r := range got {
+		sum += r
+	}
+	res.MinMs, res.AvgMs, res.MedianMs = round(got[0]), round(sum/float64(len(got))), round(got[len(got)/2])
+	return res, nil
+}
+
+func round(f float64) float64 { return math.Round(f*100) / 100 }
+
+type Throughput struct {
+	Bytes   int64   `json:"bytes"`
+	Seconds float64 `json:"seconds"`
+	Mbps    float64 `json:"mbps"`
+}
+
+// Download streams from url for at most dur and measures goodput after a
+// short warm-up so TCP slow start does not understate the result.
+func Download(ctx context.Context, client *http.Client, url string, dur time.Duration) (Throughput, error) {
+	ctx, cancel := context.WithTimeout(ctx, dur+5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
+	res, err := client.Do(req)
+	if err != nil {
+		return Throughput{}, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return Throughput{}, fmt.Errorf("download: HTTP %d", res.StatusCode)
+	}
+	buf := make([]byte, 256<<10)
+	start := time.Now()
+	warm := 500 * time.Millisecond
+	var measured, total int64
+	var mStart time.Time
+	for time.Since(start) < dur+warm {
+		n, err := res.Body.Read(buf)
+		total += int64(n)
+		if time.Since(start) >= warm {
+			if mStart.IsZero() {
+				mStart = time.Now()
+			} else {
+				measured += int64(n)
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if mStart.IsZero() || measured == 0 {
+		// The whole transfer finished inside the warm-up (very fast link):
+		// report the full transfer rather than nothing.
+		secs := time.Since(start).Seconds()
+		return Throughput{total, round(secs), round(float64(total) * 8 / secs / 1e6)}, nil
+	}
+	secs := time.Since(mStart).Seconds()
+	return Throughput{measured, round(secs), round(float64(measured) * 8 / secs / 1e6)}, nil
+}
+
+type countingReader struct {
+	n        int64
+	deadline time.Time
+	buf      []byte
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	if time.Now().After(c.deadline) {
+		return 0, io.EOF
+	}
+	n := copy(p, c.buf)
+	c.n += int64(n)
+	return n, nil
+}
+
+// Upload posts data for dur and times it end to end (until the server
+// confirms receipt), which is the honest number for upload.
+func Upload(ctx context.Context, client *http.Client, url string, dur time.Duration) (Throughput, error) {
+	buf := make([]byte, 64<<10)
+	rand.Read(buf)
+	cr := &countingReader{deadline: time.Now().Add(dur), buf: buf}
+	ctx, cancel := context.WithTimeout(ctx, dur+15*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "POST", url, cr)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	start := time.Now()
+	res, err := client.Do(req)
+	if err != nil {
+		return Throughput{}, err
+	}
+	io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+	secs := time.Since(start).Seconds()
+	return Throughput{cr.n, round(secs), round(float64(cr.n) * 8 / secs / 1e6)}, nil
+}

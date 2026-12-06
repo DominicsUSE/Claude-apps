@@ -1,0 +1,232 @@
+package control
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base32"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
+
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/serverlist"
+)
+
+type env struct {
+	t    *testing.T
+	srv  *httptest.Server
+	st   *Store
+	pub  ed25519.PublicKey
+	path string
+}
+
+func setup(t *testing.T) *env {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	path := filepath.Join(t.TempDir(), "store.json")
+	st, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(Config{Pepper: []byte("test-pepper-0123456789"), SigningKey: priv, OpenRegistration: true, MaxDevices: 2}, st)
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	return &env{t, srv, st, pub, path}
+}
+
+func (e *env) do(method, path, auth string, body any, out any) int {
+	var rd *bytes.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	} else {
+		rd = bytes.NewReader(nil)
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	// Distinct remote addresses are not possible with httptest; tests stay
+	// under the rate limits instead.
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if out != nil {
+		json.NewDecoder(res.Body).Decode(out)
+	}
+	return res.StatusCode
+}
+
+func key() string { k, _ := wgtypes.GeneratePrivateKey(); return k.PublicKey().String() }
+
+func TestTOTPVector(t *testing.T) {
+	// RFC 6238 appendix B, SHA-1, T=59 -> 94287082 (last 6 digits: 287082)
+	secret := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString([]byte("12345678901234567890"))
+	if got := TOTPCode(secret, time.Unix(59, 0)); got != "287082" {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestTOTPReplayRejected(t *testing.T) {
+	secret := newTOTPSecret()
+	now := time.Now()
+	code := TOTPCode(secret, now)
+	if !verifyTOTP(secret, code, now) {
+		t.Fatal("valid code rejected")
+	}
+	if verifyTOTP(secret, code, now) {
+		t.Fatal("replayed code accepted")
+	}
+	if verifyTOTP(secret, TOTPCode(secret, now.Add(-5*time.Minute)), now) {
+		t.Fatal("old code accepted")
+	}
+}
+
+func TestDeviceLifecycle(t *testing.T) {
+	e := setup(t)
+	var acct map[string]string
+	if c := e.do("POST", "/v1/accounts", "", nil, &acct); c != 201 {
+		t.Fatalf("create account: %d", c)
+	}
+	auth := "Account " + acct["account"]
+	if c := e.do("POST", "/v1/devices", "Account 0000000000000000", map[string]string{"publicKey": key()}, nil); c != 401 {
+		t.Fatalf("unknown account accepted: %d", c)
+	}
+	k1, k2, k3 := key(), key(), key()
+	var d1 deviceView
+	if c := e.do("POST", "/v1/devices", auth, map[string]string{"publicKey": k1}, &d1); c != 201 || d1.IPv4 != "10.64.0.2/32" {
+		t.Fatalf("add device: %d %+v", c, d1)
+	}
+	if c := e.do("POST", "/v1/devices", auth, map[string]string{"publicKey": "garbage"}, nil); c != 400 {
+		t.Fatalf("garbage key: %d", c)
+	}
+	e.do("POST", "/v1/devices", auth, map[string]string{"publicKey": k2}, nil)
+	if c := e.do("POST", "/v1/devices", auth, map[string]string{"publicKey": k3}, nil); c != 409 {
+		t.Fatalf("device limit not enforced: %d", c)
+	}
+	var rot deviceView
+	if c := e.do("PUT", "/v1/devices/"+strings.ReplaceAll(k1, "/", "%2F"), auth, map[string]string{"publicKey": k3}, &rot); c != 200 || rot.IPv4 != d1.IPv4 {
+		t.Fatalf("rotate: %d %+v", c, rot)
+	}
+	if c := e.do("DELETE", "/v1/devices/"+strings.ReplaceAll(k3, "/", "%2F"), auth, nil, nil); c != 204 {
+		t.Fatalf("delete: %d", c)
+	}
+	var list []deviceView
+	e.do("GET", "/v1/devices", auth, nil, &list)
+	if len(list) != 1 || list[0].PublicKey != k2 {
+		t.Fatalf("list after delete: %+v", list)
+	}
+	raw, _ := os.ReadFile(e.path)
+	if strings.Contains(string(raw), acct["account"]) {
+		t.Fatal("account number stored in plaintext")
+	}
+}
+
+func adminSession(t *testing.T, e *env, name, role string) string {
+	tok, secret, err := e.st.AddAdmin([]byte("test-pepper-0123456789"), name, role)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if c := e.do("POST", "/v1/admin/session", "", map[string]string{"Name": name, "Token": "wrong", "TOTP": TOTPCode(secret, time.Now())}, nil); c != 401 {
+		t.Fatalf("bad token accepted: %d", c)
+	}
+	if c := e.do("POST", "/v1/admin/session", "", map[string]string{"Name": name, "Token": tok, "TOTP": "000000"}, nil); c != 401 {
+		t.Fatalf("bad totp accepted: %d", c)
+	}
+	code := TOTPCode(secret, time.Now())
+	if c := e.do("POST", "/v1/admin/session", "", map[string]string{"Name": name, "Token": tok, "TOTP": code}, &out); c != 200 {
+		t.Fatalf("login: %d", c)
+	}
+	return "Bearer " + out["session"].(string)
+}
+
+func TestNodesOnlyListedWhenEnabledAndHealthy(t *testing.T) {
+	e := setup(t)
+	op := adminSession(t, e, "ops", "operator")
+	node := map[string]any{"id": "lt-vno-001", "country": "LT", "physicalCountry": "LT", "countryName": "Lithuania", "city": "Vilnius", "ipv4": "203.0.113.10", "port": 51820, "provider": "Example Hosting UAB"}
+	var created map[string]string
+	if c := e.do("POST", "/v1/admin/nodes", op, node, &created); c != 201 {
+		t.Fatalf("add node: %d", c)
+	}
+	relays := func() []serverlist.Server {
+		var env serverlist.Envelope
+		e.do("GET", "/v1/relays", "", nil, &env)
+		l, err := serverlist.Verify(&env, []ed25519.PublicKey{e.pub}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l.Servers
+	}
+	if n := len(relays()); n != 0 {
+		t.Fatalf("disabled node listed")
+	}
+	nodeAuth := "Bearer " + created["nodeToken"]
+	if c := e.do("POST", "/v1/node/heartbeat", "Bearer nope", Heartbeat{PublicKey: key(), Healthy: true}, nil); c != 401 {
+		t.Fatalf("bad node token: %d", c)
+	}
+	nk := key()
+	if c := e.do("POST", "/v1/node/heartbeat", nodeAuth, Heartbeat{PublicKey: nk, Healthy: true, Load: 12}, nil); c != 204 {
+		t.Fatalf("heartbeat: %d", c)
+	}
+	if n := len(relays()); n != 0 {
+		t.Fatalf("node listed before an operator enabled it")
+	}
+	e.do("PATCH", "/v1/admin/nodes/lt-vno-001", op, map[string]any{"enabled": true}, nil)
+	// The relays cache lasts 15 s; check the signed list directly instead.
+	s := New(Config{Pepper: []byte("test-pepper-0123456789"), SigningKey: ed25519.NewKeyFromSeed(make([]byte, 32))}, e.st)
+	env1, _ := s.signedList()
+	l, _ := serverlist.Verify(env1, []ed25519.PublicKey{ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey)}, time.Now())
+	if len(l.Servers) != 1 || l.Servers[0].PublicKey != nk || l.Servers[0].Load != 12 {
+		t.Fatalf("enabled healthy node missing: %+v", l.Servers)
+	}
+	// Stale heartbeat hides it again.
+	e.st.d.Nodes["lt-vno-001"].LastHeartbeat = time.Now().Add(-time.Hour)
+	env2, _ := s.signedList()
+	l, _ = serverlist.Verify(env2, []ed25519.PublicKey{ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey)}, time.Now())
+	if len(l.Servers) != 0 {
+		t.Fatal("stale node still listed")
+	}
+	// Node feed contains device keys but nothing about accounts.
+	var acct map[string]string
+	e.do("POST", "/v1/accounts", "", nil, &acct)
+	dk := key()
+	e.do("POST", "/v1/devices", "Account "+acct["account"], map[string]string{"publicKey": dk}, nil)
+	var feed PeerFeed
+	e.do("GET", "/v1/node/peers", nodeAuth, nil, &feed)
+	if len(feed.Peers) != 1 || feed.Peers[0].PublicKey != dk {
+		t.Fatalf("feed: %+v", feed)
+	}
+	b, _ := json.Marshal(feed)
+	if strings.Contains(string(b), "account") {
+		t.Fatal("node feed leaks account data")
+	}
+}
+
+func TestRBACAndAudit(t *testing.T) {
+	e := setup(t)
+	aud := adminSession(t, e, "audrey", "auditor")
+	if c := e.do("POST", "/v1/admin/nodes", aud, map[string]any{"id": "de-fra-001"}, nil); c != 403 {
+		t.Fatalf("auditor could add node: %d", c)
+	}
+	if c := e.do("GET", "/v1/admin/audit", aud, nil, nil); c != 200 {
+		t.Fatalf("auditor cannot read audit: %d", c)
+	}
+	if c := e.do("GET", "/v1/admin/nodes", "Bearer forged.token", nil, nil); c != 401 {
+		t.Fatalf("forged session: %d", c)
+	}
+	// Tamper with the audit log on disk: the store must refuse to open.
+	raw, _ := os.ReadFile(e.path)
+	os.WriteFile(e.path, []byte(strings.Replace(string(raw), "admin.login", "admin.logon", 1)), 0o600)
+	if _, err := OpenStore(e.path); err == nil {
+		t.Fatal("tampered audit log accepted")
+	}
+}

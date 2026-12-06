@@ -1,0 +1,29 @@
+[Unit]
+Description=Halyard VPN node agent
+After=network-online.target nftables.service unbound.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/halyard-node -config /etc/halyard-node/config.json
+# If the agent dies, the interface goes with it: a node that stopped syncing
+# would otherwise keep accepting device keys revoked since.
+ExecStopPost=-/usr/sbin/ip link delete wg0
+Restart=always
+RestartSec=3
+# Needs CAP_NET_ADMIN for WireGuard/nftables and to bind the tunnel resolver.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/halyard-node /var/run/wireguard
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

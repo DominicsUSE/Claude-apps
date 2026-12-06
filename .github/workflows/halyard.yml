@@ -1,0 +1,179 @@
+# Halyard VPN: tests, security scans, the Windows installer and a Windows
+# smoke test of the service and its firewall (kill switch).
+#
+# Optional repository variables (Settings > Variables) baked into release
+# builds: HALYARD_CONTROL_URL (https://...) and HALYARD_PINNED_KEYS (the
+# control plane's list-signing public key, comma separated). Without them the
+# app can still use imported WireGuard configurations.
+name: Halyard VPN
+
+on:
+  push:
+    paths:
+      - "halyard/**"
+      - ".github/workflows/halyard.yml"
+  pull_request:
+    paths:
+      - "halyard/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WGNT_URL: https://download.wireguard.com/wireguard-nt/wireguard-nt-0.10.1.zip
+
+jobs:
+  linux:
+    name: Tests, end-to-end and security scans (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: halyard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: halyard/go.mod
+          cache-dependency-path: halyard/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Unit tests (with the race detector)
+        run: go test -race ./...
+      - name: go vet (Linux and Windows)
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+      - name: Known vulnerabilities in Go dependencies (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: Static analysis (staticcheck)
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+      - name: Security lint (gosec, high severity)
+        run: go run github.com/securego/gosec/v2/cmd/gosec@latest -severity high -confidence medium -exclude=G703 -exclude-generated ./...  # G703: file paths come from the operator's own command-line flags
+
+      - name: Desktop tests and dependency audit
+        working-directory: halyard/desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm audit --omit=dev --audit-level=high
+
+      - name: Secrets scan (gitleaks)
+        working-directory: .
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks dir halyard --redact --no-banner
+
+      - name: End-to-end test in network namespaces (IPv4 + IPv6)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq nftables dnsutils
+          sudo modprobe wireguard || true
+          sudo -E env "PATH=$PATH" tests/e2e.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: halyard-e2e-report
+          path: halyard/tests/e2e-report.md
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows build, installer and smoke test
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: halyard/go.mod
+          cache-dependency-path: halyard/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Unit tests
+        working-directory: halyard
+        run: go test ./...
+
+      - name: Build the service and CLI
+        working-directory: halyard
+        shell: pwsh
+        env:
+          CONTROL: ${{ vars.HALYARD_CONTROL_URL }}
+          PINNED: ${{ vars.HALYARD_PINNED_KEYS }}
+        run: |
+          $v = "0.1.0+$($env:GITHUB_SHA.Substring(0,7))"
+          $ld = "-s -w -X main.version=$v -X main.defaultControlURL=$env:CONTROL -X main.defaultPinnedKeys=$env:PINNED"
+          go build -trimpath -ldflags "$ld" -o desktop/resources/halyardd.exe ./cmd/halyardd
+          go build -trimpath -ldflags "-s -w" -o desktop/resources/halyard.exe ./cmd/halyard
+
+      - name: Fetch WireGuardNT and verify its signature
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:WGNT_URL -OutFile wgnt.zip
+          "wireguard-nt zip sha256: $((Get-FileHash wgnt.zip).Hash)"
+          Expand-Archive wgnt.zip -DestinationPath wgnt
+          $dll = "wgnt/wireguard-nt/bin/amd64/wireguard.dll"
+          $sig = Get-AuthenticodeSignature $dll
+          if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notmatch "WireGuard LLC") {
+            throw "wireguard.dll signature is not a valid WireGuard LLC signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          }
+          Copy-Item $dll halyard/desktop/resources/wireguard.dll
+
+      - name: Build the installer
+        working-directory: halyard/desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          node build.js
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Halyard-VPN-Windows-Installer
+          path: halyard/desktop/dist/Halyard-VPN-Setup-*.exe
+          compression-level: 0
+          if-no-files-found: error
+
+      # Installs for real, then checks the parts that only exist on Windows:
+      # the service, the named pipe and the WFP kill switch.
+      - name: Smoke test (install, kill switch blocks traffic, uninstall restores it)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem halyard/desktop/dist/Halyard-VPN-Setup-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $dir = "$env:ProgramFiles\Halyard VPN\resources\daemon"
+          $cli = "$dir\halyard.exe"
+          Start-Sleep 3
+          if ((Get-Service HalyardDaemon).Status -ne "Running") { throw "service not running" }
+          & $cli status | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "CLI cannot reach the service over the named pipe" }
+
+          function Online { try { (Invoke-WebRequest https://www.cloudflare.com/cdn-cgi/trace -TimeoutSec 8 -UseBasicParsing).StatusCode -eq 200 } catch { $false } }
+          if (-not (Online)) { throw "runner has no internet before the test" }
+
+          & $cli set killSwitch always | Out-Null
+          Start-Sleep 2
+          & $cli status | Out-Host
+          if (Online) { throw "kill switch 'always' did not block traffic" }
+          "kill switch blocks traffic: ok"
+
+          # A stopped service must not leave the machine blocked.
+          Stop-Service HalyardDaemon
+          Start-Sleep 2
+          if (-not (Online)) { throw "traffic still blocked after the service stopped" }
+          "stopping the service lifts the block: ok"
+
+          Start-Service HalyardDaemon
+          Start-Sleep 3
+          if (Online) { throw "'always' was not re-applied when the service started" }
+          "block re-applied at service start: ok"
+
+          $un = Get-ChildItem "$env:ProgramFiles\Halyard VPN\Uninstall*.exe" | Select-Object -First 1
+          Start-Process $un.FullName -ArgumentList "/S" -Wait
+          Start-Sleep 5
+          if (Get-Service HalyardDaemon -ErrorAction SilentlyContinue) { throw "service still installed" }
+          if (-not (Online)) { throw "traffic blocked after uninstall" }
+          "uninstall removes the service and the block: ok"

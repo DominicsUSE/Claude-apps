@@ -1,0 +1,17 @@
+#cloud-config
+# Example user-data for a VPS provider. Replace the placeholders; the token
+# is a secret, so prefer your provider's secret injection over plain user-data
+# when it offers one, and rotate the token after first boot
+# (POST /v1/admin/nodes/{id}/token).
+package_update: true
+packages: [curl, ca-certificates]
+write_files:
+  - path: /root/halyard/node.token
+    permissions: "0600"
+    content: "REPLACE_WITH_NODE_TOKEN"
+runcmd:
+  - curl -fsSL -o /root/halyard/halyard-node.tar.gz "REPLACE_WITH_RELEASE_URL"
+  - echo "REPLACE_WITH_SHA256  /root/halyard/halyard-node.tar.gz" | sha256sum -c -
+  - tar -xzf /root/halyard/halyard-node.tar.gz -C /root/halyard
+  - /root/halyard/provision-node.sh --id REPLACE_ID --control https://REPLACE_CONTROL_HOST --token-file /root/halyard/node.token --binary /root/halyard/halyard-node
+  - shred -u /root/halyard/node.token
