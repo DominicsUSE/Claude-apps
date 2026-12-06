@@ -166,6 +166,12 @@ func (a *Agent) Setup() error {
 	}
 	for _, s := range addrs {
 		ad, _ := netlink.ParseAddr(s)
+		if ad.IP.To4() == nil {
+			// No duplicate address detection on the tunnel: the addresses
+			// are ours by design, and a tentative address cannot be bound
+			// (the DNS server would fail to start for a second or two).
+			ad.Flags |= unix.IFA_F_NODAD
+		}
 		if err := netlink.AddrReplace(link, ad); err != nil {
 			return fmt.Errorf("address %s: %w", s, err)
 		}

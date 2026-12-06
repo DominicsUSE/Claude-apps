@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
@@ -105,7 +106,11 @@ func (b *linuxBackend) Up(cfg *wgconf.Config, endpoint netip.AddrPort, opts Opti
 		if a.Addr().Is6() && !v6 {
 			continue // no IPv6 stack on this host: nothing to route or leak
 		}
-		if err := netlink.AddrAdd(link, &netlink.Addr{IPNet: prefixToIPNet(a)}); err != nil {
+		ad := &netlink.Addr{IPNet: prefixToIPNet(a)}
+		if a.Addr().Is6() {
+			ad.Flags = unix.IFA_F_NODAD // a tunnel address: no duplicate detection delay
+		}
+		if err := netlink.AddrAdd(link, ad); err != nil {
 			return fmt.Errorf("add address %v: %w", a, err)
 		}
 	}
