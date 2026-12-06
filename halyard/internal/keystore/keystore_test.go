@@ -8,6 +8,7 @@ import (
 )
 
 func TestRoundTripAndPermissions(t *testing.T) {
+	skipUnlessService(t)
 	dir := filepath.Join(t.TempDir(), "ks")
 	s, err := Open(dir)
 	if err != nil {

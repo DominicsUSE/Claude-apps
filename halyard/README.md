@@ -1,0 +1,373 @@
+# Halyard VPN
+
+A privacy-focused VPN built on WireGuard. Windows first; the same service runs on Linux, and
+the code is laid out so macOS can follow.
+
+Halyard is software for running your own VPN network: a desktop app, a privileged service
+that owns the tunnel and the firewall, a control plane, and an agent for each VPN server.
+**No servers are included or running.** Every location in the app is a server someone
+deployed and registered; the app never shows a country, speed or statistic it did not
+measure or receive from a real server.
+
+- [What works today](#what-works-today) and [what does not](#known-limitations)
+- [How a VPN works](#how-a-vpn-works-and-how-halyard-does-it)
+- [Run it](#run-it) · [Build it](#build-it) · [Deploy a server](#deploy-a-vpn-server) · [Add a country](#add-a-country)
+- [WireGuard configuration](#configure-wireguard) · [Key management](#key-management)
+- [Privacy protections](#privacy-protections) · [Security tests](#security-tests)
+- [Infrastructure cost](#infrastructure-cost)
+
+More detail: [architecture](docs/architecture.md), [privacy and data inventory](docs/privacy.md),
+[security](SECURITY.md), [threat model](docs/threat-model.md), [locations and Russia](docs/locations.md),
+[costs](docs/costs.md), [testing](docs/testing.md), [transparency report](docs/transparency-report.md).
+
+## What works today
+
+| Feature | State |
+| --- | --- |
+| WireGuard tunnel | Windows: WireGuardNT driver via the official embeddable tunnel service. Linux: wireguard-go (userspace). |
+| Kill switch | **On** (blocks while connected, reconnecting or switching) and **Always** (also while disconnected and while the app is closed). Windows: Windows Filtering Platform. Linux: nftables. |
+| DNS leak protection | DNS can only reach the resolver inside the tunnel. Verified by packet counters at a simulated ISP. |
+| IPv6 leak protection | IPv6 goes through the tunnel, or is blocked if the server has none. |
+| Auto-reconnect and failover | Dead tunnels are detected by handshake age and an in-tunnel probe; Halyard reconnects, then tries other servers. Traffic stays blocked meanwhile. Measured failover: 19 to 20 seconds. |
+| Server choice | Latency (measured from your computer over UDP), server load, packet loss and recent failures. No geolocation lookup. |
+| Locations | Search, flags, cities, load, latency, favorites, recents, recommended, map. Only real, registered servers. |
+| Multihop | Optional, off by default. Entry and exit are in different countries. |
+| DNS filtering | Optional: ads and trackers, or also malware. Runs on the VPN server; no query logs. |
+| Auto-connect | On start, on Wi-Fi networks you have not marked as trusted, after a dropped connection. |
+| Speed test | Real download, upload, latency, jitter and loss: through the VPN server or to Cloudflare. Before/after comparison. |
+| Privacy check | Shows your public IPv4/IPv6 and which DNS resolver answers for you, run only when you ask. |
+| Accounts | Optional, anonymous 16-digit account numbers. No email, no name, no payment data. Or import your own WireGuard config. |
+| Per-device keys | Generated on the device, rotated on a schedule, revocable. The private key never leaves the device. |
+| Control plane | Signed server list, node registry with health and load, key distribution, revocation, admin roles with TOTP, tamper-evident audit log. |
+| Server agent | Syncs device keys, reports load, DNS filtering resolver, latency and speed endpoints, multihop forwarding. |
+| Windows installer | NSIS installer built by CI, installs the service; uninstalling removes service and firewall rules. |
+| Light and dark themes | Yes. |
+
+## Known limitations
+
+Stated plainly, because a VPN that overstates itself is worse than none.
+
+- **No servers are deployed.** You run the control plane and the nodes ([Deploy](#deploy-a-vpn-server)).
+- **Not independently audited.** No third party has reviewed this code or infrastructure.
+- **Windows was not tested by hand.** Development happened on Linux. Windows code is
+  compiled, vetted and exercised by a CI smoke test (install, kill switch blocks traffic,
+  stopping the service lifts it, uninstall restores the network). The full end-to-end suite
+  runs on Linux only.
+- **Windows kill switch gap at boot and after a crash.** Halyard's firewall rules live in a
+  Windows Filtering Platform *dynamic session* owned by the service: they disappear if the
+  service crashes, and do not exist before the service starts at boot. The service restarts
+  automatically and re-applies them within seconds, but packets can leave in that window.
+  The Linux kill switch persists across a crash of the service.
+- **No per-app split tunneling.** Doing it safely needs a WFP callout driver on Windows,
+  which must be signed by Microsoft. Halyard offers "allow local network" (Linux) and
+  route exclusions (Linux) instead. On Windows, neither is offered yet.
+- **No OpenVPN.** WireGuard only.
+- **No obfuscation.** WireGuard traffic is recognisable; networks that block VPNs (and
+  countries like Russia, China and Iran) will block Halyard.
+- **Updates are not signed yet.** CI builds the installer, but there is no code-signing
+  certificate and no auto-updater. Install only builds you produced or verified.
+- **IPv6 end-to-end checks** could not run on the development machine (no IPv6 kernel
+  stack). They run in CI.
+- **Sleep/wake** is handled by the same dead-tunnel detection as any outage, but was not
+  tested on real hardware.
+- **Servers are not diskless.** The provisioning script keeps logs in RAM and writes no
+  connection logs, but the operating system, keys and token are on disk. See
+  [privacy](docs/privacy.md#ram-only-servers).
+
+## How a VPN works, and how Halyard does it
+
+Without a VPN, every site you visit sees your IP address, and your internet provider (and
+anyone on your Wi-Fi) sees which sites you visit through DNS and connection metadata.
+
+With Halyard connected:
+
+1. Your device and a VPN server share a WireGuard tunnel: every packet is encrypted with
+   ChaCha20-Poly1305 and authenticated with keys only your device and that server know.
+2. All your traffic, IPv4, IPv6 and DNS, goes into the tunnel. Your provider sees encrypted
+   UDP packets to one server, nothing else.
+3. The server decrypts and forwards your traffic to the internet. Sites see the server's
+   address, not yours.
+4. The kill switch is a firewall rule set: anything that would leave outside the tunnel is
+   dropped, so a crash or a dead server does not quietly expose you.
+
+What a VPN does **not** do: it does not make you anonymous. The VPN server sees where your
+traffic goes (that is why Halyard keeps no traffic logs and why choosing an operator you trust
+matters), sites can still identify you by logins, cookies and browser fingerprinting, and an
+observer who can watch both ends can correlate timing. See
+[traffic analysis](docs/privacy.md#what-a-vpn-cannot-hide).
+
+```
+ desktop app ──named pipe / unix socket──▶ halyardd (service, privileged)
+ (unprivileged)                              │  WireGuard tunnel + firewall
+                                             ├──▶ VPN node ──▶ internet
+                                             └─HTTPS─▶ control plane (server list, device keys)
+ control plane ◀──HTTPS── halyard-node (on each VPN server: keys, load, health)
+```
+
+## Run it
+
+### Windows (installer)
+
+1. Get `Halyard-VPN-Setup-<version>.exe` from the **Halyard VPN** workflow's artifacts
+   (Actions tab), or build it yourself.
+2. Run it. It installs the app and the `Halyard VPN` service (runs as SYSTEM, starts with
+   Windows).
+3. Open Halyard. Either log in to a Halyard network (Settings > Account) or import a
+   WireGuard config file (Settings > Your own server).
+
+Which network the app talks to is baked into the build (`HALYARD_CONTROL_URL` and
+`HALYARD_PINNED_KEYS` repository variables) or set in `%ProgramData%\Halyard\halyard.json`:
+
+```json
+{ "controlURL": "https://api.example.net", "pinnedKeys": ["<list-signing public key>"] }
+```
+
+If you lose internet access, see `resources\daemon\RECOVERY.txt` or Help in the app. Short
+version: set the kill switch to On or Off; or stop the "Halyard VPN" service; or uninstall.
+
+### Linux (service and CLI)
+
+```bash
+cd halyard && go build -o bin/ ./cmd/...
+```
+
+```bash
+sudo bin/halyardd -control https://api.example.net -pinned <list-signing public key>
+```
+
+```bash
+sudo bin/halyard create-account      # or: halyard login <number>
+```
+
+```bash
+sudo bin/halyard connect             # quick connect; or: connect LT, connect lt-vno-001
+```
+
+Other commands: `status`, `servers`, `probe`, `disconnect`, `devices`, `revoke`,
+`rotate-key`, `import <file.conf>`, `connect --custom`, `settings`, `set <name> <value>`,
+`speedtest [vpn|cloudflare]`, `diagnostics`. To let a normal user run the CLI and the
+desktop app, add them to the `halyard` group.
+
+### Desktop app in development
+
+```bash
+cd halyard/desktop && npm ci && npm start
+```
+
+It talks to a running `halyardd`; it never touches the network itself except for the privacy
+check you start by hand.
+
+## Build it
+
+Requirements: Go 1.26.11 or newer (earlier 1.26 releases have standard-library vulnerabilities), Node 22. Windows builds need `wireguard.dll` from
+[WireGuardNT](https://download.wireguard.com/wireguard-nt/) (signed by WireGuard LLC; CI
+checks the signature).
+
+```bash
+cd halyard
+go test ./...
+GOOS=windows go build -trimpath -ldflags "-s -w -X main.defaultControlURL=https://api.example.net -X main.defaultPinnedKeys=<key>" -o desktop/resources/halyardd.exe ./cmd/halyardd
+GOOS=windows go build -trimpath -ldflags "-s -w" -o desktop/resources/halyard.exe ./cmd/halyard
+```
+
+Then, on Windows, with `wireguard.dll` copied into `desktop/resources/`:
+
+```bash
+cd desktop && npm ci && node build.js
+```
+
+The installer lands in `desktop/dist/`. CI (`.github/workflows/halyard.yml`) does all of this
+on every push and uploads the installer.
+
+## Deploy a VPN server
+
+Two pieces: one control plane, and any number of nodes. Full walkthrough with costs:
+[docs/costs.md](docs/costs.md); privacy settings: [docs/privacy.md](docs/privacy.md).
+
+### 1. Control plane (once)
+
+On a small Debian 12 / Ubuntu 24.04 server with a DNS name:
+
+```bash
+GOOS=linux go build -trimpath -o halyard-control ./cmd/halyard-control
+```
+
+```bash
+sudo deploy/setup-control.sh --hostname api.example.net --binary ./halyard-control
+```
+
+It prints three secrets **once**: the list-signing public key (put it in client builds as
+`HALYARD_PINNED_KEYS`), and the owner admin's token and TOTP secret (add the `otpauth://`
+link to an authenticator app). Store them in a password manager. Back up
+`/var/lib/halyard-control/signing.key` and `pepper` offline.
+
+Account registration is closed by default. `-open-registration` lets anyone create an
+anonymous account (pair it with rate limiting; there is no payment system yet).
+
+### 2. A node
+
+Log in as an admin and add the node; the response contains its node token:
+
+```bash
+curl -s -X POST https://api.example.net/v1/admin/session -d '{"name":"owner","token":"<admin token>","totp":"123456"}'
+```
+
+```bash
+curl -s -X POST https://api.example.net/v1/admin/nodes -H "Authorization: Bearer <session>" -d '{"id":"lt-vno-001","country":"LT","countryName":"Lithuania","city":"Vilnius","physicalCountry":"LT","lat":54.69,"lon":25.28,"ipv4":"203.0.113.10","ipv6":"2001:db8::10","port":51820,"pingPort":51821,"multihopPort":52001,"provider":"Example Hosting","ownership":"rented"}'
+```
+
+On the new server:
+
+```bash
+sudo deploy/provision-node.sh --id lt-vno-001 --control https://api.example.net --token-file ./lt-vno-001.token --binary ./halyard-node
+```
+
+The script installs WireGuard, nftables (NAT, and a forward policy that stops clients from
+reaching each other, the host or private and metadata addresses), Unbound with query
+logging off, journald in RAM-only mode, and the `halyard-node` systemd service. When the
+node reports healthy, enable it:
+
+```bash
+curl -s -X PATCH https://api.example.net/v1/admin/nodes/lt-vno-001 -H "Authorization: Bearer <session>" -d '{"enabled":true}'
+```
+
+A node appears in the app only while it is **enabled and sends a healthy heartbeat** (every
+20 seconds; listed while the last one is under 90 seconds old). A node that dies drops out
+of the list on its own.
+
+`deploy/cloud-init-node.yaml` is a template for providers that take user-data.
+
+## Add a country
+
+1. Pick a provider with a data centre in that country; check the country's VPN and data
+   retention law first ([docs/locations.md](docs/locations.md) has the checklist and notes on
+   the requested countries, including why Russia is not recommended).
+2. Rent a server. Confirm it is physically there: check the provider's data centre list
+   and measure latency from a nearby city. Do not trust IP geolocation databases alone.
+3. Add the node (step 2 above) with the right `country`, `city`, `lat`/`lon`, and
+   `physicalCountry` equal to `country`.
+4. If you deliberately use a **virtual location** (an IP registered in one country, server in
+   another), set `physicalCountry` to where the hardware actually is. The app then labels it
+   "virtual, hosted in X" everywhere and ranks it slightly lower.
+5. Provision, wait for a healthy heartbeat, enable. Run `halyard probe` and connect to
+   check the exit IP and DNS from a client.
+
+## Configure WireGuard
+
+Managed connections need no configuration: the service generates the device key, registers
+the public key, and builds the tunnel from the signed server list:
+
+| Setting | Value |
+| --- | --- |
+| Address | one IPv4 in 10.64.0.0/10 and one IPv6 in fd68:616c::/64 per device |
+| DNS | the in-tunnel resolver: 10.127.255.1 (standard), .2 (ads and trackers), .3 (also malware), and IPv6 equivalents |
+| AllowedIPs | 0.0.0.0/0, ::/0 (full tunnel) |
+| MTU | 1380, or 1340 with multihop |
+| PersistentKeepalive | 25 s |
+
+To use your own WireGuard server, import a standard `.conf` file. For safety Halyard only
+imports a config with one peer and a full tunnel (`AllowedIPs = 0.0.0.0/0, ::/0`) and rejects
+`PreUp`/`PostUp`/`PreDown`/`PostDown` scripts: a config file must not be able to run commands
+as SYSTEM.
+
+Server side, `halyard-node` creates `wg0` (kernel WireGuard, or wireguard-go if the module is
+missing) listening on UDP 51820, and keeps its peer list equal to the control plane's list of
+active device keys (checked every 10 seconds; revoked keys are removed within that time).
+
+## Key management
+
+| Key | Where it is created | Where it is stored | Who sees it |
+| --- | --- | --- | --- |
+| Device WireGuard private key | on the device, by the service | Windows: DPAPI-encrypted for the LocalSystem account, in a SYSTEM-only folder. Linux: file mode 0600 in a 0700 directory | nobody else, never sent anywhere, never logged; the desktop app cannot read it |
+| Device public key | derived | control plane, every node | the network operator |
+| Account number | on the control plane | client: in the OS key store; server: only as HMAC-SHA256 with a secret pepper | the user |
+| Node WireGuard private key | on the node | `/etc/halyard-node/wg.key`, 0600 | that node only |
+| Node token | control plane, shown once | node: 0600 file; control plane: HMAC only | that node |
+| List-signing key (Ed25519) | `halyard-control init` | control plane, 0600; back up offline | public key pinned in every client |
+| Admin token + TOTP secret | `halyard-control admin-add`, shown once | control plane: HMAC of the token, TOTP secret | that admin |
+
+- **Rotation.** Devices rotate their key every 7 days by default (Settings, 1 to 90 days),
+  or on demand (Security > Rotate key). The new key is registered first; the old one is
+  removed only after the new one works. Node tokens rotate with
+  `POST /v1/admin/nodes/{id}/token`.
+- **Revocation.** Users remove a device in Settings > Account; admins with
+  `POST /v1/admin/devices/revoke`. Nodes drop the key at their next sync (10 s).
+- **No secrets in source.** There are no keys, tokens or passwords in this repository. CI
+  runs gitleaks on every push.
+
+## Privacy protections
+
+Summary; the full per-component data inventory is in [docs/privacy.md](docs/privacy.md).
+
+- **No traffic, DNS or browsing logs** anywhere. The node agent and the resolver are
+  configured not to log queries; journald on nodes is RAM-only and capped.
+- **No IP addresses stored** by the control plane: it writes no access log, and the rate
+  limiter keys requests by an HMAC of the IP with a salt that changes daily, held only in
+  memory. The end-to-end test checks that the client's address never appears in the store.
+- **Minimal account data:** a random number (stored hashed), devices (public key, tunnel
+  address, creation date). No email, name, payment, or connection times.
+- **Separation:** the control plane never carries VPN traffic, and VPN nodes never receive
+  account data: a node gets a list of public keys, not who they belong to.
+- **No telemetry, analytics or crash reporting** in the app or service. The optional
+  diagnostic log stays in memory on your computer; you copy it out yourself.
+- **Every external service the app contacts**, and when, is listed in
+  [docs/privacy.md](docs/privacy.md#external-services) and on the About page.
+
+Halyard never claims to make you anonymous, untraceable or unhackable.
+
+## Security tests
+
+```bash
+cd halyard && go test -race ./...
+```
+
+```bash
+sudo tests/e2e.sh                   # needs root, iproute2, nftables, curl, dig, openssl
+```
+
+```bash
+cd desktop && npm test
+```
+
+The end-to-end test builds a small internet in Linux network namespaces: a client, a fake
+ISP router that counts every packet by type, two VPN nodes, the control plane and a web/DNS
+host. It runs real WireGuard and then tries to break things: kills servers, kills the
+service with `kill -9`, changes the client's IP, rotates keys, turns on multihop, feeds it a
+tampered server list and malicious configs. The ISP's counters must show **zero** plaintext or
+DNS packets leaving the client at every step. Latest result: **56 passed, 0 failed, 2
+skipped** (IPv6, no kernel support on the dev machine). Report:
+[tests/e2e-report.md](tests/e2e-report.md).
+
+CI also runs govulncheck, staticcheck, gosec, `npm audit`, gitleaks, and a Windows smoke test
+of the installer and the kill switch. What was not or could not be tested is listed in
+[docs/testing.md](docs/testing.md).
+
+## Infrastructure cost
+
+Rough monthly costs, prices as published in late 2026 (they moved a lot this year; check
+before you buy). Details and provider comparison: [docs/costs.md](docs/costs.md).
+
+| Users (active monthly) | Setup | Approx. cost / month |
+| --- | --- | --- |
+| up to 100 | control plane + 3 nodes (EU) | €30 to €60 |
+| 1,000 | control plane + 6 to 8 nodes in 6 countries | €150 to €350 |
+| 10,000 | 2 control planes + 30 to 40 nodes, 15 to 20 countries, some dedicated | €2,000 to €5,000 |
+| 100,000 | dedicated 10 Gbit/s servers in ~30 countries, ops staff | €25,000 to €60,000 + people |
+
+Bandwidth dominates. A user averages roughly 50 to 150 GB a month; providers that include
+20 TB a month (Hetzner, many dedicated hosts) cost a fraction of those charging per GB
+(AWS, Google Cloud, Azure at €0.05 to €0.09/GB).
+
+## Layout
+
+```
+cmd/halyardd          service (Windows service / Linux daemon)
+cmd/halyard           command-line client
+cmd/halyard-control   control plane
+cmd/halyard-node      VPN server agent
+internal/             tunnel backends, daemon, control plane, node, key store, probes
+desktop/              Electron app and Windows installer
+deploy/               node and control plane provisioning, systemd units, cloud-init
+tests/                end-to-end test and its report
+docs/                 architecture, privacy, threat model, locations, costs, testing
+```
