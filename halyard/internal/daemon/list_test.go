@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -169,4 +171,21 @@ func TestListRollbackScenarios(t *testing.T) {
 			t.Fatal("trust state changed by a refused list")
 		}
 	})
+}
+
+// Blocking the control plane must not freeze the client on an old list:
+// past its expiry plus a grace period, connecting fails instead.
+func TestExpiredListNotUsedForever(t *testing.T) {
+	f := newFixture(t)
+	d := f.daemon(t, t.TempDir())
+	d.opts.ControlURL = "https://127.0.0.1:1" // nothing listens
+	d.http = &http.Client{Timeout: time.Second}
+	d.list = &serverlist.List{Serial: 1, GeneratedAt: time.Now().Add(-time.Hour), Expires: time.Now().Add(-time.Minute), Servers: []serverlist.Server{f.good}}
+	if err := d.refreshIfStale(context.Background()); err != nil {
+		t.Fatalf("within the grace period: %v", err)
+	}
+	d.list.Expires = time.Now().Add(-listGrace - time.Minute)
+	if err := d.refreshIfStale(context.Background()); err == nil {
+		t.Fatal("a list expired beyond the grace period was still used")
+	}
 }

@@ -105,8 +105,8 @@ func run(ctx context.Context, stateDir, control, pinned, roots, ca string) error
 		}
 		ca = fc.CAFile
 	}
-	if control != "" && !strings.HasPrefix(control, "https://") && ca == "" {
-		return fmt.Errorf("control plane URL must use https")
+	if err := checkControlURL(control); err != nil {
+		return err
 	}
 	be, err := tunnel.New(stateDir)
 	if err != nil {
@@ -160,4 +160,14 @@ func main() {
 	if err := run(ctx, *stateDir, *control, *pinned, *roots, *ca); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// checkControlURL refuses a control plane that is not reached over TLS. A
+// custom CA does not relax this: it changes whom TLS trusts, not whether
+// TLS is used.
+func checkControlURL(u string) error {
+	if u != "" && !strings.HasPrefix(u, "https://") {
+		return fmt.Errorf("control plane URL must use https")
+	}
+	return nil
 }

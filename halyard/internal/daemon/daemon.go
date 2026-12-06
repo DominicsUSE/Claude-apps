@@ -388,8 +388,15 @@ func (d *Daemon) RefreshServers(ctx context.Context) error {
 	return nil
 }
 
+// listGrace is how long past its expiry a list may still be used while the
+// control plane cannot be reached. Without a limit, blocking the control
+// plane would freeze the client on an old list for good, keeping servers
+// whose certificates were revoked in the meantime.
+var listGrace = 72 * time.Hour
+
 // refreshIfStale fetches the list when it is missing or older than ten
-// minutes. A failed fetch is only an error when there is no list at all.
+// minutes. A failed fetch is an error when there is no list, or the cached
+// one expired more than listGrace ago.
 func (d *Daemon) refreshIfStale(ctx context.Context) error {
 	d.mu.Lock()
 	stale := d.list == nil || time.Since(d.list.GeneratedAt) > 10*time.Minute
@@ -401,9 +408,16 @@ func (d *Daemon) refreshIfStale(ctx context.Context) error {
 	if err != nil {
 		d.mu.Lock()
 		have := d.list != nil
+		var exp time.Time
+		if have {
+			exp = d.list.Expires
+		}
 		d.mu.Unlock()
 		if !have {
 			return err
+		}
+		if time.Since(exp) > listGrace {
+			return fmt.Errorf("the server list expired on %s and cannot be refreshed: %w", exp.UTC().Format("2006-01-02 15:04 UTC"), err)
 		}
 		d.logf("using cached server list: %v", err)
 	}

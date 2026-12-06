@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -14,8 +15,16 @@ import (
 // control; users may only read (the keys live in a SYSTEM-only subfolder).
 const stateDirSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)"
 
+//
+// A user could also create the folder before Halyard is installed. Then the
+// user owns it (an owner can always rewrite the ACL), or it is a junction
+// to a folder of the user's choosing. So: refuse a reparse point, and take
+// ownership for Administrators along with the ACL.
 func secureStateDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := notReparsePoint(dir); err != nil {
 		return err
 	}
 	sd, err := windows.SecurityDescriptorFromString(stateDirSDDL)
@@ -26,9 +35,28 @@ func secureStateDir(dir string) error {
 	if err != nil {
 		return err
 	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return err
+	}
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		nil, nil, dacl, nil)
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		admins, nil, dacl, nil)
+}
+
+func notReparsePoint(path string) error {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	a, err := windows.GetFileAttributes(p)
+	if err != nil {
+		return err
+	}
+	if a&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return fmt.Errorf("%s is a junction or link; remove it and restart the service", path)
+	}
+	return nil
 }
 
 // trustedFile reports whether path is owned by SYSTEM or Administrators,
