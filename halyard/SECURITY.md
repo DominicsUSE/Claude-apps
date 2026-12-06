@@ -62,9 +62,15 @@ Full threat model: [docs/threat-model.md](docs/threat-model.md).
 | gitleaks (secrets in the repository) | CI |
 | Desktop security properties (CSP, sandbox, IPC whitelist) | `desktop/test`, CI |
 
-During development these found and fixed, among others: server list ports not being
-range-checked before use, and a node agent that left its WireGuard interface running after
-stopping.
+During development these found and fixed, among others:
+
+- the Windows state folder inherited ProgramData's permissions, so a standard user could
+  plant `halyard.json` and point the service at their own control plane and signing key.
+  The service now locks the folder to SYSTEM and Administrators and ignores a config file
+  not owned by them (root on Linux); CI checks the folder's permissions after install;
+- Go 1.26.0 standard-library vulnerabilities (govulncheck): Go 1.26.11 is now required;
+- server list ports not being range-checked before use;
+- a node agent that left its WireGuard interface running after stopping.
 
 ## Not done yet
 

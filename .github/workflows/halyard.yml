@@ -22,6 +22,7 @@ permissions:
 
 env:
   WGNT_URL: https://download.wireguard.com/wireguard-nt/wireguard-nt-0.10.1.zip
+  WGNT_SHA256: 772C0B1463D8D2212716F43F06F4594D880DEA4F735165BD68E388FC41B81605
 
 jobs:
   linux:
@@ -70,7 +71,7 @@ jobs:
       - name: End-to-end test in network namespaces (IPv4 + IPv6)
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq nftables dnsutils
+          sudo apt-get install -yq nftables dnsutils wireguard-tools
           sudo modprobe wireguard || true
           sudo -E env "PATH=$PATH" tests/e2e.sh
       - uses: actions/upload-artifact@v4
@@ -114,7 +115,8 @@ jobs:
         shell: pwsh
         run: |
           Invoke-WebRequest $env:WGNT_URL -OutFile wgnt.zip
-          "wireguard-nt zip sha256: $((Get-FileHash wgnt.zip).Hash)"
+          $h = (Get-FileHash wgnt.zip).Hash
+          if ($h -ne $env:WGNT_SHA256) { throw "wireguard-nt zip hash changed: $h" }
           Expand-Archive wgnt.zip -DestinationPath wgnt
           $dll = "wgnt/wireguard-nt/bin/amd64/wireguard.dll"
           $sig = Get-AuthenticodeSignature $dll
@@ -150,6 +152,14 @@ jobs:
           if ((Get-Service HalyardDaemon).Status -ne "Running") { throw "service not running" }
           & $cli status | Out-Host
           if ($LASTEXITCODE -ne 0) { throw "CLI cannot reach the service over the named pipe" }
+
+          # Standard users must not be able to write the state folder (it
+          # holds halyard.json, which chooses the control plane and keys).
+          $weak = (Get-Acl "$env:ProgramData\Halyard").Access | Where-Object {
+            $_.IdentityReference -match "Users|Everyone|Authenticated" -and $_.AccessControlType -eq "Allow" -and
+            ($_.FileSystemRights.ToString() -match "Write|Modify|FullControl|CreateFiles|AppendData") }
+          if ($weak) { $weak | Format-List | Out-Host; throw "state folder is writable by non-administrators" }
+          "state folder ACL: ok"
 
           function Online { try { (Invoke-WebRequest https://www.cloudflare.com/cdn-cgi/trace -TimeoutSec 8 -UseBasicParsing).StatusCode -eq 200 } catch { $false } }
           if (-not (Online)) { throw "runner has no internet before the test" }

@@ -37,9 +37,17 @@ type fileConfig struct {
 }
 
 func run(ctx context.Context, stateDir, control, pinned, ca string) error {
+	if err := secureStateDir(stateDir); err != nil {
+		return fmt.Errorf("state folder: %w", err)
+	}
 	var fc fileConfig
-	if b, err := os.ReadFile(filepath.Join(stateDir, "halyard.json")); err == nil {
-		if err := json.Unmarshal(b, &fc); err != nil {
+	cfgPath := filepath.Join(stateDir, "halyard.json")
+	if b, err := os.ReadFile(cfgPath); err == nil {
+		// It chooses the control plane and the keys the server list must be
+		// signed with, so only a file an administrator wrote is honoured.
+		if !trustedFile(cfgPath) {
+			log.Printf("ignoring %s: not owned by an administrator", cfgPath)
+		} else if err := json.Unmarshal(b, &fc); err != nil {
 			return fmt.Errorf("halyard.json: %w", err)
 		}
 	}

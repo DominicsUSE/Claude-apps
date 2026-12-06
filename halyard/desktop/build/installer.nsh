@@ -5,9 +5,14 @@
 !macro customInstall
   ; Optional deployment config (control plane URL + pinned list-signing keys)
   ; shipped next to the installer by whoever runs the network.
-  IfFileExists "$INSTDIR\resources\daemon\halyard.json" 0 +3
-    CreateDirectory "$COMMONAPPDATA\Halyard"
-    CopyFiles /SILENT "$INSTDIR\resources\daemon\halyard.json" "$COMMONAPPDATA\Halyard\halyard.json"
+  ; $APPDATA is C:\ProgramData in the all-users context. Delete first: an
+  ; overwritten file would keep its old owner, and the service only trusts a
+  ; halyard.json owned by SYSTEM or Administrators.
+  SetShellVarContext all
+  IfFileExists "$INSTDIR\resources\daemon\halyard.json" 0 +4
+    CreateDirectory "$APPDATA\Halyard"
+    Delete "$APPDATA\Halyard\halyard.json"
+    CopyFiles /SILENT "$INSTDIR\resources\daemon\halyard.json" "$APPDATA\Halyard\halyard.json"
   nsExec::ExecToLog '"$INSTDIR\resources\daemon\halyardd.exe" install'
   Pop $0
   StrCmp $0 "0" +2

@@ -399,7 +399,12 @@ type dnsState struct {
 }
 
 func setDNS(stateDir string, servers []netip.Addr) (*dnsState, error) {
-	if _, err := os.Stat("/run/systemd/resolve/io.systemd.Resolve"); err == nil {
+	// Configure systemd-resolved only when applications actually ask it,
+	// i.e. resolv.conf points at its stub. Otherwise (no resolved, its
+	// "uplink" mode, or a network namespace with its own resolv.conf) the
+	// file is what applications read.
+	cur, _ := os.ReadFile("/etc/resolv.conf")
+	if _, err := os.Stat("/run/systemd/resolve/io.systemd.Resolve"); err == nil && strings.Contains(string(cur), "127.0.0.53") {
 		if _, err := exec.LookPath("resolvectl"); err == nil {
 			args := []string{"dns", linuxIfName}
 			for _, s := range servers {
