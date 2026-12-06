@@ -9,6 +9,8 @@ ExecStart=/usr/local/bin/halyard-control serve -dir /var/lib/halyard-control -li
 EnvironmentFile=/etc/default/halyard-control
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# A core dump would hold keys, tokens and client addresses.
+LimitCORE=0
 NoNewPrivileges=yes
 ProtectSystem=strict
 StateDirectory=halyard-control

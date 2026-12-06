@@ -1,0 +1,60 @@
+#!/bin/sh
+# halyard-persistence-report: what on this server survives a reboot or could
+# be written to disk. It reads the system's actual state; it does not trust
+# Halyard's own configuration files. Exit status 0 always: it reports, it
+# does not judge. Run as root for the complete picture.
+set -u
+row() { printf '%-34s %-10s %s\n' "$1" "$2" "$3"; }
+echo "Halyard persistence report for $(hostname) ($(date -u +%Y-%m-%dT%H:%MZ))"
+row "ITEM" "STATE" "DETAIL"
+
+# Swap: memory pages (keys, client addresses, DNS cache) can be written to disk.
+if [ -n "$(tail -n +2 /proc/swaps 2>/dev/null)" ]; then
+  row "swap" "ON" "memory can be paged to: $(tail -n +2 /proc/swaps | awk '{print $1}' | tr '\n' ' ')"
+else
+  row "swap" "off" "no active swap"
+fi
+if grep -qsE '^[^#].*[[:space:]]swap[[:space:]]' /etc/fstab; then row "swap at next boot" "ON" "/etc/fstab has a swap entry"; else row "swap at next boot" "off" "no swap in /etc/fstab"; fi
+
+# Core dumps: a crash could write process memory to disk.
+cp=$(cat /proc/sys/kernel/core_pattern 2>/dev/null)
+case $cp in
+  "|/bin/false"|"|/usr/bin/false") row "core dumps (kernel)" "off" "core_pattern=$cp" ;;
+  *systemd-coredump*)
+    if grep -qsE '^Storage=none' /etc/systemd/coredump.conf /etc/systemd/coredump.conf.d/*.conf; then
+      row "core dumps (kernel)" "off" "systemd-coredump with Storage=none"
+    else row "core dumps (kernel)" "ON" "systemd-coredump stores dumps (/var/lib/systemd/coredump)"; fi ;;
+  *) row "core dumps (kernel)" "ON?" "core_pattern=$cp (written where the process runs, if its limit allows)" ;;
+esac
+for s in halyard-node halyard-control; do
+  if systemctl cat "$s" >/dev/null 2>&1; then
+    l=$(systemctl show -p LimitCORE --value "$s" 2>/dev/null)
+    [ "$l" = 0 ] && row "core dumps ($s)" "off" "LimitCORE=0" || row "core dumps ($s)" "ON?" "LimitCORE=$l"
+  fi
+done
+
+# System journal.
+st=$(grep -hsE '^Storage=' /etc/systemd/journald.conf /etc/systemd/journald.conf.d/*.conf | tail -1 | cut -d= -f2)
+if [ -d /var/log/journal ] && [ "$st" != volatile ]; then row "system journal" "DISK" "/var/log/journal exists (Storage=${st:-auto})"
+else row "system journal" "RAM" "Storage=${st:-auto}; cleared at reboot"; fi
+systemctl is-active -q rsyslog 2>/dev/null && row "rsyslog" "DISK" "writes /var/log/syslog" || row "rsyslog" "off" ""
+
+# Temporary files.
+for d in /tmp /var/tmp; do
+  t=$(findmnt -n -o FSTYPE --target "$d" 2>/dev/null)
+  [ "$t" = tmpfs ] && row "$d" "RAM" "tmpfs: cleared at reboot" || row "$d" "DISK" "filesystem ${t:-unknown}: files survive a reboot unless cleaned"
+done
+
+# Keys and secrets (by design on disk on this server).
+for f in /etc/halyard-node/wg.key /etc/halyard-node/token /var/lib/halyard-control/signing.key /var/lib/halyard-control/pepper /var/lib/halyard-control/store.json; do
+  [ -e "$f" ] && row "$(basename "$f")" "DISK" "$f ($(stat -c %a "$f"))"
+done
+for f in /root/halyard-home/root.key /etc/halyard-control/root.key; do
+  [ -e "$f" ] && row "ROOT KEY ON THIS SERVER" "DISK" "$f: move it offline and revoke it (halyard-root revoke-root)"
+done
+
+# Kernel state that is RAM-only by nature.
+row "WireGuard peer state" "RAM" "endpoints and handshakes; forgotten after idle (forgetAfterSeconds)"
+row "connection tracking (NAT)" "RAM" "$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || echo ?) entries now"
+row "DNS cache (Unbound)" "RAM" "no query log configured"
+row "root filesystem" "DISK" "this is not a diskless server: the OS and the files above are on disk"

@@ -3,7 +3,12 @@
 #
 #   sudo ./provision-node.sh --id lt-vno-001 --control https://api.example.net \
 #        --token-file ./lt-vno-001.token --binary ./halyard-node [--ca ca.pem]
-#        [--home-hostname myhome.dedyn.io --control-port 8443]
+#        [--home-hostname myhome.dedyn.io --control-port 8443] [--reduce-persistence]
+#
+# --reduce-persistence turns off swap and core dumps and mounts /tmp and
+# /var/tmp as tmpfs, so less can reach the disk. It does not make the server
+# diskless: the OS, the node key and token stay on disk. Check the result
+# with halyard-persistence-report.
 #
 # --home-hostname is for a server on a home connection (see home-server.sh):
 # the node reports the address that dynamic DNS name points to, and the
@@ -25,13 +30,14 @@
 #     the node key and token are on disk. See PRIVACY.md.
 set -euo pipefail
 
-ID="" CONTROL="" TOKEN="" BIN="" CA="" PUBIF="" HOMEHOST="" CTLPORT=""
+ID="" CONTROL="" TOKEN="" BIN="" CA="" PUBIF="" HOMEHOST="" CTLPORT="" REDUCE=""
 while [ $# -gt 0 ]; do
   case $1 in
     --id) ID=$2; shift 2;; --control) CONTROL=$2; shift 2;;
     --token-file) TOKEN=$2; shift 2;; --binary) BIN=$2; shift 2;;
     --ca) CA=$2; shift 2;; --public-if) PUBIF=$2; shift 2;;
     --home-hostname) HOMEHOST=$2; shift 2;; --control-port) CTLPORT=$2; shift 2;;
+    --reduce-persistence) REDUCE=1; shift;;
     *) echo "unknown option $1"; exit 2;;
   esac
 done
@@ -257,6 +263,28 @@ systemctl restart systemd-journald
 systemctl disable --now rsyslog 2>/dev/null || true
 rm -rf /var/log/journal
 
+# --- what reaches the disk ------------------------------------------------
+install -m 0755 "$(dirname "$0")/halyard-persistence-report" /usr/local/sbin/halyard-persistence-report
+if [ -n "$REDUCE" ]; then
+  # Swap: memory (keys, client addresses) must not be paged to disk.
+  swapoff -a
+  [ -f /etc/fstab.halyard-backup ] || cp /etc/fstab /etc/fstab.halyard-backup
+  sed -i -E 's|^([^#].*[[:space:]]swap[[:space:]].*)$|# disabled by Halyard: \1|' /etc/fstab
+  systemctl mask --now swap.target dev-zram0.swap 2>/dev/null || true
+  # Core dumps: nowhere, for any process.
+  printf 'kernel.core_pattern=|/bin/false\nfs.suid_dumpable=0\n' > /etc/sysctl.d/91-halyard-nocore.conf
+  sysctl -q -p /etc/sysctl.d/91-halyard-nocore.conf
+  install -d /etc/systemd/coredump.conf.d /etc/systemd/system.conf.d /etc/security/limits.d
+  printf '[Coredump]\nStorage=none\nProcessSizeMax=0\n' > /etc/systemd/coredump.conf.d/halyard.conf
+  printf '[Manager]\nDefaultLimitCORE=0\n' > /etc/systemd/system.conf.d/halyard-nocore.conf
+  printf '* hard core 0\n' > /etc/security/limits.d/halyard-nocore.conf
+  # Temporary files in RAM (from the next boot; /tmp also now if possible).
+  grep -qE '^[^#]+[[:space:]]/tmp[[:space:]]' /etc/fstab || echo 'tmpfs /tmp tmpfs defaults,nosuid,nodev,mode=1777,size=256M 0 0' >> /etc/fstab
+  grep -qE '^[^#]+[[:space:]]/var/tmp[[:space:]]' /etc/fstab || echo 'tmpfs /var/tmp tmpfs defaults,nosuid,nodev,mode=1777,size=128M 0 0' >> /etc/fstab
+  systemctl daemon-reload
+fi
+/usr/local/sbin/halyard-persistence-report || true
+
 # --- integrity check ----------------------------------------------------
 # Records hashes of the agent, its unit, config and firewall now, and checks
 # them every 15 minutes, logging a warning on any change. It catches careless
@@ -268,7 +296,7 @@ cat > /usr/local/sbin/halyard-integrity <<'SH'
 # usage: halyard-integrity baseline|check
 set -eu
 B=/var/lib/halyard-integrity/baseline
-FILES="/usr/local/bin/halyard-node /etc/systemd/system/halyard-node.service /etc/halyard-node/config.json /etc/nftables.conf /etc/halyard-node/firewall.nft /etc/unbound/unbound.conf.d/halyard.conf /etc/sysctl.d/90-halyard.conf /usr/local/sbin/halyard-integrity"
+FILES="/usr/local/bin/halyard-node /etc/systemd/system/halyard-node.service /etc/halyard-node/config.json /etc/nftables.conf /etc/halyard-node/firewall.nft /etc/unbound/unbound.conf.d/halyard.conf /etc/sysctl.d/90-halyard.conf /usr/local/sbin/halyard-integrity /usr/local/sbin/halyard-persistence-report"
 hashes() { for f in $FILES; do [ -e "$f" ] && sha256sum "$f"; done; }
 case ${1:-check} in
   baseline) hashes > "$B"; chmod 0600 "$B"; echo "integrity baseline recorded" ;;
