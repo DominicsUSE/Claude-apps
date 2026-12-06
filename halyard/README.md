@@ -50,8 +50,9 @@ Stated plainly, because a VPN that overstates itself is worse than none.
 - **No servers are deployed.** You run the control plane and the nodes ([Deploy](#deploy-a-vpn-server)).
 - **Not independently audited.** No third party has reviewed this code or infrastructure.
 - **Windows was not tested by hand.** Development happened on Linux. Windows code is
-  compiled, vetted and exercised by a CI smoke test (install, kill switch blocks traffic,
-  stopping the service lifts it, uninstall restores the network). The full end-to-end suite
+  compiled, vetted and exercised by a CI smoke test on a real Windows runner, which passes:
+  install, state folder permissions, kill switch blocks traffic, stopping the service lifts
+  it, starting it re-applies it, uninstall removes the service and restores the network. The full end-to-end suite
   runs on Linux only.
 - **Windows kill switch gap at boot and after a crash.** Halyard's firewall rules live in a
   Windows Filtering Platform *dynamic session* owned by the service: they disappear if the
@@ -67,7 +68,7 @@ Stated plainly, because a VPN that overstates itself is worse than none.
 - **Updates are not signed yet.** CI builds the installer, but there is no code-signing
   certificate and no auto-updater. Install only builds you produced or verified.
 - **IPv6 end-to-end checks** could not run on the development machine (no IPv6 kernel
-  stack). They run in CI.
+  stack). They pass in CI.
 - **Sleep/wake** is handled by the same dead-tunnel detection as any outage, but was not
   tested on real hardware.
 - **Servers are not diskless.** The provisioning script keeps logs in RAM and writes no
@@ -334,8 +335,8 @@ ISP router that counts every packet by type, two VPN nodes, the control plane an
 host. It runs real WireGuard and then tries to break things: kills servers, kills the
 service with `kill -9`, changes the client's IP, rotates keys, turns on multihop, feeds it a
 tampered server list and malicious configs. The ISP's counters must show **zero** plaintext or
-DNS packets leaving the client at every step. Latest result: **56 passed, 0 failed, 2
-skipped** (IPv6, no kernel support on the dev machine). Report:
+DNS packets leaving the client at every step. Latest results: **58 of 58 passed** in CI (Ubuntu, IPv4 and IPv6); 56 passed and 2
+skipped locally (no IPv6 kernel support on the dev machine). Report:
 [tests/e2e-report.md](tests/e2e-report.md).
 
 CI also runs govulncheck, staticcheck, gosec, `npm audit`, gitleaks, and a Windows smoke test

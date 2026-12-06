@@ -53,7 +53,7 @@ Full threat model: [docs/threat-model.md](docs/threat-model.md).
 | Check | Where |
 | --- | --- |
 | Unit tests with the race detector | CI (Linux), every push |
-| End-to-end leak and failure tests (56 checks) | CI (Linux) and locally: [tests/e2e-report.md](tests/e2e-report.md) |
+| End-to-end leak and failure tests (58 checks, IPv4 and IPv6) | CI (Linux) and locally: [tests/e2e-report.md](tests/e2e-report.md) |
 | Windows install, kill switch and uninstall smoke test | CI (Windows) |
 | govulncheck (known Go vulnerabilities) | CI |
 | staticcheck, go vet | CI and locally: clean |
