@@ -135,13 +135,27 @@ PIDS+=($!)
 sleep 1
 API="https://172.30.4.2:8443"
 ADM="http://127.0.0.1:8444"   # admin API: loopback of the control plane's host only
-ROOTPUB=$($BIN/halyard-control root-init -out $W/root.key | tail -1)   # offline root key
+# The root key lives on a separate "offline" machine (here: a directory the
+# control plane and nodes never see). Only its public key reaches clients.
+ROOT=$W/offline-root
+ROOTPUB=$($BIN/halyard-root init -dir $ROOT 2>/dev/null)
 curlw() { $WEB curl -s --cacert $W/ca.pem "$@"; }
 TOTP=$(python3 -c "import hmac,hashlib,base64,struct,time,sys;k=base64.b32decode(sys.argv[1]+'='*(-len(sys.argv[1])%8));h=hmac.new(k,struct.pack('>Q',int(time.time())//30),hashlib.sha1).digest();o=h[-1]&15;print('%06d'%((struct.unpack('>I',h[o:o+4])[0]&0x7fffffff)%1000000))" "$ASEC")
 SESSION=$(curlw -X POST $ADM/v1/admin/session -d "{\"Name\":\"ops\",\"Token\":\"$ATOK\",\"TOTP\":\"$TOTP\"}" | python3 -c 'import json,sys;print(json.load(sys.stdin)["session"])')
 check "admin login needs token + TOTP and returns a session" test -n "$SESSION"
 
 # ------------------------------------------------------------------ nodes
+# Certification, as an operator does it: the request (ID + WireGuard public
+# key) comes from the server itself, is signed on the offline machine, and
+# the certificate and revocation list are uploaded.
+certify() { # id cc countryName city [extra claims json]
+  $BIN/halyard-node -config $W/$1/config.json -cert-request $1 > $W/$1/req.json
+  printf '{"country":"%s","countryName":"%s","city":"%s","physicalCountry":"%s","provider":"Local test namespace","ownership":"rented","locationBasis":"operator"%s}' \
+    "$2" "$3" "$4" "$2" "${5:-}" > $W/$1/claims.json
+  $BIN/halyard-root sign -dir $ROOT -request $W/$1/req.json -claims $W/$1/claims.json -days 1 2>/dev/null > $W/$1/cert.json
+  curlw -X PATCH $ADM/v1/admin/nodes/$1 -H "Authorization: Bearer $SESSION" -d @$W/$1/cert.json >/dev/null
+  curlw -X PUT $ADM/v1/admin/revocations -H "Authorization: Bearer $SESSION" -d @$ROOT/revocations.json >/dev/null
+}
 start_node() { # ns id cc city ip v6 mhport iface
   local ns=$1 id=$2 ifc=$9
   mkdir -p $W/$id
@@ -157,9 +171,8 @@ EOF
     curlw -X POST $ADM/v1/admin/nodes -H "Authorization: Bearer $SESSION" -d "$body" \
       | python3 -c 'import json,sys;print(json.load(sys.stdin)["nodeToken"])' > $W/$id/token
     curlw -X PATCH $ADM/v1/admin/nodes/$id -H "Authorization: Bearer $SESSION" -d '{"enabled":true}' >/dev/null
-    curlw $ADM/v1/admin/nodes -H "Authorization: Bearer $SESSION" | python3 -c 'import json,sys;print(json.dumps([n for n in json.load(sys.stdin) if n["id"]==sys.argv[1]][0]))' $id > $W/$id/node.json
-    $BIN/halyard-control node-cert -root $W/root.key -node $W/$id/node.json -days 1 2>/dev/null > $W/$id/cert.json
-    curlw -X PATCH $ADM/v1/admin/nodes/$id -H "Authorization: Bearer $SESSION" -d @$W/$id/cert.json >/dev/null
+    certify $id "$3" "$4" "$5"
+
   fi
   ip netns exec $ns $BIN/halyard-node -config $W/$id/config.json >$W/$id/log 2>&1 &
   eval "PID_$(echo $id | tr - _)=$!"

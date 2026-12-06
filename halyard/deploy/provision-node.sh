@@ -102,7 +102,10 @@ if [ -n "$HOMEHOST" ]; then
 delete table inet halyard_node"
 fi
 if [ -n "$CTLPORT" ]; then
-  CTLRULE="tcp dport $CTLPORT accept"
+  # From outside only: tunnel clients reach the control plane through the
+  # prerouting redirect below (to the home's public address), never the
+  # host's own services directly.
+  CTLRULE="iifname != \"wg0\" tcp dport $CTLPORT accept"
   # Clients in the tunnel reach the control plane at this home's public
   # address; deliver that here instead of relying on NAT loopback in the
   # router. @wan4 holds the address the dynamic DNS name points to.
@@ -120,13 +123,21 @@ table inet halyard_node {
   set private4 { type ipv4_addr; flags interval; elements = {
     10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
     192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } }
+  # Networks directly attached to this host (a home LAN's global IPv6
+  # prefix, a provider's shared subnet). halyard-node keeps these sets up to
+  # date from the routing table, so clients cannot reach the operator's
+  # other devices, or the provider's other customers, without going through
+  # a router.
+  set onlink4 { type ipv4_addr; flags interval; auto-merge; }
+  set onlink6 { type ipv6_addr; flags interval; auto-merge; }
   chain input {
     type filter hook input priority 0; policy drop;
     ct state established,related accept
     iif lo accept
     ip protocol icmp accept
     meta l4proto ipv6-icmp accept
-    tcp dport 22 ct state new limit rate 10/minute accept
+    # SSH only from outside the tunnel: VPN clients must not reach the host.
+    iifname != "wg0" tcp dport 22 ct state new limit rate 10/minute accept
     $CTLRULE
     udp dport 51820 accept
     # latency probe: rate limited so it cannot be used to reflect traffic
@@ -140,7 +151,9 @@ table inet halyard_node {
     ct state established,related accept
     iifname "wg0" oifname "wg0" drop
     iifname "wg0" ip daddr @private4 drop
-    iifname "wg0" ip6 daddr { fc00::/7, fe80::/10, ::1/128 } drop
+    iifname "wg0" ip6 daddr { fc00::/7, fe80::/10, ::1/128, ff00::/8 } drop
+    iifname "wg0" ip daddr @onlink4 drop
+    iifname "wg0" ip6 daddr @onlink6 drop
     iifname "wg0" oifname "$PUBIF" accept
     # multihop: entry forwards encrypted UDP to exit servers
     oifname "$PUBIF" udp dport 51820 ct status dnat accept

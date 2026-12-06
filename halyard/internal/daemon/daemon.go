@@ -103,6 +103,7 @@ type Daemon struct {
 	p        persisted
 	list     *serverlist.List
 	listRaw  []byte
+	trust    serverlist.TrustState // anti-rollback memory, kept in the key store
 	meas     map[string]measurement
 	failures map[string]int
 	status   Status
@@ -136,6 +137,15 @@ func New(o Options) (*Daemon, error) {
 		}
 	}
 	loadJSON(d.path("state.json"), &d.p)
+	// Kept in the key store (DPAPI on Windows, root-only on Linux): what the
+	// highest list serial, newest revocation lists and certificate serials
+	// were, so old signed data cannot be replayed to this computer.
+	if b, err := ks.Get("trust"); err == nil {
+		if err := json.Unmarshal(b, &d.trust); err != nil {
+			d.logf("trust state unreadable, starting afresh: %v", err)
+			d.trust = serverlist.TrustState{}
+		}
+	}
 	if raw, err := os.ReadFile(d.path("servers.json")); err == nil {
 		d.acceptList(raw) // cached signed list; ignored if expired or unsigned
 	}
@@ -161,18 +171,29 @@ func httpClient(caFile string) (*http.Client, error) {
 	return &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: tc, Proxy: nil}}, nil
 }
 
+var recoverAfterCrash = tunnel.RecoverAfterCrash // replaced in tests
+
 // Start restores state after a reboot or crash. It runs before the IPC
 // socket accepts commands.
 func (d *Daemon) Start(ctx context.Context) {
-	tunnel.RecoverAfterCrash(d.opts.StateDir)
 	d.mu.Lock()
 	ks := d.settings.KillSwitch
 	resume := d.p.WasConnected || d.settings.AutoConnect
 	target, profile := d.p.LastTarget, d.p.LastProfile
 	d.mu.Unlock()
-	if ks == "always" || (ks == "on" && d.p.WasConnected) {
-		// Fail closed: a crash while connected must not open traffic.
-		if err := d.block(); err != nil {
+	mustBlock := ks == "always" || (ks == "on" && d.p.WasConnected)
+	if mustBlock {
+		// Fail closed: a crash while connected must not open traffic. The
+		// block goes up BEFORE the crashed run's tunnel and protection
+		// table are cleared, and without a DNS lookup (which could take
+		// seconds), so there is no moment without rules.
+		if err := d.blockWith(false); err != nil {
+			d.logf("kill switch: could not block: %v", err)
+		}
+	}
+	recoverAfterCrash(d.opts.StateDir)
+	if mustBlock {
+		if err := d.block(); err != nil { // now with the control plane's current address
 			d.logf("kill switch: could not block: %v", err)
 		}
 		d.setState(StateBlocked, "")
@@ -299,15 +320,32 @@ func (d *Daemon) acceptList(raw []byte) error {
 	if err != nil {
 		return err
 	}
-	if dropped := serverlist.KeepCertified(l, d.opts.RootKeys, time.Now()); len(dropped) > 0 {
-		d.logf("ignored %d server(s) without a valid root certificate: %s", len(dropped), strings.Join(dropped, ", "))
-	}
+	var notes []string
+	defer func() { // logf takes d.mu: log after it is released
+		for _, n := range notes {
+			d.logf("%s", n)
+		}
+	}()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// Work on a copy: a refused list must not change what we remember.
+	var st serverlist.TrustState
+	cp, _ := json.Marshal(d.trust)
+	json.Unmarshal(cp, &st)
 	// A replayed older list (still signed and unexpired) could bring back a
 	// removed server or an old key: never go backwards.
-	if d.list != nil && l.GeneratedAt.Before(d.list.GeneratedAt) {
-		return errors.New("server list is older than the one already in use")
+	if err := st.CheckFresh(l); err != nil {
+		return err
+	}
+	if dropped := serverlist.ApplyTrust(l, d.opts.RootKeys, &st, time.Now()); len(dropped) > 0 {
+		notes = append(notes, fmt.Sprintf("ignored %d server(s) without a valid certificate: %s", len(dropped), strings.Join(dropped, "; ")))
+	}
+	d.trust = st
+	if d.keys != nil {
+		b, _ := json.Marshal(st)
+		if err := d.keys.Put("trust", b); err != nil {
+			notes = append(notes, "could not save the trust state (rollback protection weakened): "+err.Error())
+		}
 	}
 	d.list, d.listRaw = l, raw
 	return nil
@@ -1116,7 +1154,11 @@ func (d *Daemon) Disconnect() error {
 
 // block installs the blocked state, allowing only what the daemon needs to
 // reconnect: VPN server endpoints and the control plane.
-func (d *Daemon) block(extra ...netip.AddrPort) error {
+func (d *Daemon) block(extra ...netip.AddrPort) error { return d.blockWith(true, extra...) }
+
+// blockWith builds the blocked state's allow list. Without lookup, the
+// control plane's addresses come only from the cache.
+func (d *Daemon) blockWith(lookup bool, extra ...netip.AddrPort) error {
 	d.mu.Lock()
 	r := tunnel.BlockRules{AllowLAN: d.settings.AllowLAN, Allow: extra}
 	if d.list != nil {
@@ -1133,7 +1175,13 @@ func (d *Daemon) block(extra ...netip.AddrPort) error {
 		}
 	}
 	d.mu.Unlock()
-	r.Allow = append(r.Allow, d.controlAddrs()...)
+	if lookup {
+		r.Allow = append(r.Allow, d.controlAddrs()...)
+	} else {
+		ctlMu.Lock()
+		r.Allow = append(r.Allow, ctlCache...)
+		ctlMu.Unlock()
+	}
 	return d.backend.Block(r)
 }
 
@@ -1285,15 +1333,26 @@ func readAll(res *http.Response, limit int64) ([]byte, error) {
 }
 
 // Shutdown runs when the daemon stops (service stop, system shutdown). The
-// tunnel goes down; the persisted state makes the next start restore it, and
-// "always" re-blocks immediately on start.
+// tunnel goes down; the persisted state makes the next start restore it.
+// With the kill switch on "always" the block stays in place: on Linux the
+// nftables table outlives the process, so traffic stays blocked until the
+// next start (or `halyardd recover`). On Windows see the persistent WFP
+// guard.
 func (d *Daemon) Shutdown() {
 	d.mu.Lock()
 	if d.cancel != nil {
 		d.cancel()
 		d.cancel = nil
 	}
+	always := d.settings.KillSwitch == "always"
 	d.mu.Unlock()
+	if always {
+		if err := d.blockWith(false); err != nil {
+			d.logf("kill switch: could not keep the block on shutdown: %v", err)
+		}
+		d.backend.Down()
+		return
+	}
 	d.backend.Down()
 	d.backend.Unblock()
 }

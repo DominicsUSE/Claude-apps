@@ -29,6 +29,6 @@ systemctl enable --now halyard-control
 echo "Control plane running at https://$HOST"
 echo "The admin API listens only on 127.0.0.1:8444 on this server. Reach it with"
 echo "  ssh -N -L 8444:127.0.0.1:8444 <you>@$HOST   and then deploy/halyard-admin."
-echo "Optional, recommended: certify nodes with an offline root key"
-echo "  (halyard-control root-init / node-cert, on a machine that is not this server)."
+echo "Recommended: certify nodes with an offline root key. Run halyard-root init/sign"
+echo "  on a machine that is not part of the network; see README, Server certificates."
 echo "Back up $D/signing.key and $D/pepper offline. Losing the pepper invalidates every account."

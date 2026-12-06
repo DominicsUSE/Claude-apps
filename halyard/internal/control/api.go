@@ -5,6 +5,7 @@
 package control
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rand"
@@ -19,6 +20,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -46,6 +48,7 @@ type Server struct {
 	cfg       Config
 	st        *Store
 	limiter   *limiter
+	logins    *limiter       // failed admin logins, per name
 	mux       *http.ServeMux // public: clients and nodes
 	adminMux  *http.ServeMux // private: administrators only, see Admin
 	listMu    sync.Mutex
@@ -67,7 +70,7 @@ func New(cfg Config, st *Store) *Server {
 	if cfg.DNSv4 == "" {
 		cfg.DNSv4, cfg.DNSv6 = "10.64.0.1", "fd68:616c::1"
 	}
-	s := &Server{cfg: cfg, st: st, limiter: newLimiter(), mux: http.NewServeMux(), adminMux: http.NewServeMux()}
+	s := &Server{cfg: cfg, st: st, limiter: newLimiter(), logins: newLimiter(), mux: http.NewServeMux(), adminMux: http.NewServeMux()}
 	r := s.mux.HandleFunc
 	a := s.adminMux.HandleFunc
 	r("GET /v1/relays", s.limit(10, s.relays))
@@ -88,6 +91,7 @@ func New(cfg Config, st *Store) *Server {
 	a("POST /v1/admin/accounts/delete", s.admin("operator", s.adminDeleteAccount))
 	a("POST /v1/admin/devices/revoke", s.admin("operator", s.adminRevokeDevice))
 	a("PUT /v1/admin/planned/{id}", s.admin("operator", s.adminPutPlanned))
+	a("PUT /v1/admin/revocations", s.admin("operator", s.adminPutRevocations))
 	a("DELETE /v1/admin/planned/{id}", s.admin("operator", s.adminDeletePlanned))
 	a("GET /v1/admin/audit", s.admin("auditor", s.adminAudit))
 	r("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
@@ -148,7 +152,7 @@ func clientIP(r *http.Request) string {
 
 func (s *Server) limit(perMin float64, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.limiter.allow(clientIP(r)+r.Pattern, perMin) {
+		if !s.limiter.allow(limitKey(clientIP(r))+" "+r.Pattern, perMin) {
 			w.Header().Set("Retry-After", "60")
 			fail(w, http.StatusTooManyRequests, "rate limited")
 			return
@@ -186,7 +190,9 @@ func (s *Server) relays(w http.ResponseWriter, r *http.Request) {
 func (s *Server) signedList() (*serverlist.Envelope, error) {
 	s.st.mu.Lock()
 	now := time.Now()
-	l := &serverlist.List{Version: 1, GeneratedAt: now.UTC(), Expires: now.Add(s.cfg.ListTTL).UTC(), DNSv4: s.cfg.DNSv4, DNSv6: s.cfg.DNSv6}
+	s.st.d.ListSerial++
+	s.st.save()
+	l := &serverlist.List{Version: 1, Serial: s.st.d.ListSerial, GeneratedAt: now.UTC(), Expires: now.Add(s.cfg.ListTTL).UTC(), DNSv4: s.cfg.DNSv4, DNSv6: s.cfg.DNSv6}
 	for _, n := range s.st.d.Nodes {
 		switch {
 		case n.Enabled && n.PublicKey != "" && now.Sub(n.LastHeartbeat) < s.cfg.NodeStaleAfter:
@@ -201,7 +207,11 @@ func (s *Server) signedList() (*serverlist.Envelope, error) {
 	for _, p := range s.st.d.Planned {
 		l.Unlisted = append(l.Unlisted, *p)
 	}
+	for _, r := range s.st.d.Revocations {
+		l.Revocations = append(l.Revocations, r)
+	}
 	s.st.mu.Unlock()
+	slices.SortFunc(l.Revocations, func(a, b serverlist.SignedBlob) int { return strings.Compare(a.Data, b.Data) })
 	slices.SortFunc(l.Servers, func(a, b serverlist.Server) int { return strings.Compare(a.ID, b.ID) })
 	slices.SortFunc(l.Unlisted, func(a, b serverlist.Location) int { return strings.Compare(a.ID, b.ID) })
 	return serverlist.Sign(l, s.cfg.SigningKey)
@@ -404,16 +414,36 @@ func (s *Server) node(h nodeHandler) http.HandlerFunc {
 			fail(w, 401, "node token required")
 			return
 		}
+		// Read the body and buffer the response outside the store lock: a
+		// slow client holding a node token must not stall every other
+		// request by trickling bytes while the lock is held.
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			fail(w, 400, "invalid request")
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		th := hashToken(s.cfg.Pepper, "node:"+tok)
+		rec := httptest.NewRecorder()
 		s.st.mu.Lock()
-		defer s.st.mu.Unlock()
+		found := false
 		for _, n := range s.st.d.Nodes {
 			if subtle.ConstantTimeCompare([]byte(n.TokenHash), []byte(th)) == 1 {
-				h(w, r, n)
-				return
+				found = true
+				h(rec, r, n)
+				break
 			}
 		}
-		fail(w, 401, "invalid node token")
+		s.st.mu.Unlock()
+		if !found {
+			fail(w, 401, "invalid node token")
+			return
+		}
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		w.Write(rec.Body.Bytes())
 	}
 }
 
@@ -439,6 +469,12 @@ type MultihopRoute struct {
 // nodePeers gives every node the full device list (keys and tunnel
 // addresses only). Nodes learn nothing about accounts.
 func (s *Server) nodePeers(w http.ResponseWriter, r *http.Request, n *Node) {
+	if !n.Enabled {
+		// A disabled node serves nobody: its agent removes every peer when
+		// it sees this, so an operator can cut a suspect node off at once.
+		fail(w, 403, "node disabled")
+		return
+	}
 	if r.URL.Query().Get("since") == fmt.Sprint(s.st.d.Revision) {
 		w.WriteHeader(http.StatusNotModified)
 		return
@@ -479,10 +515,18 @@ func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request, n *Node) 
 		return
 	}
 	if key != n.PublicKey {
-		// A node rotated its key (or a stolen token is in use: the audit
-		// trail makes either visible to operators).
-		s.st.auditLocked("node:"+n.ID, "node.key_changed", n.ID)
+		if n.PublicKey == "" {
+			s.st.auditLocked("node:"+n.ID, "node.key_enrolled", n.ID)
+		} else {
+			// A reinstalled node, or a stolen token used from another
+			// machine. Either way clients must not be sent to the new key
+			// until an operator has looked: the node is disabled and needs
+			// a new certificate (which pins the key) and node-patch enabled.
+			s.st.auditLocked("node:"+n.ID, "node.key_changed_disabled", n.ID)
+			n.Enabled = false
+		}
 		n.PublicKey = key
+		s.invalidateList()
 		s.st.save()
 	}
 	if n.DynamicAddress && hb.IPv4 != "" && hb.IPv4 != n.IPv4 {
@@ -532,10 +576,28 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid request")
 		return
 	}
+	// Three wrong attempts per name, then one every 3 minutes, whoever
+	// sends them: every admin arrives from 127.0.0.1 through an SSH tunnel,
+	// so a per-address limit alone would not stop guessing one name. The
+	// answer is the same for unknown names, wrong secrets and a locked
+	// name, so the endpoint does not reveal which admin names exist.
+	if !s.logins.peek("admin:" + req.Name) {
+		fail(w, 401, "invalid credentials")
+		return
+	}
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	a := s.st.d.Admins[req.Name]
-	if a == nil || subtle.ConstantTimeCompare([]byte(a.TokenHash), []byte(hashToken(s.cfg.Pepper, "admin:"+req.Token))) != 1 || !verifyTOTP(a.TOTPSecret, req.TOTP, time.Now()) {
+	tokenHash, secret := dummyAdminHash, ""
+	if a != nil {
+		tokenHash, secret = a.TokenHash, a.TOTPSecret
+	}
+	tokOK := subtle.ConstantTimeCompare([]byte(tokenHash), []byte(hashToken(s.cfg.Pepper, "admin:"+req.Token))) == 1
+	// TOTP only after the token matches: the replay guard records a used
+	// code, and a guesser without the token must not be able to burn it.
+	totpOK := tokOK && secret != "" && verifyTOTP(secret, req.TOTP, time.Now())
+	if a == nil || !tokOK || !totpOK {
+		s.logins.allow("admin:"+req.Name, 1.0/3)
 		if a != nil {
 			s.st.auditLocked(req.Name, "admin.login_failed", "")
 			s.st.save()
@@ -549,6 +611,10 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 	s.st.save()
 	writeJSON(w, 200, map[string]any{"session": base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + s.sessionMAC(payload), "expires": exp})
 }
+
+// dummyAdminHash stands in for an unknown admin so that both paths do the
+// same work.
+var dummyAdminHash = strings.Repeat("0", 64)
 
 type adminHandler func(w http.ResponseWriter, r *http.Request, actor string)
 
@@ -690,6 +756,22 @@ func (s *Server) adminPatchNode(w http.ResponseWriter, r *http.Request, actor st
 			fail(w, 400, "invalid request")
 			return
 		}
+		if _, ok := fields["cert"]; ok && updated.Cert != nil {
+			// The certificate is signed offline; the control plane cannot
+			// check the signature (it has no root key, private or public by
+			// necessity), but it copies the certified claims so that list
+			// and certificate agree, and refuses one for another node.
+			c, err := serverlist.PeekCert(updated.Cert)
+			if err != nil {
+				fail(w, 400, "certificate: "+err.Error())
+				return
+			}
+			if c.ID != n.ID || c.PublicKey != n.PublicKey {
+				fail(w, 400, "certificate is for another node or key (the node reports "+n.PublicKey+")")
+				return
+			}
+			c.ClaimsInto(&updated)
+		}
 		if err := validateServer(&updated); err != nil {
 			fail(w, 400, err.Error())
 			return
@@ -736,6 +818,36 @@ func (s *Server) adminDeleteNode(w http.ResponseWriter, r *http.Request, actor s
 	delete(s.st.d.Nodes, id)
 	s.st.auditLocked(actor, "node.delete", id)
 	s.st.d.Revision++
+	s.st.save()
+	w.WriteHeader(204)
+}
+
+// adminPutRevocations stores a root-signed revocation list for clients. The
+// control plane cannot verify or change it; it only keeps the newest per
+// root, so an operator mistake cannot replace a newer list with an older one.
+func (s *Server) adminPutRevocations(w http.ResponseWriter, r *http.Request, actor string) {
+	defer s.invalidateList()
+	var b serverlist.SignedBlob
+	if err := readJSON(r, &b); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	rl, err := serverlist.PeekRevocations(&b)
+	if err != nil || rl.Root == "" {
+		fail(w, 400, "not a revocation list")
+		return
+	}
+	if old, ok := s.st.d.Revocations[rl.Root]; ok {
+		if prev, err := serverlist.PeekRevocations(&old); err == nil && prev.Number >= rl.Number {
+			fail(w, 409, "a revocation list with the same or a higher number is already stored")
+			return
+		}
+	}
+	if s.st.d.Revocations == nil {
+		s.st.d.Revocations = map[string]serverlist.SignedBlob{}
+	}
+	s.st.d.Revocations[rl.Root] = b
+	s.st.auditLocked(actor, "revocations.put", fmt.Sprintf("root %s number %d", rl.Root, rl.Number))
 	s.st.save()
 	w.WriteHeader(204)
 }

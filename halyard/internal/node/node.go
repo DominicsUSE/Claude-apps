@@ -25,10 +25,12 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/ipc"
@@ -84,6 +86,9 @@ type Agent struct {
 	traffic map[wgtypes.Key]peerTraffic
 	lastAt  time.Time
 	v6      bool
+	// onlink is the last applied set of directly attached networks.
+	onlink     string
+	onlinkWarn bool
 }
 
 func LoadOrCreateKey(path string) (wgtypes.Key, error) {
@@ -383,6 +388,11 @@ func (a *Agent) request(ctx context.Context, method, path string, body any) (*ht
 	return a.http.Do(req)
 }
 
+func (a *Agent) dropAllPeers() error {
+	a.revision = 0
+	return a.wg.ConfigureDevice(a.cfg.Interface, wgtypes.Config{ReplacePeers: true, Peers: []wgtypes.PeerConfig{}})
+}
+
 // Sync applies the control plane's peer set as a diff, so existing sessions
 // are not interrupted when an unrelated device is added or removed.
 func (a *Agent) Sync(ctx context.Context) error {
@@ -393,6 +403,12 @@ func (a *Agent) Sync(ctx context.Context) error {
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusNotModified {
 		return nil
+	}
+	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		// Disabled by an operator or token revoked: serve nobody. Keeping
+		// the last peer set would let a cut-off node go on carrying
+		// traffic for as long as it likes.
+		return errors.Join(fmt.Errorf("peer feed: HTTP %d, all peers removed", res.StatusCode), a.dropAllPeers())
 	}
 	if res.StatusCode != 200 {
 		return fmt.Errorf("peer feed: HTTP %d", res.StatusCode)
@@ -442,6 +458,7 @@ func (a *Agent) Sync(ctx context.Context) error {
 		log.Printf("multihop: %v", err)
 	}
 	a.revision = feed.Revision
+	a.refreshOnLink()
 	return nil
 }
 
@@ -496,6 +513,83 @@ func (a *Agent) Heartbeat(ctx context.Context) error {
 		return fmt.Errorf("heartbeat: HTTP %d", res.StatusCode)
 	}
 	return nil
+}
+
+// onLinkPrefixes returns the networks reachable without a router, other
+// than the tunnel's own: a home LAN's global IPv6 prefix, a provider's shared
+// subnet. Tunnel clients must not be forwarded to them (the firewall drops
+// them by these sets); they would otherwise reach the operator's printer or
+// NAS, or the provider's other customers, past any router firewall.
+func onLinkPrefixes(routes []netlink.Route, linkName func(int) string, tunnel string) (v4, v6 []string) {
+	seen := map[string]bool{}
+	for _, r := range routes {
+		if r.Gw != nil || r.Dst == nil || r.Dst.IP.IsLinkLocalUnicast() || r.Dst.IP.IsMulticast() || r.Dst.IP.IsLoopback() {
+			continue
+		}
+		if n := linkName(r.LinkIndex); n == tunnel || n == "lo" || n == "" {
+			continue
+		}
+		if ones, _ := r.Dst.Mask.Size(); ones == 0 {
+			continue // a default route is not "on-link" in this sense
+		}
+		p := r.Dst.String()
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		if r.Dst.IP.To4() != nil {
+			v4 = append(v4, p)
+		} else {
+			v6 = append(v6, p)
+		}
+	}
+	slices.Sort(v4)
+	slices.Sort(v6)
+	return v4, v6
+}
+
+// refreshOnLink updates the firewall's onlink4/onlink6 sets (created by
+// provision-node.sh) when the attached networks change.
+func (a *Agent) refreshOnLink() {
+	routes, err := netlink.RouteListFiltered(netlink.FAMILY_ALL, &netlink.Route{Table: unix.RT_TABLE_MAIN}, netlink.RT_FILTER_TABLE)
+	if err != nil {
+		return
+	}
+	names := map[int]string{}
+	name := func(i int) string {
+		if n, ok := names[i]; ok {
+			return n
+		}
+		l, err := netlink.LinkByIndex(i)
+		if err != nil {
+			return ""
+		}
+		names[i] = l.Attrs().Name
+		return names[i]
+	}
+	v4, v6 := onLinkPrefixes(routes, name, a.cfg.Interface)
+	var b strings.Builder
+	b.WriteString("flush set inet halyard_node onlink4\nflush set inet halyard_node onlink6\n")
+	if len(v4) > 0 {
+		fmt.Fprintf(&b, "add element inet halyard_node onlink4 { %s }\n", strings.Join(v4, ", "))
+	}
+	if len(v6) > 0 {
+		fmt.Fprintf(&b, "add element inet halyard_node onlink6 { %s }\n", strings.Join(v6, ", "))
+	}
+	if b.String() == a.onlink {
+		return
+	}
+	cmd := exec.Command("nft", "-f", "-")
+	cmd.Stdin = strings.NewReader(b.String())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if !a.onlinkWarn { // without provision-node.sh's table (tests, custom setups)
+			log.Printf("on-link protection not applied (no halyard_node firewall table?): %s", strings.TrimSpace(string(out)))
+			a.onlinkWarn = true
+		}
+		return
+	}
+	a.onlink = b.String()
+	log.Printf("blocking tunnel access to %d directly attached network(s)", len(v4)+len(v6))
 }
 
 // applyMultihop forwards UDP arriving on each exit's multihop port to that

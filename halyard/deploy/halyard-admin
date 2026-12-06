@@ -18,8 +18,9 @@
 #   node-add FILE.json            register a node; prints its token once
 #   node-enable ID | node-disable ID
 #   node-dynamic ID on|off        accept address updates from the node (home)
-#   node-show ID                  one node as JSON (input for halyard-control node-cert)
-#   node-patch ID FILE.json       apply fields, e.g. the certificate from node-cert
+#   node-show ID                  one node as JSON
+#   node-patch ID FILE.json       apply fields, e.g. the certificate from halyard-root sign
+#   revocations FILE.json         upload a revocation list signed by halyard-root
 #   node-token ID                 issue a new node token (old one stops working)
 #   node-remove ID                delete a node; clients stop seeing it
 #   account-add                   new account number (shown once)
@@ -59,7 +60,9 @@ call() {
   printf '%s' "$out"
 }
 pretty() { python3 -c 'import json,sys; d=sys.stdin.read(); print(json.dumps(json.loads(d),indent=2) if d.strip() else "done")'; }
-json() { python3 -c 'import json,sys; print(json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))))' "$@"; }
+# Values go through stdin (printf is a shell builtin), never python's argv:
+# command lines are readable by every local user.
+json() { printf '%s\0' "$@" | python3 -c 'import json,sys; a=[x.decode() for x in sys.stdin.buffer.read().split(b"\0")[:-1]]; print(json.dumps(dict(zip(a[0::2], a[1::2]))))'; }
 idok() { [[ $1 =~ ^[a-z]{2}-[a-z]{3}-[0-9]{3}$ ]] || { echo "id must look like lt-vno-001"; exit 1; }; }
 
 cmd=${1:-}; shift || true
@@ -116,6 +119,9 @@ planned-set)
   idok "${1:?id}"
   call PUT "/v1/admin/planned/$1" "$(json country "${2:?CC}" countryName "${3:?country name}" city "${4:?city}" note "${5:-}")" | pretty ;;
 planned-delete) idok "${1:?id}"; call DELETE "/v1/admin/planned/$1" | pretty ;;
+revocations)
+  f=${1:?revocations.json from halyard-root}; [ -f "$f" ] || { echo "no file $f"; exit 1; }
+  call PUT /v1/admin/revocations "$(cat "$f")" | pretty ;;
 audit) call GET /v1/admin/audit | pretty ;;
-*) sed -n 2,33p "$0"; exit 2 ;;
+*) sed -n 2,32p "$0"; exit 2 ;;
 esac

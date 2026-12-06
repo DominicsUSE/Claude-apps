@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -120,7 +121,8 @@ func run(ctx context.Context, stateDir, control, pinned, roots, ca string) error
 	if err != nil {
 		return fmt.Errorf("ipc: %w", err)
 	}
-	srv := &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second,
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return daemon.WithPeer(ctx, ipc.PeerAdmin(c)) }}
 	go func() {
 		<-ctx.Done()
 		srv.Close()

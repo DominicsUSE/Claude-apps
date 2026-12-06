@@ -42,6 +42,41 @@ type Settings struct {
 	// enables is keeping the last 200 daemon log lines in memory so the user
 	// can copy them into a support request themselves. Nothing is sent anywhere.
 	Diagnostics bool `json:"diagnostics"`
+	// LockProtection makes every change that weakens protection need an
+	// administrator (root, or an elevated process on Windows): turning the
+	// kill switch down, allowing the LAN, adding excluded ranges or trusted
+	// networks, importing a custom config, and turning this lock off. Off by
+	// default so the unelevated desktop app keeps working as before.
+	LockProtection bool `json:"lockProtection"`
+}
+
+var killLevel = map[string]int{"off": 0, "on": 1, "always": 2}
+
+// weakens lists the protections that going from old to s would lower.
+func weakens(old, s Settings) []string {
+	var w []string
+	if killLevel[s.KillSwitch] < killLevel[old.KillSwitch] {
+		w = append(w, "kill switch")
+	}
+	if s.AllowLAN && !old.AllowLAN {
+		w = append(w, "local network access")
+	}
+	for _, e := range s.Exclude {
+		if !slices.Contains(old.Exclude, e) {
+			w = append(w, "excluded ranges")
+			break
+		}
+	}
+	for _, n := range s.TrustedNetworks {
+		if !slices.Contains(old.TrustedNetworks, n) {
+			w = append(w, "trusted networks")
+			break
+		}
+	}
+	if old.LockProtection && !s.LockProtection {
+		w = append(w, "protection lock")
+	}
+	return w
 }
 
 func defaultSettings() Settings {
@@ -62,12 +97,36 @@ func (s *Settings) validate() error {
 		return errors.New("invalid theme")
 	}
 	for _, e := range s.Exclude {
-		if _, err := netip.ParsePrefix(e); err != nil {
+		p, err := netip.ParsePrefix(e)
+		if err != nil {
 			return fmt.Errorf("invalid excluded range %q", e)
+		}
+		if err := checkExclude(p); err != nil {
+			return err
 		}
 	}
 	if len(s.Favorites) > 200 || len(s.TrustedNetworks) > 100 || len(s.Exclude) > 100 {
 		return errors.New("too many entries")
+	}
+	return nil
+}
+
+// tunnelRanges hold the tunnel's own addresses, gateway and resolvers:
+// routing them outside the tunnel would send DNS queries to the local
+// network in the clear.
+var tunnelRanges = []netip.Prefix{netip.MustParsePrefix("10.64.0.0/10"), netip.MustParsePrefix("fd68:616c::/64")}
+
+// checkExclude refuses ranges so wide that "split tunnelling" would turn
+// the tunnel off (0.0.0.0/0, or 0.0.0.0/1 plus 128.0.0.0/1), and any range
+// that overlaps the tunnel's own addresses.
+func checkExclude(p netip.Prefix) error {
+	if min := map[bool]int{true: 8, false: 16}[p.Addr().Is4()]; p.Bits() < min {
+		return fmt.Errorf("excluded range %s is too wide (at most /%d)", p, min)
+	}
+	for _, t := range tunnelRanges {
+		if t.Overlaps(p) {
+			return fmt.Errorf("excluded range %s overlaps the tunnel's own addresses (%s)", p, t)
+		}
 	}
 	return nil
 }

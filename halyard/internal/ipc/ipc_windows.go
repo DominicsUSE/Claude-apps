@@ -7,6 +7,7 @@ import (
 	"net"
 
 	"github.com/Microsoft/go-winio"
+	"golang.org/x/sys/windows"
 )
 
 var Path = `\\.\pipe\halyard`
@@ -22,4 +23,33 @@ func Listen() (net.Listener, error) {
 
 func Dial(ctx context.Context) (net.Conn, error) {
 	return winio.DialPipeContext(ctx, Path)
+}
+
+// PeerAdmin reports whether the client process at the other end of the pipe
+// runs with an elevated administrator token (or as SYSTEM). It looks up the
+// client's process through the pipe handle; nothing the client sends counts.
+func PeerAdmin(c net.Conn) bool {
+	f, ok := c.(interface{ Fd() uintptr })
+	if !ok {
+		return false
+	}
+	var pid uint32
+	if err := windows.GetNamedPipeClientProcessId(windows.Handle(f.Fd()), &pid); err != nil {
+		return false
+	}
+	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(p)
+	var tok windows.Token
+	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &tok); err != nil {
+		return false
+	}
+	defer tok.Close()
+	if tok.IsElevated() {
+		return true
+	}
+	u, err := tok.GetTokenUser()
+	return err == nil && u.User.Sid.IsWellKnown(windows.WinLocalSystemSid)
 }

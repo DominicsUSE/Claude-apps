@@ -10,6 +10,31 @@ import (
 	"time"
 )
 
+type peerKey struct{}
+
+// WithPeer records, for one IPC connection, whether the operating system
+// says the connecting process is an administrator.
+func WithPeer(ctx context.Context, admin bool) context.Context {
+	return context.WithValue(ctx, peerKey{}, admin)
+}
+
+func peerAdmin(r *http.Request) bool { a, _ := r.Context().Value(peerKey{}).(bool); return a }
+
+// errNeedsAdmin is returned when the protection lock is on and a
+// non-administrator tries to weaken protection.
+var errNeedsAdmin = errors.New("protection is locked: this change needs an administrator (sudo halyard ..., or an elevated prompt on Windows)")
+
+// allowedWeakening checks a change against the protection lock.
+func (d *Daemon) allowedWeakening(r *http.Request, what []string) error {
+	d.mu.Lock()
+	locked := d.settings.LockProtection
+	d.mu.Unlock()
+	if !locked || len(what) == 0 || peerAdmin(r) {
+		return nil
+	}
+	return fmt.Errorf("%w (%v)", errNeedsAdmin, what)
+}
+
 // Handler is the IPC API used by the desktop app and the CLI.
 func (d *Daemon) Handler() http.Handler {
 	m := http.NewServeMux()
@@ -25,6 +50,9 @@ func (d *Daemon) Handler() http.Handler {
 		code := http.StatusBadRequest
 		if errors.Is(err, ErrBusy) {
 			code = http.StatusConflict
+		}
+		if errors.Is(err, errNeedsAdmin) {
+			code = http.StatusForbidden
 		}
 		w.WriteHeader(code)
 		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
@@ -108,6 +136,10 @@ func (d *Daemon) Handler() http.Handler {
 			bad(w, err)
 			return
 		}
+		if err := d.allowedWeakening(r, weakens(d.Settings(), s)); err != nil {
+			bad(w, err)
+			return
+		}
 		if err := d.SetSettings(s); err != nil {
 			bad(w, err)
 			return
@@ -119,6 +151,12 @@ func (d *Daemon) Handler() http.Handler {
 		if err := body(r, &req); err != nil {
 			bad(w, err)
 			return
+		}
+		if req.Trust {
+			if err := d.allowedWeakening(r, []string{"trusted networks"}); err != nil {
+				bad(w, err)
+				return
+			}
 		}
 		ssid, err := d.TrustCurrentNetwork(req.Trust)
 		if err != nil {
@@ -195,6 +233,11 @@ func (d *Daemon) Handler() http.Handler {
 	m.HandleFunc("POST /v1/custom", func(w http.ResponseWriter, r *http.Request) {
 		var req struct{ Config string }
 		if err := body(r, &req); err != nil {
+			bad(w, err)
+			return
+		}
+		// A custom config sends traffic to a server nobody certified.
+		if err := d.allowedWeakening(r, []string{"custom configuration"}); err != nil {
 			bad(w, err)
 			return
 		}

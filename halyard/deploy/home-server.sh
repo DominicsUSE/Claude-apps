@@ -5,7 +5,14 @@
 #
 #   sudo ./home-server.sh --hostname myhome.dedyn.io \
 #        --country LT --country-name Lithuania --city Vilnius \
-#        --bin-dir ./bin [--port 8443] [--id lt-vno-001]
+#        --bin-dir ./bin --root-pub <root public key> [--port 8443] [--id lt-vno-001]
+#
+# --root-pub is the public key of your OFFLINE root key. Make that key on a
+# machine that is not this server and is ideally never online:
+#   halyard-root init -dir /media/usb/halyard-root
+# This script never creates or handles a root private key. Without
+# --root-pub you must pass --no-root-certificates: clients then trust the
+# online list-signing key alone, which a takeover of this machine defeats.
 #
 # Before running:
 #   1. ./check-home-network.sh --hostname <name>  (CGNAT means this cannot work)
@@ -29,8 +36,10 @@
 #   - one account for you, and a client bundle for the Windows app
 #
 # Administration is never exposed: the admin API listens on 127.0.0.1:8444
-# only (use SSH to reach it). An offline root key certifies the VPN server's
-# identity, location and key; clients reject servers it has not certified.
+# only (use SSH to reach it). Your offline root key certifies the VPN
+# server's identity, location and key; clients reject servers it has not
+# certified, so the server is usable once you have signed its certificate
+# (the script prints how).
 #
 # Secrets are printed once, at the end, and are not written to any log:
 # the admin token, the TOTP secret and the account number. Put them in a
@@ -44,13 +53,15 @@
 # this if that matters to you.
 set -euo pipefail
 
-HOST="" PORT=8443 CC="" CNAME="" CITY="" BINDIR="" ID="" FORCE=0
+HOST="" PORT=8443 CC="" CNAME="" CITY="" BINDIR="" ID="" FORCE=0 ROOTPUB="" NOROOT=0 MIGRATE=0
 while [ $# -gt 0 ]; do
   case $1 in
     --hostname) HOST=$2; shift 2;; --port) PORT=$2; shift 2;;
     --country) CC=$2; shift 2;; --country-name) CNAME=$2; shift 2;;
     --city) CITY=$2; shift 2;; --bin-dir) BINDIR=$2; shift 2;;
     --id) ID=$2; shift 2;; --force) FORCE=1; shift;;
+    --root-pub) ROOTPUB=$2; shift 2;; --no-root-certificates) NOROOT=1; shift;;
+    --revoke-old-root) MIGRATE=1; shift;;
     *) echo "unknown option $1"; exit 2;;
   esac
 done
@@ -58,6 +69,28 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 [ -n "$HOST" ] && [ -n "$CC" ] && [ -n "$CNAME" ] && [ -n "$CITY" ] && [ -n "$BINDIR" ] || { sed -n 2,8p "$0"; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 [[ $HOST =~ ^[A-Za-z0-9.-]+$ ]] || { echo "bad --hostname"; exit 1; }
+if [ -n "$ROOTPUB" ]; then
+  [[ $ROOTPUB =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "--root-pub must be an Ed25519 public key (base64, 44 characters)"; exit 1; }
+elif [ $NOROOT = 0 ]; then
+  echo "Pass --root-pub with the public key of your offline root key (halyard-root init on another machine),"
+  echo "or --no-root-certificates to run without server certificates (weaker: see the comments at the top)."
+  exit 2
+fi
+# Versions before December 2026 made a root key here. A key that was on an
+# online server is not offline: it must be revoked and destroyed.
+if [ -f /root/halyard-home/root.key ]; then
+  if [ $MIGRATE = 0 ]; then
+    cat <<'TXT'
+/root/halyard-home/root.key exists: an earlier version made the root key ON this
+server. Treat it as exposed. Re-run with --revoke-old-root and --root-pub <new key>
+(made offline): the old root then signs its own revocation, which is uploaded so
+clients stop trusting it, and the old key is destroyed. Then re-certify the
+server with the new key and update halyard.json on every client (new rootKeys).
+TXT
+    exit 1
+  fi
+  [ -x "$BINDIR/halyard-root" ] || { echo "--revoke-old-root needs $BINDIR/halyard-root"; exit 1; }
+fi
 [[ $CC =~ ^[A-Z]{2}$ ]] || { echo "--country is a two-letter code, e.g. LT"; exit 1; }
 [[ $PORT =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1024 ] && [ "$PORT" -le 65535 ] || { echo "--port must be 1024-65535"; exit 1; }
 [[ $CNAME$CITY =~ ^[[:alnum:][:space:].\'-]+$ ]] || { echo "country name and city: letters, spaces, . ' - only"; exit 1; }
@@ -136,19 +169,24 @@ if [ -z "$NEWADMIN" ]; then
 else
   ATOK=$(sed -n 's/^Admin token (shown once): //p' <<<"$NEWADMIN")
   ASEC=$(sed -n 's/^TOTP secret.*: //p' <<<"$NEWADMIN")
-  CODE=$(python3 - "$ASEC" <<'PY'
+  CODE=$(printf '%s' "$ASEC" | python3 -c '
 import base64, hashlib, hmac, struct, sys, time
-k = base64.b32decode(sys.argv[1] + "=" * (-len(sys.argv[1]) % 8))
+s = sys.stdin.read().strip()
+k = base64.b32decode(s + "=" * (-len(s) % 8))
 h = hmac.new(k, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
 o = h[-1] & 15
 print("%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7fffffff) % 1000000))
-PY
-)
+')
 fi
 jget() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 SESSION=$(printf '{"Name":"owner","Token":"%s","TOTP":"%s"}' "$ATOK" "$CODE" \
   | "${ADMC[@]}" -X POST "$ADM/v1/admin/session" --data-binary @- | jget session)
-AUTH="Authorization: Bearer $SESSION"
+# The session goes in a 0600 header file: command-line arguments are
+# readable by every local user (ps, /proc/*/cmdline).
+AUTHF=$(mktemp); chmod 0600 "$AUTHF"
+trap 'rm -f "$AUTHF"' EXIT
+printf 'Authorization: Bearer %s\n' "$SESSION" > "$AUTHF"
+AUTH="@$AUTHF"
 
 echo "== VPN node $ID"
 install -d -m 0700 /etc/halyard-node
@@ -169,16 +207,29 @@ PY
 fi
 "${ADMC[@]}" -X PATCH -H "$AUTH" "$ADM/v1/admin/nodes/$ID" -d '{"enabled":true,"dynamicAddress":true}' >/dev/null
 
-echo "== Certifying the node with an offline root key"
-# Clients accept only servers certified by this key, so even someone who
-# takes over the control plane cannot add a server or swap its key.
-if [ ! -f $H/root.key ]; then
-  /usr/local/bin/halyard-control root-init -out $H/root.key | tail -1 > $H/root.pub
+if [ $MIGRATE = 1 ]; then
+  echo "== Revoking the old on-server root key"
+  "$BINDIR/halyard-root" revoke-root -key $H/root.key -out $H/old-root-revoked.json
+  "${ADMC[@]}" -X PUT -H "$AUTH" "$ADM/v1/admin/revocations" --data-binary @$H/old-root-revoked.json >/dev/null
+  shred -u $H/root.key 2>/dev/null || rm -f $H/root.key
+  rm -f $H/root.pub $H/node-cert.json $H/node-current.json
+  echo "old root key revoked (kept: $H/old-root-revoked.json, public) and destroyed"
 fi
-ROOTPUB=$(cat $H/root.pub)
-"${ADMC[@]}" -H "$AUTH" "$ADM/v1/admin/nodes" | python3 -c 'import json,sys; print(json.dumps([n for n in json.load(sys.stdin) if n["id"]==sys.argv[1]][0]))' "$ID" > $H/node-current.json
-/usr/local/bin/halyard-control node-cert -root $H/root.key -node $H/node-current.json -days 365 > $H/node-cert.json
-"${ADMC[@]}" -X PATCH -H "$AUTH" "$ADM/v1/admin/nodes/$ID" --data-binary @$H/node-cert.json >/dev/null
+if [ -n "$ROOTPUB" ]; then
+  # Only the request (server ID + WireGuard public key, read from this
+  # machine's own key file, not from the control plane) leaves this server.
+  python3 - "$ID" "$NODEPUB" "$(hostname)" > $H/cert-request.json <<'PY'
+import json, sys
+print(json.dumps({"id": sys.argv[1], "publicKey": sys.argv[2], "host": sys.argv[3]}))
+PY
+  python3 - "$CC" "$CNAME" "$CITY" > $H/claims.json <<'PY'
+import json, sys
+cc, name, city = sys.argv[1:]
+print(json.dumps({"country": cc, "countryName": name, "city": city, "physicalCountry": cc,
+  "provider": "Home internet connection", "ownership": "home",
+  "locationBasis": "operator", "locationEvidence": "", "diskless": False}, indent=2))
+PY
+fi
 "$HERE/provision-node.sh" --id "$ID" --control "https://127.0.0.1:$PORT" --token-file "$TOKFILE" \
   --binary "$BINDIR/halyard-node" --ca $H/ca.pem --home-hostname "$HOST" --control-port "$PORT"
 shred -u "$TOKFILE" 2>/dev/null || rm -f "$TOKFILE"
@@ -200,8 +251,10 @@ echo "== Client bundle"
 cp $H/ca.pem $H/client/ca.pem
 python3 - "$API" "$PUB" "$ROOTPUB" <<'PY' > $H/client/halyard.json
 import json, sys
-print(json.dumps({"controlURL": sys.argv[1], "pinnedKeys": [sys.argv[2]], "rootKeys": [sys.argv[3]],
-                  "caFile": "C:\\ProgramData\\Halyard\\ca.pem"}, indent=2))
+c = {"controlURL": sys.argv[1], "pinnedKeys": [sys.argv[2]], "caFile": "C:\\ProgramData\\Halyard\\ca.pem"}
+if sys.argv[3]:
+    c["rootKeys"] = [sys.argv[3]]
+print(json.dumps(c, indent=2))
 PY
 cp "$HERE/home-client-setup.ps1" $H/client/ 2>/dev/null || true
 
@@ -224,9 +277,24 @@ privacy check. It should show $WAN as your address.
 Administration is only reachable on this machine (127.0.0.1:8444). From your
 computer: ssh -N -L 8444:127.0.0.1:8444 <you>@<this machine>, then halyard-admin.
 
-Move $H/root.key to offline storage (a USB stick kept elsewhere) and delete it
-here. You need it only to certify a new or re-keyed server, once a year.
 TXT
+if [ -n "$ROOTPUB" ]; then
+  cat <<TXT
+
+The server is NOT usable yet: clients only accept it once your offline root
+key has certified it. Carry these two files to the offline machine (USB stick;
+check the publicKey in cert-request.json matches: $NODEPUB):
+  $H/cert-request.json   $H/claims.json   (edit claims.json if needed)
+There:  halyard-root sign -dir <root dir> -request cert-request.json -claims claims.json > cert.json
+Bring back cert.json and <root dir>/revocations.json, then on this machine:
+  halyard-admin node-patch $ID cert.json
+  halyard-admin revocations revocations.json
+Renew before it expires (365 days), and re-sign the revocation list every 90
+days (halyard-root crl), or clients stop accepting the server.
+TXT
+else
+  echo; echo "WARNING: no root certificates. Clients trust this machine's online list key alone."
+fi
 if [ -n "$NEWADMIN" ]; then
   cat <<TXT
 
@@ -236,7 +304,7 @@ if [ -n "$NEWADMIN" ]; then
   Admin token:                          $ATOK
   TOTP secret (add to an authenticator app): $ASEC
   List-signing public key (in halyard.json): $PUB
-  Root public key (in halyard.json):         $ROOTPUB
+  Root public key (in halyard.json):         ${ROOTPUB:-none}
 ============================================================================
 TXT
 fi

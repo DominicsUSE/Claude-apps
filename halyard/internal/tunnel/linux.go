@@ -284,8 +284,11 @@ func protectRules(cfg *wgconf.Config, ep netip.AddrPort, opts Options) string {
 	o.WriteString("tcp dport { 53, 853 } counter drop comment \"halyard-dns\"\n")
 	o.WriteString("udp sport 68 udp dport 67 accept\nudp sport 546 udp dport 547 accept\n")
 	o.WriteString("icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept\n")
-	i.WriteString("iifname \"lo\" accept\niifname \"" + linuxIfName + "\" accept\n")
+	// Only replies come in through the tunnel: the server (or anyone who
+	// took it over) cannot open connections to services on this computer.
+	i.WriteString("iifname \"lo\" accept\n")
 	i.WriteString("ct state established,related accept\n")
+	i.WriteString("iifname \"" + linuxIfName + "\" counter drop comment \"halyard-tunnel-inbound\"\n")
 	i.WriteString("udp sport 67 udp dport 68 accept\nudp sport 547 udp dport 546 accept\n")
 	i.WriteString("icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept\n")
 	allow := append([]netip.Prefix(nil), opts.Exclude...)
@@ -299,6 +302,20 @@ func protectRules(cfg *wgconf.Config, ep netip.AddrPort, opts Options) string {
 		}
 		fmt.Fprintf(&o, "%s daddr %s accept\n", fam, p)
 		fmt.Fprintf(&i, "%s saddr %s accept\n", fam, p)
+	}
+	// Forwarded traffic (containers, VMs, a shared connection) obeys the
+	// same rule as this computer's own: through the tunnel or not at all.
+	var f strings.Builder
+	f.WriteString("oifname \"" + linuxIfName + "\" accept\n")
+	f.WriteString("iifname \"" + linuxIfName + "\" ct state established,related accept\n")
+	f.WriteString("iifname \"" + linuxIfName + "\" counter drop comment \"halyard-tunnel-inbound\"\n")
+	for _, p := range allow {
+		fam := "ip"
+		if p.Addr().Is6() {
+			fam = "ip6"
+		}
+		fmt.Fprintf(&f, "%s daddr %s accept\n", fam, p)
+		fmt.Fprintf(&f, "%s saddr %s ct state established,related accept\n", fam, p)
 	}
 	policy := "accept"
 	if opts.KillSwitch {
@@ -317,8 +334,12 @@ func protectRules(cfg *wgconf.Config, ep netip.AddrPort, opts Options) string {
 		type filter hook input priority 0; policy %[2]s;
 		%[4]s
 	}
+	chain forward {
+		type filter hook forward priority 0; policy %[2]s;
+		%[5]s
+	}
 }
-`, nftTable, policy, indent(o.String()), indent(i.String()))
+`, nftTable, policy, indent(o.String()), indent(i.String()), indent(f.String()))
 }
 
 func blockRules(r BlockRules) string {
@@ -348,18 +369,22 @@ func blockRules(r BlockRules) string {
 			fmt.Fprintf(&o, "%s daddr %s accept\n", fam, p)
 		}
 	}
-	return fmt.Sprintf(`table inet %s {
+	return fmt.Sprintf(`table inet %[1]s {
 	chain output {
 		type filter hook output priority -10; policy drop;
-		%s
+		%[2]s
 	}
 	chain input {
 		type filter hook input priority -10; policy drop;
 		iifname "lo" accept
-		iifname "%s" accept
 		ct state established,related accept
 		udp sport 67 udp dport 68 accept
 		icmpv6 type { nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+	}
+	chain forward {
+		type filter hook forward priority -10; policy drop;
+		oifname "%[3]s" accept
+		iifname "%[3]s" ct state established,related accept
 	}
 }
 `, nftBlock, indent(o.String()), linuxIfName)
@@ -452,6 +477,12 @@ func (d *dnsState) restore() {
 	if err := os.WriteFile("/etc/resolv.conf", d.original, 0o644); err == nil {
 		os.Remove(d.backup)
 	}
+}
+
+// Recover removes everything Halyard set up, the blocked state included.
+func Recover(stateDir string) {
+	RecoverAfterCrash(stateDir)
+	nftDelete(nftBlock)
 }
 
 // RecoverAfterCrash restores DNS left behind by a crashed run. The firewall

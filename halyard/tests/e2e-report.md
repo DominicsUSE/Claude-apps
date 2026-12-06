@@ -1,6 +1,6 @@
 # Halyard end-to-end test report
 
-Run: 2026-12-06 20:29 UTC on Linux 6.18.44-fc-v1252. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
+Run: 2026-12-06 22:54 UTC on Linux 6.18.44-fc-v1252. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
 
 **66 passed, 0 failed, 2 skipped.**
 
@@ -63,7 +63,7 @@ IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. Th
 | PASS | kill switch 'always': traffic stays blocked after disconnecting |
 | PASS | kill switch 'always': status reports blocking |
 | PASS | turning 'always' off restores the normal connection |
-| PASS | VPN servers forget an idle client's IP address (WireGuard endpoint wiped after 62s idle) |
+| PASS | VPN servers forget an idle client's IP address (WireGuard endpoint wiped after 49s idle) |
 | PASS | VPN server logs contain no client IP address |
 | PASS | with every server down, connect reports an error (never a fake success) |
 | PASS | after a failed connect the kill switch blocks traffic (fail closed) |

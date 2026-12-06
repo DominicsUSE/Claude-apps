@@ -76,6 +76,11 @@ type data struct {
 	Audit     []AuditEntry                    `json:"audit"`
 	Revision  uint64                          `json:"revision"` // bumps when the peer set changes
 	Planned   map[string]*serverlist.Location `json:"planned"`
+	// ListSerial increases with every signed list (clients refuse a lower
+	// one). Revocations are root-signed lists uploaded by an operator, by
+	// root ID; the control plane cannot create or alter them.
+	ListSerial  uint64                           `json:"listSerial"`
+	Revocations map[string]serverlist.SignedBlob `json:"revocations,omitempty"`
 }
 
 type Store struct {

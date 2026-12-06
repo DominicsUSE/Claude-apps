@@ -26,6 +26,7 @@ type env struct {
 	st   *Store
 	pub  ed25519.PublicKey
 	path string
+	s    *Server
 }
 
 func setup(t *testing.T) *env {
@@ -40,7 +41,7 @@ func setup(t *testing.T) *env {
 	adm := httptest.NewServer(s.Admin())
 	t.Cleanup(srv.Close)
 	t.Cleanup(adm.Close)
-	return &env{t, srv, adm, st, pub, path}
+	return &env{t, srv, adm, st, pub, path, s}
 }
 
 func (e *env) do(method, path, auth string, body any, out any) int {

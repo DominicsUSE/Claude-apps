@@ -9,6 +9,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+
+	"golang.org/x/sys/unix"
 )
 
 var Path = "/run/halyard/halyard.sock"
@@ -35,4 +37,24 @@ func Listen() (net.Listener, error) {
 func Dial(ctx context.Context) (net.Conn, error) {
 	var d net.Dialer
 	return d.DialContext(ctx, "unix", Path)
+}
+
+// PeerAdmin reports whether the process at the other end of c runs as root,
+// from the kernel's record of the connecting process (SO_PEERCRED), not
+// from anything the client says.
+func PeerAdmin(c net.Conn) bool {
+	uc, ok := c.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return false
+	}
+	admin := false
+	raw.Control(func(fd uintptr) {
+		cred, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) // #nosec G115 -- a file descriptor
+		admin = err == nil && cred.Uid == 0
+	})
+	return admin
 }

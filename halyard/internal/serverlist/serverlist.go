@@ -38,60 +38,14 @@ type Server struct {
 	Load         int      `json:"load"` // 0-100, reported by the node
 	CapacityMbps int      `json:"capacityMbps"`
 	Protocols    []string `json:"protocols"`
-	Diskless     bool     `json:"diskless"` // verified RAM-only boot; false unless proven
-	// Cert is an Ed25519 signature by an offline root key over CertMessage:
-	// the server's identity, location claims and WireGuard key. Clients that
-	// pin root keys accept only certified servers, so whoever controls the
-	// (online) control plane cannot add a server, swap a key or move a
-	// server to another country on paper.
-	Cert        string `json:"cert,omitempty"`
-	CertExpires int64  `json:"certExpires,omitempty"` // Unix seconds
-}
-
-// CertMessage is what a node certificate signs. The address is left out on
-// purpose: home servers change address, and an address alone gains an
-// attacker nothing without the server's WireGuard private key.
-func CertMessage(s Server, expires int64) []byte {
-	return fmt.Appendf(nil, "halyard-node-cert-v1\nid=%s\ncountry=%s\nphysicalCountry=%s\ncity=%s\nownership=%s\ndiskless=%t\npublicKey=%s\nexpires=%d\n",
-		s.ID, s.Country, s.PhysicalCountry, s.City, s.Ownership, s.Diskless, s.PublicKey, expires)
-}
-
-// Certify signs s with an offline root key.
-func Certify(s Server, root ed25519.PrivateKey, expires time.Time) (cert string, exp int64) {
-	exp = expires.Unix()
-	return base64.StdEncoding.EncodeToString(ed25519.Sign(root, CertMessage(s, exp))), exp
-}
-
-// CertValid reports whether s carries an unexpired certificate from one of
-// the root keys.
-func CertValid(s Server, roots []ed25519.PublicKey, now time.Time) bool {
-	sig, err := base64.StdEncoding.DecodeString(s.Cert)
-	if err != nil || len(sig) != ed25519.SignatureSize || now.Unix() > s.CertExpires {
-		return false
-	}
-	msg := CertMessage(s, s.CertExpires)
-	for _, k := range roots {
-		if len(k) == ed25519.PublicKeySize && ed25519.Verify(k, msg, sig) {
-			return true
-		}
-	}
-	return false
-}
-
-// KeepCertified drops servers without a valid certificate and returns the
-// IDs it dropped. With no root keys it keeps everything.
-func KeepCertified(l *List, roots []ed25519.PublicKey, now time.Time) (dropped []string) {
-	if len(roots) == 0 {
-		return nil
-	}
-	l.Servers = slices.DeleteFunc(l.Servers, func(s Server) bool {
-		if CertValid(s, roots, now) {
-			return false
-		}
-		dropped = append(dropped, s.ID)
-		return true
-	})
-	return dropped
+	// Diskless is the operator's declaration (copied from the certificate
+	// when roots are pinned); Halyard cannot verify it remotely.
+	Diskless bool `json:"diskless"`
+	// Cert is the server's identity certificate from an offline root key;
+	// see trust.go.
+	Cert *SignedBlob `json:"cert,omitempty"`
+	// Trust is filled in by the client (ApplyTrust), never by the list.
+	Trust *Trust `json:"trust,omitempty"`
 }
 
 // Hostings are the allowed Ownership values, shown to the user so they know
@@ -121,7 +75,10 @@ type Location struct {
 func (s Server) Virtual() bool { return s.PhysicalCountry != "" && s.PhysicalCountry != s.Country }
 
 type List struct {
-	Version     int       `json:"version"`
+	Version int `json:"version"`
+	// Serial increases with every list the control plane signs; clients
+	// refuse a lower one (replay).
+	Serial      uint64    `json:"serial"`
 	GeneratedAt time.Time `json:"generatedAt"`
 	Expires     time.Time `json:"expires"`
 	// Tunnel-side DNS resolver every node runs on its tunnel address.
@@ -130,6 +87,9 @@ type List struct {
 	Servers []Server `json:"servers"`
 	// Unlisted locations are shown separately and never connectable.
 	Unlisted []Location `json:"unlisted,omitempty"`
+	// Revocations are root-signed revocation lists, passed through as the
+	// operator uploaded them.
+	Revocations []SignedBlob `json:"revocations,omitempty"`
 }
 
 type Envelope struct {
