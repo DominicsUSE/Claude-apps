@@ -58,6 +58,13 @@ type Backend interface {
 	Protections() Protections
 }
 
+// Persistent is implemented by backends whose blocked state can outlive the
+// service (kill switch "always"). Linux needs none: its nftables tables
+// already stay when the process exits.
+type Persistent interface {
+	SetPersistent(on bool) error
+}
+
 type Protections struct {
 	KillSwitch   bool `json:"killSwitch"`
 	DNSProtected bool `json:"dnsProtected"`

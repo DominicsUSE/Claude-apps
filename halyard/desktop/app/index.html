@@ -168,7 +168,7 @@
         <fieldset>
           <legend>Kill switch</legend>
           <label class="radio"><input type="radio" name="killSwitch" value="on"><span><b>On</b> Blocks all internet traffic outside the VPN while connected, reconnecting or switching servers. Normal internet returns when you choose Disconnect.</span></label>
-          <label class="radio"><input type="radio" name="killSwitch" value="always"><span><b>Always</b> Also blocks after you disconnect and when the app is closed, until you turn this off. Nothing gets out without the VPN.</span></label>
+          <label class="radio"><input type="radio" name="killSwitch" value="always"><span><b>Always</b> Also blocks after you disconnect, when the app is closed and when the Halyard service stops or crashes, until you turn this off. On Windows the block is also restored at every start of Windows. The recovery guide explains how to get back online without the app.</span></label>
           <label class="radio"><input type="radio" name="killSwitch" value="off"><span><b>Off</b> Traffic may go out unprotected if the VPN drops.</span></label>
           <p class="hint">Locked out? Set this to On or Off. If the app will not open, see Help and diagnostics for recovery steps.</p>
         </fieldset>

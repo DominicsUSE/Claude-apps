@@ -173,6 +173,13 @@ func httpClient(caFile string) (*http.Client, error) {
 
 var recoverAfterCrash = tunnel.RecoverAfterCrash // replaced in tests
 
+func (d *Daemon) setPersistent(on bool) error {
+	if p, ok := d.backend.(tunnel.Persistent); ok {
+		return p.SetPersistent(on)
+	}
+	return nil
+}
+
 // Start restores state after a reboot or crash. It runs before the IPC
 // socket accepts commands.
 func (d *Daemon) Start(ctx context.Context) {
@@ -192,6 +199,11 @@ func (d *Daemon) Start(ctx context.Context) {
 		}
 	}
 	recoverAfterCrash(d.opts.StateDir)
+	// Keep the persistent guard in step with the setting (installs it on
+	// upgrade, removes a leftover one).
+	if err := d.setPersistent(ks == "always"); err != nil {
+		d.logf("kill switch: %v", err)
+	}
 	if mustBlock {
 		if err := d.block(); err != nil { // now with the control plane's current address
 			d.logf("kill switch: could not block: %v", err)
@@ -1249,6 +1261,18 @@ func (d *Daemon) SetSettings(s Settings) error {
 		d.logMu.Lock()
 		d.logRing = nil
 		d.logMu.Unlock()
+	}
+	// The persistent guard follows "always" (Windows; a no-op elsewhere).
+	// A failure is an error, never a silent downgrade.
+	if (old.KillSwitch == "always") != (s.KillSwitch == "always") {
+		if err := d.setPersistent(s.KillSwitch == "always"); err != nil {
+			// Keep the setting truthful: it stays as it was.
+			d.mu.Lock()
+			d.settings = old
+			saveJSON(d.path("settings.json"), old)
+			d.mu.Unlock()
+			return err
+		}
 	}
 	// Apply changes that affect the live connection or the blocked state.
 	switch {

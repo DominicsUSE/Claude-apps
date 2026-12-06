@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/DominicsUSE/Claude-apps/halyard/internal/tunnel"
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/wfpguard"
 )
 
 const serviceName = "HalyardDaemon"
@@ -35,6 +36,7 @@ func signalContext() (context.Context, context.CancelFunc) {
 //
 //	halyardd.exe /tunnelservice <conf>  started by SCM for the tunnel
 //	halyardd.exe install | uninstall    used by the installer
+//	halyardd.exe recover                removes the persistent kill switch
 //	(started by SCM)                     the daemon service itself
 func platformMain() (bool, error) {
 	if len(os.Args) == 3 && os.Args[1] == "/tunnelservice" {
@@ -46,6 +48,14 @@ func platformMain() (bool, error) {
 			return true, install()
 		case "uninstall":
 			return true, uninstall()
+		case "recover":
+			// The way out when the persistent kill switch blocks traffic
+			// and the service cannot lift it. Needs an elevated prompt.
+			if err := wfpguard.Remove(); err != nil {
+				return true, err
+			}
+			fmt.Println("Halyard's persistent kill switch was removed. Traffic is no longer protected.")
+			return true, nil
 		}
 	}
 	if is, err := svc.IsWindowsService(); err == nil && is {
@@ -110,7 +120,7 @@ func install() error {
 		StartType:    mgr.StartAutomatic,
 		ServiceType:  windows.SERVICE_WIN32_OWN_PROCESS,
 		ErrorControl: mgr.ErrorNormal,
-		Dependencies: []string{"Nsi", "TcpIp"},
+		Dependencies: []string{"Nsi", "TcpIp", "BFE"},
 		SidType:      windows.SERVICE_SID_TYPE_UNRESTRICTED,
 	})
 	if err != nil {
@@ -148,5 +158,6 @@ func uninstall() error {
 		s.Delete()
 		s.Close()
 	}
-	return nil
+	// Uninstalling must not leave the computer offline.
+	return wfpguard.Remove()
 }

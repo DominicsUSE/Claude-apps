@@ -6,17 +6,33 @@ offline and the app cannot fix it, use the first step that works:
 
 1. Open Halyard. Connect, or go to Settings > Kill switch and choose "On" or
    "Off". "Always" is the only mode that blocks traffic while disconnected.
+   If "Lock protection" is on, the change needs an administrator.
 
 2. If the app will not open, restart Windows. The Halyard service starts
    with Windows; once it is running, the app can open and change the setting.
 
-3. Still blocked: press Win+R, type services.msc, find "Halyard VPN" and
-   click Stop. Stopping the service removes every Halyard firewall rule.
-   Command line (as administrator):  sc stop HalyardDaemon
+3. Still blocked: open a Command Prompt as administrator (Start, type cmd,
+   right-click, Run as administrator) and run:
+
+     "C:\Program Files\Halyard VPN\resources\daemon\halyardd.exe" recover
+
+   This removes Halyard's persistent firewall filters at once. It works with
+   the service stopped and without a network. The service puts them back on
+   its next start while the kill switch is set to "Always", so change the
+   setting afterwards (step 1).
 
 4. Last resort: uninstall Halyard (Settings > Apps). Uninstalling stops the
-   tunnel and removes the services and firewall rules.
+   tunnel and removes the services and all Halyard firewall filters.
 
-Halyard's firewall rules are attached to the service's session (Windows
-Filtering Platform, dynamic session): they cannot outlive the service. A
-reboot or stopping the service always removes them.
+How the blocking works
+----------------------
+"On": the block is attached to the Halyard service (Windows Filtering
+Platform, dynamic session). Stopping the service or restarting Windows
+removes it.
+
+"Always": in addition, Halyard installs persistent filters (provider and
+sublayer named "Halyard"). They stay when the service stops or crashes and
+are restored by Windows at every start, so nothing leaves the computer
+outside the VPN until you change the setting, run "halyardd.exe recover" or
+uninstall. Loopback, DHCP and neighbour discovery stay allowed, and so do the
+two Halyard services, which need to reach the VPN servers.

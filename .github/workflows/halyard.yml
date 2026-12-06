@@ -102,8 +102,10 @@ jobs:
         with:
           node-version: 22
 
-      - name: Unit tests
+      - name: Unit tests (including the real persistent WFP guard)
         working-directory: halyard
+        env:
+          HALYARD_WFP_TEST: "1"
         run: go test ./...
 
       - name: Build the service and CLI
@@ -166,7 +168,7 @@ jobs:
 
       # Installs for real, then checks the parts that only exist on Windows:
       # the service, the named pipe and the WFP kill switch.
-      - name: Smoke test (install, kill switch blocks traffic, uninstall restores it)
+      - name: Smoke test (install, persistent kill switch, crash, recovery, uninstall)
         shell: pwsh
         run: |
           $setup = Get-ChildItem halyard/desktop/dist/Halyard-VPN-Setup-*.exe | Select-Object -First 1
@@ -188,27 +190,89 @@ jobs:
 
           function Online { try { (Invoke-WebRequest https://www.cloudflare.com/cdn-cgi/trace -TimeoutSec 8 -UseBasicParsing).StatusCode -eq 200 } catch { $false } }
           if (-not (Online)) { throw "runner has no internet before the test" }
+          $daemon = "$dir\halyardd.exe"
+          function GuardFilters {
+            Push-Location $env:TEMP
+            netsh wfp show filters file=wfp.xml | Out-Null
+            $n = (Select-String -Path wfp.xml -Pattern "5a1e7a0d-48b6-4c1e-9d2b-48616c796100" -SimpleMatch).Count
+            Pop-Location
+            $n
+          }
+          # Packet capture on the network adapters: count packets to a
+          # probe address. Run once while online as a control, so a capture
+          # that sees nothing proves the block, not a broken capture.
+          function CapturedTo1111 {
+            pktmon filter remove | Out-Null
+            pktmon filter add probe -i 1.1.1.1 | Out-Null
+            pktmon start --capture --comp nics --pkt-size 128 -f "$env:TEMP\cap.etl" | Out-Null
+            1..3 | ForEach-Object { $c = New-Object Net.Sockets.TcpClient; try { $c.ConnectAsync("1.1.1.1", 443).Wait(1500) | Out-Null } catch {} ; $c.Close() }
+            Resolve-DnsName example.com -Server 1.1.1.1 -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue | Out-Null
+            pktmon stop | Out-Null
+            pktmon etl2txt "$env:TEMP\cap.etl" -o "$env:TEMP\cap.txt" | Out-Null
+            (Select-String -Path "$env:TEMP\cap.txt" -Pattern "1\.1\.1\.1").Count
+          }
+          $ctl = CapturedTo1111
+          if ($ctl -lt 1) { throw "control capture saw no packets to 1.1.1.1 while online: the capture method does not work" }
+          "control capture while online: $ctl packet lines to 1.1.1.1"
 
+          try {
+            & $cli set killSwitch always | Out-Null
+            Start-Sleep 2
+            & $cli status | Out-Host
+            if (Online) { throw "kill switch 'always' did not block traffic" }
+            $g = GuardFilters
+            if ($g -lt 1) { throw "persistent WFP filters not found" }
+            "kill switch blocks traffic, $g persistent WFP filter entries: ok"
+            $cap = CapturedTo1111
+            if ($cap -gt 0) { throw "$cap packet lines to 1.1.1.1 left the adapters while blocked" }
+            "packet capture while blocked: nothing to 1.1.1.1 left the adapters: ok"
+            $route = Get-NetRoute -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Select-Object -First 1
+            "default route while blocked: $($route.InterfaceAlias) via $($route.NextHop) (blocked by WFP, not by routing)"
+
+            # 'always' must outlive the service: stop it, then kill it.
+            Stop-Service HalyardDaemon
+            Start-Sleep 2
+            if (Online) { throw "traffic flowed after the service stopped with 'always'" }
+            "service stopped, block holds: ok"
+            Start-Service HalyardDaemon
+            Start-Sleep 3
+            Stop-Process -Name halyardd -Force
+            Start-Sleep 1
+            if (Online) { throw "traffic flowed after the service process was killed" }
+            "service process killed, block holds: ok"
+            Start-Sleep 6
+            if ((Get-Service HalyardDaemon).Status -ne "Running") { throw "service did not restart after the crash" }
+
+            # Recovery without the service, from an elevated prompt.
+            Stop-Service HalyardDaemon
+            & $daemon recover | Out-Host
+            Start-Sleep 2
+            if (-not (Online)) { throw "'halyardd recover' did not lift the block" }
+            if ((GuardFilters) -gt 0) { throw "recover left WFP filters behind" }
+            "halyardd recover lifts the block and removes the filters: ok"
+            Start-Service HalyardDaemon
+            Start-Sleep 3
+            if (Online) { throw "'always' was not re-applied when the service started" }
+            "block re-applied at service start: ok"
+
+            & $cli set killSwitch off | Out-Null
+            Start-Sleep 2
+            if (-not (Online)) { throw "turning the kill switch off did not restore traffic" }
+            if ((GuardFilters) -gt 0) { throw "persistent filters left after turning 'always' off" }
+            "turning 'always' off removes the persistent filters: ok"
+          } finally {
+            # Never leave the runner offline, whatever failed above.
+            if (-not (Online)) { & $daemon recover | Out-Null }
+          }
+
+          # Uninstalling with 'always' on must not leave the machine offline.
           & $cli set killSwitch always | Out-Null
           Start-Sleep 2
-          & $cli status | Out-Host
-          if (Online) { throw "kill switch 'always' did not block traffic" }
-          "kill switch blocks traffic: ok"
-
-          # A stopped service must not leave the machine blocked.
-          Stop-Service HalyardDaemon
-          Start-Sleep 2
-          if (-not (Online)) { throw "traffic still blocked after the service stopped" }
-          "stopping the service lifts the block: ok"
-
-          Start-Service HalyardDaemon
-          Start-Sleep 3
-          if (Online) { throw "'always' was not re-applied when the service started" }
-          "block re-applied at service start: ok"
-
+          if (Online) { & $daemon recover | Out-Null; throw "kill switch 'always' did not block traffic (second time)" }
           $un = Get-ChildItem "$env:ProgramFiles\Halyard VPN\Uninstall*.exe" | Select-Object -First 1
           Start-Process $un.FullName -ArgumentList "/S" -Wait
           Start-Sleep 5
           if (Get-Service HalyardDaemon -ErrorAction SilentlyContinue) { throw "service still installed" }
           if (-not (Online)) { throw "traffic blocked after uninstall" }
-          "uninstall removes the service and the block: ok"
+          if ((GuardFilters) -gt 0) { & $daemon recover | Out-Null; throw "persistent WFP filters left after uninstall" }
+          "uninstall removes the service, the block and the persistent filters: ok"

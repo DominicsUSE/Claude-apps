@@ -19,6 +19,7 @@ import (
 	"golang.zx2c4.com/wireguard/windows/tunnel"
 	"golang.zx2c4.com/wireguard/windows/tunnel/firewall"
 
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/wfpguard"
 	"github.com/DominicsUSE/Claude-apps/halyard/internal/wgconf"
 )
 
@@ -38,17 +39,56 @@ import (
 // the user chose so), it opens its own WFP session that blocks all traffic
 // except loopback, DHCP, neighbour discovery and the daemon itself.
 //
-// Limitation (documented): the blocked state lives in a dynamic WFP session,
-// so it lasts as long as the daemon process. The service restarts itself
-// within seconds after a crash and reapplies it, and it is applied at boot
-// when the service starts, but there is a short window at boot and after a
-// crash. Persistent/boot-time WFP filters are on the roadmap.
+// With the kill switch on "always" the daemon also installs the persistent
+// guard (internal/wfpguard): WFP filters stored by the Base Filtering Engine
+// that block everything but loopback, DHCP, neighbour discovery and the two
+// Halyard services, at boot, after a crash and with the service stopped.
+// While connected, permits for the tunnel adapter are added to the guard's
+// sublayer in a dynamic session, so they vanish if the daemon dies.
+// With "on", the blocked state is the dynamic session only: it lasts as long
+// as the daemon process.
 
 type winBackend struct {
 	mu       sync.Mutex
 	exe      string
 	blocking bool
 	up       bool
+	guard    bool // persistent guard wanted
+	tunPerm  *wfpguard.Tunnel
+}
+
+func (b *winBackend) SetPersistent(on bool) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if on {
+		if err := wfpguard.Install(); err != nil {
+			return fmt.Errorf("persistent kill switch: %w", err)
+		}
+		b.guard = true
+		if b.up && b.tunPerm == nil {
+			return b.permitTunnelLocked()
+		}
+		return nil
+	}
+	b.tunPerm.Close()
+	b.tunPerm = nil
+	b.guard = false
+	return wfpguard.Remove()
+}
+
+func (b *winBackend) permitTunnelLocked() error {
+	a, err := driver.OpenAdapter(InterfaceName)
+	if err != nil {
+		return fmt.Errorf("tunnel adapter: %w", err)
+	}
+	luid := a.LUID()
+	a.Close()
+	t, err := wfpguard.PermitTunnel(uint64(luid))
+	if err != nil {
+		return fmt.Errorf("permit tunnel through the persistent kill switch: %w", err)
+	}
+	b.tunPerm = t
+	return nil
 }
 
 func New(stateDir string) (Backend, error) {
@@ -145,6 +185,14 @@ func (b *winBackend) Up(cfg *wgconf.Config, ep netip.AddrPort, opts Options) err
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	// The persistent guard blocks the new adapter too until it is permitted.
+	if b.guard || wfpguard.Installed() {
+		b.guard = true
+		if err := b.permitTunnelLocked(); err != nil {
+			removeService(m)
+			return err
+		}
+	}
 	// The tunnel's own firewall is active now; hand over from the blocked state.
 	if b.blocking {
 		firewall.DisableFirewall()
@@ -181,6 +229,8 @@ func (b *winBackend) Down() error {
 	defer m.Disconnect()
 	removeService(m)
 	conf.DeleteName(InterfaceName)
+	b.tunPerm.Close()
+	b.tunPerm = nil
 	b.up = false
 	return nil
 }
@@ -237,7 +287,7 @@ func (b *winBackend) Unblock() error {
 func (b *winBackend) Protections() Protections {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	p := Protections{Blocking: b.blocking}
+	p := Protections{Blocking: b.blocking || (!b.up && wfpguard.Installed())}
 	m, err := mgr.Connect()
 	if err != nil {
 		return p
