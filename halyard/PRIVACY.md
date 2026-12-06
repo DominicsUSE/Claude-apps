@@ -122,7 +122,15 @@ Not implemented. Findings of the investigation:
   (a live image with WireGuard, nftables, Unbound and `halyard-node`), and a way to deliver
   the node token and key at boot without a disk.
 - **Current state:** `provision-node.sh` keeps logs in RAM and wipes client state from
-  memory, but the OS, the node key and the token are on disk. The app shows such servers as
+  memory, but the OS, the node key and the token are on disk. Services run with
+  `LimitCORE=0`. The optional `--reduce-persistence` profile also turns off swap and core
+  dumps for the whole system and mounts `/tmp` and `/var/tmp` as tmpfs.
+  `halyard-persistence-report` prints what can still reach the disk on a given machine
+  (swap, core dumps, journal storage, tmp mounts, key files). It reduces what lands on disk;
+  it does not make the server RAM-only, and Halyard does not describe it so.
+- **Works at €0:** the reduced profile works on the home server and any VPS. A true
+  RAM-boot image would need a second machine or a provider that allows custom images; it
+  was not built. The app shows such servers as
   disk-based. A server's `diskless` claim is covered by its root certificate, so it can only
   be shown if the holder of the offline root key signed it.
 

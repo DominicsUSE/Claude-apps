@@ -135,23 +135,29 @@ Stated plainly, because a VPN that overstates itself is worse than none.
   not yet on a real home connection and router.
 - **Not independently audited.** No third party has reviewed this code or infrastructure.
 - **Windows was not tested by hand.** Development happened on Linux. Windows code is
-  compiled, vetted and exercised by a CI smoke test on a real Windows runner, which passes:
-  install, state folder permissions, kill switch blocks traffic, stopping the service lifts
-  it, starting it re-applies it, uninstall removes the service and restores the network. The full end-to-end suite
-  runs on Linux only.
-- **Windows kill switch gap at boot and after a crash.** Halyard's firewall rules live in a
-  Windows Filtering Platform *dynamic session* owned by the service: they disappear if the
-  service crashes, and do not exist before the service starts at boot. The service restarts
-  automatically and re-applies them within seconds, but packets can leave in that window.
-  The Linux kill switch persists across a crash of the service.
+  compiled, vetted and exercised by a CI smoke test on a GitHub-hosted Windows runner:
+  install, state folder permissions, the persistent kill switch (packet capture, service
+  stop and crash, recovery, uninstall); details in [docs/testing.md](docs/testing.md). No
+  real VPN connection is made on Windows in CI. The full end-to-end suite runs on Linux only.
+- **Windows kill switch before the firewall engine starts.** With "On", the rules live in a
+  Windows Filtering Platform *dynamic session* owned by the service and vanish if it stops
+  or crashes, until it restarts (seconds). With "Always", Halyard also installs persistent
+  filters that survive a service stop, a crash and a reboot; Windows restores them when its
+  Base Filtering Engine starts, early in boot. Before that moment nothing is filtered. A
+  reboot is not exercised in CI. To get the network back without the app, see
+  `RECOVERY.txt` in the install folder (`halyardd.exe recover`, as administrator). The Linux
+  kill switch persists across a crash of the service.
 - **No per-app split tunneling.** Doing it safely needs a WFP callout driver on Windows,
   which must be signed by Microsoft. Halyard offers "allow local network" (Linux) and
   route exclusions (Linux) instead. On Windows, neither is offered yet.
 - **No OpenVPN.** WireGuard only.
 - **No obfuscation.** WireGuard traffic is recognisable; networks that block VPNs (and
   countries like Russia, China and Iran) will block Halyard.
-- **Updates are not signed yet.** CI builds the installer, but there is no code-signing
-  certificate and no auto-updater. Install only builds you produced or verified.
+- **No Authenticode signature, no auto-updater.** Windows will warn about the installer.
+  Releases can carry an offline signature (`halyard-root release-sign`), checked with
+  `halyard verify-release`, plus SHA-256 sums and a CI provenance attestation; the installer
+  refuses to install an older version over a newer one. Install only builds you produced
+  or verified.
 - **IPv6 end-to-end checks** could not run on the development machine (no IPv6 kernel
   stack). They pass in CI.
 - **Sleep/wake** is handled by the same dead-tunnel detection as any outage, but was not
@@ -289,11 +295,14 @@ link to an authenticator app). Store them in a password manager. Back up
 
 Create the offline root key on your own computer, not on the server, and keep it there
 (a USB stick you store away is better). Clients pin its public key; it signs each server's
-identity, so even someone who takes over the control plane cannot relabel servers:
+identity, so even someone who takes over the control plane cannot relabel or invent servers:
 
 ```bash
-halyard-control root-init -out /media/usb/halyard-root.key
+halyard-root init -dir /media/usb/halyard-root
 ```
+
+`halyard-root` refuses to run on a machine with Halyard server files. It never uses the
+network.
 
 The admin API listens only on the server's `127.0.0.1:8444`. From your computer:
 
@@ -332,25 +341,39 @@ logging off, journald in RAM-only mode, and the `halyard-node` systemd service. 
 node reports healthy (its public key is then known), certify it with the offline root key
 and enable it:
 
-```bash
-deploy/halyard-admin node-show lt-vno-001 > lt.json
-```
+On the node, make a certificate request (ID and WireGuard public key, nothing secret):
 
 ```bash
-halyard-control node-cert -root /media/usb/halyard-root.key -node lt.json > lt-cert.json
+sudo halyard-node -config /etc/halyard-node/config.json -cert-request lt-vno-001 > lt-req.json
 ```
+
+Copy it to the offline machine, write what you certify in `lt-claims.json` (see
+`halyard-root` without arguments for the fields; `locationBasis` says who vouches for the
+location: `operator` for your own statement), and sign:
+
+```bash
+halyard-root sign -dir /media/usb/halyard-root -request lt-req.json -claims lt-claims.json > lt-cert.json
+```
+
+Back on your computer, upload the certificate and the new revocation list, then enable:
 
 ```bash
 deploy/halyard-admin node-patch lt-vno-001 lt-cert.json
 ```
 
 ```bash
+deploy/halyard-admin revocations /media/usb/halyard-root/revocations.json
+```
+
+```bash
 deploy/halyard-admin node-enable lt-vno-001
 ```
 
-`node-cert` prints what it signs; check the country and hosting type before you trust it.
-Renew certificates before they expire (365 days by default) and after a node's key changes:
-an uncertified server disappears from clients that pin the root key.
+`halyard-root sign` prints what it signs; check the country and hosting type before you
+trust it. Renew certificates before they expire (365 days by default) and re-sign the
+revocation list before it expires (`halyard-root crl`, 90 days). If a node's WireGuard key
+changes, the control plane disables the node; certify the new key and enable it again. To
+withdraw a server, `halyard-root revoke -serial N` and upload the revocation list.
 
 A node appears in the app only while it is **enabled and sends a healthy heartbeat** (every
 20 seconds; listed while the last one is under 90 seconds old). A node that dies drops out

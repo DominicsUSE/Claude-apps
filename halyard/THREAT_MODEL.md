@@ -61,9 +61,11 @@ orders to hosting companies and ISPs, compromised devices) that no VPN can rule 
 | --- | --- | --- |
 | Control plane (root on it) | account HMACs, device keys, node tokens' hashes, pepper, list-signing key; can deny service, revoke and add devices | a server clients will use; any traffic; past client IPs (none stored) |
 | One VPN node | traffic and IPs of users connected to it from now on; all device public keys | other nodes, the control plane's admin API, accounts, the root key |
-| Node token only | peer list; can report that node's load and (if enabled) address | traffic: without the node's WireGuard private key, clients cannot be impersonated |
+| Node token only | peer list; can report that node's load and (if enabled) address | traffic: without the node's WireGuard private key, clients cannot be impersonated. Reporting another key disables the node (tested end to end) |
 | Admin credentials only | nothing without also getting onto the server (admin API is loopback-only) | |
-| Root key | can certify servers, but they must also be listed by the control plane | anything else |
+| Root key (offline, `halyard-root`) | can certify servers, but they must also be listed by the control plane | anything else |
+| Release key (offline) | can sign a release manifest users would accept with `halyard verify-release` | an installed client: there are no automatic updates |
+| CI (GitHub Actions) | can build a malicious installer with a valid provenance attestation | the offline release signature |
 | User's device | that user's VPN access and traffic | other users |
 
 ## 4. Recovery
@@ -82,8 +84,13 @@ orders to hosting companies and ISPs, compromised devices) that no VPN can rule 
   Root-certified servers stay trustworthy because the root key was never on the control plane.
   Accounts survive only if the store and pepper are known to be untampered; otherwise create
   new accounts.
-- **Root key lost or exposed:** make a new one, certify all nodes again, ship `rootKeys`
-  with the new key. Certificates expire (default one year), which limits an old key's reach.
+- **Single certificate wrong or a server withdrawn:** `halyard-root revoke -serial N`,
+  upload the revocation list. Clients refuse it at the next list refresh.
+- **Root key lost or exposed:** make a new one with `halyard-root init`, certify all nodes
+  again, ship `rootKeys` with both keys during the changeover. If the old key may be in
+  someone else's hands, publish its self-revocation (`halyard-root revoke-root`, upload
+  with `halyard-admin revocations`): clients stop trusting it permanently and remember that.
+  Certificates expire (default one year), which limits an old key's reach either way.
 - **Device lost:** revoke it from another device or with `halyard-admin revoke <public key>`.
 
 ## 5. Multihop

@@ -22,6 +22,8 @@ certificate purchase, a plan upgrade or paid API use without the owner's explici
 | download.wireguard.com | WireGuardNT driver DLL, fetched in CI and verified by hash and signature | €0 | none | none |
 | Go module proxy, npm registry | build dependencies | €0 | none | none |
 | Electron download (GitHub releases) | desktop app runtime at build time | €0 | none | none |
+| A second computer or a live USB system you already have | the offline root key and the release-signing key (`halyard-root`) | €0 | none | none. A USB stick you own is enough; no hardware security module is needed or bought |
+| GitHub artifact attestations (Sigstore) | build provenance for CI artifacts | €0 | free for public repositories | none; no payment method is involved |
 | Let's Encrypt | **not used** by the home setup | €0 | needs a domain name you control | A domain costs money. The home setup uses a private certificate authority instead, which clients pin |
 
 ## Optional free services

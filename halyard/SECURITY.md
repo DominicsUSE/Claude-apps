@@ -1,7 +1,8 @@
 # Halyard security
 
 Halyard has **not** had an independent security audit. This page describes the design, what
-has been checked, and how to report problems.
+has been checked, and how to report problems. The findings of the second internal review and
+the status of each are in [SECURITY_AUDIT_ROUND_2.md](SECURITY_AUDIT_ROUND_2.md).
 
 ## Reporting a vulnerability
 
@@ -21,12 +22,22 @@ Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
   IPC is a named pipe (`D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)`: SYSTEM, administrators
   and interactively logged-on users) or a Unix socket (`0660`, group `halyard`).
 - The kill switch fails closed: the firewall block goes up **before** the tunnel is changed,
-  stays up through reconnects, failover, failed connects and a crash of the service (Linux),
-  and a protection that cannot be enabled is an error, never a silent downgrade.
+  stays up through reconnects, failover, failed connects and a crash of the service, and a
+  protection that cannot be enabled is an error, never a silent downgrade. With "Always",
+  Windows gets persistent WFP filters that stay through a service stop, crash and reboot
+  (from the moment the Base Filtering Engine starts; see the limitations); `halyardd recover`
+  removes them.
+- "Lock protection" (optional) makes every weakening change (kill switch down, local network
+  or trusted networks allowed, excluded ranges, custom configs) require an administrator;
+  the service checks the caller's token or uid, not anything the caller sends.
+- On Windows the CLI refuses a pipe not served by SYSTEM or an elevated administrator. The
+  desktop app does not check this yet (Node has no API for the pipe's server process).
 - The server list is signed with Ed25519; clients pin the public key(s) and reject unsigned,
   re-signed, expired (6 h) or tampered lists. Malformed entries in a signed list are dropped.
-  A list older than the one in use is refused, so a captured old list cannot be replayed to
-  bring back a removed server or key.
+  A list older than the highest one ever accepted is refused, also after a restart or a
+  deleted cache (the high-water marks live in the protected key store), so a captured old
+  list cannot be replayed to bring back a removed server or key. If the control plane cannot
+  be reached, a cached list is used for at most 72 hours past its expiry.
 - With root keys pinned (`rootKeys`), each server also needs a certificate from the
   operator's **offline** root key covering its identity, country, hosting type, diskless
   claim and WireGuard key. A taken-over control plane can still sign lists but cannot
@@ -39,7 +50,10 @@ Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
 **Control plane**
 
 - HTTPS only (Let's Encrypt or your certificate). Plain HTTP exists only behind an explicit
-  `-insecure-http` flag for local tests.
+  `-insecure-http` flag for local tests; clients refuse a non-https control plane URL.
+- A node whose heartbeat reports a different WireGuard key than the enrolled one is
+  disabled until an operator acts (a stolen node token cannot move a server), and a disabled
+  node gets no peers. Admin login is limited per address and per name.
 - Account numbers, node tokens and admin tokens are stored as HMAC-SHA256 with a secret
   pepper; comparisons are constant time.
 - The admin API is served only on a separate listener, by default `127.0.0.1:8444`; the
@@ -61,6 +75,12 @@ Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
 - systemd sandboxing (`ProtectSystem=strict`, minimal capabilities, `NoNewPrivileges`).
 - If the agent stops, the WireGuard interface is removed, so a node that no longer syncs
   cannot keep accepting revoked keys.
+- `LimitCORE=0` on the services; `provision-node.sh --reduce-persistence` also turns off swap
+  and core dumps system-wide and puts `/tmp` on tmpfs; `halyard-persistence-report` lists
+  what can still reach the disk. This does not make a server RAM-only.
+- If the control plane refuses a node (401/403), the node drops all peers. If the control
+  plane is unreachable, the node keeps its last peer set, so revocations made meanwhile take
+  effect only when it can sync again (or when the agent stops).
 - Short memory: an idle client's address is wiped from WireGuard after 5 minutes, NAT
   entries expire after 1 hour idle (instead of 5 days), DNS answers after at most 1 hour;
   logs are in RAM. Details in [PRIVACY.md](PRIVACY.md).
@@ -75,8 +95,10 @@ Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
 | Check | Where |
 | --- | --- |
 | Unit tests with the race detector | CI (Linux), every push |
-| End-to-end tests: leaks, kill switch, failover, access control, compromise scenarios, server-side retention, unexpected destinations (66 checks, IPv4 and IPv6 where available). What they prove: [docs/testing.md](docs/testing.md) | CI (Linux) and locally: [tests/e2e-report.md](tests/e2e-report.md) |
-| Windows install, kill switch and uninstall smoke test | CI (Windows) |
+| End-to-end tests: leaks, kill switch, failover, access control, compromise scenarios (relabelled, invented and revoked servers, stolen node token, replayed certificate, root key location), server-side retention, no domain names in logs, unexpected destinations (IPv4 and IPv6 where available). What they prove: [docs/testing.md](docs/testing.md) | CI (Linux) and locally: [tests/e2e-report.md](tests/e2e-report.md) |
+| Windows install, persistent kill switch (packet capture, filter state, service stop and crash, recovery, uninstall) | CI (Windows), on a GitHub-hosted runner. A reboot is not tested there |
+| Offline tools: root signing, revocation, release signing and downgrade refusal (`tests/offline-tools.sh`) | CI and locally |
+| CycloneDX SBOM; actions pinned by commit SHA; tools pinned by version; gitleaks by checksum | CI |
 | govulncheck (known Go vulnerabilities) | CI |
 | staticcheck, go vet | CI and locally: clean |
 | gosec (high severity) | CI and locally: clean. Path findings (G703) are excluded because those paths come from the operator's own command-line flags; integer conversions that were checked are annotated |
@@ -101,6 +123,10 @@ During development these found and fixed, among others:
   pairs on the server (now 1 hour);
 - the node's speed-test server using Go's default error log, which writes tunnel addresses;
 - `caFile` accepted from any file a user could write;
+- round 2 ([SECURITY_AUDIT_ROUND_2.md](SECURITY_AUDIT_ROUND_2.md)): the root key on the
+  home server, a stolen node token able to move a server, IPv6 tunnel traffic accepted
+  inbound by the Linux client, no kill switch on forwarded traffic, an unbounded rate
+  limiter, a protection gap during a service restart, a frozen expired list;
 - a signed but older server list being accepted again (replay);
 - a control plane able to relabel a server's country or hosting type unnoticed (now covered
   by offline root certificates).
@@ -125,10 +151,13 @@ does not replace code signing, and it says nothing about whether that commit is 
 ## Not done yet
 
 - Independent audit (code and infrastructure).
-- Code signing of the Windows installer and binaries; signed auto-updates.
-- Reproducible builds.
+- Authenticode code signing of the Windows installer and binaries (costs money; see
+  COSTS.md). Releases can be signed offline with `halyard-root release-sign` and checked with
+  `halyard verify-release`; there are no automatic updates.
+- Reproducible builds (builds use `-trimpath`, but nobody has compared two builds).
 - Fuzzing of the config parser and the control plane's JSON handlers.
-- Persistent (boot-time) Windows firewall filters; see the README's limitations.
+- Windows filters before the Base Filtering Engine starts (WFP boot-time filters): the gap
+  from early boot until BFE runs is not covered.
 - RAM-only servers ([PRIVACY.md](PRIVACY.md#ram-only-servers)).
 - Remote attestation of what a server runs: today nobody outside can verify a server's
   software or that its retention settings are in effect.
@@ -141,10 +170,12 @@ does not replace code signing, and it says nothing about whether that commit is 
   (`GET /v1/admin/audit`).
 - Rotate node tokens after provisioning, and whenever someone with access leaves.
 - Use different hosting providers for multihop entry and exit servers.
-- Create the root key on a machine that is not a server (`halyard-control root-init`), keep
-  it offline, and sign server certificates there. Pin its public key in clients
-  (`rootKeys`). The home setup creates it at `/root/halyard-home/root.key`: move it off the
-  server after setup.
+- Create the root key with `halyard-root init` on a machine that is not a server, keep it
+  offline, and sign server certificates there. Pin its public key in clients (`rootKeys`).
+  Older home setups made a root key on the server; `home-server.sh` now revokes and deletes
+  it and asks for the public key of an offline root.
+- Keep the release-signing key (`halyard-root release-init`) offline too, separate from CI.
+- Run `halyard-persistence-report` on each server; consider `--reduce-persistence`.
 - Leave the admin listener on loopback; reach it with `ssh -L 8444:127.0.0.1:8444`.
 - Watch the journal for `halyard-integrity` warnings.
 - Home server: forward only UDP 51820/51821 and the control plane's TCP port; leave UPnP

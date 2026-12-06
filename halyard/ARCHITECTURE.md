@@ -36,10 +36,23 @@ app at an address that is not a real server, but cannot certify a server's ident
 relabelled country or a new key fails the root check. Addresses are deliberately not in the
 certificate so home servers can change address without the root key.
 
-`halyard-control root-init -out FILE` creates the root key; `halyard-control node-cert`
-signs one server's certificate (valid 365 days by default). Clients pin root public keys
-with `rootKeys` in `halyard.json` (or `-roots`). Without pinned root keys the app behaves as
-before and trusts the list key alone.
+The root key is made and used only by `halyard-root`, on a machine that is not part of the
+network (it refuses to run where Halyard server files exist). Certificate requests (server ID
+and WireGuard public key, from `halyard-node -cert-request`) go to it as files; certificates
+and a signed revocation list come back the same way. Certificates (format v2) carry a serial
+number unique per root, an expiry, the claims shown to users and a `locationBasis`
+(operator, provider, independent, unknown). The revocation list has a monotonic number and
+can revoke single serials, every older certificate of a server (`nodeMinSerial`, set
+automatically on re-certification), or the root itself (`revoke-root`). Clients remember the
+highest list serial, revocation number and certificate serial per server in their key
+store, so an older list, revocation list or certificate is refused even after a restart.
+Clients pin root public keys with `rootKeys` in `halyard.json` (or `-roots`); several can be
+pinned for a root rotation. Without pinned root keys the app trusts the list key alone and
+shows servers as uncertified.
+
+Versions before December 2026 created the root key on the home server. `home-server.sh` now
+revokes such a key (`revoke-root`), destroys it and requires the public key of a new offline
+root.
 
 ## Connecting, step by step
 
