@@ -219,6 +219,11 @@ jobs:
             pktmon etl2txt "$env:TEMP\cap.etl" -o "$env:TEMP\cap.txt" | Out-Null
             (Select-String -Path "$env:TEMP\cap.txt" -Pattern "1\.1\.1\.1").Count
           }
+          # Watchdog: if anything below hangs while the runner is blocked,
+          # the runner cannot report and the job never ends. A one-shot
+          # SYSTEM task restores the network after 6 minutes regardless.
+          $at = (Get-Date).AddMinutes(6).ToString("HH:mm")
+          schtasks /create /tn HalyardCIRecover /tr "`"$daemon`" recover" /sc once /st $at /ru SYSTEM /f | Out-Host
           $ctl = CapturedTo1111
           if ($ctl -lt 1) { throw "control capture saw no packets to 1.1.1.1 while online: the capture method does not work" }
           "control capture while online: $ctl packet lines to 1.1.1.1"
@@ -288,6 +293,7 @@ jobs:
           if (-not (Online)) { throw "traffic blocked after uninstall" }
           if ((GuardFilters) -gt 0) { & $daemon recover | Out-Null; throw "persistent WFP filters left after uninstall" }
           "uninstall removes the service, the block and the persistent filters: ok"
+          schtasks /delete /tn HalyardCIRecover /f | Out-Null
 
       # Whatever happened above (including a timeout), do not leave the
       # runner offline: the persistent filters outlive the step.
