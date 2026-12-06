@@ -17,7 +17,9 @@ func TestEchoLatency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.Received != 20 || l.LossPct != 0 || l.AvgMs <= 0 {
+	// Loopback round trips are far below a millisecond; Windows' monotonic
+	// clock can be too coarse to see them, so 0 is a valid measurement here.
+	if l.Received != 20 || l.LossPct != 0 || l.AvgMs < 0 || l.MinMs > l.AvgMs {
 		t.Fatalf("%+v", l)
 	}
 }

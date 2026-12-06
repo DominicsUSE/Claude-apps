@@ -1,0 +1,14 @@
+# gitleaks configuration: the default rules, plus two documented exceptions.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known non-secrets"
+regexTarget = "secret"
+regexes = [
+  # The example private key from the wg(8) manual page, used only in test
+  # fixtures for config parsing and rejection. It protects nothing.
+  '''^yAnz5TF\+lXXJte14tji3zlMNq\+hd2rYUIgJBgB3fBmk=$''',
+  # The name of WireGuard's cipher, matched by the generic key rule.
+  '''^ChaCha20-Poly1305$''',
+]
