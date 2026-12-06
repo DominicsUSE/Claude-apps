@@ -176,7 +176,9 @@ jobs:
       # the service, the named pipe and the WFP kill switch.
       - name: Smoke test (install, persistent kill switch, crash, recovery, uninstall)
         shell: pwsh
+        timeout-minutes: 12
         run: |
+          function Step($m) { "[$(Get-Date -Format HH:mm:ss)] $m" | Out-Host }
           $setup = Get-ChildItem halyard/desktop/dist/Halyard-VPN-Setup-*.exe | Select-Object -First 1
           Start-Process $setup.FullName -ArgumentList "/S" -Wait
           $dir = "$env:ProgramFiles\Halyard VPN\resources\daemon"
@@ -236,12 +238,14 @@ jobs:
             "default route while blocked: $($route.InterfaceAlias) via $($route.NextHop) (blocked by WFP, not by routing)"
 
             # 'always' must outlive the service: stop it, then kill it.
+            Step "stopping the service"
             Stop-Service HalyardDaemon
             Start-Sleep 2
             if (Online) { throw "traffic flowed after the service stopped with 'always'" }
             "service stopped, block holds: ok"
             Start-Service HalyardDaemon
             Start-Sleep 3
+            Step "killing the service process"
             Stop-Process -Name halyardd -Force
             Start-Sleep 1
             if (Online) { throw "traffic flowed after the service process was killed" }
@@ -250,6 +254,7 @@ jobs:
             if ((Get-Service HalyardDaemon).Status -ne "Running") { throw "service did not restart after the crash" }
 
             # Recovery without the service, from an elevated prompt.
+            Step "stopping the service for recover"
             Stop-Service HalyardDaemon
             & $daemon recover | Out-Host
             Start-Sleep 2
@@ -276,12 +281,24 @@ jobs:
           Start-Sleep 2
           if (Online) { & $daemon recover | Out-Null; throw "kill switch 'always' did not block traffic (second time)" }
           $un = Get-ChildItem "$env:ProgramFiles\Halyard VPN\Uninstall*.exe" | Select-Object -First 1
+          Step "uninstalling"
           Start-Process $un.FullName -ArgumentList "/S" -Wait
           Start-Sleep 5
           if (Get-Service HalyardDaemon -ErrorAction SilentlyContinue) { throw "service still installed" }
           if (-not (Online)) { throw "traffic blocked after uninstall" }
           if ((GuardFilters) -gt 0) { & $daemon recover | Out-Null; throw "persistent WFP filters left after uninstall" }
           "uninstall removes the service, the block and the persistent filters: ok"
+
+      # Whatever happened above (including a timeout), do not leave the
+      # runner offline: the persistent filters outlive the step.
+      - name: Restore network after the smoke test
+        if: always()
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          foreach ($p in "$env:ProgramFiles\Halyard VPN\resources\daemon\halyardd.exe", "halyard/desktop/resources/halyardd.exe") {
+            if (Test-Path $p) { & $p recover; break }
+          }
 
   # Build provenance: a signed statement (Sigstore, free for public
   # repositories) that these files were built by this workflow from this
