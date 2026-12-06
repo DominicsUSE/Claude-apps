@@ -34,6 +34,37 @@ certificate purchase, a plan upgrade or paid API use without the owner's explici
 | api.ipify.org, icanhazip.com | `check-home-network.sh` asks one of them for your public address | €0, no account | none | none. They learn your IP address |
 | Cloudflare trace and speed test, Google DNS, Quad9 | the app's privacy check and optional speed test, only when you run them | €0, no account | none | none. See [PRIVACY.md](PRIVACY.md) for what they learn |
 
+## Privacy: what €0 can and cannot buy
+
+The surveillance-resistance work added no costs. Every protection below runs on the
+software and machines already listed:
+
+| Protection | Cost |
+| --- | --- |
+| Admin API on loopback only, reached through SSH | €0 (OpenSSH, already on every server) |
+| Offline root key and server certificates | €0 (Ed25519 in the Go standard library; a USB stick you own) |
+| Server-list replay protection, `caFile` ownership check | €0 |
+| VPN servers forgetting client addresses; shorter NAT and DNS cache lifetimes | €0 (kernel and Unbound settings) |
+| Integrity tripwire | €0 (systemd timer, `sha256sum`) |
+| Build checksums and provenance attestations | €0: GitHub's artifact attestations (Sigstore) are free for public repositories (checked December 2026). If the repository becomes private they need a paid GitHub plan; the CI step would then fail rather than charge, and can be removed |
+
+What €0 can buy, and what it cannot:
+
+| You get at €0 | Needs infrastructure someone else operates (usually paid) |
+| --- | --- |
+| Protection on untrusted networks (cafés, hotels, airports): they cannot read or change your traffic, see your DNS queries or the sites you visit | Hiding your home IP from the sites you visit |
+| Kill switch, DNS and IPv6 leak protection, signed and certified server list | Hiding your browsing destinations from your home ISP |
+| A personal server whose logs and retention you control yourself | Multihop through two **independently operated** servers (different operators, providers and ideally countries); two machines you run at home and at a friend's are only partly independent |
+| | More than one exit country |
+| | Any resistance to traffic correlation (partial at best, even with paid multihop) |
+
+A friend's or relative's machine in another country (`community`) moves your exit there at
+€0, with their explicit agreement: sites and your ISP then see their connection instead of
+yours. It is not anonymous either: your friend's ISP sees the traffic, and your friend could.
+
+Halyard will not use free public proxies, free VPN servers or anyone else's machine without
+consent to add exits: their operators are unknown, so they would make privacy worse.
+
 ## Investigated and not used
 
 These could add countries, but each needs payment details or does not fit a VPN. Using any

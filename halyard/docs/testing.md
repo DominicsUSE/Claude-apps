@@ -14,11 +14,15 @@ cd desktop && npm test                   # desktop security properties
 redacted printing), the key store (permissions, atomic writes), server list signing (pinned
 keys, expiry, tampering, malformed entries), TOTP (RFC 6238 vectors, replay), the control
 plane API (account and device lifecycle, node listing only when enabled and healthy, RBAC,
-audit chain tamper detection), DNS filtering, latency and speed probes, and server selection.
+audit chain tamper detection, admin API absent from the public listener, admin removal), DNS
+filtering, latency and speed probes, server selection, offline root certificates (a changed
+country, hosting type, diskless claim or key invalidates them; expiry; wrong root), the
+client refusing uncertified servers and older lists, the `caFile` ownership check, and the
+node forgetting idle clients (only received traffic counts as activity).
 
 **End-to-end test** (`tests/e2e.sh`): real WireGuard between Linux network namespaces with a
-simulated ISP that counts packets by type. Latest runs: 58 of 58 passed in CI (with IPv6) before
-the planned-location check was added; 57 passed and 2 skipped locally after it (no IPv6 kernel). See
+simulated ISP that counts packets by type. Latest local run: 66 of 66 passed (IPv6 checks
+skipped: the dev kernel has no IPv6; CI runs them). See
 [tests/e2e-report.md](../tests/e2e-report.md) for the list. It covers the requested leak and
 failure tests:
 
@@ -36,7 +40,28 @@ failure tests:
 
 Also: key rotation (old key removed from servers), DNS tracker blocking, multihop (exit sees
 only the entry server), tampered server list rejected, malicious configs rejected, no private
-key in logs, no client IP in the control plane's data.
+key in logs, no client IP in the control plane's data or log.
+
+## What the privacy and security tests prove
+
+Each line says what a passing test shows and, as plainly, what it does not.
+
+| Area | Test | Proves | Does not prove |
+| --- | --- | --- | --- |
+| IPv4 leaks | ISP counts every non-WireGuard packet from the client: connected, failover, crash, blocked, multihop | in these situations, on Linux, nothing left outside the tunnel | the same on Windows (shared logic, different firewall code); leaks through other software that bypasses the OS firewall |
+| IPv6 leaks | same for IPv6 | as above, when the kernel has IPv6 (CI) | IPv6 behaviour of real ISPs and routers |
+| DNS leaks | ISP DNS counter is zero; resolver answers come from the server; direct queries to outside resolvers are blocked | apps using the system resolver or plain DNS cannot leak queries | DNS over HTTPS inside browsers (it goes through the tunnel like any HTTPS, but to the browser's provider, not Halyard's resolver) |
+| Kill switch failures | server killed, service killed with `kill -9`, every server down, chosen country unavailable | traffic stays blocked and the state is reported as blocked, never "connected" | reboot before the service starts on Windows (no persistent filters yet) |
+| Unexpected disconnection | dead-server detection and failover; deliberate disconnect in "on" and "always" modes | detection in about 20 s with no leak meanwhile | real sleep/wake and Wi-Fi changes |
+| Unauthorised access | admin paths answer 404 on the public port; a node token gets 401 on the admin API; the service's socket is closed to other users | these doors are shut as configured | absence of bugs in the code behind them; SSH and OS hardening of real servers |
+| Configuration tampering | tampered and re-signed lists rejected; scripts in imported configs rejected; older list refused (unit) | the client verifies what it is given | safety if the operator's own keys are stolen |
+| Server compromise | the control plane relabels a server's country: the client drops it; restored to its certified identity, it is accepted again | a taken-over control plane cannot change what the app shows about a certified server | anything about a taken-over VPN server itself, which sees its live traffic; see [THREAT_MODEL.md](../THREAT_MODEL.md) |
+| Key exposure | logs grepped for the private key; key file mode 0600; account number not stored in plaintext; key rotation removes the old key from the servers | keys are not written where the tests look | protection against malware running as the user or administrator |
+| Excessive retention | an idle client's IP vanishes from both servers' WireGuard state (about 60 s with the test's 45 s setting); no client IP in node logs, the control plane's store or its log, even after a TLS error | the servers forget what the tests look for, when configured as tested | what a hosting provider or ISP records on its own network; what a modified server keeps |
+| Unexpected external communication | the ISP records every destination the client sends to outside the tunnel; it must be only this network's control plane and servers | the service and CLI contact nothing else during the whole run | the desktop app (not run in this test; its CSP forbids connections and is checked in `desktop/test`); the optional privacy check and Cloudflare speed test, which are not run here |
+
+Not testable here at all: whether a real operator configured servers as documented. Users
+have to trust the operator for that, or run their own server.
 
 **Windows smoke test** (CI, real Windows runner): installer installs the service; the CLI
 reaches it over the named pipe; kill switch "always" blocks internet access; stopping the

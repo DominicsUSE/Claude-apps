@@ -36,6 +36,12 @@ location, and your ISP sees the traffic leaving home. It hides your activity fro
 you are on, not from your ISP or the sites you visit. It adds one location (your home's
 country), not many.
 
+Put plainly: a home server is **network security**, not anonymity. Your ISP sees the
+encrypted connection arrive at home and everything leaving home afterwards; sites see your
+home IP; your dynamic DNS name points at your home; and there is no independent exit
+between you and the sites you visit. Privacy from your ISP and from sites needs a server
+run somewhere else, by someone else ([COSTS.md](COSTS.md#privacy-what-0-can-and-cannot-buy)).
+
 **What you need**
 
 - A Linux machine that can stay on: an old PC or laptop, a Raspberry Pi 4/5, or a Linux VM
@@ -85,7 +91,8 @@ country), not many.
   router; many routers have it, some do not. It is pointless at home anyway.
 - Your upload speed at home is your VPN download speed elsewhere.
 - Exposed to the internet: WireGuard (silent to anyone without a key) and the control plane
-  over TLS with rate limiting and no open registration. Keep the machine updated
+  over TLS with rate limiting and no open registration. The admin API is not exposed: run
+  `halyard-admin` on the server or through `ssh -N -L 8444:127.0.0.1:8444`. Keep the machine updated
   (`unattended-upgrades`).
 - Day-to-day administration: [`deploy/halyard-admin`](deploy/halyard-admin) (`login`,
   `health`, `account-add`, `revoke`, `node-token`, `planned-set`, `audit`, ...).
@@ -112,9 +119,11 @@ country), not many.
 | Privacy check | Shows your public IPv4/IPv6 and which DNS resolver answers for you, run only when you ask. |
 | Accounts | Optional, anonymous 16-digit account numbers. No email, no name, no payment data. Or import your own WireGuard config. |
 | Per-device keys | Generated on the device, rotated on a schedule, revocable. The private key never leaves the device. |
-| Control plane | Signed server list, node registry with health and load, key distribution, revocation, admin roles with TOTP, tamper-evident audit log. |
-| Server agent | Syncs device keys, reports load, DNS filtering resolver, latency and speed endpoints, multihop forwarding. |
-| Windows installer | NSIS installer built by CI, installs the service; uninstalling removes service and firewall rules. |
+| Control plane | Signed server list, node registry with health and load, key distribution, revocation, admin roles with TOTP, tamper-evident audit log. Admin API only on a loopback listener, reached through SSH. |
+| Server certificates | Each server's country, hosting type, diskless claim and key are signed by an offline root key; the app drops servers whose certificate does not match, and refuses an older server list than the one it has. |
+| Short server memory | VPN servers forget an idle client's IP address after 5 minutes, NAT entries after 1 hour, DNS answers after 1 hour; logs in RAM. Checked by the end-to-end test. |
+| Server agent | Syncs device keys, reports load, DNS filtering resolver, latency and speed endpoints, multihop forwarding, integrity tripwire. |
+| Windows installer | NSIS installer built by CI, installs the service; uninstalling removes service and firewall rules. Published with SHA-256 checksums and a signed build provenance attestation ([verify](SECURITY.md#verifying-a-windows-build)). |
 | Light and dark themes | Yes. |
 
 ## Known limitations
@@ -278,19 +287,37 @@ It prints three secrets **once**: the list-signing public key (put it in client 
 link to an authenticator app). Store them in a password manager. Back up
 `/var/lib/halyard-control/signing.key` and `pepper` offline.
 
+Create the offline root key on your own computer, not on the server, and keep it there
+(a USB stick you store away is better). Clients pin its public key; it signs each server's
+identity, so even someone who takes over the control plane cannot relabel servers:
+
+```bash
+halyard-control root-init -out /media/usb/halyard-root.key
+```
+
+The admin API listens only on the server's `127.0.0.1:8444`. From your computer:
+
+```bash
+ssh -N -L 8444:127.0.0.1:8444 you@api.example.net
+```
+
 Account registration is closed by default. `-open-registration` lets anyone create an
 anonymous account (pair it with rate limiting; there is no payment system yet).
 
 ### 2. A node
 
-Log in as an admin and add the node; the response contains its node token:
+With the SSH tunnel open, log in and add the node (`node.json` holds `{"id":"lt-vno-001",
+"country":"LT","countryName":"Lithuania","city":"Vilnius","physicalCountry":"LT","lat":54.69,
+"lon":25.28,"ipv4":"203.0.113.10","ipv6":"2001:db8::10","port":51820,"pingPort":51821,
+"multihopPort":52001,"provider":"Example Hosting","ownership":"rented"}`); it prints the node
+token once:
 
 ```bash
-curl -s -X POST https://api.example.net/v1/admin/session -d '{"name":"owner","token":"<admin token>","totp":"123456"}'
+deploy/halyard-admin login owner
 ```
 
 ```bash
-curl -s -X POST https://api.example.net/v1/admin/nodes -H "Authorization: Bearer <session>" -d '{"id":"lt-vno-001","country":"LT","countryName":"Lithuania","city":"Vilnius","physicalCountry":"LT","lat":54.69,"lon":25.28,"ipv4":"203.0.113.10","ipv6":"2001:db8::10","port":51820,"pingPort":51821,"multihopPort":52001,"provider":"Example Hosting","ownership":"rented"}'
+deploy/halyard-admin node-add node.json
 ```
 
 On the new server:
@@ -302,11 +329,28 @@ sudo deploy/provision-node.sh --id lt-vno-001 --control https://api.example.net 
 The script installs WireGuard, nftables (NAT, and a forward policy that stops clients from
 reaching each other, the host or private and metadata addresses), Unbound with query
 logging off, journald in RAM-only mode, and the `halyard-node` systemd service. When the
-node reports healthy, enable it:
+node reports healthy (its public key is then known), certify it with the offline root key
+and enable it:
 
 ```bash
-curl -s -X PATCH https://api.example.net/v1/admin/nodes/lt-vno-001 -H "Authorization: Bearer <session>" -d '{"enabled":true}'
+deploy/halyard-admin node-show lt-vno-001 > lt.json
 ```
+
+```bash
+halyard-control node-cert -root /media/usb/halyard-root.key -node lt.json > lt-cert.json
+```
+
+```bash
+deploy/halyard-admin node-patch lt-vno-001 lt-cert.json
+```
+
+```bash
+deploy/halyard-admin node-enable lt-vno-001
+```
+
+`node-cert` prints what it signs; check the country and hosting type before you trust it.
+Renew certificates before they expire (365 days by default) and after a node's key changes:
+an uncertified server disappears from clients that pin the root key.
 
 A node appears in the app only while it is **enabled and sends a healthy heartbeat** (every
 20 seconds; listed while the last one is under 90 seconds old). A node that dies drops out
@@ -381,16 +425,25 @@ Summary; the full per-component data inventory is in [PRIVACY.md](PRIVACY.md).
 - **No IP addresses stored** by the control plane: it writes no access log, and the rate
   limiter keys requests by an HMAC of the IP with a salt that changes daily, held only in
   memory. The end-to-end test checks that the client's address never appears in the store.
+- **Short memory on VPN servers:** an idle client's IP address is wiped from WireGuard
+  after 5 minutes (normally it stays until the interface goes down), NAT entries after 1
+  hour idle instead of 5 days, DNS cache entries after at most 1 hour. The end-to-end test
+  checks that the client's address disappears from both servers.
 - **Minimal account data:** a random number (stored hashed), devices (public key, tunnel
   address, creation date). No email, name, payment, or connection times.
 - **Separation:** the control plane never carries VPN traffic, and VPN nodes never receive
   account data: a node gets a list of public keys, not who they belong to.
-- **No telemetry, analytics or crash reporting** in the app or service. The optional
+- **Optional local history:** "Don't keep a list of recently used servers" deletes the
+  Recent list on your computer and stops recording it.
+- **No telemetry, analytics or crash reporting** in the app or service. The end-to-end test
+  checks that the client sends nothing to any address but the network's own servers. The optional
   diagnostic log stays in memory on your computer; you copy it out yourself.
 - **Every external service the app contacts**, and when, is listed in
   [PRIVACY.md](PRIVACY.md#external-services) and on the About page.
 
-Halyard never claims to make you anonymous, untraceable or unhackable.
+Halyard never claims to make you anonymous, untraceable or unhackable. What a VPN server,
+its hosting provider and the ISPs on each side can still see, and what multihop does and
+does not change, is in [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ## Security tests
 
@@ -410,9 +463,13 @@ The end-to-end test builds a small internet in Linux network namespaces: a clien
 ISP router that counts every packet by type, two VPN nodes, the control plane and a web/DNS
 host. It runs real WireGuard and then tries to break things: kills servers, kills the
 service with `kill -9`, changes the client's IP, rotates keys, turns on multihop, feeds it a
-tampered server list and malicious configs. The ISP's counters must show **zero** plaintext or
-DNS packets leaving the client at every step. Latest results: **58 of 58 passed** in CI (Ubuntu, IPv4 and IPv6); 56 passed and 2
-skipped locally (no IPv6 kernel support on the dev machine). Report:
+tampered server list and malicious configs, relabels a server from the control plane, and
+tries the admin API from places it should not work. The ISP's counters must show **zero**
+plaintext or DNS packets leaving the client at every step, and no destination other than the
+network's own servers. It also checks that the servers forget the client's IP address.
+Latest local run: **66 of 66 passed** (IPv6 checks skipped: no IPv6 kernel on the dev
+machine; CI runs them). What each test proves and does not prove:
+[docs/testing.md](docs/testing.md#what-the-privacy-and-security-tests-prove). Report:
 [tests/e2e-report.md](tests/e2e-report.md).
 
 CI also runs govulncheck, staticcheck, gosec, `npm audit`, gitleaks, and a Windows smoke test

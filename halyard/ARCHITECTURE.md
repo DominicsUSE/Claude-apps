@@ -7,12 +7,39 @@
 | Desktop app (`desktop/`) | user's computer | normal user | the service, over local IPC only |
 | `halyardd` service | user's computer | SYSTEM / root | control plane (HTTPS), VPN nodes (WireGuard, UDP probes) |
 | `halyard` CLI | user's computer | member of `halyard` group / admin | the service |
-| `halyard-control` | one small server | unprivileged user, port 443 | clients and nodes, HTTPS |
+| `halyard-control` | one small server | unprivileged user, port 443 (public) and 127.0.0.1:8444 (admin) | clients and nodes, HTTPS; operators only through the loopback admin listener |
 | `halyard-node` | each VPN server | `CAP_NET_ADMIN` | control plane (HTTPS), clients (WireGuard) |
 
 Separation is deliberate: the control plane knows accounts and device keys but carries no
 traffic and keeps no connection records; nodes carry traffic but know no accounts. Admin
-access is only on the control plane.
+access is only on the control plane, and only from its own host (reach it through an SSH
+tunnel). What each part can see, and what an attacker who takes it over gains, is in
+[THREAT_MODEL.md](THREAT_MODEL.md).
+
+## Trust chain
+
+```
+offline root key (operator's laptop or USB stick, never on a server)
+  └─ signs each server's certificate: id, country, physical country, city,
+     hosting type, diskless claim, WireGuard public key, expiry
+online list key (control plane)
+  └─ signs the server list every few hours: addresses, load, certificates
+client
+  ├─ checks the list signature against pinned list keys and its expiry
+  ├─ refuses a list older than the one it already has (replay)
+  └─ drops every server whose certificate does not match the pinned root key
+```
+
+The list key must be online to keep the list fresh, so it is the weaker of the two. Someone
+who takes over the control plane can sign lists, take servers out of them, or point the
+app at an address that is not a real server, but cannot certify a server's identity: a
+relabelled country or a new key fails the root check. Addresses are deliberately not in the
+certificate so home servers can change address without the root key.
+
+`halyard-control root-init -out FILE` creates the root key; `halyard-control node-cert`
+signs one server's certificate (valid 365 days by default). Clients pin root public keys
+with `rootKeys` in `halyard.json` (or `-roots`). Without pinned root keys the app behaves as
+before and trusts the list key alone.
 
 ## Connecting, step by step
 
@@ -20,7 +47,8 @@ access is only on the control plane.
    everything except: loopback, the control plane, the VPN servers' WireGuard and probe
    ports, DHCP/neighbour discovery, and (if allowed) the local network.
 2. **Server list.** Fetched from the control plane if older than 10 minutes; Ed25519
-   signature checked against pinned keys; expiry checked.
+   signature checked against pinned keys; expiry checked; never older than the list already
+   in use; servers without a valid root certificate dropped.
 3. **Device key.** Created on first use in the OS key store; the public key is registered
    with the control plane, which assigns tunnel addresses.
 4. **Choice.** Up to three candidates ranked by `latency × (1 + 2·(load/100)²) + loss + recent
@@ -68,11 +96,19 @@ blocked state.
 
 ## Control plane API
 
-Public: `GET /v1/relays` (signed list), `POST /v1/accounts`, `GET/POST /v1/devices`,
-`PUT/DELETE /v1/devices/{key}` (rotate/revoke, authenticated by account number).
-Nodes: `GET /v1/node/peers`, `POST /v1/node/heartbeat` (node token).
-Admin: `POST /v1/admin/session` (token + TOTP), nodes CRUD, token rotation, device
-revocation, audit log. Storage is a single JSON file written atomically, sized for
+Public listener (port 443, `-listen`): `GET /v1/relays` (signed list), `POST /v1/accounts`,
+`GET/POST /v1/devices`, `PUT/DELETE /v1/devices/{key}` (rotate/revoke, authenticated by
+account number). Nodes: `GET /v1/node/peers`, `POST /v1/node/heartbeat` (node token).
+`/v1/admin/*` does not exist here.
+
+Admin listener (`-admin-listen`, default `127.0.0.1:8444`; plain HTTP is allowed only on a
+loopback address, anything else needs `-cert`/`-key`): `POST /v1/admin/session` (token +
+TOTP), nodes CRUD including certificates, token rotation, device revocation, planned
+locations, admin accounts, audit log. `deploy/halyard-admin` talks to it; from another
+machine use `ssh -L 8444:127.0.0.1:8444 control-host`.
+
+Every response carries `Cache-Control: no-store`; request bodies are capped at 64 KiB; no
+access log is written and Go's server error log is discarded (it would print client IPs). Storage is a single JSON file written atomically, sized for
 thousands of users; a larger network would move it to PostgreSQL behind the same store
 interface.
 
@@ -91,4 +127,18 @@ Each server also says who controls the machine, shown on every row: `home` (your
 hardware on a home connection), `community` (someone else's machine, run with their
 permission), `free-tier` (a free cloud plan), `rented`, `colocated` or `owned`. The control
 plane rejects any other value. A home node can be allowed to report a new public address
-(dynamic DNS); every change is in the audit log.
+(dynamic DNS); every change is in the audit log, without the address.
+
+## What a VPN server keeps, and for how long
+
+| State | Lifetime |
+| --- | --- |
+| A client's last IP and port, handshake time, counters (WireGuard) | until 5 minutes after the client stops sending (`forgetAfterSeconds`); the node then removes and re-adds the peer. Only received traffic counts, so the server's own retries to a departed client do not keep it alive |
+| NAT connection tracking | idle TCP 1 hour (Linux default 5 days), UDP streams 60 s |
+| DNS cache (Unbound) | at most 1 hour per name, 5 minutes for negative answers; no query log |
+| System journal | RAM only, 32 MB, 1 day |
+
+`provision-node.sh` also installs `halyard-integrity`: a SHA-256 baseline of the node's
+binaries, configuration, firewall and unit files, checked every 15 minutes by a systemd timer.
+A change is written to the journal. It catches careless tampering; an attacker with root can
+switch it off, so it is a tripwire, not a defence.
