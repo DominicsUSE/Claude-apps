@@ -22,7 +22,7 @@
 #     off; Halyard's DNS filter sits in front of it on the tunnel addresses.
 #   - journald in volatile mode (logs in RAM, capped) and no persistent
 #     connection logging. This is NOT a diskless/RAM-only server: the OS,
-#     the node key and token are on disk. See docs/privacy.md.
+#     the node key and token are on disk. See PRIVACY.md.
 set -euo pipefail
 
 ID="" CONTROL="" TOKEN="" BIN="" CA="" PUBIF="" HOMEHOST="" CTLPORT=""
@@ -71,12 +71,19 @@ net.ipv4.ip_forward = 1
 net.ipv6.conf.all.forwarding = 1
 net.ipv4.conf.all.rp_filter = 1
 net.ipv4.tcp_syncookies = 1
+# The connection-tracking table maps each client's tunnel address to the
+# sites it talks to, for as long as an entry lives. The default keeps an idle
+# established TCP entry for 5 days; keep it for 1 hour (an idle connection
+# longer than that must reconnect).
+net.netfilter.nf_conntrack_tcp_timeout_established = 3600
+net.netfilter.nf_conntrack_udp_timeout_stream = 60
 net.ipv4.conf.all.accept_redirects = 0
 net.ipv6.conf.all.accept_redirects = 0
 net.ipv4.conf.all.send_redirects = 0
 kernel.kptr_restrict = 2
 kernel.dmesg_restrict = 1
 SYS
+modprobe nf_conntrack 2>/dev/null || true
 sysctl -q --system
 
 # --- firewall -----------------------------------------------------------
@@ -86,6 +93,9 @@ sysctl -q --system
 # On a home machine the rules go in their own table and leave the rest of the
 # ruleset alone (a packet must pass every table, so nothing else is weakened).
 NFTFILE=/etc/nftables.conf HEAD="flush ruleset" CTLRULE="" HOMENAT=""
+# multihop entry ports; a home server is never a multihop entry
+MHRULE="udp dport 52000-52999 accept"
+[ -z "$HOMEHOST" ] || MHRULE=""
 if [ -n "$HOMEHOST" ]; then
   NFTFILE=/etc/halyard-node/firewall.nft
   HEAD="table inet halyard_node
@@ -118,7 +128,10 @@ table inet halyard_node {
     meta l4proto ipv6-icmp accept
     tcp dport 22 ct state new limit rate 10/minute accept
     $CTLRULE
-    udp dport { 51820, 51821, 52000-52999 } accept
+    udp dport 51820 accept
+    # latency probe: rate limited so it cannot be used to reflect traffic
+    udp dport 51821 limit rate 200/second burst 50 packets accept
+    $MHRULE
     iifname "wg0" udp dport { 53, 7 } accept
     iifname "wg0" tcp dport { 53, 8080 } accept
   }
@@ -208,6 +221,9 @@ server:
   hide-identity: yes
   hide-version: yes
   qname-minimisation: yes
+  # The cache holds the names everyone looked up; cap how long it can.
+  cache-max-ttl: 3600
+  cache-max-negative-ttl: 300
   harden-glue: yes
   harden-dnssec-stripped: yes
   auto-trust-anchor-file: "/var/lib/unbound/root.key"
@@ -228,10 +244,53 @@ systemctl restart systemd-journald
 systemctl disable --now rsyslog 2>/dev/null || true
 rm -rf /var/log/journal
 
+# --- integrity check ----------------------------------------------------
+# Records hashes of the agent, its unit, config and firewall now, and checks
+# them every 15 minutes, logging a warning on any change. It catches careless
+# or automated tampering; an attacker with root can also change the checker,
+# so it is a tripwire, not a guarantee.
+install -d -m 0700 /var/lib/halyard-integrity
+cat > /usr/local/sbin/halyard-integrity <<'SH'
+#!/bin/sh
+# usage: halyard-integrity baseline|check
+set -eu
+B=/var/lib/halyard-integrity/baseline
+FILES="/usr/local/bin/halyard-node /etc/systemd/system/halyard-node.service /etc/halyard-node/config.json /etc/nftables.conf /etc/halyard-node/firewall.nft /etc/unbound/unbound.conf.d/halyard.conf /etc/sysctl.d/90-halyard.conf /usr/local/sbin/halyard-integrity"
+hashes() { for f in $FILES; do [ -e "$f" ] && sha256sum "$f"; done; }
+case ${1:-check} in
+  baseline) hashes > "$B"; chmod 0600 "$B"; echo "integrity baseline recorded" ;;
+  check)
+    if ! hashes | cmp -s - "$B"; then
+      logger -p auth.warning -t halyard-integrity "WARNING: Halyard node files changed since the baseline:"
+      hashes | diff "$B" - | logger -p auth.warning -t halyard-integrity
+      exit 1
+    fi ;;
+esac
+SH
+chmod 0755 /usr/local/sbin/halyard-integrity
+cat > /etc/systemd/system/halyard-integrity.service <<'UNIT'
+[Unit]
+Description=Check Halyard node files against their recorded hashes
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/halyard-integrity check
+UNIT
+cat > /etc/systemd/system/halyard-integrity.timer <<'UNIT'
+[Unit]
+Description=Check Halyard node files every 15 minutes
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15min
+[Install]
+WantedBy=timers.target
+UNIT
+
 # --- service ------------------------------------------------------------
 install -m 0644 "$(dirname "$0")/halyard-node.service" /etc/systemd/system/halyard-node.service
 systemctl daemon-reload
 systemctl enable --now halyard-node
+/usr/local/sbin/halyard-integrity baseline
+systemctl enable --now halyard-integrity.timer
 sleep 2
 systemctl --no-pager status halyard-node | head -5
 echo

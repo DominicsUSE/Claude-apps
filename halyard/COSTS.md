@@ -32,7 +32,7 @@ certificate purchase, a plan upgrade or paid API use without the owner's explici
 | DuckDNS | dynamic DNS under duckdns.org | €0 | 5 subdomains per account | none known |
 | Your router's built-in DDNS | same | €0 | depends on the router; some offer only paid providers | do not pick a paid provider in the router menu |
 | api.ipify.org, icanhazip.com | `check-home-network.sh` asks one of them for your public address | €0, no account | none | none. They learn your IP address |
-| Cloudflare trace and speed test, Google DNS, Quad9 | the app's privacy check and optional speed test, only when you run them | €0, no account | none | none. See [docs/privacy.md](docs/privacy.md) for what they learn |
+| Cloudflare trace and speed test, Google DNS, Quad9 | the app's privacy check and optional speed test, only when you run them | €0, no account | none | none. See [PRIVACY.md](PRIVACY.md) for what they learn |
 
 ## Investigated and not used
 

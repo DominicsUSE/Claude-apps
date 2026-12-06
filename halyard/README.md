@@ -17,8 +17,8 @@ measure or receive from a real server.
 - [Privacy protections](#privacy-protections) · [Security tests](#security-tests)
 - [Infrastructure cost](#infrastructure-cost)
 
-More detail: [architecture](docs/architecture.md), [privacy and data inventory](docs/privacy.md),
-[security](SECURITY.md), [threat model](docs/threat-model.md), [locations and Russia](docs/locations.md),
+More detail: [architecture](ARCHITECTURE.md), [privacy and data inventory](PRIVACY.md),
+[security](SECURITY.md), [threat model](THREAT_MODEL.md), [locations and Russia](docs/locations.md),
 [costs](docs/costs.md), [testing](docs/testing.md), [transparency report](docs/transparency-report.md),
 [dependency licenses](docs/licenses.md).
 
@@ -149,7 +149,7 @@ Stated plainly, because a VPN that overstates itself is worse than none.
   tested on real hardware.
 - **Servers are not diskless.** The provisioning script keeps logs in RAM and writes no
   connection logs, but the operating system, keys and token are on disk. See
-  [privacy](docs/privacy.md#ram-only-servers).
+  [privacy](PRIVACY.md#ram-only-servers).
 
 ## How a VPN works, and how Halyard does it
 
@@ -171,7 +171,7 @@ What a VPN does **not** do: it does not make you anonymous. The VPN server sees 
 traffic goes (that is why Halyard keeps no traffic logs and why choosing an operator you trust
 matters), sites can still identify you by logins, cookies and browser fingerprinting, and an
 observer who can watch both ends can correlate timing. See
-[traffic analysis](docs/privacy.md#what-a-vpn-cannot-hide).
+[traffic analysis](PRIVACY.md#what-a-vpn-cannot-hide).
 
 ```
  desktop app ──named pipe / unix socket──▶ halyardd (service, privileged)
@@ -259,7 +259,7 @@ on every push and uploads the installer.
 ## Deploy a VPN server
 
 Two pieces: one control plane, and any number of nodes. Full walkthrough with costs:
-[docs/costs.md](docs/costs.md); privacy settings: [docs/privacy.md](docs/privacy.md).
+[docs/costs.md](docs/costs.md); privacy settings: [PRIVACY.md](PRIVACY.md).
 
 ### 1. Control plane (once)
 
@@ -374,7 +374,7 @@ active device keys (checked every 10 seconds; revoked keys are removed within th
 
 ## Privacy protections
 
-Summary; the full per-component data inventory is in [docs/privacy.md](docs/privacy.md).
+Summary; the full per-component data inventory is in [PRIVACY.md](PRIVACY.md).
 
 - **No traffic, DNS or browsing logs** anywhere. The node agent and the resolver are
   configured not to log queries; journald on nodes is RAM-only and capped.
@@ -388,7 +388,7 @@ Summary; the full per-component data inventory is in [docs/privacy.md](docs/priv
 - **No telemetry, analytics or crash reporting** in the app or service. The optional
   diagnostic log stays in memory on your computer; you copy it out yourself.
 - **Every external service the app contacts**, and when, is listed in
-  [docs/privacy.md](docs/privacy.md#external-services) and on the About page.
+  [PRIVACY.md](PRIVACY.md#external-services) and on the About page.
 
 Halyard never claims to make you anonymous, untraceable or unhackable.
 

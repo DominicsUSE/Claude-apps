@@ -28,6 +28,10 @@
 #     its address when the dynamic DNS name changes
 #   - one account for you, and a client bundle for the Windows app
 #
+# Administration is never exposed: the admin API listens on 127.0.0.1:8444
+# only (use SSH to reach it). An offline root key certifies the VPN server's
+# identity, location and key; clients reject servers it has not certified.
+#
 # Secrets are printed once, at the end, and are not written to any log:
 # the admin token, the TOTP secret and the account number. Put them in a
 # password manager. The CA private key stays in /root/halyard-home (0600) for
@@ -110,7 +114,7 @@ install -d /etc/systemd/system/halyard-control.service.d
 cat > /etc/systemd/system/halyard-control.service.d/home.conf <<UNIT
 [Service]
 ExecStart=
-ExecStart=/usr/local/bin/halyard-control serve -dir $D -listen :$PORT -cert /etc/halyard-control/tls.pem -key /etc/halyard-control/tls.key
+ExecStart=/usr/local/bin/halyard-control serve -dir $D -listen :$PORT -admin-listen 127.0.0.1:8444 -cert /etc/halyard-control/tls.pem -key /etc/halyard-control/tls.key
 AmbientCapabilities=
 CapabilityBoundingSet=
 UNIT
@@ -121,6 +125,9 @@ API="https://$HOST:$PORT"
 LOCAL=(curl -sS --max-time 10 --noproxy '*' --cacert $H/ca.pem --resolve "$HOST:$PORT:127.0.0.1")
 for _ in $(seq 20); do "${LOCAL[@]}" "$API/healthz" >/dev/null 2>&1 && break; sleep 0.5; done
 "${LOCAL[@]}" "$API/healthz" >/dev/null || { journalctl -u halyard-control -n 20 --no-pager; exit 1; }
+# The admin API exists only on this machine's loopback address.
+ADM="http://127.0.0.1:8444"
+ADMC=(curl -sS --max-time 10 --noproxy '*')
 
 if [ -z "$NEWADMIN" ]; then
   echo "The control plane was already set up. Log in with your existing owner token:"
@@ -140,7 +147,7 @@ PY
 fi
 jget() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 SESSION=$(printf '{"Name":"owner","Token":"%s","TOTP":"%s"}' "$ATOK" "$CODE" \
-  | "${LOCAL[@]}" -X POST "$API/v1/admin/session" --data-binary @- | jget session)
+  | "${ADMC[@]}" -X POST "$ADM/v1/admin/session" --data-binary @- | jget session)
 AUTH="Authorization: Bearer $SESSION"
 
 echo "== VPN node $ID"
@@ -148,8 +155,8 @@ install -d -m 0700 /etc/halyard-node
 [ -s /etc/halyard-node/wg.key ] || ( umask 077; wg genkey > /etc/halyard-node/wg.key )
 NODEPUB=$(wg pubkey < /etc/halyard-node/wg.key)
 TOKFILE=$(mktemp); chmod 0600 "$TOKFILE"
-if "${LOCAL[@]}" -H "$AUTH" "$API/v1/admin/nodes" | grep -q "\"id\":\"$ID\""; then
-  "${LOCAL[@]}" -X POST -H "$AUTH" "$API/v1/admin/nodes/$ID/token" -d '{}' | jget nodeToken > "$TOKFILE"
+if "${ADMC[@]}" -H "$AUTH" "$ADM/v1/admin/nodes" | grep -q "\"id\":\"$ID\""; then
+  "${ADMC[@]}" -X POST -H "$AUTH" "$ADM/v1/admin/nodes/$ID/token" -d '{}' | jget nodeToken > "$TOKFILE"
 else
   python3 - "$ID" "$CC" "$CNAME" "$CITY" "$WAN" "$NODEPUB" <<'PY' > "$H/node.json"
 import json, sys
@@ -158,9 +165,20 @@ print(json.dumps({"id": i, "country": cc, "physicalCountry": cc, "countryName": 
   "ipv4": ip, "port": 51820, "pingPort": 51821, "publicKey": pub,
   "provider": "Home internet connection", "ownership": "home", "protocols": ["wireguard"]}))
 PY
-  "${LOCAL[@]}" -X POST -H "$AUTH" "$API/v1/admin/nodes" --data-binary @"$H/node.json" | jget nodeToken > "$TOKFILE"
+  "${ADMC[@]}" -X POST -H "$AUTH" "$ADM/v1/admin/nodes" --data-binary @"$H/node.json" | jget nodeToken > "$TOKFILE"
 fi
-"${LOCAL[@]}" -X PATCH -H "$AUTH" "$API/v1/admin/nodes/$ID" -d '{"enabled":true,"dynamicAddress":true}' >/dev/null
+"${ADMC[@]}" -X PATCH -H "$AUTH" "$ADM/v1/admin/nodes/$ID" -d '{"enabled":true,"dynamicAddress":true}' >/dev/null
+
+echo "== Certifying the node with an offline root key"
+# Clients accept only servers certified by this key, so even someone who
+# takes over the control plane cannot add a server or swap its key.
+if [ ! -f $H/root.key ]; then
+  /usr/local/bin/halyard-control root-init -out $H/root.key | tail -1 > $H/root.pub
+fi
+ROOTPUB=$(cat $H/root.pub)
+"${ADMC[@]}" -H "$AUTH" "$ADM/v1/admin/nodes" | python3 -c 'import json,sys; print(json.dumps([n for n in json.load(sys.stdin) if n["id"]==sys.argv[1]][0]))' "$ID" > $H/node-current.json
+/usr/local/bin/halyard-control node-cert -root $H/root.key -node $H/node-current.json -days 365 > $H/node-cert.json
+"${ADMC[@]}" -X PATCH -H "$AUTH" "$ADM/v1/admin/nodes/$ID" --data-binary @$H/node-cert.json >/dev/null
 "$HERE/provision-node.sh" --id "$ID" --control "https://127.0.0.1:$PORT" --token-file "$TOKFILE" \
   --binary "$BINDIR/halyard-node" --ca $H/ca.pem --home-hostname "$HOST" --control-port "$PORT"
 shred -u "$TOKFILE" 2>/dev/null || rm -f "$TOKFILE"
@@ -168,21 +186,21 @@ shred -u "$TOKFILE" 2>/dev/null || rm -f "$TOKFILE"
 echo "== Waiting for the node to report in"
 online=0
 for _ in $(seq 30); do
-  if "${LOCAL[@]}" -H "$AUTH" "$API/v1/admin/nodes" | python3 -c 'import json,sys; sys.exit(0 if any(n["online"] for n in json.load(sys.stdin)) else 1)'; then online=1; break; fi
+  if "${ADMC[@]}" -H "$AUTH" "$ADM/v1/admin/nodes" | python3 -c 'import json,sys; sys.exit(0 if any(n["online"] for n in json.load(sys.stdin)) else 1)'; then online=1; break; fi
   sleep 2
 done
 [ $online = 1 ] && echo "node $ID is online" || echo "WARNING: node not online yet: journalctl -u halyard-node"
 
 ACCT=""
 if [ -n "$NEWADMIN" ]; then
-  ACCT=$("${LOCAL[@]}" -X POST -H "$AUTH" "$API/v1/admin/accounts" -d '{}' | jget account)
+  ACCT=$("${ADMC[@]}" -X POST -H "$AUTH" "$ADM/v1/admin/accounts" -d '{}' | jget account)
 fi
 
 echo "== Client bundle"
 cp $H/ca.pem $H/client/ca.pem
-python3 - "$API" "$PUB" <<'PY' > $H/client/halyard.json
+python3 - "$API" "$PUB" "$ROOTPUB" <<'PY' > $H/client/halyard.json
 import json, sys
-print(json.dumps({"controlURL": sys.argv[1], "pinnedKeys": [sys.argv[2]],
+print(json.dumps({"controlURL": sys.argv[1], "pinnedKeys": [sys.argv[2]], "rootKeys": [sys.argv[3]],
                   "caFile": "C:\\ProgramData\\Halyard\\ca.pem"}, indent=2))
 PY
 cp "$HERE/home-client-setup.ps1" $H/client/ 2>/dev/null || true
@@ -202,6 +220,12 @@ Then log in in the app with the account number below.
 
 Test from outside your home (phone hotspot): connect, then run the app's
 privacy check. It should show $WAN as your address.
+
+Administration is only reachable on this machine (127.0.0.1:8444). From your
+computer: ssh -N -L 8444:127.0.0.1:8444 <you>@<this machine>, then halyard-admin.
+
+Move $H/root.key to offline storage (a USB stick kept elsewhere) and delete it
+here. You need it only to certify a new or re-keyed server, once a year.
 TXT
 if [ -n "$NEWADMIN" ]; then
   cat <<TXT
@@ -212,6 +236,7 @@ if [ -n "$NEWADMIN" ]; then
   Admin token:                          $ATOK
   TOTP secret (add to an authenticator app): $ASEC
   List-signing public key (in halyard.json): $PUB
+  Root public key (in halyard.json):         $ROOTPUB
 ============================================================================
 TXT
 fi

@@ -46,7 +46,8 @@ type Server struct {
 	cfg       Config
 	st        *Store
 	limiter   *limiter
-	mux       *http.ServeMux
+	mux       *http.ServeMux // public: clients and nodes
+	adminMux  *http.ServeMux // private: administrators only, see Admin
 	listMu    sync.Mutex
 	cached    []byte
 	cacheAt   time.Time
@@ -66,8 +67,9 @@ func New(cfg Config, st *Store) *Server {
 	if cfg.DNSv4 == "" {
 		cfg.DNSv4, cfg.DNSv6 = "10.64.0.1", "fd68:616c::1"
 	}
-	s := &Server{cfg: cfg, st: st, limiter: newLimiter(), mux: http.NewServeMux()}
+	s := &Server{cfg: cfg, st: st, limiter: newLimiter(), mux: http.NewServeMux(), adminMux: http.NewServeMux()}
 	r := s.mux.HandleFunc
+	a := s.adminMux.HandleFunc
 	r("GET /v1/relays", s.limit(10, s.relays))
 	r("POST /v1/accounts", s.limit(1, s.createAccount))
 	r("GET /v1/devices", s.limit(5, s.account(s.listDevices)))
@@ -76,27 +78,40 @@ func New(cfg Config, st *Store) *Server {
 	r("DELETE /v1/devices/{key}", s.limit(5, s.account(s.removeDevice)))
 	r("GET /v1/node/peers", s.node(s.nodePeers))
 	r("POST /v1/node/heartbeat", s.node(s.nodeHeartbeat))
-	r("POST /v1/admin/session", s.limit(1, s.adminLogin))
-	r("GET /v1/admin/nodes", s.admin("auditor", s.adminListNodes))
-	r("POST /v1/admin/nodes", s.admin("operator", s.adminAddNode))
-	r("PATCH /v1/admin/nodes/{id}", s.admin("operator", s.adminPatchNode))
-	r("POST /v1/admin/nodes/{id}/token", s.admin("operator", s.adminRotateNodeToken))
-	r("DELETE /v1/admin/nodes/{id}", s.admin("operator", s.adminDeleteNode))
-	r("POST /v1/admin/accounts", s.admin("operator", s.adminCreateAccount))
-	r("POST /v1/admin/accounts/delete", s.admin("operator", s.adminDeleteAccount))
-	r("POST /v1/admin/devices/revoke", s.admin("operator", s.adminRevokeDevice))
-	r("PUT /v1/admin/planned/{id}", s.admin("operator", s.adminPutPlanned))
-	r("DELETE /v1/admin/planned/{id}", s.admin("operator", s.adminDeletePlanned))
-	r("GET /v1/admin/audit", s.admin("auditor", s.adminAudit))
+	a("POST /v1/admin/session", s.limit(1, s.adminLogin))
+	a("GET /v1/admin/nodes", s.admin("auditor", s.adminListNodes))
+	a("POST /v1/admin/nodes", s.admin("operator", s.adminAddNode))
+	a("PATCH /v1/admin/nodes/{id}", s.admin("operator", s.adminPatchNode))
+	a("POST /v1/admin/nodes/{id}/token", s.admin("operator", s.adminRotateNodeToken))
+	a("DELETE /v1/admin/nodes/{id}", s.admin("operator", s.adminDeleteNode))
+	a("POST /v1/admin/accounts", s.admin("operator", s.adminCreateAccount))
+	a("POST /v1/admin/accounts/delete", s.admin("operator", s.adminDeleteAccount))
+	a("POST /v1/admin/devices/revoke", s.admin("operator", s.adminRevokeDevice))
+	a("PUT /v1/admin/planned/{id}", s.admin("operator", s.adminPutPlanned))
+	a("DELETE /v1/admin/planned/{id}", s.admin("operator", s.adminDeletePlanned))
+	a("GET /v1/admin/audit", s.admin("auditor", s.adminAudit))
 	r("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	a("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	return s
 }
 
+// ServeHTTP is the public API: clients and nodes. Administrative endpoints
+// do not exist on it; they are served only by Admin, which the server binds
+// to a private address (loopback by default, reached over SSH).
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	serve(s.mux, w, r)
+}
+
+// Admin is the administrative API, for a private listener only.
+func (s *Server) Admin() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(s.adminMux, w, r) })
+}
+
+func serve(m *http.ServeMux, w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
-	s.mux.ServeHTTP(w, r)
+	m.ServeHTTP(w, r)
 }
 
 // ---- helpers ----
@@ -828,6 +843,20 @@ func (s *Server) adminAudit(w http.ResponseWriter, r *http.Request, _ string) {
 // AddAdmin creates an administrator and returns the token and TOTP secret.
 // It is run from the server's command line, never over the API, so the first
 // owner cannot be created remotely.
+// RemoveAdmin deletes an administrator, from the server's command line only
+// (stop the control plane first: the running server holds the store).
+// Existing sessions of that admin end with the restart.
+func (st *Store) RemoveAdmin(name string) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, ok := st.d.Admins[name]; !ok {
+		return errors.New("no such admin")
+	}
+	delete(st.d.Admins, name)
+	st.auditLocked("cli", "admin.remove", name)
+	return st.save()
+}
+
 func (st *Store) AddAdmin(pepper []byte, name, role string) (token, totpSecret string, err error) {
 	if _, ok := roles[role]; !ok {
 		return "", "", errors.New("role must be owner, operator or auditor")

@@ -22,6 +22,7 @@ import (
 type env struct {
 	t    *testing.T
 	srv  *httptest.Server
+	adm  *httptest.Server
 	st   *Store
 	pub  ed25519.PublicKey
 	path string
@@ -36,8 +37,10 @@ func setup(t *testing.T) *env {
 	}
 	s := New(Config{Pepper: []byte("test-pepper-0123456789"), SigningKey: priv, OpenRegistration: true, MaxDevices: 2}, st)
 	srv := httptest.NewServer(s)
+	adm := httptest.NewServer(s.Admin())
 	t.Cleanup(srv.Close)
-	return &env{t, srv, st, pub, path}
+	t.Cleanup(adm.Close)
+	return &env{t, srv, adm, st, pub, path}
 }
 
 func (e *env) do(method, path, auth string, body any, out any) int {
@@ -48,7 +51,11 @@ func (e *env) do(method, path, auth string, body any, out any) int {
 	} else {
 		rd = bytes.NewReader(nil)
 	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
+	base := e.srv.URL
+	if strings.HasPrefix(path, "/v1/admin/") {
+		base = e.adm.URL
+	}
+	req, _ := http.NewRequest(method, base+path, rd)
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
@@ -319,5 +326,47 @@ func TestAdminAccounts(t *testing.T) {
 	raw, _ = os.ReadFile(e.path)
 	if strings.Contains(string(raw), `"devices":{"`) {
 		t.Fatal("device of a deleted account kept")
+	}
+}
+
+// Administrative endpoints must not exist on the public listener, and the
+// client and node APIs must not exist on the private one.
+func TestAdminOnlyOnPrivateListener(t *testing.T) {
+	e := setup(t)
+	for _, p := range []string{"/v1/admin/session", "/v1/admin/nodes", "/v1/admin/accounts", "/v1/admin/audit"} {
+		res, err := http.Post(e.srv.URL+p, "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 404 && res.StatusCode != 405 {
+			t.Fatalf("public %s: %d", p, res.StatusCode)
+		}
+	}
+	for _, p := range []string{"/v1/relays", "/v1/node/peers", "/v1/devices"} {
+		res, err := http.Get(e.adm.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 404 {
+			t.Fatalf("private %s: %d", p, res.StatusCode)
+		}
+	}
+}
+
+func TestRemoveAdmin(t *testing.T) {
+	e := setup(t)
+	if _, _, err := e.st.AddAdmin([]byte("test-pepper-0123456789"), "mallory", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RemoveAdmin("mallory"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RemoveAdmin("mallory"); err == nil {
+		t.Fatal("second removal succeeded")
+	}
+	if c := e.do("POST", "/v1/admin/session", "", map[string]string{"Name": "mallory", "Token": "x", "TOTP": "000000"}, nil); c != 401 {
+		t.Fatalf("removed admin login: %d", c)
 	}
 }

@@ -10,7 +10,7 @@ Please include steps to reproduce. Do not test against servers you do not operat
 
 ## Security model in brief
 
-Full threat model: [docs/threat-model.md](docs/threat-model.md).
+Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
 
 **Client**
 

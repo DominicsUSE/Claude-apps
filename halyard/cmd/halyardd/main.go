@@ -28,15 +28,34 @@ var (
 	version           = "dev"
 	defaultControlURL = ""
 	defaultPinnedKeys = ""
+	defaultRootKeys   = ""
 )
 
 type fileConfig struct {
 	ControlURL string   `json:"controlURL"`
 	PinnedKeys []string `json:"pinnedKeys"`
 	CAFile     string   `json:"caFile"`
+	// RootKeys: offline keys that certify servers. When set, a server
+	// without a valid certificate is ignored even in a correctly signed list.
+	RootKeys []string `json:"rootKeys"`
 }
 
-func run(ctx context.Context, stateDir, control, pinned, ca string) error {
+func parseKeys(list []string) ([]ed25519.PublicKey, error) {
+	var keys []ed25519.PublicKey
+	for _, k := range list {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		pk, err := serverlist.ParsePublicKey(strings.TrimSpace(k))
+		if err != nil {
+			return nil, err
+		}
+		keys = append(keys, pk)
+	}
+	return keys, nil
+}
+
+func run(ctx context.Context, stateDir, control, pinned, roots, ca string) error {
 	if err := secureStateDir(stateDir); err != nil {
 		return fmt.Errorf("state folder: %w", err)
 	}
@@ -63,15 +82,26 @@ func run(ctx context.Context, stateDir, control, pinned, ca string) error {
 	} else if len(keysList) == 0 && defaultPinnedKeys != "" {
 		keysList = strings.Split(defaultPinnedKeys, ",")
 	}
-	var keys []ed25519.PublicKey
-	for _, k := range keysList {
-		pk, err := serverlist.ParsePublicKey(strings.TrimSpace(k))
-		if err != nil {
-			return err
-		}
-		keys = append(keys, pk)
+	keys, err := parseKeys(keysList)
+	if err != nil {
+		return err
 	}
-	if ca == "" {
+	rootList := fc.RootKeys
+	if roots != "" {
+		rootList = strings.Split(roots, ",")
+	} else if len(rootList) == 0 && defaultRootKeys != "" {
+		rootList = strings.Split(defaultRootKeys, ",")
+	}
+	rootKeys, err := parseKeys(rootList)
+	if err != nil {
+		return fmt.Errorf("root keys: %w", err)
+	}
+	if ca == "" && fc.CAFile != "" {
+		// An extra CA lets whoever controls the file impersonate the
+		// control plane: honour it only if an administrator wrote it.
+		if !trustedFile(fc.CAFile) {
+			return fmt.Errorf("caFile %s is not owned by an administrator", fc.CAFile)
+		}
 		ca = fc.CAFile
 	}
 	if control != "" && !strings.HasPrefix(control, "https://") && ca == "" {
@@ -81,7 +111,7 @@ func run(ctx context.Context, stateDir, control, pinned, ca string) error {
 	if err != nil {
 		return err
 	}
-	d, err := daemon.New(daemon.Options{StateDir: stateDir, ControlURL: strings.TrimRight(control, "/"), PinnedKeys: keys, CAFile: ca, Backend: be, Version: version})
+	d, err := daemon.New(daemon.Options{StateDir: stateDir, ControlURL: strings.TrimRight(control, "/"), PinnedKeys: keys, RootKeys: rootKeys, CAFile: ca, Backend: be, Version: version})
 	if err != nil {
 		return err
 	}
@@ -116,6 +146,7 @@ func main() {
 	stateDir := flag.String("state", defaultStateDir(), "state directory")
 	control := flag.String("control", "", "control plane URL (https://...)")
 	pinned := flag.String("pinned", "", "comma-separated base64 Ed25519 server-list signing keys")
+	roots := flag.String("roots", "", "comma-separated base64 Ed25519 root keys that certify servers (optional)")
 	ca := flag.String("ca", "", "extra CA certificate for the control plane (test networks only)")
 	sock := flag.String("socket", "", "IPC socket path (default "+ipc.Path+")")
 	flag.Parse()
@@ -124,7 +155,7 @@ func main() {
 	}
 	ctx, cancel := signalContext()
 	defer cancel()
-	if err := run(ctx, *stateDir, *control, *pinned, *ca); err != nil {
+	if err := run(ctx, *stateDir, *control, *pinned, *roots, *ca); err != nil {
 		log.Fatal(err)
 	}
 }

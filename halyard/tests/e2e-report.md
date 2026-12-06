@@ -1,8 +1,8 @@
 # Halyard end-to-end test report
 
-Run: 2026-12-06 19:53 UTC on Linux 6.18.44-fc-v1252. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
+Run: 2026-12-06 20:29 UTC on Linux 6.18.44-fc-v1252. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
 
-**57 passed, 0 failed, 2 skipped.**
+**66 passed, 0 failed, 2 skipped.**
 
 IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. The CI workflow runs them on a runner with IPv6.
 
@@ -17,6 +17,11 @@ IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. Th
 | PASS | device private key is stored with 0600 permissions |
 | PASS | server list is signed, verified and shows both real servers |
 | PASS | a planned location is listed as planned, apart from real servers |
+| PASS | admin API does not exist on the public listener |
+| PASS | a node token cannot use the admin API |
+| PASS | the service's IPC socket is not open to other users (mode 600) |
+| PASS | a server relabelled by the control plane (certificate no longer matches) is refused |
+| PASS | restored to its certified identity, the server is accepted again |
 | PASS | latency is measured with real UDP probes |
 | PASS | connects to Lithuania with a real WireGuard handshake |
 | PASS | kill switch, DNS and IPv6 protection reported active (read back from nftables) |
@@ -58,6 +63,8 @@ IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. Th
 | PASS | kill switch 'always': traffic stays blocked after disconnecting |
 | PASS | kill switch 'always': status reports blocking |
 | PASS | turning 'always' off restores the normal connection |
+| PASS | VPN servers forget an idle client's IP address (WireGuard endpoint wiped after 62s idle) |
+| PASS | VPN server logs contain no client IP address |
 | PASS | with every server down, connect reports an error (never a fake success) |
 | PASS | after a failed connect the kill switch blocks traffic (fail closed) |
 | PASS | state is 'blocked' with an explanation |
@@ -67,3 +74,5 @@ IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. Th
 | PASS | tampered server list is rejected |
 | PASS | client logs contain no private key |
 | PASS | control plane stores no client IP address |
+| PASS | control plane log has no client IP address (even after a TLS error from the client) |
+| PASS | the client contacted no address other than this network's control plane and servers |

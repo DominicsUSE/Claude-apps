@@ -2,10 +2,14 @@
 # Command-line administration for a Halyard control plane.
 # Needs bash, curl and python3. Talks only to your own control plane.
 #
-#   export HALYARD_API=https://myhome.dedyn.io:8443
-#   export HALYARD_CA=/root/halyard-home/ca.pem     # self-signed setups only
+# The admin API is not on the public port. It listens on the server's
+# loopback address (127.0.0.1:8444). Run this tool on the server itself, or
+# from your computer through SSH:
+#   ssh -N -L 8444:127.0.0.1:8444 you@server &      # then, locally:
 #   halyard-admin login owner                       # asks for token and code
 #   halyard-admin nodes
+# HALYARD_API overrides the address (default http://127.0.0.1:8444);
+# HALYARD_CA names a CA file if the admin API uses TLS on a private address.
 #
 # Commands
 #   login NAME                    start a 15-minute session (token + TOTP code)
@@ -14,6 +18,8 @@
 #   node-add FILE.json            register a node; prints its token once
 #   node-enable ID | node-disable ID
 #   node-dynamic ID on|off        accept address updates from the node (home)
+#   node-show ID                  one node as JSON (input for halyard-control node-cert)
+#   node-patch ID FILE.json       apply fields, e.g. the certificate from node-cert
 #   node-token ID                 issue a new node token (old one stops working)
 #   node-remove ID                delete a node; clients stop seeing it
 #   account-add                   new account number (shown once)
@@ -27,12 +33,12 @@
 # mode 0600. Tokens and codes are read from the terminal, never from
 # arguments, so they do not end up in shell history or the process list.
 set -euo pipefail
-API=${HALYARD_API:-}
-[ -n "$API" ] || { sed -n 2,26p "$0"; exit 2; }
-case $API in https://*) ;; *) echo "HALYARD_API must be https://"; exit 1;; esac
+API=${HALYARD_API:-http://127.0.0.1:8444}
+case $API in https://*|http://127.0.0.1:*|http://localhost:*|http://\[::1\]:*) ;; *) echo "HALYARD_API must be https://, or http:// on loopback"; exit 1;; esac
 SDIR=${XDG_RUNTIME_DIR:-$HOME/.cache}/halyard-admin
 SFILE=$SDIR/session
 CURL=(curl -sS --max-time 20 -w '\n%{http_code}')
+case $API in http://*) CURL+=(--noproxy '*');; esac
 [ -z "${HALYARD_CA:-}" ] || CURL+=(--cacert "$HALYARD_CA")
 
 # call METHOD PATH [BODY] - prints the body; fails on HTTP >= 400.
@@ -69,7 +75,8 @@ login)
   echo "logged in for 15 minutes" ;;
 health)
   printf 'control plane: '; call GET /healthz; echo
-  call GET /v1/admin/nodes | python3 -c '
+  nodes=$(call GET /v1/admin/nodes)
+  printf '%s' "$nodes" | python3 -c '
 import json,sys
 ns=json.load(sys.stdin)
 if not ns: print("no nodes registered")
@@ -83,6 +90,12 @@ node-add)
   call POST /v1/admin/nodes "$(cat "$f")" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("Node token (shown once; copy to the node, then delete it here):"); print(d["nodeToken"])' ;;
 node-enable)  idok "${1:?id}"; call PATCH "/v1/admin/nodes/$1" '{"enabled":true}' | pretty ;;
 node-disable) idok "${1:?id}"; call PATCH "/v1/admin/nodes/$1" '{"enabled":false}' | pretty ;;
+node-show)
+  idok "${1:?id}"
+  call GET /v1/admin/nodes | python3 -c 'import json,sys; n=[x for x in json.load(sys.stdin) if x["id"]==sys.argv[1]]; n or sys.exit("no such node"); [n[0].pop(k,None) for k in ("online","enabled","dynamicAddress","lastHeartbeat","load")]; print(json.dumps(n[0],indent=2))' "$1" ;;
+node-patch)
+  idok "${1:?id}"; f=${2:?json file}; [ -f "$f" ] || { echo "no file $f"; exit 1; }
+  call PATCH "/v1/admin/nodes/$1" "$(cat "$f")" | pretty ;;
 node-dynamic)
   idok "${1:?id}"; case ${2:-} in on) v=true;; off) v=false;; *) echo "on or off"; exit 2;; esac
   call PATCH "/v1/admin/nodes/$1" "{\"dynamicAddress\":$v}" | pretty ;;
@@ -104,5 +117,5 @@ planned-set)
   call PUT "/v1/admin/planned/$1" "$(json country "${2:?CC}" countryName "${3:?country name}" city "${4:?city}" note "${5:-}")" | pretty ;;
 planned-delete) idok "${1:?id}"; call DELETE "/v1/admin/planned/$1" | pretty ;;
 audit) call GET /v1/admin/audit | pretty ;;
-*) sed -n 2,26p "$0"; exit 2 ;;
+*) sed -n 2,33p "$0"; exit 2 ;;
 esac

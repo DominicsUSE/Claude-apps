@@ -97,6 +97,20 @@ table inet watch {
   }
 }
 EOF
+# Separately, and never reset: anything the client sends to an address that is
+# not one of this network's servers (telemetry, hard-coded DNS, update checks).
+OTHER6=""; [ $HAS6 = 1 ] && OTHER6='iifname "i-c" meta nfproto ipv6 ip6 daddr != { 2001:db8:2::2, 2001:db8:3::2, 2001:db8:4::2 } counter name other'
+$ISP nft -f - <<EOF
+table inet audit {
+  counter other {}
+  set seen4 { type ipv4_addr . inet_proto . inet_service; flags dynamic; }
+  chain egress_audit {
+    type filter hook forward priority -10; policy accept;
+    iifname "i-c" meta nfproto ipv4 ip daddr != { 172.30.2.2, 172.30.3.2, 172.30.4.2 } add @seen4 { ip daddr . meta l4proto . th dport } counter name other
+    $OTHER6
+  }
+}
+EOF
 counter() { $ISP nft list counter inet watch "$1" | grep -o 'packets [0-9]*' | awk '{print $2}'; }
 reset_counters() { $ISP nft reset counters table inet watch >/dev/null; }
 mkdir -p /etc/netns/hy-client
@@ -109,20 +123,22 @@ $WEB $BIN/webhost -http $WEBADDRS -dns 172.30.4.2:53 -dnslog $W/dns.log >$W/web.
 PIDS+=($!)
 openssl req -x509 -newkey ed25519 -nodes -days 2 -subj "/CN=halyard-test-ca" -keyout $W/ca.key -out $W/ca.pem 2>/dev/null
 openssl req -newkey ed25519 -nodes -subj "/CN=172.30.4.2" -keyout $W/tls.key -out $W/tls.csr 2>/dev/null
-printf "subjectAltName=IP:172.30.4.2" > $W/san.ext
+printf "subjectAltName=IP:172.30.4.2,IP:127.0.0.1" > $W/san.ext
 openssl x509 -req -in $W/tls.csr -CA $W/ca.pem -CAkey $W/ca.key -CAcreateserial -days 2 -extfile $W/san.ext -out $W/tls.pem 2>/dev/null
 CTL=$W/control
 PUB=$($BIN/halyard-control init -dir $CTL | tail -1)
 ADMIN=$($BIN/halyard-control admin-add -dir $CTL -name ops -role operator)
 ATOK=$(echo "$ADMIN" | sed -n 's/^Admin token (shown once): //p')
 ASEC=$(echo "$ADMIN" | sed -n 's/^TOTP secret.*: //p')
-$WEB $BIN/halyard-control serve -dir $CTL -listen 172.30.4.2:8443 -cert $W/tls.pem -key $W/tls.key -open-registration >$W/control.log 2>&1 &
+$WEB $BIN/halyard-control serve -dir $CTL -listen 172.30.4.2:8443 -admin-listen 127.0.0.1:8444 -cert $W/tls.pem -key $W/tls.key -open-registration >$W/control.log 2>&1 &
 PIDS+=($!)
 sleep 1
 API="https://172.30.4.2:8443"
+ADM="http://127.0.0.1:8444"   # admin API: loopback of the control plane's host only
+ROOTPUB=$($BIN/halyard-control root-init -out $W/root.key | tail -1)   # offline root key
 curlw() { $WEB curl -s --cacert $W/ca.pem "$@"; }
 TOTP=$(python3 -c "import hmac,hashlib,base64,struct,time,sys;k=base64.b32decode(sys.argv[1]+'='*(-len(sys.argv[1])%8));h=hmac.new(k,struct.pack('>Q',int(time.time())//30),hashlib.sha1).digest();o=h[-1]&15;print('%06d'%((struct.unpack('>I',h[o:o+4])[0]&0x7fffffff)%1000000))" "$ASEC")
-SESSION=$(curlw -X POST $API/v1/admin/session -d "{\"Name\":\"ops\",\"Token\":\"$ATOK\",\"TOTP\":\"$TOTP\"}" | python3 -c 'import json,sys;print(json.load(sys.stdin)["session"])')
+SESSION=$(curlw -X POST $ADM/v1/admin/session -d "{\"Name\":\"ops\",\"Token\":\"$ATOK\",\"TOTP\":\"$TOTP\"}" | python3 -c 'import json,sys;print(json.load(sys.stdin)["session"])')
 check "admin login needs token + TOTP and returns a session" test -n "$SESSION"
 
 # ------------------------------------------------------------------ nodes
@@ -133,14 +149,17 @@ start_node() { # ns id cc city ip v6 mhport iface
 {"controlURL":"$API","nodeTokenFile":"$W/$id/token","privateKeyFile":"$W/$id/wg.key",
  "interface":"$ifc","listenPort":51820,"userspace":true,"pingPort":51821,
  "upstreamDNS":"172.30.4.2:53","trackerList":"$W/trackers.txt","maxPeers":100,
- "capacityMbps":1000,"caCertFile":"$W/ca.pem"}
+ "capacityMbps":1000,"caCertFile":"$W/ca.pem","forgetAfterSeconds":45}
 EOF
   local pk; pk=$($BIN/halyard-node -config $W/$id/config.json -pubkey)
   local body="{\"id\":\"$id\",\"country\":\"$3\",\"physicalCountry\":\"$3\",\"countryName\":\"$4\",\"city\":\"$5\",\"ipv4\":\"$6\",\"ipv6\":\"$7\",\"port\":51820,\"pingPort\":51821,\"multihopPort\":$8,\"publicKey\":\"$pk\",\"provider\":\"Local test namespace\"}"
   if [ ! -s $W/$id/token ]; then
-    curlw -X POST $API/v1/admin/nodes -H "Authorization: Bearer $SESSION" -d "$body" \
+    curlw -X POST $ADM/v1/admin/nodes -H "Authorization: Bearer $SESSION" -d "$body" \
       | python3 -c 'import json,sys;print(json.load(sys.stdin)["nodeToken"])' > $W/$id/token
-    curlw -X PATCH $API/v1/admin/nodes/$id -H "Authorization: Bearer $SESSION" -d '{"enabled":true}' >/dev/null
+    curlw -X PATCH $ADM/v1/admin/nodes/$id -H "Authorization: Bearer $SESSION" -d '{"enabled":true}' >/dev/null
+    curlw $ADM/v1/admin/nodes -H "Authorization: Bearer $SESSION" | python3 -c 'import json,sys;print(json.dumps([n for n in json.load(sys.stdin) if n["id"]==sys.argv[1]][0]))' $id > $W/$id/node.json
+    $BIN/halyard-control node-cert -root $W/root.key -node $W/$id/node.json -days 1 2>/dev/null > $W/$id/cert.json
+    curlw -X PATCH $ADM/v1/admin/nodes/$id -H "Authorization: Bearer $SESSION" -d @$W/$id/cert.json >/dev/null
   fi
   ip netns exec $ns $BIN/halyard-node -config $W/$id/config.json >$W/$id/log 2>&1 &
   eval "PID_$(echo $id | tr - _)=$!"
@@ -156,7 +175,7 @@ check "node 2 brought up WireGuard and registered" grep -q "node up" $W/de-fra-0
 
 # ----------------------------------------------------------------- client
 start_daemon() {
-  $C $BIN/halyardd -state $W/client -control $API -ca $W/ca.pem -pinned "$PUB" -socket $HALYARD_SOCKET >>$W/daemon.log 2>&1 &
+  $C $BIN/halyardd -state $W/client -control $API -ca $W/ca.pem -pinned "$PUB" -roots "$ROOTPUB" -socket $HALYARD_SOCKET >>$W/daemon.log 2>&1 &
   DPID=$!
   PIDS+=($DPID)
   for i in $(seq 50); do hy status >/dev/null 2>&1 && return 0; sleep 0.1; done
@@ -168,12 +187,30 @@ hy create-account > $W/account.json
 check "anonymous account created (16-digit number, no personal data)" grep -qE '"account": "[0-9]{16}"' $W/account.json
 check "account number is not stored in plaintext by the client" sh -c "! grep -rq \"$(grep -oE '[0-9]{16}' $W/account.json)\" $W/client --exclude-dir=secrets"
 check "device private key is stored with 0600 permissions" sh -c "[ \$(stat -c %a $W/client/secrets/device.secret) = 600 ]"
-curlw -X PUT $API/v1/admin/planned/fr-par-001 -H "Authorization: Bearer $SESSION" -d '{"country":"FR","countryName":"France","city":"Paris","note":"no host yet"}' >/dev/null
+curlw -X PUT $ADM/v1/admin/planned/fr-par-001 -H "Authorization: Bearer $SESSION" -d '{"country":"FR","countryName":"France","city":"Paris","note":"no host yet"}' >/dev/null
 curl -s -X POST --unix-socket $HALYARD_SOCKET http://halyard/v1/servers/refresh >/dev/null
 hy servers > $W/servers.txt
 check "server list is signed, verified and shows both real servers" sh -c "grep -q lt-vno-001 $W/servers.txt && grep -q de-fra-001 $W/servers.txt"
 curl -s --unix-socket $HALYARD_SOCKET http://halyard/v1/locations/unavailable > $W/unavailable.json
 check "a planned location is listed as planned, apart from real servers" sh -c "grep -q '\"status\":\"planned\"' $W/unavailable.json && grep -q fr-par-001 $W/unavailable.json && ! grep -q fr-par-001 $W/servers.txt"
+
+say "access control and compromise scenarios"
+code() { curlw -o /dev/null -w '%{http_code}' "$@"; }
+check "admin API does not exist on the public listener" test "$(code -X POST $API/v1/admin/session -d '{}')" = 404
+check "a node token cannot use the admin API" test "$(code $ADM/v1/admin/nodes -H "Authorization: Bearer $(cat $W/lt-vno-001/token)")" = 401
+sockmode=$(stat -c %a $HALYARD_SOCKET)
+check "the service's IPC socket is not open to other users (mode $sockmode)" sh -c "[ \$(( 0$sockmode & 7 )) = 0 ] && ! runuser -u nobody -- env HALYARD_SOCKET=$HALYARD_SOCKET $BIN/halyard status >/dev/null 2>&1"
+# A taken-over control plane can sign any list, but cannot certify servers:
+# relabel a real server as another country, as such an attacker could.
+refresh() { curl -s -X POST --unix-socket $HALYARD_SOCKET http://halyard/v1/servers/refresh >/dev/null; }
+curlw -X PATCH $ADM/v1/admin/nodes/lt-vno-001 -H "Authorization: Bearer $SESSION" -d '{"country":"US","countryName":"United States"}' >/dev/null
+refresh
+check "a server relabelled by the control plane (certificate no longer matches) is refused" sh -c "! $BIN/halyard servers | grep -q lt-vno-001 && $BIN/halyard servers | grep -q de-fra-001"
+curlw -X PATCH $ADM/v1/admin/nodes/lt-vno-001 -H "Authorization: Bearer $SESSION" -d '{"country":"LT","countryName":"Lithuania"}' >/dev/null
+refresh
+check "restored to its certified identity, the server is accepted again" sh -c "$BIN/halyard servers | grep -q lt-vno-001"
+# Provoke a TLS error from the client's address: Go would log it with the IP.
+$C curl -s -m 5 https://172.30.4.2:8443/v1/relays >/dev/null 2>&1
 hy probe > $W/probe.txt
 check "latency is measured with real UDP probes" grep -qE 'ms' $W/probe.txt
 
@@ -298,6 +335,13 @@ check "kill switch 'always': status reports blocking" sh -c "[ \"$(status 'd["pr
 hy set killSwitch on >/dev/null
 check "turning 'always' off restores the normal connection" sh -c "[ \"\$($C curl -s -m 5 http://172.30.4.2/)\" = 172.30.1.3 ]"
 
+say "retention on the servers"
+forgotten() { ! $S1 wg show wglt endpoints | grep -q 172.30.1. && ! $S2 wg show wgde endpoints | grep -q '172.30.1.\|172.30.2.'; }
+for i in $(seq 120); do forgotten && break; sleep 1; done
+check "VPN servers forget an idle client's IP address (WireGuard endpoint wiped after ${i}s idle)" forgotten
+forgotten || { $S1 wg show wglt; $S2 wg show wgde; } >&2
+check "VPN server logs contain no client IP address" sh -c "! grep -q '172.30.1.' $W/lt-vno-001/log $W/de-fra-001/log"
+
 say "failures"
 kill $PID_lt_vno_001 $PID_de_fra_001; sleep 1
 reset_counters
@@ -321,6 +365,9 @@ PY
   ! $BIN/halyard servers | grep -q ru-mow"
 check "client logs contain no private key" sh -c "! grep -rqF \"\$(cat $W/client/secrets/device.secret)\" $W/daemon.log $W/control.log $W/*/log"
 check "control plane stores no client IP address" sh -c "! grep -q '172.30.1.' $CTL/store.json"
+check "control plane log has no client IP address (even after a TLS error from the client)" sh -c "! grep -q '172.30.1.' $W/control.log"
+check "the client contacted no address other than this network's control plane and servers" test "$($ISP nft list counter inet audit other | grep -o 'packets [0-9]*' | awk '{print $2}')" = 0
+[ "$($ISP nft list counter inet audit other | grep -o "packets [0-9]*" | awk "{print \$2}")" = 0 ] || $ISP nft list set inet audit seen4 >&2
 
 # ----------------------------------------------------------------- report
 {

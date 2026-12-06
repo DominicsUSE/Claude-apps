@@ -24,7 +24,7 @@ Changes this period: (servers added, removed, providers changed and why).
 | Copyright notices | 0 | |
 | Gag orders | (if legally allowed to say) | |
 
-What exists to hand over is listed in [privacy.md](privacy.md): account hashes, device public
+What exists to hand over is listed in [privacy.md](../PRIVACY.md): account hashes, device public
 keys and creation dates. No IP addresses, connection times or traffic.
 
 ### Security

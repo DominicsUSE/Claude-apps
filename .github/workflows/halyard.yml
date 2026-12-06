@@ -85,6 +85,13 @@ jobs:
     name: Windows build, installer and smoke test
     runs-on: windows-latest
     timeout-minutes: 40
+    # Build provenance: a signed statement (Sigstore, free for public
+    # repositories) that the installer was built by this workflow from this
+    # commit. Verify with: gh attestation verify <file> -R DominicsUSE/Claude-apps
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -132,10 +139,28 @@ jobs:
           npm test
           node build.js
 
+      - name: Checksums
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem halyard/desktop/dist/Halyard-VPN-Setup-*.exe) + @(Get-Item halyard/desktop/resources/halyardd.exe, halyard/desktop/resources/halyard.exe, halyard/desktop/resources/wireguard.dll)
+          $files | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content halyard/desktop/dist/SHA256SUMS.txt
+          Get-Content halyard/desktop/dist/SHA256SUMS.txt
+
+      - name: Build provenance attestation
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            halyard/desktop/dist/Halyard-VPN-Setup-*.exe
+            halyard/desktop/resources/halyardd.exe
+            halyard/desktop/resources/halyard.exe
+
       - uses: actions/upload-artifact@v4
         with:
           name: Halyard-VPN-Windows-Installer
-          path: halyard/desktop/dist/Halyard-VPN-Setup-*.exe
+          path: |
+            halyard/desktop/dist/Halyard-VPN-Setup-*.exe
+            halyard/desktop/dist/SHA256SUMS.txt
           compression-level: 0
           if-no-files-found: error
 

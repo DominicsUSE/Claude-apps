@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -60,21 +61,29 @@ type Config struct {
 	// connections). Its current addresses are reported in heartbeats; the
 	// control plane applies them only if an operator enabled dynamicAddress.
 	PublicHostname string `json:"publicHostname,omitempty"`
+	// ForgetAfterSeconds: a peer idle this long has its last endpoint (the
+	// client's IP address and port), handshake time and byte counters wiped
+	// by removing and re-adding it. Default 300; WireGuard sessions expire
+	// after 180 s without traffic, so active clients are never touched.
+	ForgetAfterSeconds int `json:"forgetAfterSeconds,omitempty"`
 }
 
 type Agent struct {
 	cfg      Config
 	token    string
 	key      wgtypes.Key
-	wg       *wgctrl.Client
+	wg       wgClient
 	dev      *device.Device
 	uapi     net.Listener
 	http     *http.Client
 	revision uint64
 	lastRx   int64
 	lastTx   int64
-	lastAt   time.Time
-	v6       bool
+	// traffic is each peer's byte count and when it last changed; used to
+	// tell idle peers from active ones that have not re-handshaken yet.
+	traffic map[wgtypes.Key]peerTraffic
+	lastAt  time.Time
+	v6      bool
 }
 
 func LoadOrCreateKey(path string) (wgtypes.Key, error) {
@@ -250,7 +259,10 @@ func (a *Agent) startServices() error {
 	if err != nil {
 		return err
 	}
-	go (&http.Server{Handler: probe.SpeedHandler(), ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
+	// No error log: Go's default would write client tunnel addresses to the
+	// journal on connection errors.
+	go (&http.Server{Handler: probe.SpeedHandler(), ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog: log.New(io.Discard, "", 0)}).Serve(ln)
 	return nil
 }
 
@@ -259,8 +271,10 @@ func (a *Agent) Run(ctx context.Context) {
 	a.Sync(ctx)
 	a.Heartbeat(ctx)
 	sync, hb := time.NewTicker(10*time.Second), time.NewTicker(20*time.Second)
+	forget := time.NewTicker(a.forgetAfter() / 4)
 	defer sync.Stop()
 	defer hb.Stop()
+	defer forget.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -273,8 +287,83 @@ func (a *Agent) Run(ctx context.Context) {
 			if err := a.Heartbeat(ctx); err != nil {
 				log.Printf("heartbeat: %v", err)
 			}
+		case <-forget.C:
+			if err := a.ForgetIdle(); err != nil {
+				log.Printf("forget idle peers: %v", err)
+			}
 		}
 	}
+}
+
+// wgClient is the part of wgctrl.Client the agent uses (an interface so
+// tests can stand in for the kernel).
+type wgClient interface {
+	Device(name string) (*wgtypes.Device, error)
+	ConfigureDevice(name string, cfg wgtypes.Config) error
+}
+
+type peerTraffic struct {
+	bytes   int64
+	changed time.Time
+}
+
+func (a *Agent) forgetAfter() time.Duration {
+	if a.cfg.ForgetAfterSeconds > 0 {
+		return time.Duration(a.cfg.ForgetAfterSeconds) * time.Second
+	}
+	return 5 * time.Minute
+}
+
+// ForgetIdle removes what WireGuard remembers about idle clients: their last
+// IP address and port, last handshake time and traffic counters. Without
+// this, the kernel keeps each client's last address until the interface goes
+// down, giving anyone who takes over the server a list of where every
+// recently connected device was.
+func (a *Agent) ForgetIdle() error {
+	dev, err := a.wg.Device(a.cfg.Interface)
+	if err != nil {
+		return err
+	}
+	if a.traffic == nil {
+		a.traffic = map[wgtypes.Key]peerTraffic{}
+	}
+	now := time.Now()
+	seen := map[wgtypes.Key]peerTraffic{}
+	var remove, readd []wgtypes.PeerConfig
+	for _, p := range dev.Peers {
+		if p.Endpoint == nil && p.LastHandshakeTime.IsZero() && p.ReceiveBytes == 0 && p.TransmitBytes == 0 {
+			continue
+		}
+		// Only what the client sends counts: the server's own packets to a
+		// departed client (handshake retries triggered by TCP retransmits from
+		// sites, for instance) keep the transmit counter moving for minutes.
+		b := p.ReceiveBytes
+		t, ok := a.traffic[p.PublicKey]
+		if !ok || t.bytes != b {
+			t = peerTraffic{bytes: b, changed: now}
+		}
+		seen[p.PublicKey] = t
+		// Idle means no handshake and nothing received from the client
+		// (keepalives included) for the whole period.
+		if now.Sub(p.LastHandshakeTime) < a.forgetAfter() || now.Sub(t.changed) < a.forgetAfter() {
+			continue
+		}
+		delete(seen, p.PublicKey)
+		remove = append(remove, wgtypes.PeerConfig{PublicKey: p.PublicKey, Remove: true})
+		readd = append(readd, wgtypes.PeerConfig{PublicKey: p.PublicKey, ReplaceAllowedIPs: true, AllowedIPs: p.AllowedIPs})
+	}
+	a.traffic = seen
+	if len(remove) == 0 {
+		return nil
+	}
+	if err := a.wg.ConfigureDevice(a.cfg.Interface, wgtypes.Config{Peers: remove}); err != nil {
+		return err
+	}
+	if err := a.wg.ConfigureDevice(a.cfg.Interface, wgtypes.Config{Peers: readd}); err != nil {
+		return err
+	}
+	log.Printf("forgot the last address of %d idle client(s)", len(remove))
+	return nil
 }
 
 func (a *Agent) request(ctx context.Context, method, path string, body any) (*http.Response, error) {

@@ -37,7 +37,8 @@ type Options struct {
 	StateDir   string
 	ControlURL string
 	PinnedKeys []ed25519.PublicKey
-	CAFile     string // private test PKI only
+	RootKeys   []ed25519.PublicKey // optional: servers must be certified by one
+	CAFile     string              // private test PKI only
 	Backend    tunnel.Backend
 	Version    string
 	// MonitorInterval is how often the tunnel is checked (default 5 s).
@@ -298,9 +299,17 @@ func (d *Daemon) acceptList(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	if dropped := serverlist.KeepCertified(l, d.opts.RootKeys, time.Now()); len(dropped) > 0 {
+		d.logf("ignored %d server(s) without a valid root certificate: %s", len(dropped), strings.Join(dropped, ", "))
+	}
 	d.mu.Lock()
+	defer d.mu.Unlock()
+	// A replayed older list (still signed and unexpired) could bring back a
+	// removed server or an old key: never go backwards.
+	if d.list != nil && l.GeneratedAt.Before(d.list.GeneratedAt) {
+		return errors.New("server list is older than the one already in use")
+	}
 	d.list, d.listRaw = l, raw
-	d.mu.Unlock()
 	return nil
 }
 
@@ -823,9 +832,11 @@ func (d *Daemon) connectCandidates(ctx context.Context, key wgtypes.Key, target 
 		delete(d.failures, c.ID)
 		d.target = target
 		d.p.LastTarget, d.p.LastProfile = target, "managed"
-		d.settings.Recents = append([]string{c.ID}, slices.DeleteFunc(d.settings.Recents, func(s string) bool { return s == c.ID })...)
-		if len(d.settings.Recents) > 5 {
-			d.settings.Recents = d.settings.Recents[:5]
+		if !d.settings.NoRecents {
+			d.settings.Recents = append([]string{c.ID}, slices.DeleteFunc(d.settings.Recents, func(s string) bool { return s == c.ID })...)
+			if len(d.settings.Recents) > 5 {
+				d.settings.Recents = d.settings.Recents[:5]
+			}
 		}
 		saveJSON(d.path("settings.json"), d.settings)
 		d.mu.Unlock()
@@ -1172,6 +1183,9 @@ func (d *Daemon) Settings() Settings {
 func (d *Daemon) SetSettings(s Settings) error {
 	if err := s.validate(); err != nil {
 		return err
+	}
+	if s.NoRecents {
+		s.Recents = nil
 	}
 	d.mu.Lock()
 	old := d.settings

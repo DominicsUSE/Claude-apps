@@ -34,8 +34,10 @@ type Settings struct {
 	Exclude              []string `json:"exclude"`       // split tunnelling by destination (Linux)
 	Favorites            []string `json:"favorites"`     // server ids or country codes
 	Recents              []string `json:"recents"`       // last 5 server ids
-	Notifications        bool     `json:"notifications"`
-	Theme                string   `json:"theme"` // "system" | "light" | "dark"
+	// NoRecents keeps no list of recently used servers on disk.
+	NoRecents     bool   `json:"noRecents"`
+	Notifications bool   `json:"notifications"`
+	Theme         string `json:"theme"` // "system" | "light" | "dark"
 	// Diagnostics is optional and off by default. When on, the only thing it
 	// enables is keeping the last 200 daemon log lines in memory so the user
 	// can copy them into a support request themselves. Nothing is sent anywhere.
