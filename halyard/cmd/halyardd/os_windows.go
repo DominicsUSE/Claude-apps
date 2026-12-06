@@ -8,12 +8,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/release"
 	"github.com/DominicsUSE/Claude-apps/halyard/internal/tunnel"
 	"github.com/DominicsUSE/Claude-apps/halyard/internal/wfpguard"
 )
@@ -97,7 +99,37 @@ func (s *service) Execute(args []string, r <-chan svc.ChangeRequest, changes cha
 	}
 }
 
+// checkDowngrade refuses to install a version older than the newest one
+// installed before on this computer (an old release may have known holes).
+// HALYARD_ALLOW_DOWNGRADE=1 overrides it deliberately.
+func checkDowngrade() error {
+	rec := filepath.Join(defaultStateDir(), "installed-version")
+	prev, err := os.ReadFile(rec)
+	if err != nil || os.Getenv("HALYARD_ALLOW_DOWNGRADE") == "1" {
+		return nil
+	}
+	c, err := release.Compare(version, strings.TrimSpace(string(prev)))
+	if err != nil {
+		return nil // a development build ("dev"): nothing to compare
+	}
+	if c < 0 {
+		return fmt.Errorf("version %s is older than %s, installed before; refusing to downgrade (set HALYARD_ALLOW_DOWNGRADE=1 to force)", version, strings.TrimSpace(string(prev)))
+	}
+	return nil
+}
+
+func recordVersion() {
+	if _, err := release.ParseVersion(version); err != nil {
+		return
+	}
+	os.MkdirAll(defaultStateDir(), 0o700)
+	os.WriteFile(filepath.Join(defaultStateDir(), "installed-version"), []byte(version+"\n"), 0o600)
+}
+
 func install() error {
+	if err := checkDowngrade(); err != nil {
+		return err
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -133,6 +165,7 @@ func install() error {
 		{Type: mgr.ServiceRestart, Delay: 2 * time.Second},
 		{Type: mgr.ServiceRestart, Delay: 5 * time.Second},
 	}, 60)
+	recordVersion()
 	return s.Start()
 }
 

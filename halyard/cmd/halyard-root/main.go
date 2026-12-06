@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/release"
 	"github.com/DominicsUSE/Claude-apps/halyard/internal/serverlist"
 )
 
@@ -39,6 +40,11 @@ const usage = `halyard-root: the offline root key for Halyard server certificate
   halyard-root revoke-root -key OLD.key [-out FILE]
       a root revokes itself: clients stop trusting it for good
   halyard-root pubkey -dir DIR
+  halyard-root release-init -dir DIR
+      separate release-signing key (keep it offline, like the root key)
+  halyard-root release-sign -dir DIR -product halyard-windows -version X.Y.Z -sums SHA256SUMS.txt
+      signs a release manifest (stdout); refuses a version not newer than
+      the last one this key signed
 
 REQ.json comes from the server: halyard-node -config ... -cert-request ID
 CLAIMS.json holds what you certify: {"country":"LT","countryName":"Lithuania",
@@ -93,6 +99,9 @@ func main() {
 	serial := fs.Uint64("serial", 0, "certificate serial to revoke")
 	keyFile := fs.String("key", "", "revoke-root: the root key to revoke")
 	out := fs.String("out", "", "revoke-root: output file (default stdout)")
+	product := fs.String("product", "", "release-sign: product name")
+	version := fs.String("version", "", "release-sign: version X.Y.Z")
+	sums := fs.String("sums", "", "release-sign: SHA256SUMS.txt from the build")
 	fs.Parse(os.Args[2:])
 
 	if os.Args[1] != "pubkey" {
@@ -196,6 +205,57 @@ func main() {
 			fmt.Println(string(j))
 		}
 		fmt.Fprintf(os.Stderr, "Root %s revokes itself. Upload this to the control plane; then destroy the key file.\n", serverlist.KeyID(priv.Public().(ed25519.PublicKey)))
+	case "release-init":
+		need(*dir, "-dir")
+		if _, err := os.Stat(filepath.Join(*dir, "release.key")); err == nil {
+			die("%s/release.key already exists", *dir)
+		}
+		must(os.MkdirAll(*dir, 0o700))
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		must(err)
+		writeExcl(filepath.Join(*dir, "release.key"), base64.StdEncoding.EncodeToString(priv.Seed())+"\n")
+		writeExcl(filepath.Join(*dir, "release.pub"), base64.StdEncoding.EncodeToString(pub)+"\n")
+		fmt.Fprintln(os.Stderr, "Release key created. Pin the public key below where releases are checked (halyard verify-release -keys).")
+		fmt.Println(base64.StdEncoding.EncodeToString(pub))
+	case "release-sign":
+		need(*dir, "-dir")
+		need(*product, "-product")
+		need(*version, "-version")
+		need(*sums, "-sums")
+		priv := loadKey(filepath.Join(*dir, "release.key"))
+		files := map[string]string{}
+		b, err := os.ReadFile(*sums)
+		must(err)
+		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			h, name, ok := strings.Cut(strings.TrimSpace(line), "  ")
+			if !ok {
+				die("%s: unreadable line %q", *sums, line)
+			}
+			files[strings.TrimPrefix(name, "*")] = strings.ToLower(h)
+		}
+		// Versions only go up: a re-signed old version could be used to
+		// push a downgrade to people who check signatures but not versions.
+		last := filepath.Join(*dir, "release-last-"+*product)
+		if prev, err := os.ReadFile(last); err == nil {
+			c, err := release.Compare(*version, strings.TrimSpace(string(prev)))
+			if err != nil {
+				die("%v", err)
+			}
+			if c <= 0 {
+				die("version %s is not newer than %s, the last %s release this key signed", *version, strings.TrimSpace(string(prev)), *product)
+			}
+		}
+		sm, err := release.Sign(release.Manifest{Product: *product, Version: *version, IssuedAt: time.Now().Unix(), Files: files}, priv)
+		if err != nil {
+			die("%v", err)
+		}
+		writeAtomic(last, []byte(*version))
+		for name, h := range files {
+			fmt.Fprintf(os.Stderr, "  %s  %s\n", h, name)
+		}
+		fmt.Fprintf(os.Stderr, "Signed %s %s (%d files). Publish the manifest (stdout) next to the files.\n", *product, *version, len(files))
+		j, _ := json.MarshalIndent(sm, "", "  ")
+		fmt.Println(string(j))
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)

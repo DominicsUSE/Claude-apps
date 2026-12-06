@@ -4,15 +4,21 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/DominicsUSE/Claude-apps/halyard/internal/ipc"
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/release"
 )
 
 const usage = `usage: halyard <command>
@@ -34,6 +40,11 @@ const usage = `usage: halyard <command>
   set <name> <value>          e.g. set killSwitch always, set dnsBlocking 1
   speedtest [vpn|cloudflare]
   diagnostics                 redacted support information
+  verify-release KEYS PRODUCT INSTALLED MANIFEST FILE...
+                              check downloaded files against a release manifest
+                              signed with the offline release key (KEYS: comma-
+                              separated base64 public keys; INSTALLED: your
+                              current version, or - to skip the downgrade check)
 `
 
 var client = ipc.Client()
@@ -80,6 +91,11 @@ func main() {
 	var err error
 	var out any
 	switch args[0] {
+	case "verify-release":
+		err = verifyRelease(args[1:])
+		if err == nil {
+			return
+		}
 	case "status":
 		err = call("GET", "/v1/status", nil, &out)
 	case "servers", "probe":
@@ -203,4 +219,44 @@ func main() {
 	if out != nil {
 		printJSON(out)
 	}
+}
+
+// verifyRelease works offline and needs no daemon. It never installs
+// anything: Halyard has no automatic updates.
+func verifyRelease(a []string) error {
+	if len(a) < 5 {
+		return fmt.Errorf("usage: halyard verify-release KEYS PRODUCT INSTALLED MANIFEST FILE...")
+	}
+	var keys []ed25519.PublicKey
+	for _, k := range strings.Split(a[0], ",") {
+		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(k))
+		if err != nil || len(b) != ed25519.PublicKeySize {
+			return fmt.Errorf("invalid release key %q", k)
+		}
+		keys = append(keys, b)
+	}
+	installed := a[2]
+	if installed == "-" {
+		installed = ""
+	}
+	raw, err := os.ReadFile(a[3])
+	if err != nil {
+		return err
+	}
+	var sm release.Signed
+	if err := json.Unmarshal(raw, &sm); err != nil {
+		return fmt.Errorf("manifest: %w", err)
+	}
+	m, err := release.Verify(&sm, keys, a[1], installed, time.Now())
+	if err != nil {
+		return err
+	}
+	for _, f := range a[4:] {
+		if err := m.CheckFile(filepath.Base(f), f); err != nil {
+			return err
+		}
+		fmt.Printf("OK  %s\n", filepath.Base(f))
+	}
+	fmt.Printf("All files match %s %s, signed %s.\n", m.Product, m.Version, time.Unix(m.IssuedAt, 0).UTC().Format(time.DateOnly))
+	return nil
 }
