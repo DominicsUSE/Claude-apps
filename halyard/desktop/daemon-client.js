@@ -6,7 +6,7 @@ const http = require("http");
 const SOCKET = process.env.HALYARD_SOCKET || (process.platform === "win32" ? "\\\\.\\pipe\\halyard" : "/run/halyard/halyard.sock");
 
 const ALLOWED = new Set([
-  "GET /v1/status", "GET /v1/servers", "POST /v1/servers/refresh", "POST /v1/servers/probe",
+  "GET /v1/status", "GET /v1/servers", "GET /v1/locations/unavailable", "POST /v1/servers/refresh", "POST /v1/servers/probe",
   "POST /v1/connect", "POST /v1/disconnect", "GET /v1/settings", "PUT /v1/settings",
   "POST /v1/networks/trust", "POST /v1/account/login", "POST /v1/account/create",
   "POST /v1/account/logout", "GET /v1/devices", "POST /v1/devices/revoke", "POST /v1/keys/rotate",

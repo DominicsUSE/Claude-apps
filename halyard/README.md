@@ -9,6 +9,7 @@ that owns the tunnel and the firewall, a control plane, and an agent for each VP
 deployed and registered; the app never shows a country, speed or statistic it did not
 measure or receive from a real server.
 
+- **[Zero-cost personal VPN](#zero-cost-personal-vpn)**: your own server at home, €0 a month ([COSTS.md](COSTS.md))
 - [What works today](#what-works-today) and [what does not](#known-limitations)
 - [How a VPN works](#how-a-vpn-works-and-how-halyard-does-it)
 - [Run it](#run-it) · [Build it](#build-it) · [Deploy a server](#deploy-a-vpn-server) · [Add a country](#add-a-country)
@@ -18,7 +19,80 @@ measure or receive from a real server.
 
 More detail: [architecture](docs/architecture.md), [privacy and data inventory](docs/privacy.md),
 [security](SECURITY.md), [threat model](docs/threat-model.md), [locations and Russia](docs/locations.md),
-[costs](docs/costs.md), [testing](docs/testing.md), [transparency report](docs/transparency-report.md).
+[costs](docs/costs.md), [testing](docs/testing.md), [transparency report](docs/transparency-report.md),
+[dependency licenses](docs/licenses.md).
+
+## Zero-cost personal VPN
+
+The cheapest real Halyard network is one Linux machine you already own, at home, serving
+your Windows PC when you are elsewhere (a café, a hotel, a phone hotspot). No cloud account,
+domain, certificate or subscription. Every external service involved, and its risks, is in
+[COSTS.md](COSTS.md).
+
+What it gives you: an encrypted tunnel from untrusted networks to your home connection, with
+the kill switch, DNS and IPv6 leak protection, auto-reconnect and the full app. What it does
+not: your traffic leaves from **your own home IP address**, so sites see your home's
+location, and your ISP sees the traffic leaving home. It hides your activity from the network
+you are on, not from your ISP or the sites you visit. It adds one location (your home's
+country), not many.
+
+**What you need**
+
+- A Linux machine that can stay on: an old PC or laptop, a Raspberry Pi 4/5, or a Linux VM
+  on your Windows PC (Hyper-V or VirtualBox with a **bridged** network adapter, so it gets
+  its own LAN address; the PC must then stay on). Debian 12 or Ubuntu 24.04. A machine or VM
+  used only for this is best: the setup makes system logs RAM-only.
+- A router with port forwarding and a **public IPv4 address**. Carrier-grade NAT (common on
+  mobile and some fibre/cable ISPs) makes incoming connections impossible; the check script
+  detects it.
+- A free dynamic DNS name (deSEC, DuckDNS, or the router's built-in DDNS), because home
+  addresses change.
+
+**Steps**
+
+1. On the Linux machine, check the connection (read-only):
+   ```bash
+   deploy/check-home-network.sh --hostname myhome.dedyn.io
+   ```
+2. Get a dynamic DNS name and keep it updated by the router, or with
+   `sudo deploy/ddns-update.sh install`.
+3. On the router, forward to the Linux machine's LAN address: **UDP 51820** (VPN), **UDP
+   51821** (latency check, optional), **TCP 8443** (control plane). Manual forwarding only;
+   leave UPnP off. Do not forward anything else.
+4. Build the server binaries (on any machine with Go; use `GOARCH=arm64` for a Raspberry Pi):
+   ```bash
+   GOOS=linux GOARCH=amd64 go build -o bin/ ./cmd/halyard-control ./cmd/halyard-node
+   ```
+5. Run the setup on the Linux machine:
+   ```bash
+   sudo deploy/home-server.sh --hostname myhome.dedyn.io --country LT --country-name Lithuania --city Vilnius --bin-dir ./bin
+   ```
+   It makes a private certificate authority, starts the control plane with registration
+   closed, registers the VPN server as "home" (allowed to follow address changes), creates
+   your account, and writes a client bundle to `/root/halyard-home/client`. It prints the
+   account number, the admin token and TOTP secret **once**: put them in a password manager.
+6. On Windows: install Halyard (the installer from CI), copy the client bundle over, and in an
+   administrator PowerShell in that folder run
+   `powershell -ExecutionPolicy Bypass -File .\home-client-setup.ps1`. It checks the CA
+   fingerprint against the one the server printed, installs `halyard.json` and `ca.pem`
+   where only administrators can change them, and restarts the service.
+7. Log in with the account number and connect. Test from **outside** your home (phone
+   hotspot): the privacy check should show your home address and the tunnel's resolver.
+
+**Good to know**
+
+- Connecting from inside your own home network needs "NAT loopback" (hairpin NAT) on the
+  router; many routers have it, some do not. It is pointless at home anyway.
+- Your upload speed at home is your VPN download speed elsewhere.
+- Exposed to the internet: WireGuard (silent to anyone without a key) and the control plane
+  over TLS with rate limiting and no open registration. Keep the machine updated
+  (`unattended-upgrades`).
+- Day-to-day administration: [`deploy/halyard-admin`](deploy/halyard-admin) (`login`,
+  `health`, `account-add`, `revoke`, `node-token`, `planned-set`, `audit`, ...).
+- More countries at €0 only come from machines in other countries that you, or someone who
+  explicitly agrees, already run: the same script, with the node marked `community`. Until
+  then the app can list a country as **planned**, clearly marked as having no server. See
+  [COSTS.md](COSTS.md#countries-at-0).
 
 ## What works today
 
@@ -30,7 +104,7 @@ More detail: [architecture](docs/architecture.md), [privacy and data inventory](
 | IPv6 leak protection | IPv6 goes through the tunnel, or is blocked if the server has none. |
 | Auto-reconnect and failover | Dead tunnels are detected by handshake age and an in-tunnel probe; Halyard reconnects, then tries other servers. Traffic stays blocked meanwhile. Measured failover: 19 to 20 seconds. |
 | Server choice | Latency (measured from your computer over UDP), server load, packet loss and recent failures. No geolocation lookup. |
-| Locations | Search, flags, cities, load, latency, favorites, recents, recommended, map. Only real, registered servers. |
+| Locations | Search, flags, cities, load, latency, favorites, recents, recommended, map. Only real, registered servers. Each shows who hosts it (home server, community-hosted, free cloud tier, rented, owned). Planned and offline locations are listed apart, marked as such, and cannot be selected. |
 | Multihop | Optional, off by default. Entry and exit are in different countries. |
 | DNS filtering | Optional: ads and trackers, or also malware. Runs on the VPN server; no query logs. |
 | Auto-connect | On start, on Wi-Fi networks you have not marked as trusted, after a dropped connection. |
@@ -48,6 +122,8 @@ More detail: [architecture](docs/architecture.md), [privacy and data inventory](
 Stated plainly, because a VPN that overstates itself is worse than none.
 
 - **No servers are deployed.** You run the control plane and the nodes ([Deploy](#deploy-a-vpn-server)).
+- The home-server setup was tested in Linux network namespaces with systemd stubbed out,
+  not yet on a real home connection and router.
 - **Not independently audited.** No third party has reviewed this code or infrastructure.
 - **Windows was not tested by hand.** Development happened on Linux. Windows code is
   compiled, vetted and exercised by a CI smoke test on a real Windows runner, which passes:
@@ -345,7 +421,8 @@ of the installer and the kill switch. What was not or could not be tested is lis
 
 ## Infrastructure cost
 
-Rough monthly costs, prices as published in late 2026 (they moved a lot this year; check
+The personal setup above costs nothing new ([COSTS.md](COSTS.md)). For a future network
+serving others, rough monthly costs, prices as published in late 2026 (they moved a lot this year; check
 before you buy). Details and provider comparison: [docs/costs.md](docs/costs.md).
 
 | Users (active monthly) | Setup | Approx. cost / month |
@@ -368,7 +445,7 @@ cmd/halyard-control   control plane
 cmd/halyard-node      VPN server agent
 internal/             tunnel backends, daemon, control plane, node, key store, probes
 desktop/              Electron app and Windows installer
-deploy/               node and control plane provisioning, systemd units, cloud-init
+deploy/               home server, node and control plane setup, admin CLI, DDNS, systemd units
 tests/                end-to-end test and its report
 docs/                 architecture, privacy, threat model, locations, costs, testing
 ```

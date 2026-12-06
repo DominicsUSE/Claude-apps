@@ -75,3 +75,20 @@ Admin: `POST /v1/admin/session` (token + TOTP), nodes CRUD, token rotation, devi
 revocation, audit log. Storage is a single JSON file written atomically, sized for
 thousands of users; a larger network would move it to PostgreSQL behind the same store
 interface.
+
+## Server availability
+
+The signed server list has two parts, and the app keeps them apart:
+
+| State | Where it comes from | In the app |
+| --- | --- | --- |
+| Working | a node that is enabled and sent a heartbeat in the last 90 s | in the location list, connectable |
+| Unavailable | a node that is enabled but silent | under "Not available" as Offline; its address and key are left out of the list |
+| Planned | an operator entry (`halyard-admin planned-set`), no server exists | under "Not available" as "Planned, no server yet" |
+| Disabled | a node an operator turned off | not shown |
+
+Each server also says who controls the machine, shown on every row: `home` (your own
+hardware on a home connection), `community` (someone else's machine, run with their
+permission), `free-tier` (a free cloud plan), `rented`, `colocated` or `owned`. The control
+plane rejects any other value. A home node can be allowed to report a new public address
+(dynamic DNS); every change is in the audit log.

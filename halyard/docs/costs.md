@@ -1,4 +1,8 @@
-# Infrastructure cost
+# Infrastructure cost of a future paid network
+
+**The current setup costs nothing new:** see [COSTS.md](../COSTS.md) for the zero-cost
+personal network and every external service it touches. This page is only for later, if a
+network for other people is ever built. Nothing here has been bought.
 
 Estimates for running a Halyard network. Prices moved sharply in 2026 (Hetzner raised cloud
 prices in April and again in June), so treat every number here as a starting point and check

@@ -5,10 +5,12 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -353,6 +355,17 @@ func (d *Daemon) Servers() []ServerView {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.viewsLocked()
+}
+
+// Unlisted returns the signed list's planned and unavailable locations.
+func (d *Daemon) Unlisted() []serverlist.Location {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := []serverlist.Location{}
+	if d.list != nil {
+		out = append(out, d.list.Unlisted...)
+	}
+	return out
 }
 
 func (d *Daemon) viewsLocked() []ServerView {
@@ -723,6 +736,55 @@ func (d *Daemon) connectManaged(target string) error {
 	if err != nil {
 		return err
 	}
+	err = d.connectCandidates(ctx, key, target)
+	if err == nil {
+		return nil
+	}
+	// Every candidate failed. A home server's address may have changed, or
+	// servers may have been replaced: fetch the list again and retry once
+	// if anything about the servers changed.
+	d.mu.Lock()
+	before := d.listRaw
+	d.mu.Unlock()
+	if rerr := d.RefreshServers(ctx); rerr == nil {
+		d.mu.Lock()
+		changed := !bytes.Equal(serversOf(before), serversOf(d.listRaw))
+		d.mu.Unlock()
+		if changed {
+			d.logf("server list changed; retrying")
+			if err = d.connectCandidates(ctx, key, target); err == nil {
+				return nil
+			}
+		}
+	}
+	return err
+}
+
+// serversOf extracts the server entries of a raw signed list, ignoring
+// timestamps and loads that change with every refresh.
+func serversOf(raw []byte) []byte {
+	var env serverlist.Envelope
+	if json.Unmarshal(raw, &env) != nil {
+		return nil
+	}
+	p, _ := base64.StdEncoding.DecodeString(env.Payload)
+	var l serverlist.List
+	if json.Unmarshal(p, &l) != nil {
+		return nil
+	}
+	type addr struct {
+		ID, IPv4, IPv6, PublicKey string
+		Port                      int
+	}
+	var out []addr
+	for _, s := range l.Servers {
+		out = append(out, addr{s.ID, s.IPv4, s.IPv6, s.PublicKey, s.Port})
+	}
+	b, _ := json.Marshal(out)
+	return b
+}
+
+func (d *Daemon) connectCandidates(ctx context.Context, key wgtypes.Key, target string) error {
 	d.mu.Lock()
 	views := d.viewsLocked()
 	measured := slices.ContainsFunc(views, func(v ServerView) bool { return v.LatencyMs >= 0 })

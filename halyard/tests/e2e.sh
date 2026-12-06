@@ -168,8 +168,12 @@ hy create-account > $W/account.json
 check "anonymous account created (16-digit number, no personal data)" grep -qE '"account": "[0-9]{16}"' $W/account.json
 check "account number is not stored in plaintext by the client" sh -c "! grep -rq \"$(grep -oE '[0-9]{16}' $W/account.json)\" $W/client --exclude-dir=secrets"
 check "device private key is stored with 0600 permissions" sh -c "[ \$(stat -c %a $W/client/secrets/device.secret) = 600 ]"
+curlw -X PUT $API/v1/admin/planned/fr-par-001 -H "Authorization: Bearer $SESSION" -d '{"country":"FR","countryName":"France","city":"Paris","note":"no host yet"}' >/dev/null
+curl -s -X POST --unix-socket $HALYARD_SOCKET http://halyard/v1/servers/refresh >/dev/null
 hy servers > $W/servers.txt
 check "server list is signed, verified and shows both real servers" sh -c "grep -q lt-vno-001 $W/servers.txt && grep -q de-fra-001 $W/servers.txt"
+curl -s --unix-socket $HALYARD_SOCKET http://halyard/v1/locations/unavailable > $W/unavailable.json
+check "a planned location is listed as planned, apart from real servers" sh -c "grep -q '\"status\":\"planned\"' $W/unavailable.json && grep -q fr-par-001 $W/unavailable.json && ! grep -q fr-par-001 $W/servers.txt"
 hy probe > $W/probe.txt
 check "latency is measured with real UDP probes" grep -qE 'ms' $W/probe.txt
 

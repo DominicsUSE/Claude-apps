@@ -56,6 +56,10 @@ type Config struct {
 	MaxPeers       int    `json:"maxPeers"`
 	CapacityMbps   int    `json:"capacityMbps"`
 	CACertFile     string `json:"caCertFile,omitempty"` // for private test PKI only
+	// PublicHostname is a dynamic DNS name pointing at this node (home
+	// connections). Its current addresses are reported in heartbeats; the
+	// control plane applies them only if an operator enabled dynamicAddress.
+	PublicHostname string `json:"publicHostname,omitempty"`
 }
 
 type Agent struct {
@@ -378,8 +382,23 @@ func (a *Agent) Heartbeat(ctx context.Context) error {
 	if load > 100 {
 		load = 100
 	}
-	res, err := a.request(ctx, "POST", "/v1/node/heartbeat", control.Heartbeat{
-		PublicKey: a.key.PublicKey().String(), Peers: active, Load: load, Healthy: true})
+	hb := control.Heartbeat{PublicKey: a.key.PublicKey().String(), Peers: active, Load: load, Healthy: true}
+	if a.cfg.PublicHostname != "" {
+		rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		ips, err := net.DefaultResolver.LookupNetIP(rctx, "ip", a.cfg.PublicHostname)
+		cancel()
+		for _, ip := range ips {
+			if ip.Is4() && hb.IPv4 == "" {
+				hb.IPv4 = ip.String()
+			} else if ip.Is6() && !ip.Is4In6() && hb.IPv6 == "" {
+				hb.IPv6 = ip.String()
+			}
+		}
+		if err != nil {
+			log.Printf("resolve %s: %v", a.cfg.PublicHostname, err)
+		}
+	}
+	res, err := a.request(ctx, "POST", "/v1/node/heartbeat", hb)
 	if err != nil {
 		return err
 	}

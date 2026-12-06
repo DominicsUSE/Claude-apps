@@ -23,21 +23,46 @@ type Server struct {
 	City        string `json:"city"`
 	// PhysicalCountry is where the machine really is. If it differs from
 	// Country the location is virtual and the client labels it as such.
-	PhysicalCountry string   `json:"physicalCountry"`
-	Lat             float64  `json:"lat"`
-	Lon             float64  `json:"lon"`
-	IPv4            string   `json:"ipv4"`
-	IPv6            string   `json:"ipv6,omitempty"`
-	Port            int      `json:"port"`
-	PublicKey       string   `json:"publicKey"`
-	PingPort        int      `json:"pingPort,omitempty"`     // UDP echo for latency probes
-	MultihopPort    int      `json:"multihopPort,omitempty"` // this server as exit via another entry
-	Provider        string   `json:"provider"`               // hosting company, for transparency
-	Ownership       string   `json:"ownership"`              // "rented" | "owned" | "colocated"
-	Load            int      `json:"load"`                   // 0-100, reported by the node
-	CapacityMbps    int      `json:"capacityMbps"`
-	Protocols       []string `json:"protocols"`
-	Diskless        bool     `json:"diskless"` // verified RAM-only boot; false unless proven
+	PhysicalCountry string  `json:"physicalCountry"`
+	Lat             float64 `json:"lat"`
+	Lon             float64 `json:"lon"`
+	IPv4            string  `json:"ipv4"`
+	IPv6            string  `json:"ipv6,omitempty"`
+	Port            int     `json:"port"`
+	PublicKey       string  `json:"publicKey"`
+	PingPort        int     `json:"pingPort,omitempty"`     // UDP echo for latency probes
+	MultihopPort    int     `json:"multihopPort,omitempty"` // this server as exit via another entry
+	Provider        string  `json:"provider"`               // hosting company, for transparency
+	// Ownership says who controls the machine; see Hostings.
+	Ownership    string   `json:"ownership"`
+	Load         int      `json:"load"` // 0-100, reported by the node
+	CapacityMbps int      `json:"capacityMbps"`
+	Protocols    []string `json:"protocols"`
+	Diskless     bool     `json:"diskless"` // verified RAM-only boot; false unless proven
+}
+
+// Hostings are the allowed Ownership values, shown to the user so they know
+// who can see the server's traffic metadata.
+var Hostings = map[string]string{
+	"home":      "your own hardware on a home connection",
+	"owned":     "hardware the operator owns, in a data centre",
+	"colocated": "operator-owned hardware in a rented rack",
+	"rented":    "a server rented from a hosting company",
+	"free-tier": "a provider's free tier (the provider can see metadata; limits may change)",
+	"community": "hosted by a named volunteer who agreed to it",
+}
+
+// Location is a place shown in the app that cannot be connected to: a
+// planned location, or a registered server that is not reporting in. It
+// carries no address or key, so a client cannot try to use it.
+type Location struct {
+	ID          string `json:"id"`
+	Country     string `json:"country"`
+	CountryName string `json:"countryName"`
+	City        string `json:"city"`
+	Status      string `json:"status"` // "planned" | "unavailable"
+	Ownership   string `json:"ownership,omitempty"`
+	Note        string `json:"note,omitempty"`
 }
 
 func (s Server) Virtual() bool { return s.PhysicalCountry != "" && s.PhysicalCountry != s.Country }
@@ -50,6 +75,8 @@ type List struct {
 	DNSv4   string   `json:"dnsV4"`
 	DNSv6   string   `json:"dnsV6"`
 	Servers []Server `json:"servers"`
+	// Unlisted locations are shown separately and never connectable.
+	Unlisted []Location `json:"unlisted,omitempty"`
 }
 
 type Envelope struct {

@@ -10,7 +10,15 @@ const api = async (method, path, body) => {
   return r.data;
 };
 
-let status = null, servers = [], settings = null;
+let status = null, servers = [], unavailable = [], settings = null;
+
+// Who controls the machine a server runs on, in plain words. The service
+// rejects any other value in the signed list.
+const HOSTING = {
+  home: "Home server", owned: "Operator-owned", colocated: "Colocated",
+  rented: "Rented server", "free-tier": "Free cloud tier", community: "Community-hosted",
+};
+const hostingLabel = o => HOSTING[o] || o || "Unknown hosting";
 let locFilter = "all", locDisplay = "list";
 const open = new Set();
 
@@ -167,6 +175,7 @@ async function loadServers(refresh) {
   try {
     if (refresh || !servers.length) await api("POST", "/v1/servers/refresh").catch(() => {});
     servers = await api("GET", "/v1/servers");
+    unavailable = await api("GET", "/v1/locations/unavailable").catch(() => []);
   } catch (e) { toast(e.message); }
   renderLocations();
 }
@@ -232,7 +241,7 @@ function renderLocations() {
           el("li", {},
             el("span", {}, s.city, " ", el("span", { class: "sid" }, s.id),
               s.virtual ? el("span", { class: "tag virtual", title: `This server is physically in ${s.physicalCountry}` }, `virtual, in ${s.physicalCountry}`) : null,
-              el("span", { class: "tag", title: `Hosting provider: ${s.provider}` }, s.ownership)),
+              el("span", { class: "tag", title: `Hosting provider: ${s.provider}` }, hostingLabel(s.ownership))),
             el("span", { class: "num" }, latText(s.latencyMs)),
             loadBar(s.load),
             el("button", { class: "btn small", onclick: () => connectTo(s.id) }, s.id === current ? "Connected" : "Connect"),
@@ -254,7 +263,21 @@ function renderLocations() {
   $("#loc-note").textContent = servers.length
     ? `${servers.length} servers online in ${countries} countries. ${virt ? `${virt} virtual location${virt > 1 ? "s are" : " is"} hosted in another country and marked as such. ` : "Every location is a physical server in that country. "}Latency is measured from this computer; load is reported by each server.`
     : "";
+  renderUnavailable();
   if (locDisplay === "map") renderMap();
+}
+
+// Planned and offline locations: shown so the list is honest about what
+// exists, never connectable and never counted as online.
+function renderUnavailable() {
+  const box = $("#loc-unavailable");
+  const items = unavailable.slice().sort((a, b) => a.countryName.localeCompare(b.countryName) || a.city.localeCompare(b.city));
+  box.hidden = !items.length;
+  $("#loc-unavailable-list").replaceChildren(...items.map(l =>
+    el("li", {}, flag(l.country),
+      el("span", { class: "cname" }, l.countryName, el("small", {}, [l.city, l.note].filter(Boolean).join(". "))),
+      el("span", { class: "tag" + (l.status === "planned" ? " planned" : "") }, l.status === "planned" ? "Planned, no server yet" : "Offline"),
+      l.ownership ? el("span", { class: "tag" }, hostingLabel(l.ownership)) : null)));
 }
 
 const landPath = window.WORLD_LAND || "";
@@ -320,7 +343,7 @@ function renderSecurity() {
     ["IPv6 leak protection", yes(p.ipv6Protected)],
     ["Protocol", "WireGuard"],
     ["Location", s.server ? `${s.server.city}, ${s.server.countryName}${s.server.virtual ? `, virtual (hosted in ${s.server.physicalCountry})` : ""}` : s.profile === "custom" ? "Your own server" : "None"],
-    ["Hosting provider", s.server ? `${s.server.provider} (${s.server.ownership})` : "None"],
+    ["Hosting provider", s.server ? `${s.server.provider} (${hostingLabel(s.server.ownership)})` : "None"],
     ["Server storage", s.server ? (s.server.diskless ? "Verified RAM-only" : "Disk-based, no traffic logs") : "None"],
     ["Encrypted", yes(s.state === "connected", "Yes, ChaCha20-Poly1305", "No")],
     ["Diagnostics", settings && settings.diagnostics ? "On: last 200 log lines kept in memory on this computer, never sent" : "Off: nothing is collected"],

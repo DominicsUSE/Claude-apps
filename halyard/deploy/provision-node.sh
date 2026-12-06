@@ -3,6 +3,13 @@
 #
 #   sudo ./provision-node.sh --id lt-vno-001 --control https://api.example.net \
 #        --token-file ./lt-vno-001.token --binary ./halyard-node [--ca ca.pem]
+#        [--home-hostname myhome.dedyn.io --control-port 8443]
+#
+# --home-hostname is for a server on a home connection (see home-server.sh):
+# the node reports the address that dynamic DNS name points to, and the
+# firewall is added as its own table instead of replacing the machine's
+# whole ruleset. --control-port opens the control plane's port on the same
+# machine and lets tunnel clients reach it without NAT loopback on the router.
 #
 # The node token comes from the control plane when an operator adds the node
 # (POST /v1/admin/nodes). It is copied to /etc/halyard-node/token (0600) and
@@ -18,18 +25,21 @@
 #     the node key and token are on disk. See docs/privacy.md.
 set -euo pipefail
 
-ID="" CONTROL="" TOKEN="" BIN="" CA="" PUBIF=""
+ID="" CONTROL="" TOKEN="" BIN="" CA="" PUBIF="" HOMEHOST="" CTLPORT=""
 while [ $# -gt 0 ]; do
   case $1 in
     --id) ID=$2; shift 2;; --control) CONTROL=$2; shift 2;;
     --token-file) TOKEN=$2; shift 2;; --binary) BIN=$2; shift 2;;
     --ca) CA=$2; shift 2;; --public-if) PUBIF=$2; shift 2;;
+    --home-hostname) HOMEHOST=$2; shift 2;; --control-port) CTLPORT=$2; shift 2;;
     *) echo "unknown option $1"; exit 2;;
   esac
 done
 [ -n "$ID" ] && [ -n "$CONTROL" ] && [ -f "$TOKEN" ] && [ -x "$BIN" ] || { sed -n 2,8p "$0"; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 case $CONTROL in https://*) ;; *) echo "--control must be https://"; exit 1;; esac
+case $CTLPORT in ""|[0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) ;; *) echo "bad --control-port"; exit 1;; esac
+case $HOMEHOST in ""|*[!A-Za-z0-9.-]*) [ -z "$HOMEHOST" ] || { echo "bad --home-hostname"; exit 1; };; esac
 PUBIF=${PUBIF:-$(ip -4 route show default | awk '{print $5; exit}')}
 
 export DEBIAN_FRONTEND=noninteractive
@@ -42,6 +52,8 @@ install -d -m 0700 /etc/halyard-node
 install -m 0600 "$TOKEN" /etc/halyard-node/token
 CAJSON=""
 if [ -n "$CA" ]; then install -m 0644 "$CA" /etc/halyard-node/ca.pem; CAJSON=',"caCertFile":"/etc/halyard-node/ca.pem"'; fi
+HOSTJSON=""
+[ -z "$HOMEHOST" ] || HOSTJSON=",\"publicHostname\":\"$HOMEHOST\""
 install -d -m 0755 /var/lib/halyard-node
 for l in trackers malware; do [ -f /var/lib/halyard-node/$l.txt ] || : > /var/lib/halyard-node/$l.txt; done
 cat > /etc/halyard-node/config.json <<JSON
@@ -49,7 +61,7 @@ cat > /etc/halyard-node/config.json <<JSON
  "privateKeyFile":"/etc/halyard-node/wg.key","interface":"wg0","listenPort":51820,
  "pingPort":51821,"upstreamDNS":"127.0.0.1:5335",
  "trackerList":"/var/lib/halyard-node/trackers.txt","malwareList":"/var/lib/halyard-node/malware.txt",
- "maxPeers":500,"capacityMbps":1000$CAJSON}
+ "maxPeers":500,"capacityMbps":1000$CAJSON$HOSTJSON}
 JSON
 chmod 0600 /etc/halyard-node/config.json
 
@@ -71,10 +83,30 @@ sysctl -q --system
 # Host: SSH, WireGuard, the latency probe and multihop ports only.
 # Clients: internet only; never each other, the host's other services,
 # private networks or the cloud metadata service.
-cat > /etc/nftables.conf <<NFT
+# On a home machine the rules go in their own table and leave the rest of the
+# ruleset alone (a packet must pass every table, so nothing else is weakened).
+NFTFILE=/etc/nftables.conf HEAD="flush ruleset" CTLRULE="" HOMENAT=""
+if [ -n "$HOMEHOST" ]; then
+  NFTFILE=/etc/halyard-node/firewall.nft
+  HEAD="table inet halyard_node
+delete table inet halyard_node"
+fi
+if [ -n "$CTLPORT" ]; then
+  CTLRULE="tcp dport $CTLPORT accept"
+  # Clients in the tunnel reach the control plane at this home's public
+  # address; deliver that here instead of relying on NAT loopback in the
+  # router. @wan4 holds the address the dynamic DNS name points to.
+  HOMENAT="set wan4 { type ipv4_addr; }
+  chain prerouting {
+    type nat hook prerouting priority -100;
+    iifname \"wg0\" ip daddr @wan4 tcp dport $CTLPORT redirect to :$CTLPORT
+  }"
+fi
+cat > $NFTFILE <<NFT
 #!/usr/sbin/nft -f
-flush ruleset
+$HEAD
 table inet halyard_node {
+  $HOMENAT
   set private4 { type ipv4_addr; flags interval; elements = {
     10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
     192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } }
@@ -85,6 +117,7 @@ table inet halyard_node {
     ip protocol icmp accept
     meta l4proto ipv6-icmp accept
     tcp dport 22 ct state new limit rate 10/minute accept
+    $CTLRULE
     udp dport { 51820, 51821, 52000-52999 } accept
     iifname "wg0" udp dport { 53, 7 } accept
     iifname "wg0" tcp dport { 53, 8080 } accept
@@ -106,8 +139,59 @@ table inet halyard_node {
   }
 }
 NFT
-systemctl enable --now nftables
-nft -f /etc/nftables.conf
+if [ -z "$HOMEHOST" ]; then
+  systemctl enable --now nftables
+  nft -f /etc/nftables.conf
+else
+  cat > /etc/systemd/system/halyard-firewall.service <<UNIT
+[Unit]
+Description=Halyard VPN node firewall table
+Before=halyard-node.service
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f $NFTFILE
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable --now halyard-firewall
+  systemctl restart halyard-firewall
+  if [ -n "$CTLPORT" ]; then
+    # Keep @wan4 in step with the dynamic DNS name.
+    cat > /usr/local/sbin/halyard-wan4 <<SH
+#!/bin/sh
+set -e
+ips=\$(getent ahostsv4 "$HOMEHOST" | awk '{print \$1}' | sort -u | tr '\\n' ',' | sed 's/,\$//')
+nft flush set inet halyard_node wan4
+[ -z "\$ips" ] || nft add element inet halyard_node wan4 "{ \$ips }"
+SH
+    chmod 0755 /usr/local/sbin/halyard-wan4
+    cat > /etc/systemd/system/halyard-wan4.service <<UNIT
+[Unit]
+Description=Update the Halyard home address set
+After=halyard-firewall.service network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/halyard-wan4
+UNIT
+    cat > /etc/systemd/system/halyard-wan4.timer <<UNIT
+[Unit]
+Description=Update the Halyard home address set every 5 minutes
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable --now halyard-wan4.timer
+    systemctl start halyard-wan4.service || echo "warning: could not resolve $HOMEHOST yet"
+  fi
+fi
 
 # --- DNS resolver: no query log, no persistent cache --------------------
 cat > /etc/unbound/unbound.conf.d/halyard.conf <<'UNB'
@@ -153,4 +237,4 @@ systemctl --no-pager status halyard-node | head -5
 echo
 echo "Node $ID is running. WireGuard public key:"
 /usr/local/bin/halyard-node -config /etc/halyard-node/config.json -pubkey
-echo "Enable it on the control plane once it reports healthy (PATCH /v1/admin/nodes/$ID {\"enabled\":true})."
+[ -n "$HOMEHOST" ] || echo "Enable it on the control plane once it reports healthy (halyard-admin node-enable $ID)."

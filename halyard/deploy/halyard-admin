@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Command-line administration for a Halyard control plane.
+# Needs bash, curl and python3. Talks only to your own control plane.
+#
+#   export HALYARD_API=https://myhome.dedyn.io:8443
+#   export HALYARD_CA=/root/halyard-home/ca.pem     # self-signed setups only
+#   halyard-admin login owner                       # asks for token and code
+#   halyard-admin nodes
+#
+# Commands
+#   login NAME                    start a 15-minute session (token + TOTP code)
+#   health                        control plane and every node: online or not
+#   nodes                         list nodes (never shows token hashes)
+#   node-add FILE.json            register a node; prints its token once
+#   node-enable ID | node-disable ID
+#   node-dynamic ID on|off        accept address updates from the node (home)
+#   node-token ID                 issue a new node token (old one stops working)
+#   node-remove ID                delete a node; clients stop seeing it
+#   account-add                   new account number (shown once)
+#   account-delete                remove an account and its devices (asks)
+#   revoke KEY                    revoke one device public key
+#   planned-set ID CC "Country" "City" ["note"]   advertise a planned location
+#   planned-delete ID
+#   audit                         the hash-chained admin audit log
+#
+# The session is kept in $XDG_RUNTIME_DIR (RAM on most systems) or ~/.cache,
+# mode 0600. Tokens and codes are read from the terminal, never from
+# arguments, so they do not end up in shell history or the process list.
+set -euo pipefail
+API=${HALYARD_API:-}
+[ -n "$API" ] || { sed -n 2,26p "$0"; exit 2; }
+case $API in https://*) ;; *) echo "HALYARD_API must be https://"; exit 1;; esac
+SDIR=${XDG_RUNTIME_DIR:-$HOME/.cache}/halyard-admin
+SFILE=$SDIR/session
+CURL=(curl -sS --max-time 20 -w '\n%{http_code}')
+[ -z "${HALYARD_CA:-}" ] || CURL+=(--cacert "$HALYARD_CA")
+
+# call METHOD PATH [BODY] - prints the body; fails on HTTP >= 400.
+call() {
+  local m=$1 p=$2 b=${3:-} out code args=()
+  [ -n "$b" ] && args+=(-H 'Content-Type: application/json' --data-binary @-)
+  if [ "$p" != /v1/admin/session ] && [ "$p" != /healthz ]; then
+    [ -s "$SFILE" ] || { echo "not logged in: halyard-admin login NAME" >&2; exit 1; }
+    args+=(-H "@$SFILE")
+  fi
+  out=$(printf '%s' "$b" | "${CURL[@]}" -X "$m" "${args[@]}" "$API$p") || { echo "cannot reach $API" >&2; exit 1; }
+  code=${out##*$'\n'}; out=${out%$'\n'*}
+  if [ "$code" -ge 400 ]; then
+    echo "error $code: $out" >&2
+    [ "$code" = 401 ] && echo "session expired? halyard-admin login NAME" >&2
+    exit 1
+  fi
+  printf '%s' "$out"
+}
+pretty() { python3 -c 'import json,sys; d=sys.stdin.read(); print(json.dumps(json.loads(d),indent=2) if d.strip() else "done")'; }
+json() { python3 -c 'import json,sys; print(json.dumps(dict(zip(sys.argv[1::2], sys.argv[2::2]))))' "$@"; }
+idok() { [[ $1 =~ ^[a-z]{2}-[a-z]{3}-[0-9]{3}$ ]] || { echo "id must look like lt-vno-001"; exit 1; }; }
+
+cmd=${1:-}; shift || true
+case $cmd in
+login)
+  name=${1:?name}
+  read -rsp "Admin token: " tok; echo
+  read -rp "Code from your authenticator app: " code
+  body=$(json Name "$name" Token "$tok" TOTP "$code"); unset tok
+  s=$(call POST /v1/admin/session "$body" | python3 -c 'import json,sys; print(json.load(sys.stdin)["session"])')
+  install -d -m 0700 "$SDIR"
+  ( umask 077; printf 'Authorization: Bearer %s\n' "$s" > "$SFILE" )
+  echo "logged in for 15 minutes" ;;
+health)
+  printf 'control plane: '; call GET /healthz; echo
+  call GET /v1/admin/nodes | python3 -c '
+import json,sys
+ns=json.load(sys.stdin)
+if not ns: print("no nodes registered")
+for n in ns:
+    state = "online" if n["online"] else "OFFLINE"
+    if not n.get("enabled"): state += " (disabled)"
+    print("%-12s %-20s %-15s load %s%%  %s  last heartbeat %s" % (n["id"], state, n["ipv4"], n.get("load", 0), n["ownership"], n.get("lastHeartbeat", "never")))' ;;
+nodes) call GET /v1/admin/nodes | pretty ;;
+node-add)
+  f=${1:?node json file}; [ -f "$f" ] || { echo "no file $f"; exit 1; }
+  call POST /v1/admin/nodes "$(cat "$f")" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("Node token (shown once; copy to the node, then delete it here):"); print(d["nodeToken"])' ;;
+node-enable)  idok "${1:?id}"; call PATCH "/v1/admin/nodes/$1" '{"enabled":true}' | pretty ;;
+node-disable) idok "${1:?id}"; call PATCH "/v1/admin/nodes/$1" '{"enabled":false}' | pretty ;;
+node-dynamic)
+  idok "${1:?id}"; case ${2:-} in on) v=true;; off) v=false;; *) echo "on or off"; exit 2;; esac
+  call PATCH "/v1/admin/nodes/$1" "{\"dynamicAddress\":$v}" | pretty ;;
+node-token)
+  idok "${1:?id}"
+  call POST "/v1/admin/nodes/$1/token" '{}' | python3 -c 'import json,sys; print("New node token (shown once):"); print(json.load(sys.stdin)["nodeToken"])' ;;
+node-remove)
+  idok "${1:?id}"; read -rp "Remove node $1? Clients stop seeing it. [y/N] " a
+  [ "$a" = y ] && call DELETE "/v1/admin/nodes/$1" | pretty ;;
+account-add)
+  call POST /v1/admin/accounts '{}' | python3 -c 'import json,sys; print("Account number (shown once; it is the only login):"); print(json.load(sys.stdin)["account"])' ;;
+account-delete)
+  read -rsp "Account number to delete: " n; echo
+  read -rp "Delete it and every device on it? [y/N] " a
+  [ "$a" = y ] && call POST /v1/admin/accounts/delete "$(json Account "$n")" | pretty ;;
+revoke) call POST /v1/admin/devices/revoke "$(json PublicKey "${1:?public key}")" | pretty ;;
+planned-set)
+  idok "${1:?id}"
+  call PUT "/v1/admin/planned/$1" "$(json country "${2:?CC}" countryName "${3:?country name}" city "${4:?city}" note "${5:-}")" | pretty ;;
+planned-delete) idok "${1:?id}"; call DELETE "/v1/admin/planned/$1" | pretty ;;
+audit) call GET /v1/admin/audit | pretty ;;
+*) sed -n 2,26p "$0"; exit 2 ;;
+esac

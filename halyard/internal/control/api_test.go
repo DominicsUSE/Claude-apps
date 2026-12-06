@@ -230,3 +230,94 @@ func TestRBACAndAudit(t *testing.T) {
 		t.Fatal("tampered audit log accepted")
 	}
 }
+
+func TestUnlistedPlannedAndDynamicAddress(t *testing.T) {
+	e := setup(t)
+	op := adminSession(t, e, "ops", "operator")
+	node := map[string]any{"id": "lt-vno-001", "country": "LT", "physicalCountry": "LT", "countryName": "Lithuania", "city": "Vilnius", "ipv4": "203.0.113.10", "port": 51820, "provider": "Home connection", "ownership": "home"}
+	var created map[string]string
+	if c := e.do("POST", "/v1/admin/nodes", op, node, &created); c != 201 {
+		t.Fatalf("add node: %d", c)
+	}
+	bad := map[string]any{"id": "de-fra-001", "country": "DE", "physicalCountry": "DE", "countryName": "Germany", "city": "Frankfurt", "ipv4": "203.0.113.11", "port": 51820, "provider": "X", "ownership": "free-ish"}
+	if c := e.do("POST", "/v1/admin/nodes", op, bad, nil); c != 400 {
+		t.Fatalf("unknown ownership accepted: %d", c)
+	}
+	e.do("PATCH", "/v1/admin/nodes/lt-vno-001", op, map[string]any{"enabled": true}, nil)
+	if c := e.do("PUT", "/v1/admin/planned/de-fra-001", op, map[string]any{"country": "DE", "countryName": "Germany", "city": "Frankfurt", "note": "looking for a volunteer host"}, nil); c != 200 {
+		t.Fatalf("put planned: %d", c)
+	}
+	list := func() *serverlist.List {
+		s := New(Config{Pepper: []byte("test-pepper-0123456789"), SigningKey: ed25519.NewKeyFromSeed(make([]byte, 32))}, e.st)
+		env, _ := s.signedList()
+		l, err := serverlist.Verify(env, []ed25519.PublicKey{ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey)}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	// Enabled but silent: unavailable, with no address or key in the list.
+	l := list()
+	if len(l.Servers) != 0 || len(l.Unlisted) != 2 {
+		t.Fatalf("list: %+v", l)
+	}
+	for _, u := range l.Unlisted {
+		if (u.ID == "lt-vno-001" && u.Status != "unavailable") || (u.ID == "de-fra-001" && u.Status != "planned") {
+			t.Fatalf("status: %+v", u)
+		}
+	}
+	b, _ := json.Marshal(l.Unlisted)
+	if strings.Contains(string(b), "203.0.113.10") {
+		t.Fatal("unavailable entry leaks the server address")
+	}
+	// Address reports are ignored until an operator allows them.
+	nodeAuth := "Bearer " + created["nodeToken"]
+	hb := Heartbeat{PublicKey: key(), Healthy: true, IPv4: "198.51.100.7"}
+	e.do("POST", "/v1/node/heartbeat", nodeAuth, hb, nil)
+	if e.st.d.Nodes["lt-vno-001"].IPv4 != "203.0.113.10" {
+		t.Fatal("address changed without dynamicAddress")
+	}
+	e.do("PATCH", "/v1/admin/nodes/lt-vno-001", op, map[string]any{"dynamicAddress": true}, nil)
+	e.do("POST", "/v1/node/heartbeat", nodeAuth, Heartbeat{PublicKey: hb.PublicKey, Healthy: true, IPv4: "10.0.0.5"}, nil)
+	if e.st.d.Nodes["lt-vno-001"].IPv4 != "203.0.113.10" {
+		t.Fatal("private address accepted")
+	}
+	e.do("POST", "/v1/node/heartbeat", nodeAuth, hb, nil)
+	if e.st.d.Nodes["lt-vno-001"].IPv4 != "198.51.100.7" {
+		t.Fatal("dynamic address not applied")
+	}
+	l = list()
+	if len(l.Servers) != 1 || l.Servers[0].IPv4 != "198.51.100.7" || len(l.Unlisted) != 1 {
+		t.Fatalf("after heartbeat: %+v", l)
+	}
+}
+
+func TestAdminAccounts(t *testing.T) {
+	e := setup(t)
+	op := adminSession(t, e, "ops", "operator")
+	var acct map[string]string
+	if c := e.do("POST", "/v1/admin/accounts", op, nil, &acct); c != 201 || len(acct["account"]) != 16 {
+		t.Fatalf("create: %d %v", c, acct)
+	}
+	auth := "Account " + acct["account"]
+	if c := e.do("POST", "/v1/devices", auth, map[string]string{"publicKey": key()}, nil); c != 201 {
+		t.Fatalf("new account cannot add a device: %d", c)
+	}
+	raw, _ := os.ReadFile(e.path)
+	if strings.Contains(string(raw), acct["account"]) {
+		t.Fatal("account number stored in plaintext")
+	}
+	if c := e.do("POST", "/v1/admin/accounts/delete", op, map[string]string{"Account": acct["account"]}, nil); c != 204 {
+		t.Fatalf("delete: %d", c)
+	}
+	if c := e.do("GET", "/v1/devices", auth, nil, nil); c != 401 {
+		t.Fatalf("deleted account still works: %d", c)
+	}
+	if c := e.do("POST", "/v1/admin/accounts/delete", op, map[string]string{"Account": acct["account"]}, nil); c != 404 {
+		t.Fatalf("second delete: %d", c)
+	}
+	raw, _ = os.ReadFile(e.path)
+	if strings.Contains(string(raw), `"devices":{"`) {
+		t.Fatal("device of a deleted account kept")
+	}
+}

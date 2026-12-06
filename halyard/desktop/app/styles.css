@@ -132,6 +132,11 @@ textarea { width: 100%; resize: vertical; }
 .servers .sid { color: var(--muted); font-size: 13px; }
 .tag { font-size: 12px; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; color: var(--muted); margin-left: 6px; }
 .tag.virtual { border-color: var(--warn); color: var(--warn); }
+.unavailable { margin-top: 20px; }
+.unavailable h3 { font-size: 14px; margin: 0 0 4px; }
+.unavailable li { display: flex; align-items: center; gap: 10px; padding: 8px 4px; color: var(--muted); border-top: 1px solid var(--line); }
+.unavailable li .flag { opacity: .55; }
+.tag.planned { border-style: dashed; }
 .empty { padding: 28px 4px; color: var(--muted); }
 .map { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); margin-bottom: 16px; }
 .map svg { display: block; width: 100%; height: auto; }

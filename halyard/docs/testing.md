@@ -17,8 +17,8 @@ plane API (account and device lifecycle, node listing only when enabled and heal
 audit chain tamper detection), DNS filtering, latency and speed probes, and server selection.
 
 **End-to-end test** (`tests/e2e.sh`): real WireGuard between Linux network namespaces with a
-simulated ISP that counts packets by type. Latest runs: 58 of 58 passed in CI (with IPv6),
-56 passed and 2 skipped locally (no IPv6 kernel). See
+simulated ISP that counts packets by type. Latest runs: 58 of 58 passed in CI (with IPv6) before
+the planned-location check was added; 57 passed and 2 skipped locally after it (no IPv6 kernel). See
 [tests/e2e-report.md](../tests/e2e-report.md) for the list. It covers the requested leak and
 failure tests:
 
@@ -43,6 +43,16 @@ reaches it over the named pipe; kill switch "always" blocks internet access; sto
 service lifts the block; starting it re-applies the block; uninstall removes the service and
 restores access.
 
+**Home server setup** (`deploy/home-server.sh`): run in a Linux network namespace with
+`apt-get` and `systemctl` replaced by stubs (the container has no systemd): the private CA
+and certificate, control plane, owner login with TOTP, node registration with dynamic
+address, the node reporting online, account creation and the client bundle all worked; the
+signed list carried the node with ownership "home". The firewall table's redirect, which
+lets tunnel clients reach the control plane at the home's public address without NAT
+loopback, was tested separately with a client in another namespace. `halyard-admin` was run
+against a real control plane (login, nodes, health, account, planned location, token
+rotation, removal, audit).
+
 **Desktop tests**: IPC whitelist matches what the UI uses, CSP forbids remote code and
 connections, renderer sandboxed, no tracker code, fixed preload bridge.
 
@@ -61,5 +71,7 @@ reachable from the build machine); in CI it found standard-library vulnerabiliti
 | Real Wi-Fi switching and untrusted Wi-Fi auto-connect | no Wi-Fi in the test environment | Wi-Fi name detection uses `netsh` (Windows) and `nmcli`/`iwgetid` (Linux) |
 | IPv6 locally | dev kernel has no IPv6 | passes in CI |
 | The desktop app inside Electron | rendered and reviewed in Chromium with a stubbed service; not run as a packaged Electron app here | the Windows CI build packages it |
+| The home setup on a real home connection, router and Raspberry Pi / VM | not available here | port forwarding, CGNAT detection and dynamic DNS are untested against real routers and ISPs |
+| `check-home-network.sh` against real routers | no router here; public-IP services blocked by this environment's proxy | its UPnP/NAT-PMP queries are read-only |
 | Load and soak tests (thousands of peers) | not done | node sync is a diff, but untested at scale |
 | Independent penetration test or audit | none has taken place | see SECURITY.md |

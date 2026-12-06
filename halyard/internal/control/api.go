@@ -19,6 +19,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -81,7 +82,11 @@ func New(cfg Config, st *Store) *Server {
 	r("PATCH /v1/admin/nodes/{id}", s.admin("operator", s.adminPatchNode))
 	r("POST /v1/admin/nodes/{id}/token", s.admin("operator", s.adminRotateNodeToken))
 	r("DELETE /v1/admin/nodes/{id}", s.admin("operator", s.adminDeleteNode))
+	r("POST /v1/admin/accounts", s.admin("operator", s.adminCreateAccount))
+	r("POST /v1/admin/accounts/delete", s.admin("operator", s.adminDeleteAccount))
 	r("POST /v1/admin/devices/revoke", s.admin("operator", s.adminRevokeDevice))
+	r("PUT /v1/admin/planned/{id}", s.admin("operator", s.adminPutPlanned))
+	r("DELETE /v1/admin/planned/{id}", s.admin("operator", s.adminDeletePlanned))
 	r("GET /v1/admin/audit", s.admin("auditor", s.adminAudit))
 	r("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	return s
@@ -168,12 +173,22 @@ func (s *Server) signedList() (*serverlist.Envelope, error) {
 	now := time.Now()
 	l := &serverlist.List{Version: 1, GeneratedAt: now.UTC(), Expires: now.Add(s.cfg.ListTTL).UTC(), DNSv4: s.cfg.DNSv4, DNSv6: s.cfg.DNSv6}
 	for _, n := range s.st.d.Nodes {
-		if n.Enabled && n.PublicKey != "" && now.Sub(n.LastHeartbeat) < s.cfg.NodeStaleAfter {
+		switch {
+		case n.Enabled && n.PublicKey != "" && now.Sub(n.LastHeartbeat) < s.cfg.NodeStaleAfter:
 			l.Servers = append(l.Servers, n.Server)
+		case n.Enabled:
+			// Registered but silent: shown as unavailable, without its
+			// address or key, so nobody mistakes it for a working server.
+			l.Unlisted = append(l.Unlisted, serverlist.Location{ID: n.ID, Country: n.Country, CountryName: n.CountryName,
+				City: n.City, Status: "unavailable", Ownership: n.Ownership})
 		}
+	}
+	for _, p := range s.st.d.Planned {
+		l.Unlisted = append(l.Unlisted, *p)
 	}
 	s.st.mu.Unlock()
 	slices.SortFunc(l.Servers, func(a, b serverlist.Server) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(l.Unlisted, func(a, b serverlist.Location) int { return strings.Compare(a.ID, b.ID) })
 	return serverlist.Sign(l, s.cfg.SigningKey)
 }
 
@@ -431,6 +446,10 @@ type Heartbeat struct {
 	Peers     int    `json:"peers"` // peers with a handshake in the last 3 minutes
 	Load      int    `json:"load"`  // 0-100
 	Healthy   bool   `json:"healthy"`
+	// Current public addresses, only honoured for nodes an operator marked
+	// as having a dynamic address (home connections).
+	IPv4 string `json:"ipv4,omitempty"`
+	IPv6 string `json:"ipv6,omitempty"`
 }
 
 func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request, n *Node) {
@@ -450,6 +469,22 @@ func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request, n *Node) 
 		s.st.auditLocked("node:"+n.ID, "node.key_changed", n.ID)
 		n.PublicKey = key
 		s.st.save()
+	}
+	if n.DynamicAddress && hb.IPv4 != "" && hb.IPv4 != n.IPv4 {
+		if ip, err := netip.ParseAddr(hb.IPv4); err == nil && ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+			s.st.auditLocked("node:"+n.ID, "node.address_changed", n.ID)
+			n.IPv4 = hb.IPv4
+			s.invalidateList()
+			s.st.save()
+		}
+	}
+	if n.DynamicAddress && hb.IPv6 != "" && hb.IPv6 != n.IPv6 {
+		if ip, err := netip.ParseAddr(hb.IPv6); err == nil && ip.Is6() && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+			s.st.auditLocked("node:"+n.ID, "node.address_changed", n.ID)
+			n.IPv6 = hb.IPv6
+			s.invalidateList()
+			s.st.save()
+		}
 	}
 	n.Load, n.Peers = hb.Load, hb.Peers
 	wasListed := time.Since(n.LastHeartbeat) < s.cfg.NodeStaleAfter
@@ -562,6 +597,9 @@ func validateServer(sv *serverlist.Server) error {
 	if sv.Port < 1 || sv.Port > 65535 || sv.PingPort < 0 || sv.PingPort > 65535 || sv.MultihopPort < 0 || sv.MultihopPort > 65535 {
 		return errors.New("invalid port")
 	}
+	if _, ok := serverlist.Hostings[sv.Ownership]; !ok {
+		return errors.New("ownership must be one of home, owned, colocated, rented, free-tier, community")
+	}
 	if sv.City == "" || sv.CountryName == "" || sv.Provider == "" {
 		return errors.New("city, countryName and provider are required")
 	}
@@ -618,7 +656,8 @@ func (s *Server) adminPatchNode(w http.ResponseWriter, r *http.Request, actor st
 		return
 	}
 	var patch struct {
-		Enabled *bool `json:"enabled"`
+		Enabled        *bool `json:"enabled"`
+		DynamicAddress *bool `json:"dynamicAddress"`
 	}
 	json.Unmarshal(body, &patch)
 	updated := n.Server
@@ -628,6 +667,7 @@ func (s *Server) adminPatchNode(w http.ResponseWriter, r *http.Request, actor st
 		return
 	}
 	delete(fields, "enabled")
+	delete(fields, "dynamicAddress")
 	delete(fields, "id")
 	if len(fields) > 0 {
 		b, _ := json.Marshal(fields)
@@ -641,6 +681,10 @@ func (s *Server) adminPatchNode(w http.ResponseWriter, r *http.Request, actor st
 		}
 		n.Server = updated
 		s.st.auditLocked(actor, "node.update", n.ID)
+	}
+	if patch.DynamicAddress != nil {
+		n.DynamicAddress = *patch.DynamicAddress
+		s.st.auditLocked(actor, map[bool]string{true: "node.dynamic_address_on", false: "node.dynamic_address_off"}[n.DynamicAddress], n.ID)
 	}
 	if patch.Enabled != nil {
 		n.Enabled = *patch.Enabled
@@ -681,6 +725,42 @@ func (s *Server) adminDeleteNode(w http.ResponseWriter, r *http.Request, actor s
 	w.WriteHeader(204)
 }
 
+// Planned locations are shown in the app as "planned", never as servers.
+func (s *Server) adminPutPlanned(w http.ResponseWriter, r *http.Request, actor string) {
+	defer s.invalidateList()
+	var l serverlist.Location
+	if err := readJSON(r, &l); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	l.ID, l.Status = r.PathValue("id"), "planned"
+	if !nodeIDRe.MatchString(l.ID) || !ccRe.MatchString(l.Country) || l.CountryName == "" || len(l.Note) > 200 {
+		fail(w, 400, "id like lt-vno-002, country (ISO alpha-2) and countryName required; note up to 200 characters")
+		return
+	}
+	if _, ok := serverlist.Hostings[l.Ownership]; l.Ownership != "" && !ok {
+		fail(w, 400, "unknown ownership")
+		return
+	}
+	s.st.d.Planned[l.ID] = &l
+	s.st.auditLocked(actor, "planned.put", l.ID)
+	s.st.save()
+	writeJSON(w, 200, l)
+}
+
+func (s *Server) adminDeletePlanned(w http.ResponseWriter, r *http.Request, actor string) {
+	defer s.invalidateList()
+	id := r.PathValue("id")
+	if s.st.d.Planned[id] == nil {
+		fail(w, 404, "no such planned location")
+		return
+	}
+	delete(s.st.d.Planned, id)
+	s.st.auditLocked(actor, "planned.delete", id)
+	s.st.save()
+	w.WriteHeader(204)
+}
+
 func (s *Server) adminRevokeDevice(w http.ResponseWriter, r *http.Request, actor string) {
 	var req struct{ PublicKey string }
 	if err := readJSON(r, &req); err != nil {
@@ -694,6 +774,47 @@ func (s *Server) adminRevokeDevice(w http.ResponseWriter, r *http.Request, actor
 	}
 	s.deleteDeviceLocked(key)
 	s.st.auditLocked(actor, "device.revoke", key[:8]+"…")
+	s.st.save()
+	w.WriteHeader(204)
+}
+
+// adminCreateAccount makes an account on a network with closed registration
+// (a personal or invite-only network). The number is shown once; only its
+// HMAC is stored, and the audit log records that an account was made, not
+// which.
+func (s *Server) adminCreateAccount(w http.ResponseWriter, r *http.Request, actor string) {
+	num := newAccountNumber()
+	s.st.d.Accounts[hashToken(s.cfg.Pepper, "acct:"+num)] = &Account{Created: today()}
+	s.st.auditLocked(actor, "account.create", "")
+	if err := s.st.save(); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"account": num})
+}
+
+// adminDeleteAccount removes an account and every device key on it. The
+// number travels in the body, never in a URL that a proxy might log.
+func (s *Server) adminDeleteAccount(w http.ResponseWriter, r *http.Request, actor string) {
+	var req struct{ Account string }
+	if err := readJSON(r, &req); err != nil || !accountRe.MatchString(req.Account) {
+		fail(w, 400, "invalid request")
+		return
+	}
+	id := hashToken(s.cfg.Pepper, "acct:"+req.Account)
+	if s.st.d.Accounts[id] == nil {
+		fail(w, 404, "no such account")
+		return
+	}
+	n := 0
+	for key, d := range s.st.d.Devices {
+		if d.Account == id {
+			s.deleteDeviceLocked(key)
+			n++
+		}
+	}
+	delete(s.st.d.Accounts, id)
+	s.st.auditLocked(actor, "account.delete", fmt.Sprintf("%d devices", n))
 	s.st.save()
 	w.WriteHeader(204)
 }

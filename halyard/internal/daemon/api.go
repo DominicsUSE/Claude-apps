@@ -52,6 +52,11 @@ func (d *Daemon) Handler() http.Handler {
 		}
 		ok(w, v)
 	})
+	// Locations that exist in the signed list but cannot be used: planned,
+	// or registered but not reporting in. Never mixed into /v1/servers.
+	m.HandleFunc("GET /v1/locations/unavailable", func(w http.ResponseWriter, r *http.Request) {
+		ok(w, d.Unlisted())
+	})
 	m.HandleFunc("POST /v1/servers/refresh", func(w http.ResponseWriter, r *http.Request) {
 		c, cancel := ctx(r, 30*time.Second)
 		defer cancel()

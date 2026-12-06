@@ -46,7 +46,10 @@ type Node struct {
 	TokenHash     string    `json:"tokenHash"`
 	Enabled       bool      `json:"enabled"`
 	LastHeartbeat time.Time `json:"lastHeartbeat"`
-	Peers         int       `json:"peers"`
+	// DynamicAddress lets the node report a new public address (home
+	// connections without a fixed IP). Off by default; changes are audited.
+	DynamicAddress bool `json:"dynamicAddress"`
+	Peers          int  `json:"peers"`
 }
 
 type Admin struct {
@@ -65,13 +68,14 @@ type AuditEntry struct {
 }
 
 type data struct {
-	NextIndex uint32              `json:"nextIndex"`
-	Accounts  map[string]*Account `json:"accounts"`
-	Devices   map[string]*Device  `json:"devices"`
-	Nodes     map[string]*Node    `json:"nodes"`
-	Admins    map[string]*Admin   `json:"admins"`
-	Audit     []AuditEntry        `json:"audit"`
-	Revision  uint64              `json:"revision"` // bumps when the peer set changes
+	NextIndex uint32                          `json:"nextIndex"`
+	Accounts  map[string]*Account             `json:"accounts"`
+	Devices   map[string]*Device              `json:"devices"`
+	Nodes     map[string]*Node                `json:"nodes"`
+	Admins    map[string]*Admin               `json:"admins"`
+	Audit     []AuditEntry                    `json:"audit"`
+	Revision  uint64                          `json:"revision"` // bumps when the peer set changes
+	Planned   map[string]*serverlist.Location `json:"planned"`
 }
 
 type Store struct {
@@ -81,7 +85,7 @@ type Store struct {
 }
 
 func OpenStore(path string) (*Store, error) {
-	s := &Store{path: path, d: data{NextIndex: 2, Accounts: map[string]*Account{}, Devices: map[string]*Device{}, Nodes: map[string]*Node{}, Admins: map[string]*Admin{}}}
+	s := &Store{path: path, d: data{NextIndex: 2, Accounts: map[string]*Account{}, Devices: map[string]*Device{}, Nodes: map[string]*Node{}, Admins: map[string]*Admin{}, Planned: map[string]*serverlist.Location{}}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, s.save()
@@ -94,6 +98,9 @@ func OpenStore(path string) (*Store, error) {
 	}
 	if err := s.verifyAudit(); err != nil {
 		return nil, err
+	}
+	if s.d.Planned == nil {
+		s.d.Planned = map[string]*serverlist.Location{}
 	}
 	return s, nil
 }

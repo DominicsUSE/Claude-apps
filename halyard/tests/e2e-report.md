@@ -1,8 +1,8 @@
 # Halyard end-to-end test report
 
-Run: 2026-12-06 12:54 UTC on Linux 6.18.44-fc-v1252. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
+Run: 2026-12-06 19:53 UTC on Linux 6.18.44-fc-v1252. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
 
-**56 passed, 0 failed, 2 skipped.**
+**57 passed, 0 failed, 2 skipped.**
 
 IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. The CI workflow runs them on a runner with IPv6.
 
@@ -16,6 +16,7 @@ IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. Th
 | PASS | account number is not stored in plaintext by the client |
 | PASS | device private key is stored with 0600 permissions |
 | PASS | server list is signed, verified and shows both real servers |
+| PASS | a planned location is listed as planned, apart from real servers |
 | PASS | latency is measured with real UDP probes |
 | PASS | connects to Lithuania with a real WireGuard handshake |
 | PASS | kill switch, DNS and IPv6 protection reported active (read back from nftables) |

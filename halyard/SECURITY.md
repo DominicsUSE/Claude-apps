@@ -53,7 +53,7 @@ Full threat model: [docs/threat-model.md](docs/threat-model.md).
 | Check | Where |
 | --- | --- |
 | Unit tests with the race detector | CI (Linux), every push |
-| End-to-end leak and failure tests (58 checks, IPv4 and IPv6) | CI (Linux) and locally: [tests/e2e-report.md](tests/e2e-report.md) |
+| End-to-end leak and failure tests (59 checks, IPv4 and IPv6) | CI (Linux) and locally: [tests/e2e-report.md](tests/e2e-report.md) |
 | Windows install, kill switch and uninstall smoke test | CI (Windows) |
 | govulncheck (known Go vulnerabilities) | CI |
 | staticcheck, go vet | CI and locally: clean |
@@ -88,3 +88,6 @@ During development these found and fixed, among others:
   (`GET /v1/admin/audit`).
 - Rotate node tokens after provisioning, and whenever someone with access leaves.
 - Use different hosting providers for multihop entry and exit servers.
+- Home server: forward only UDP 51820/51821 and the control plane's TCP port; leave UPnP
+  off; keep the CA key (`/root/halyard-home/ca.key`) offline or delete it; registration
+  stays closed (accounts only via `halyard-admin account-add`).

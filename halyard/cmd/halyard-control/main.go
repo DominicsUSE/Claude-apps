@@ -23,6 +23,7 @@ import (
 const usage = `usage:
   halyard-control init -dir /etc/halyard-control          create pepper and list-signing key
   halyard-control serve -dir ... -listen :443 [-acme host] [-cert f -key f] [-open-registration]
+  halyard-control pubkey -dir ...                         print the list-signing public key
   halyard-control admin-add -dir ... -name alice -role owner|operator|auditor
 `
 
@@ -68,6 +69,12 @@ func main() {
 		must(os.WriteFile(*dir+"/signing.key", []byte(base64.StdEncoding.EncodeToString(priv.Seed())), 0o600))
 		fmt.Println("List-signing public key (pin this in client builds / halyard.json):")
 		fmt.Println(base64.StdEncoding.EncodeToString(pub))
+	case "pubkey":
+		seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(readSecret(*dir + "/signing.key"))))
+		if err != nil || len(seed) != ed25519.SeedSize {
+			log.Fatal("invalid signing key")
+		}
+		fmt.Println(base64.StdEncoding.EncodeToString(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)))
 	case "admin-add":
 		st, err := control.OpenStore(*dir + "/store.json")
 		must(err)
