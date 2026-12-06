@@ -33,12 +33,12 @@ jobs:
       run:
         working-directory: halyard
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: halyard/go.mod
           cache-dependency-path: halyard/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
@@ -49,11 +49,11 @@ jobs:
           go vet ./...
           GOOS=windows go vet ./...
       - name: Known vulnerabilities in Go dependencies (govulncheck)
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - name: Static analysis (staticcheck)
-        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: Security lint (gosec, high severity)
-        run: go run github.com/securego/gosec/v2/cmd/gosec@latest -severity high -confidence medium -exclude=G703 -exclude-generated ./...  # G703: file paths come from the operator's own command-line flags
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -severity high -confidence medium -exclude=G703 -exclude-generated ./...  # G703: file paths come from the operator's own command-line flags
 
       - name: Desktop tests and dependency audit
         working-directory: halyard/desktop
@@ -65,8 +65,24 @@ jobs:
       - name: Secrets scan (gitleaks)
         working-directory: .
         run: |
-          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz | tar -xz gitleaks
+          curl -fsSL -o gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.28.0/gitleaks_8.28.0_linux_x64.tar.gz
+          echo "a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
           ./gitleaks dir halyard --redact --no-banner -c halyard/.gitleaks.toml
+
+      - name: Offline tools (root key, certificates, release signing)
+        run: tests/offline-tools.sh
+
+      - name: Software bill of materials (CycloneDX)
+        run: |
+          go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 mod -json -licenses=false -output sbom-go.cdx.json
+          (cd desktop && npm sbom --omit dev --sbom-format cyclonedx > ../sbom-desktop.cdx.json)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: halyard-sbom
+          path: |
+            halyard/sbom-go.cdx.json
+            halyard/sbom-desktop.cdx.json
 
       - name: End-to-end test in network namespaces (IPv4 + IPv6)
         run: |
@@ -74,7 +90,7 @@ jobs:
           sudo apt-get install -yq nftables dnsutils wireguard-tools
           sudo modprobe wireguard || true
           sudo -E env "PATH=$PATH" tests/e2e.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: halyard-e2e-report
@@ -85,20 +101,17 @@ jobs:
     name: Windows build, installer and smoke test
     runs-on: windows-latest
     timeout-minutes: 40
-    # Build provenance: a signed statement (Sigstore, free for public
-    # repositories) that the installer was built by this workflow from this
-    # commit. Verify with: gh attestation verify <file> -R DominicsUSE/Claude-apps
+    # No id-token here: the build, npm install and smoke test cannot mint
+    # signing tokens. Provenance is signed in the attest job below.
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: halyard/go.mod
           cache-dependency-path: halyard/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
 
@@ -148,21 +161,14 @@ jobs:
           $files | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content halyard/desktop/dist/SHA256SUMS.txt
           Get-Content halyard/desktop/dist/SHA256SUMS.txt
 
-      - name: Build provenance attestation
-        if: github.event_name != 'pull_request'
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: |
-            halyard/desktop/dist/Halyard-VPN-Setup-*.exe
-            halyard/desktop/resources/halyardd.exe
-            halyard/desktop/resources/halyard.exe
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Halyard-VPN-Windows-Installer
           path: |
             halyard/desktop/dist/Halyard-VPN-Setup-*.exe
             halyard/desktop/dist/SHA256SUMS.txt
+            halyard/desktop/resources/halyardd.exe
+            halyard/desktop/resources/halyard.exe
           compression-level: 0
           if-no-files-found: error
 
@@ -276,3 +282,39 @@ jobs:
           if (-not (Online)) { throw "traffic blocked after uninstall" }
           if ((GuardFilters) -gt 0) { & $daemon recover | Out-Null; throw "persistent WFP filters left after uninstall" }
           "uninstall removes the service, the block and the persistent filters: ok"
+
+  # Build provenance: a signed statement (Sigstore, free for public
+  # repositories) that these files were built by this workflow from this
+  # commit. Only this job can mint the signing token, and it runs no build
+  # or package code. Verify with:
+  #   gh attestation verify <file> -R DominicsUSE/Claude-apps
+  # This is not a release approval: releases are signed offline with the
+  # release key (halyard-root release-sign), which CI never holds.
+  attest:
+    name: Build provenance
+    needs: windows
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Halyard-VPN-Windows-Installer
+          path: dist
+      - name: Check the files against the build's checksums
+        run: |
+          cd dist
+          sums=$(find . -name SHA256SUMS.txt)
+          tr -d '\r' < "$sums" | while read -r h n; do
+            f=$(find . -type f -name "$n" | head -1)
+            if [ -z "$f" ]; then echo "not in this artifact: $n"; continue; fi
+            echo "$h  $f" | sha256sum -c -
+          done
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: |
+            dist/**/Halyard-VPN-Setup-*.exe
+            dist/**/halyardd.exe
+            dist/**/halyard.exe
