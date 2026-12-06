@@ -222,6 +222,40 @@ check "a server relabelled by the control plane (certificate no longer matches) 
 curlw -X PATCH $ADM/v1/admin/nodes/lt-vno-001 -H "Authorization: Bearer $SESSION" -d '{"country":"LT","countryName":"Lithuania"}' >/dev/null
 refresh
 check "restored to its certified identity, the server is accepted again" sh -c "$BIN/halyard servers | grep -q lt-vno-001"
+# The control plane invents a server outright: it adds a node, gives it a
+# WireGuard key and enables it. Clients must refuse it (no certificate).
+FAKEKEY() { python3 -c 'import os,base64;print(base64.b64encode(os.urandom(32)).decode())'; }
+FTOK=$(curlw -X POST $ADM/v1/admin/nodes -H "Authorization: Bearer $SESSION" -d '{"id":"us-nyc-001","country":"US","physicalCountry":"US","countryName":"United States","city":"New York","ipv4":"172.30.2.9","port":51820,"provider":"Invented"}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["nodeToken"])')
+curlw -X POST $API/v1/node/heartbeat -H "Authorization: Bearer $FTOK" -d "{\"publicKey\":\"$(FAKEKEY)\",\"healthy\":true}" >/dev/null
+curlw -X PATCH $ADM/v1/admin/nodes/us-nyc-001 -H "Authorization: Bearer $SESSION" -d '{"enabled":true}' >/dev/null
+refresh
+curlw $API/v1/relays > $W/relays-cp.json
+check "a server invented by the control plane (enabled, no certificate) is refused" sh -c "python3 -c 'import json,sys,base64;print(base64.b64decode(json.load(open(sys.argv[1]))[\"payload\"]).decode())' $W/relays-cp.json | grep -q us-nyc-001 && ! $BIN/halyard servers | grep -q us-nyc-001"
+# A stolen node token used from another machine (another key) disables
+# the node instead of moving it.
+curlw -X POST $API/v1/node/heartbeat -H "Authorization: Bearer $FTOK" -d "{\"publicKey\":\"$(FAKEKEY)\",\"healthy\":true}" >/dev/null
+curlw $ADM/v1/admin/nodes -H "Authorization: Bearer $SESSION" > $W/nodes-cp.json
+check "a heartbeat with a different key disables the node (stolen token)" python3 -c 'import json,sys;n=[x for x in json.load(open(sys.argv[1])) if x["id"]=="us-nyc-001"][0];sys.exit(n["enabled"])' $W/nodes-cp.json
+check "a disabled node gets no peers" test "$(code $API/v1/node/peers -H "Authorization: Bearer $FTOK")" = 403
+curlw -X DELETE $ADM/v1/admin/nodes/us-nyc-001 -H "Authorization: Bearer $SESSION" >/dev/null
+# Revocation: the offline root revokes a server's certificate; the control
+# plane only carries the signed list. Re-certified (new serial), the server
+# returns; replaying the revoked certificate does not bring it back.
+serial() { python3 -c 'import json,sys,base64;b=json.load(open(sys.argv[1]))["cert"];print(json.loads(base64.b64decode(b["data"]))["serial"])' "$1"; }
+cp $W/de-fra-001/cert.json $W/de-fra-001/cert-old.json
+$BIN/halyard-root revoke -dir $ROOT -serial "$(serial $W/de-fra-001/cert.json)" 2>/dev/null
+curlw -X PUT $ADM/v1/admin/revocations -H "Authorization: Bearer $SESSION" -d @$ROOT/revocations.json >/dev/null
+refresh
+check "a revoked server certificate is refused" sh -c "! $BIN/halyard servers | grep -q de-fra-001 && $BIN/halyard servers | grep -q lt-vno-001"
+certify de-fra-001 DE Germany Frankfurt
+refresh
+check "re-certified with a new serial, the server is accepted again" sh -c "$BIN/halyard servers | grep -q de-fra-001"
+curlw -X PATCH $ADM/v1/admin/nodes/de-fra-001 -H "Authorization: Bearer $SESSION" -d @$W/de-fra-001/cert-old.json >/dev/null
+refresh
+check "replaying the revoked certificate does not bring it back" sh -c "! $BIN/halyard servers | grep -q de-fra-001"
+curlw -X PATCH $ADM/v1/admin/nodes/de-fra-001 -H "Authorization: Bearer $SESSION" -d @$W/de-fra-001/cert.json >/dev/null
+refresh
+check "the root private key is on no online machine (control plane, servers)" sh -c "! find $CTL $W/lt-vno-001 $W/de-fra-001 -name 'root*.key' | grep -q . && ! grep -rqF \"\$(cat $ROOT/root.key)\" $CTL $W/lt-vno-001 $W/de-fra-001"
 # Provoke a TLS error from the client's address: Go would log it with the IP.
 $C curl -s -m 5 https://172.30.4.2:8443/v1/relays >/dev/null 2>&1
 hy probe > $W/probe.txt
@@ -354,6 +388,10 @@ for i in $(seq 120); do forgotten && break; sleep 1; done
 check "VPN servers forget an idle client's IP address (WireGuard endpoint wiped after ${i}s idle)" forgotten
 forgotten || { $S1 wg show wglt; $S2 wg show wgde; } >&2
 check "VPN server logs contain no client IP address" sh -c "! grep -q '172.30.1.' $W/lt-vno-001/log $W/de-fra-001/log"
+# Domain names the client looked up (normal, blocked tracker, leak test)
+# must appear in no Halyard log: not on the servers, not on the control
+# plane, not in the client's own service log.
+check "no queried domain name in any server, control plane or client log" sh -c "! grep -qE 'leaktest-one|tracker\.test|example\.org' $W/lt-vno-001/log $W/de-fra-001/log $W/daemon.log $W/control.log"
 
 say "failures"
 kill $PID_lt_vno_001 $PID_de_fra_001; sleep 1

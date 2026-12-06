@@ -1,8 +1,8 @@
 # Halyard end-to-end test report
 
-Run: 2026-12-06 22:54 UTC on Linux 6.18.44-fc-v1252. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
+Run: 2026-12-06 23:25 UTC on Linux 6.18.44-fc-v1252. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
 
-**66 passed, 0 failed, 2 skipped.**
+**74 passed, 0 failed, 2 skipped.**
 
 IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. The CI workflow runs them on a runner with IPv6.
 
@@ -22,6 +22,13 @@ IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. Th
 | PASS | the service's IPC socket is not open to other users (mode 600) |
 | PASS | a server relabelled by the control plane (certificate no longer matches) is refused |
 | PASS | restored to its certified identity, the server is accepted again |
+| PASS | a server invented by the control plane (enabled, no certificate) is refused |
+| PASS | a heartbeat with a different key disables the node (stolen token) |
+| PASS | a disabled node gets no peers |
+| PASS | a revoked server certificate is refused |
+| PASS | re-certified with a new serial, the server is accepted again |
+| PASS | replaying the revoked certificate does not bring it back |
+| PASS | the root private key is on no online machine (control plane, servers) |
 | PASS | latency is measured with real UDP probes |
 | PASS | connects to Lithuania with a real WireGuard handshake |
 | PASS | kill switch, DNS and IPv6 protection reported active (read back from nftables) |
@@ -63,8 +70,9 @@ IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. Th
 | PASS | kill switch 'always': traffic stays blocked after disconnecting |
 | PASS | kill switch 'always': status reports blocking |
 | PASS | turning 'always' off restores the normal connection |
-| PASS | VPN servers forget an idle client's IP address (WireGuard endpoint wiped after 49s idle) |
+| PASS | VPN servers forget an idle client's IP address (WireGuard endpoint wiped after 51s idle) |
 | PASS | VPN server logs contain no client IP address |
+| PASS | no queried domain name in any server, control plane or client log |
 | PASS | with every server down, connect reports an error (never a fake success) |
 | PASS | after a failed connect the kill switch blocks traffic (fail closed) |
 | PASS | state is 'blocked' with an explanation |
