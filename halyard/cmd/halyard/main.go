@@ -225,7 +225,7 @@ func main() {
 // anything: Halyard has no automatic updates.
 func verifyRelease(a []string) error {
 	if len(a) < 5 {
-		return fmt.Errorf("usage: halyard verify-release KEYS PRODUCT INSTALLED MANIFEST FILE...")
+		return fmt.Errorf("usage: halyard verify-release KEYS PRODUCT INSTALLED MANIFEST FILE[...]")
 	}
 	var keys []ed25519.PublicKey
 	for _, k := range strings.Split(a[0], ",") {

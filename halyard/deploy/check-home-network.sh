@@ -16,6 +16,9 @@
 #     your router cannot work and the ISP must give you a public address
 #   - a global IPv6 address on this machine
 #   - that a dynamic DNS name, if given, points at the public address
+#   - services on this machine that listen on all addresses: once ports are
+#     forwarded, anything beyond the VPN ports should not be reachable
+#   - whether the router has UPnP on (any LAN device can then open ports)
 #
 # What it cannot check: whether a forwarded port is reachable from outside.
 # Test that from a phone on mobile data once the server runs (see README).
@@ -73,6 +76,10 @@ if [ -n "$WAN" ]; then
   else
     ok "router address matches the public address: port forwarding can work"
   fi
+  if [ -n "$(upnpc -s 2>/dev/null | sed -n 's/^ExternalIPAddress = //p')" ]; then
+    warn "the router has UPnP on: any device or program on the LAN can open ports to the internet"
+    info "Halyard never uses UPnP. Consider turning it off in the router and forwarding ports by hand."
+  fi
 else
   warn "the router did not answer UPnP/NAT-PMP (or upnpc/natpmpc are not installed)"
   info "Open the router's status page and compare its WAN/Internet IP with ${PUB:-the public address}."
@@ -90,8 +97,26 @@ else
   info "no global IPv6 address"
 fi
 
+echo "Listening services"
+# Expected: SSH (22), WireGuard (51820), latency (51821), control plane (8443),
+# multihop relay (51830-51839), local DNS (53 on loopback/tunnel only).
+EXTRA=$(ss -Hlntu 2>/dev/null | awk '{print $1, $5}' | while read -r proto addr; do
+  port=${addr##*:}; host=${addr%:*}
+  case $host in 127.*|\[::1\]|::1|10.64.*|\[fd68:*) continue;; esac
+  case $port in 22|51820|51821|8443|5183[0-9]) continue;; esac
+  echo "$proto $addr"
+done | sort -u)
+if [ -n "$EXTRA" ]; then
+  warn "these listen on non-loopback addresses (only forward the VPN ports; check these are meant to run):"
+  printf '%s\n' "$EXTRA" | sed 's/^/          /'
+else
+  ok "nothing listens on the network besides the expected VPN, SSH and control plane ports"
+fi
+
 if [ -n "$HOST" ]; then
   echo "Dynamic DNS"
+  info "Anyone who learns $HOST learns your home address and can see when it changes."
+  info "Pick a name that does not contain your name or street; it is public in DNS."
   DNS4=$(getent ahostsv4 "$HOST" 2>/dev/null | awk '{print $1; exit}')
   if [ -z "$DNS4" ]; then
     bad "$HOST does not resolve"
