@@ -1,36 +1,44 @@
 #!/usr/bin/env bash
-# Can this home connection host a VPN server? Read-only: changes nothing on
-# this machine or the router.
+# Can this home connection host a VPN server, and what does it expose?
+# Read-only: changes nothing on this machine or the router.
 #
 #   ./check-home-network.sh [--hostname myhome.dedyn.io]
 #
-# What it checks:
+# Every finding is reported in one of four categories:
+#   CONFIRMED    seen directly (this machine's state, or the router's own answer)
+#   POSSIBLE     likely, but not proven from inside the network
+#   UNAVAILABLE  could not be checked (tool missing, no answer)
+#   ACTION       only you can check or change this (usually in the router)
+#
+# What it looks at:
 #   - the address the internet sees (asks one public "what is my IP" service:
 #     api.ipify.org, or icanhazip.com if that fails; they learn this
-#     connection's address, nothing else)
-#   - the address the router's internet side has, if the router answers
-#     UPnP/NAT-PMP discovery on the LAN (read-only queries, never a port
-#     mapping) - otherwise compare by hand with the router's status page
-#   - carrier-grade NAT (CGNAT): an address in 100.64.0.0/10, or a router WAN
-#     address different from the public one. With CGNAT, port forwarding on
-#     your router cannot work and the ISP must give you a public address
-#   - a global IPv6 address on this machine
-#   - that a dynamic DNS name, if given, points at the public address
-#   - services on this machine that listen on all addresses: once ports are
-#     forwarded, anything beyond the VPN ports should not be reachable
-#   - whether the router has UPnP on (any LAN device can then open ports)
+#     connection's address, nothing else) and the same for IPv6
+#   - the router's internet-side address and existing port forwards, if the
+#     router answers UPnP/NAT-PMP on the LAN (read-only queries; it never
+#     adds or removes a mapping) - CGNAT, UPnP, ports already forwarded
+#   - global IPv6 addresses on this machine (reachable without any port
+#     forwarding if the router's IPv6 firewall lets traffic in)
+#   - services listening on non-loopback addresses, IPv4 and IPv6
+#   - this machine's own firewall (nftables / iptables / ufw)
+#   - whether the router's admin page answers on the LAN, and what to check
+#     about remote administration
+#   - that a dynamic DNS name, if given, points at the public addresses
 #
-# What it cannot check: whether a forwarded port is reachable from outside.
-# Test that from a phone on mobile data once the server runs (see README).
+# It has not been tested against real routers by its authors: it uses only
+# standard UPnP-IGD and NAT-PMP queries, which routers answer differently or
+# not at all. What it cannot check: whether a forwarded port is reachable
+# from outside. Test that from a phone on mobile data (see README).
 set -uo pipefail
 HOST=""
-while [ $# -gt 0 ]; do case $1 in --hostname) HOST=$2; shift 2;; *) sed -n 2,21p "$0"; exit 2;; esac; done
+while [ $# -gt 0 ]; do case $1 in --hostname) HOST=$2; shift 2;; *) sed -n 2,32p "$0"; exit 2;; esac; done
 
-ok()   { printf '  ok    %s\n' "$*"; }
-warn() { printf '  WARN  %s\n' "$*"; WARNED=1; }
-bad()  { printf '  FAIL  %s\n' "$*"; FAILED=1; }
-info() { printf '        %s\n' "$*"; }
-WARNED=0 FAILED=0
+C=() P=() U=() A=() BLOCKER=0
+confirmed()   { printf '  CONFIRMED    %s\n' "$*"; C+=("$*"); }
+possible()    { printf '  POSSIBLE     %s\n' "$*"; P+=("$*"); }
+unavailable() { printf '  UNAVAILABLE  %s\n' "$*"; U+=("$*"); }
+action()      { printf '  ACTION       %s\n' "$*"; A+=("$*"); }
+info()        { printf '               %s\n' "$*"; }
 
 in_cgnat() { # 100.64.0.0/10
   local a b; IFS=. read -r a b _ _ <<<"$1"
@@ -42,59 +50,87 @@ is_private4() {
 }
 
 echo "Public address"
-PUB=$(curl -4 -fsS --max-time 8 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 8 https://icanhazip.com 2>/dev/null | tr -d '[:space:]')
+PUB=$(curl -4 -fsS --max-time 8 https://api.ipify.org 2>/dev/null || curl -4 -fsS --max-time 8 https://icanhazip.com 2>/dev/null)
+PUB=$(tr -d '[:space:]' <<<"$PUB")
 if [[ $PUB =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  ok "the internet sees this connection as $PUB"
+  confirmed "the internet sees this connection's IPv4 address as $PUB"
 else
-  warn "could not learn the public IPv4 address (no internet, a blocking proxy, or IPv6-only)"; PUB=""
+  unavailable "public IPv4 address (no internet, a blocking proxy, or IPv6-only)"; PUB=""
 fi
+PUB6=$(curl -6 -fsS --max-time 8 https://api64.ipify.org 2>/dev/null | tr -d '[:space:]')
+[[ $PUB6 == *:* ]] && confirmed "the internet sees this connection's IPv6 address as $PUB6" || PUB6=""
 
 echo "This machine"
 LAN=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')
 GW=$(ip -4 route show default 2>/dev/null | awk '{print $3; exit}')
 info "LAN address ${LAN:-unknown}, router ${GW:-unknown}"
 if [ -n "$LAN" ] && [ "$LAN" = "$PUB" ]; then
-  ok "this machine has the public address itself (no router NAT)"
+  confirmed "this machine has the public IPv4 address itself (no router NAT): every listening service below is exposed unless the firewall stops it"
 elif [ -n "$LAN" ] && in_cgnat "$LAN"; then
-  bad "this machine's own address $LAN is in 100.64.0.0/10: it sits behind carrier-grade NAT"
+  confirmed "this machine's own address $LAN is in 100.64.0.0/10: carrier-grade NAT, incoming connections cannot reach it"
+  BLOCKER=1
 fi
 
 echo "Router"
-WAN=""
+UPNP_S="" WAN=""
 if command -v upnpc >/dev/null; then
-  WAN=$(upnpc -s 2>/dev/null | sed -n 's/^ExternalIPAddress = //p' | head -1)
+  UPNP_S=$(upnpc -s 2>/dev/null)
+  WAN=$(sed -n 's/^ExternalIPAddress = //p' <<<"$UPNP_S" | head -1)
 fi
+VIA=UPnP
 if [ -z "$WAN" ] && command -v natpmpc >/dev/null && [ -n "$GW" ]; then
-  WAN=$(natpmpc -g "$GW" 2>/dev/null | sed -n 's/.*Public IP address : //p' | head -1)
+  WAN=$(natpmpc -g "$GW" 2>/dev/null | sed -n 's/.*Public IP address : //p' | head -1); VIA=NAT-PMP
 fi
 if [ -n "$WAN" ]; then
-  info "the router reports its internet-side address as $WAN"
+  info "the router reports its internet-side address as $WAN ($VIA)"
   if in_cgnat "$WAN" || is_private4 "$WAN"; then
-    bad "the router's own internet address $WAN is not public: carrier-grade NAT (or a second router in front)"
+    confirmed "the router's own internet address $WAN is not public: carrier-grade NAT or a second router in front; port forwarding cannot work"
+    BLOCKER=1
   elif [ -n "$PUB" ] && [ "$WAN" != "$PUB" ]; then
-    bad "router address $WAN differs from public address $PUB: the ISP translates again (CGNAT)"
+    confirmed "router address $WAN differs from public address $PUB: the ISP translates again (CGNAT); port forwarding cannot work"
+    BLOCKER=1
   else
-    ok "router address matches the public address: port forwarding can work"
-  fi
-  if [ -n "$(upnpc -s 2>/dev/null | sed -n 's/^ExternalIPAddress = //p')" ]; then
-    warn "the router has UPnP on: any device or program on the LAN can open ports to the internet"
-    info "Halyard never uses UPnP. Consider turning it off in the router and forwarding ports by hand."
+    confirmed "router address matches the public address: port forwarding can work"
   fi
 else
-  warn "the router did not answer UPnP/NAT-PMP (or upnpc/natpmpc are not installed)"
-  info "Open the router's status page and compare its WAN/Internet IP with ${PUB:-the public address}."
-  info "If they differ, or the WAN IP starts with 100.64-100.127, 10., 172.16-31. or 192.168.,"
-  info "you are behind carrier-grade NAT (or a second router)."
+  if command -v upnpc >/dev/null || command -v natpmpc >/dev/null; then
+    unavailable "the router did not answer UPnP/NAT-PMP, so its internet address and port forwards are unknown"
+  else
+    unavailable "router queries (install miniupnpc and natpmpc for them: apt install miniupnpc natpmpc)"
+  fi
+  action "open the router's status page and compare its WAN/Internet IP with ${PUB:-the public address}: if they differ, or it starts with 100.64-100.127, 10., 172.16-31. or 192.168., you are behind CGNAT or a second router"
+fi
+if [ -n "$UPNP_S" ] && [ -n "$WAN" ]; then
+  confirmed "UPnP is on: any device or program on the LAN can open ports to the internet without asking"
+  action "turn UPnP off in the router and forward the VPN ports by hand (Halyard never uses UPnP)"
+  MAPS=$(upnpc -l 2>/dev/null | awk '/^ *[0-9]+ (TCP|UDP) /{print $2, $3}')
+  if [ -n "$MAPS" ]; then
+    confirmed "ports the router forwards right now (from UPnP):"
+    printf '%s\n' "$MAPS" | sed 's/^/                 /'
+    while read -r proto map; do
+      ext=${map%%->*}; dest=${map#*->}; dport=${dest##*:}
+      case "$proto $dport" in "UDP 51820"|"UDP 51821"|"TCP 8443"|"UDP 5183"[0-9]) ;;
+        *) possible "forwarded $proto $ext -> $dest is not a Halyard port: something else on the LAN is reachable from the internet";; esac
+    done <<<"$MAPS"
+  else
+    info "UPnP lists no current port forwards (forwards set by hand in the router are not always listed)"
+  fi
+fi
+if [ -n "$GW" ]; then
+  if curl -s -o /dev/null --max-time 4 "http://$GW/" 2>/dev/null || curl -sk -o /dev/null --max-time 4 "https://$GW/" 2>/dev/null; then
+    info "the router's admin page answers on the LAN at $GW"
+  fi
+  action "in the router's admin page, check that remote administration (admin access from the internet/WAN) is off and the admin password is not the default"
 fi
 
 echo "IPv6"
-V6=$(ip -6 addr show scope global 2>/dev/null | awk '/inet6/ && !/temporary/ && !/deprecated/ {sub(/\/.*/,"",$2); print $2; exit}')
+V6=$(ip -6 addr show scope global 2>/dev/null | awk '/inet6/ && !/temporary/ && !/deprecated/ {sub(/\/.*/,"",$2); print $2}')
 if [ -n "$V6" ]; then
-  ok "global IPv6 address $V6"
-  info "Clients on IPv6 networks could reach the server directly, if the router's IPv6"
-  info "firewall allows UDP 51820 in to this machine. Halyard's server list needs IPv4 today."
+  confirmed "global IPv6 address(es) on this machine: $(tr '\n' ' ' <<<"$V6")"
+  possible "with IPv6 there is no NAT: services listening on IPv6 can be reached from the internet if the router's IPv6 firewall lets them in"
+  action "check that the router's IPv6 firewall blocks incoming connections except UDP 51820 to this machine"
 else
-  info "no global IPv6 address"
+  info "no global IPv6 address on this machine"
 fi
 
 echo "Listening services"
@@ -106,29 +142,60 @@ EXTRA=$(ss -Hlntu 2>/dev/null | awk '{print $1, $5}' | while read -r proto addr;
   case $port in 22|51820|51821|8443|5183[0-9]) continue;; esac
   echo "$proto $addr"
 done | sort -u)
-if [ -n "$EXTRA" ]; then
-  warn "these listen on non-loopback addresses (only forward the VPN ports; check these are meant to run):"
-  printf '%s\n' "$EXTRA" | sed 's/^/          /'
+if ! command -v ss >/dev/null; then
+  unavailable "listening services (ss is not installed)"
+elif [ -n "$EXTRA" ]; then
+  confirmed "these listen on non-loopback addresses:"
+  printf '%s\n' "$EXTRA" | sed 's/^/                 /'
+  if grep -qE '(\[::\]|\*|::):' <<<"$EXTRA" && [ -n "$V6" ]; then
+    possible "some of them listen on IPv6 too, where the router does no NAT"
+  fi
+  action "forward only the VPN ports, and stop or firewall the services above if they are not meant for the LAN"
 else
-  ok "nothing listens on the network besides the expected VPN, SSH and control plane ports"
+  confirmed "nothing listens on the network besides the expected VPN, SSH and control plane ports"
+fi
+
+echo "Firewall on this machine"
+FW=""
+if command -v nft >/dev/null && nft list ruleset >/dev/null 2>&1; then
+  if nft list ruleset 2>/dev/null | grep -qE 'hook input .*policy drop'; then FW="nftables input policy drop"; fi
+elif command -v iptables >/dev/null && iptables -S INPUT >/dev/null 2>&1; then
+  iptables -S INPUT 2>/dev/null | grep -q '^-P INPUT DROP' && FW="iptables INPUT policy DROP"
+fi
+if [ -z "$FW" ] && command -v ufw >/dev/null; then ufw status 2>/dev/null | grep -q 'Status: active' && FW="ufw active"; fi
+if [ -n "$FW" ]; then
+  confirmed "incoming connections are filtered ($FW)"
+elif [ "$(id -u)" != 0 ]; then
+  unavailable "firewall rules (run as root to read them)"
+else
+  confirmed "no input firewall policy found: every listening service is reachable from the LAN, and from the internet if forwarded or over IPv6"
+  info "home-server.sh adds a firewall table for the VPN; it does not firewall other services you run"
 fi
 
 if [ -n "$HOST" ]; then
   echo "Dynamic DNS"
-  info "Anyone who learns $HOST learns your home address and can see when it changes."
-  info "Pick a name that does not contain your name or street; it is public in DNS."
+  info "anyone who learns $HOST learns your home address and can see when it changes;"
+  info "pick a name without your name or street: it is public in DNS"
   DNS4=$(getent ahostsv4 "$HOST" 2>/dev/null | awk '{print $1; exit}')
-  if [ -z "$DNS4" ]; then
-    bad "$HOST does not resolve"
-  elif [ -n "$PUB" ] && [ "$DNS4" != "$PUB" ]; then
-    warn "$HOST points at $DNS4, not $PUB (still updating, or the updater is not running)"
+  DNS6=$(getent ahostsv6 "$HOST" 2>/dev/null | awk '$1 ~ /:/ && $1 !~ /^::ffff:/ {print $1; exit}')
+  if [ -z "$DNS4" ] && [ -z "$DNS6" ]; then
+    confirmed "$HOST does not resolve"
+    action "check the dynamic DNS updater (ddns-update.sh) and the name"
   else
-    ok "$HOST points at $DNS4"
+    if [ -n "$DNS4" ] && [ -n "$PUB" ] && [ "$DNS4" != "$PUB" ]; then
+      confirmed "$HOST points at $DNS4, not $PUB"
+      possible "the update has not reached DNS yet, or the updater is not running"
+    elif [ -n "$DNS4" ]; then confirmed "$HOST points at $DNS4"; fi
+    if [ -n "$DNS6" ]; then
+      confirmed "$HOST also has an IPv6 address ($DNS6): this machine is published over IPv6 too"
+      [ -n "$V6" ] && ! grep -qxF "$DNS6" <<<"$V6" && possible "that IPv6 address is not one of this machine's"
+    fi
   fi
 fi
 
 echo
-if [ $FAILED = 1 ]; then
+echo "Summary: ${#C[@]} confirmed, ${#P[@]} possible, ${#U[@]} unavailable, ${#A[@]} for you to check"
+if [ $BLOCKER = 1 ]; then
   cat <<'TXT'
 Result: this connection cannot accept incoming VPN connections as it is.
 Options that cost nothing:
@@ -142,8 +209,8 @@ TXT
   exit 1
 fi
 [ -n "$PUB" ] || echo "Result: inconclusive without the public address."
-echo "If nothing above failed, hosting looks possible. Next: forward UDP 51820 (VPN), UDP 51821"
+echo "If nothing above rules it out, hosting looks possible. Next: forward UDP 51820 (VPN), UDP 51821"
 echo "(latency check, optional) and TCP 8443 (control plane) on the router to"
 echo "${LAN:-this machine}, then run home-server.sh. Do not enable UPnP for this."
-[ $WARNED = 1 ] && echo "Check the warnings above first."
+[ ${#A[@]} -gt 0 ] && echo "Go through the ACTION items above first."
 exit 0
