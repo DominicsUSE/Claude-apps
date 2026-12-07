@@ -15,7 +15,7 @@ BIN=$1 REPORT=$2
 PASS=0 FAIL=0 ROWS=()
 ok()  { PASS=$((PASS+1)); echo "PASS  $1"; ROWS+=("| PASS | $1 |"); }
 bad() { FAIL=$((FAIL+1)); echo "FAIL  $1 ${2:-}"; ROWS+=("| **FAIL** | $1 ${2:-} |"); }
-check() { local d=$1; shift; if "$@"; then ok "$d"; else bad "$d"; fi; }
+check() { local d=$1; shift; if "$@"; then ok "$d"; else bad "$d"; return 1; fi; }
 info() { echo "INFO  $1"; ROWS+=("| info | $1 |"); }
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 

@@ -45,6 +45,7 @@ func (b *rulesBackend) allowed() []netip.AddrPort {
 // It must still be able to reach the control plane (and the servers of the
 // expired list) to fetch a new list, or it is locked out for good.
 func TestRebootWithBlockedDNSAndExpiredListNotLockedOut(t *testing.T) {
+	needsStore(t)
 	f := newFixture(t)
 	dir := t.TempDir()
 	ctl := netip.MustParseAddrPort("192.0.2.10:8443")
