@@ -207,6 +207,9 @@ code signing, and it says nothing about whether that commit is safe.
   offline, and sign server certificates there. Pin its public key in clients (`rootKeys`).
   Older home setups made a root key on the server; `home-server.sh` now revokes and deletes
   it and asks for the public key of an offline root.
+- Start the control plane with `-roots` set to the same root public keys, so uploaded
+  revocation lists are verified (without it an owner session can store a forged list; the
+  service warns at start).
 - Keep the release-signing key (`halyard-root release-init`) offline too, separate from CI.
 - Run `halyard-persistence-report` on each server; consider `--reduce-persistence`.
 - Leave the admin listener on loopback; reach it with `ssh -L 8444:127.0.0.1:8444`.
