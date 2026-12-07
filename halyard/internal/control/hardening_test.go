@@ -1,6 +1,7 @@
 package control
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -138,15 +139,64 @@ func TestLimiterBounded(t *testing.T) {
 			t.Fatal("refused under the bound")
 		}
 	}
-	if l.allow("new", 1) {
-		t.Fatal("table grew past its bound")
+	// A full table evicts instead of refusing newcomers (red team A-4): a
+	// flood of addresses must not lock every new client out.
+	if !l.allow("new", 1) {
+		t.Fatal("new client refused when the table was full")
 	}
 	if len(l.buckets) > 10 {
-		t.Fatalf("%d buckets", len(l.buckets))
+		t.Fatalf("table grew past its bound: %d buckets", len(l.buckets))
 	}
-	// Known clients keep their buckets.
 	if !l.allow("a", 1) {
 		t.Fatal("existing client refused")
+	}
+}
+
+// Idle buckets are forgotten after ten minutes (or a full refill) even when
+// the table is far from full, and the salt changes hourly (red team F-2).
+func TestLimiterForgetsIdleClients(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	l := newLimiter()
+	l.now = func() time.Time { return now }
+	ipA := limitKey("203.0.113.9") + " GET /v1/relays"
+	l.allow(ipA, 10)
+	kA := l.key(ipA)
+	if l.buckets[kA] == nil {
+		t.Fatal("no bucket for ipA")
+	}
+	now = now.Add(15 * time.Minute)
+	l.allow(limitKey("198.51.100.1")+" GET /v1/relays", 10)
+	if l.buckets[kA] != nil {
+		t.Fatal("ipA's bucket kept after 15 idle minutes")
+	}
+	if len(l.buckets) != 1 {
+		t.Fatalf("%d buckets", len(l.buckets))
+	}
+	salt := string(l.salt)
+	now = now.Add(61 * time.Minute)
+	l.allow("x", 10)
+	if string(l.salt) == salt {
+		t.Fatal("salt not replaced after an hour")
+	}
+}
+
+// With a full table of active clients, a new address still gets a request
+// through.
+func TestLimiterFullTableAdmitsNewcomer(t *testing.T) {
+	old := maxBuckets
+	maxBuckets = 50
+	defer func() { maxBuckets = old }()
+	now := time.Unix(1_700_000_000, 0)
+	l := newLimiter()
+	l.now = func() time.Time { return now }
+	for i := 0; i < 50; i++ {
+		l.allow(fmt.Sprintf("10.0.0.%d", i), 1)
+	}
+	if !l.allow("192.0.2.77", 1) {
+		t.Fatal("new client locked out by a full table")
+	}
+	if len(l.buckets) > 50 {
+		t.Fatalf("%d buckets", len(l.buckets))
 	}
 }
 
