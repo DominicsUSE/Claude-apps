@@ -2,6 +2,7 @@ package probe
 
 import (
 	"context"
+	"encoding/binary"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -71,5 +72,48 @@ func TestEchoGlobalCap(t *testing.T) {
 	l, _ := UDPLatency(context.Background(), pc.LocalAddr().String(), 45, time.Millisecond, 300*time.Millisecond)
 	if l.Received > 30 || l.Received < 25 {
 		t.Fatalf("answered %d of 45 probes sent within a second; cap is 30", l.Received)
+	}
+}
+
+// The per-source limit counts a /24 (IPv4) or /64 (IPv6) as one source, so
+// one host cycling through its addresses cannot use up the global budget
+// and starve other clients' probes.
+func TestEchoLimitPerPrefix(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.0.2.7:1":             "192.0.2.0",
+		"192.0.2.250:9":           "192.0.2.0",
+		"[2001:db8:1:2:3::4]:5":   "2001:db8:1:2::",
+		"[2001:db8:1:2:ffff::]:5": "2001:db8:1:2::",
+	} {
+		a, _ := net.ResolveUDPAddr("udp", in)
+		if got := sourcePrefix(a); got != want {
+			t.Errorf("sourcePrefix(%s) = %s, want %s", in, got, want)
+		}
+	}
+	srv, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	defer srv.Close()
+	go EchoServer(srv)
+	answered := 0
+	for _, src := range []string{"127.0.0.2", "127.0.0.3"} {
+		c, err := net.ListenPacket("udp", src+":0")
+		if err != nil {
+			t.Skipf("cannot bind %s: %v", src, err)
+		}
+		defer c.Close()
+		p := make([]byte, 16)
+		binary.BigEndian.PutUint32(p, magic)
+		for range 40 {
+			c.WriteTo(p, srv.LocalAddr())
+		}
+		c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		for {
+			if _, _, err := c.ReadFrom(p); err != nil {
+				break
+			}
+			answered++
+		}
+	}
+	if answered > 50 {
+		t.Fatalf("two addresses in one /24 got %d answers in a second; the per-source limit is 50", answered)
 	}
 }

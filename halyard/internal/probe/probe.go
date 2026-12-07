@@ -56,7 +56,7 @@ func EchoServer(conn net.PacketConn) {
 		if n != 16 || binary.BigEndian.Uint32(buf) != magic {
 			continue // not a probe: silently ignore (no amplification, no fingerprinting help)
 		}
-		host, _, _ := net.SplitHostPort(addr.String())
+		host := sourcePrefix(addr)
 		now := time.Now()
 		r := limits[host]
 		if r == nil || now.After(r.reset) {
@@ -77,6 +77,23 @@ func EchoServer(conn net.PacketConn) {
 		}
 		conn.WriteTo(buf[:16], addr)
 	}
+}
+
+// sourcePrefix is what the per-source limit counts by: the /24 of an IPv4
+// address and the /64 of an IPv6 one. One host usually holds a whole IPv6
+// /64, so counting single addresses would let it use up the global budget
+// on its own (40 addresses at 50 a second) and starve every real client's
+// latency probes.
+func sourcePrefix(a net.Addr) string {
+	u, ok := a.(*net.UDPAddr)
+	if !ok {
+		host, _, _ := net.SplitHostPort(a.String())
+		return host
+	}
+	if v4 := u.IP.To4(); v4 != nil {
+		return v4.Mask(net.CIDRMask(24, 32)).String()
+	}
+	return u.IP.Mask(net.CIDRMask(64, 128)).String()
 }
 
 const maxDownload = 1 << 30
