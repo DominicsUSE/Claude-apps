@@ -121,7 +121,7 @@ func TestDeviceLifecycle(t *testing.T) {
 		t.Fatalf("device limit not enforced: %d", c)
 	}
 	var rot deviceView
-	if c := e.do("PUT", "/v1/devices/"+strings.ReplaceAll(k1, "/", "%2F"), auth, map[string]string{"publicKey": k3}, &rot); c != 200 || rot.IPv4 != d1.IPv4 {
+	if c := e.do("PUT", "/v1/devices/"+strings.ReplaceAll(k1, "/", "%2F"), auth, map[string]string{"publicKey": k3}, &rot); c != 200 || rot.IPv4 == d1.IPv4 {
 		t.Fatalf("rotate: %d %+v", c, rot)
 	}
 	if c := e.do("DELETE", "/v1/devices/"+strings.ReplaceAll(k3, "/", "%2F"), auth, nil, nil); c != 204 {

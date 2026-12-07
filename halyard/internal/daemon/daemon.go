@@ -660,6 +660,11 @@ func (d *Daemon) ensureDevice(ctx context.Context, forceRotate bool) error {
 	} else if err != nil {
 		return err
 	}
+	if rec, err := d.recoverRotation(ctx); err != nil {
+		return err
+	} else if rec {
+		key, _ = d.deviceKey()
+	}
 	d.mu.Lock()
 	due := time.Since(d.p.RotatedAt) > time.Duration(d.settings.KeyRotationDays)*24*time.Hour
 	d.mu.Unlock()
@@ -671,10 +676,18 @@ func (d *Daemon) ensureDevice(ctx context.Context, forceRotate bool) error {
 		return err
 	}
 	// The old key stays stored until the control plane confirms the swap, so
-	// a failure here leaves a working device rather than a lost one.
+	// a failure here leaves a working device rather than a lost one. The new
+	// key is stored first as "device-next": if the swap happens but the
+	// reply is lost (network, crash, power loss), recoverRotation finds the
+	// new key registered and finishes the switch instead of losing the
+	// device.
+	if err := d.keys.Put("device-next", []byte(nk.String())); err != nil {
+		return err
+	}
 	code, err := d.api(ctx, "PUT", "/v1/devices/"+urlKey(key.PublicKey().String()), map[string]string{"publicKey": nk.PublicKey().String()}, &out)
 	if code == 404 {
 		// The device was revoked (e.g. from another device): register afresh.
+		d.keys.Delete("device-next")
 		d.keys.Delete("device")
 		return d.ensureDevice(ctx, false)
 	}
@@ -684,9 +697,48 @@ func (d *Daemon) ensureDevice(ctx context.Context, forceRotate bool) error {
 	if err := d.keys.Put("device", []byte(nk.String())); err != nil {
 		return err
 	}
+	d.keys.Delete("device-next")
 	d.saveDevice(nk, out)
-	d.logf("device key rotated")
+	d.logf("device key rotated; new tunnel addresses")
 	return nil
+}
+
+// recoverRotation finishes or abandons a key rotation that was interrupted
+// after its new key was chosen. It reports whether the device key changed.
+// If the control plane cannot be asked, the old key is kept for now: if the
+// swap did happen, connecting fails until the next attempt finishes it.
+func (d *Daemon) recoverRotation(ctx context.Context) (bool, error) {
+	b, err := d.keys.Get("device-next")
+	if errors.Is(err, keystore.ErrNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	nk, err := wgtypes.ParseKey(string(b))
+	if err != nil {
+		d.keys.Delete("device-next")
+		return false, nil
+	}
+	var list []Device
+	if _, err := d.api(ctx, "GET", "/v1/devices", nil, &list); err != nil {
+		d.logf("cannot check an interrupted key rotation yet: %v", err)
+		return false, nil
+	}
+	for _, dev := range list {
+		if dev.PublicKey == nk.PublicKey().String() {
+			// The control plane made the swap; its reply was lost.
+			if err := d.keys.Put("device", b); err != nil {
+				return false, err
+			}
+			d.keys.Delete("device-next")
+			d.saveDevice(nk, dev)
+			d.logf("finished an interrupted key rotation")
+			return true, nil
+		}
+	}
+	// The swap never happened: the old key is still the registered one.
+	d.keys.Delete("device-next")
+	return false, nil
 }
 
 func (d *Daemon) saveDevice(k wgtypes.Key, dev Device) {

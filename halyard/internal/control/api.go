@@ -250,7 +250,10 @@ func (s *Server) createAccount(w http.ResponseWriter, r *http.Request) {
 type accountHandler func(w http.ResponseWriter, r *http.Request, acct string, a *Account)
 
 // account authenticates "Authorization: Account <16 digits>". The store lock
-// is held for the whole handler so device changes are atomic.
+// is held for the whole handler so device changes are atomic. The request
+// body is read in full before the lock is taken: a client that sends its
+// body slowly must not hold the lock (and with it every other request and
+// every node heartbeat) for the length of the read timeout.
 func (s *Server) account(h accountHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		num, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Account ")
@@ -258,15 +261,28 @@ func (s *Server) account(h accountHandler) http.HandlerFunc {
 			fail(w, http.StatusUnauthorized, "account number required")
 			return
 		}
-		id := hashToken(s.cfg.Pepper, "acct:"+num)
-		s.st.mu.Lock()
-		defer s.st.mu.Unlock()
-		a := s.st.d.Accounts[id]
-		if a == nil {
-			fail(w, http.StatusUnauthorized, "unknown account")
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			fail(w, 400, "invalid request")
 			return
 		}
-		h(w, r, id, a)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		id := hashToken(s.cfg.Pepper, "acct:"+num)
+		// The response is buffered too, so a client that reads slowly
+		// cannot hold the lock either.
+		rec := httptest.NewRecorder()
+		s.st.mu.Lock()
+		if a := s.st.d.Accounts[id]; a == nil {
+			fail(rec, http.StatusUnauthorized, "unknown account")
+		} else {
+			h(rec, r, id, a)
+		}
+		s.st.mu.Unlock()
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		w.Write(rec.Body.Bytes())
 	}
 }
 
@@ -339,8 +355,12 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request, id string, a 
 	writeJSON(w, 201, s.view(key, d))
 }
 
-// rotateDevice swaps a device's key, keeping its addresses, so key rotation
-// does not change anything the user sees.
+// rotateDevice swaps a device's key and gives it new tunnel addresses from
+// a fresh index. Addresses are never reused: the index only grows. So an
+// old key and the new one share neither key nor address, and a server that
+// logs addresses cannot link traffic from before a rotation to traffic
+// after it by address alone. (The operator's control plane still knows both
+// belong to the same account: rotation is not anonymity.)
 func (s *Server) rotateDevice(w http.ResponseWriter, r *http.Request, id string, a *Account) {
 	old, ok := parseWGKey(r.PathValue("key"))
 	if !ok {
@@ -368,15 +388,31 @@ func (s *Server) rotateDevice(w http.ResponseWriter, r *http.Request, id string,
 		fail(w, 409, "key already registered")
 		return
 	}
+	if s.st.d.NextIndex >= maxIndex {
+		fail(w, 503, "address space exhausted")
+		return
+	}
+	// One store write replaces the old key and address with the new ones:
+	// after a crash the store holds either the old device or the new one,
+	// never both and never neither. Nodes drop the old peer (key and
+	// address) at their next sync because it is no longer in the peer set.
+	i := slices.Index(a.Devices, old)
+	nd := &Device{Account: id, Index: s.st.d.NextIndex, Created: d.Created}
+	s.st.d.NextIndex++
 	delete(s.st.d.Devices, old)
-	s.st.d.Devices[nk] = d
-	a.Devices[slices.Index(a.Devices, old)] = nk
+	s.st.d.Devices[nk] = nd
+	a.Devices[i] = nk
 	s.st.d.Revision++
 	if err := s.st.save(); err != nil {
+		// Undo in memory so the API keeps matching what is on disk. The
+		// index is not handed back: an index is never used twice.
+		delete(s.st.d.Devices, nk)
+		s.st.d.Devices[old] = d
+		a.Devices[i] = old
 		fail(w, 500, "internal error")
 		return
 	}
-	writeJSON(w, 200, s.view(nk, d))
+	writeJSON(w, 200, s.view(nk, nd))
 }
 
 func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request, id string, a *Account) {
