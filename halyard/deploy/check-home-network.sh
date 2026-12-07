@@ -156,17 +156,27 @@ else
 fi
 
 echo "Firewall on this machine"
-FW=""
-if command -v nft >/dev/null && nft list ruleset >/dev/null 2>&1; then
-  if nft list ruleset 2>/dev/null | grep -qE 'hook input .*policy drop'; then FW="nftables input policy drop"; fi
-elif command -v iptables >/dev/null && iptables -S INPUT >/dev/null 2>&1; then
-  iptables -S INPUT 2>/dev/null | grep -q '^-P INPUT DROP' && FW="iptables INPUT policy DROP"
+FW="" RULES=""
+# Read every firewall front end that may be in use: nftables and iptables
+# can both be active (iptables-legacy next to nft), and firewalld or ufw
+# filter with a final reject rule rather than a drop policy.
+if command -v nft >/dev/null && NFT=$(nft list ruleset 2>/dev/null); then
+  if grep -qE 'hook input .*policy drop' <<<"$NFT"; then FW="nftables input policy drop"
+  elif grep -qE 'hook input' <<<"$NFT"; then RULES="nftables has input chains"; fi
+fi
+if [ -z "$FW" ] && command -v iptables >/dev/null && IPT=$(iptables -S INPUT 2>/dev/null); then
+  if grep -q '^-P INPUT DROP' <<<"$IPT"; then FW="iptables INPUT policy DROP"
+  elif grep -q '^-A INPUT' <<<"$IPT"; then RULES="${RULES:+$RULES; }iptables has INPUT rules"; fi
 fi
 if [ -z "$FW" ] && command -v ufw >/dev/null; then ufw status 2>/dev/null | grep -q 'Status: active' && FW="ufw active"; fi
+if [ -z "$FW" ] && command -v firewall-cmd >/dev/null; then [ "$(firewall-cmd --state 2>/dev/null)" = running ] && FW="firewalld running"; fi
 if [ -n "$FW" ]; then
   confirmed "incoming connections are filtered ($FW)"
 elif [ "$(id -u)" != 0 ]; then
   unavailable "firewall rules (run as root to read them)"
+elif [ -n "$RULES" ]; then
+  possible "input rules exist but no drop policy was found ($RULES); this check cannot tell what they let through"
+  action "review them: nft list ruleset / iptables -S"
 else
   confirmed "no input firewall policy found: every listening service is reachable from the LAN, and from the internet if forwarded or over IPv6"
   info "home-server.sh adds a firewall table for the VPN; it does not firewall other services you run"

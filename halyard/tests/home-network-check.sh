@@ -24,7 +24,11 @@ case $1 in -s) echo "ExternalIPAddress = $FAKE_UPNP_WAN";;
   -l) i=0; IFS=";"; for m in ${FAKE_UPNP_MAPS:-}; do echo " $i $m '"'"'x'"'"' '"'"''"'"' 0"; i=$((i+1)); done;;
   *) exit 1;; esac'
 stub ss 'IFS=";"; for l in ${FAKE_SS:-}; do set -- $l; IFS=" " read -r p a <<<"$l"; echo "$p UNCONN 0 0 $a 0.0.0.0:*"; done'
-stub nft '[ "${FAKE_FW:-}" = drop ] && echo "table inet f { chain input { type filter hook input priority 0; policy drop; } }"; exit 0'
+stub nft 'case ${FAKE_FW:-} in
+  drop) echo "table inet f { chain input { type filter hook input priority 0; policy drop; } }";;
+  rules) echo "table inet firewalld { chain filter_INPUT { type filter hook input priority 10; policy accept; reject with icmpx admin-prohibited } }";;
+esac; exit 0'
+stub iptables 'case ${FAKE_IPT:-} in drop) echo "-P INPUT DROP";; *) echo "-P INPUT ACCEPT";; esac'
 stub getent 'case $1 in ahostsv4) [ -n "${FAKE_DNS4:-}" ] && echo "$FAKE_DNS4 STREAM $2";; ahostsv6) [ -n "${FAKE_DNS6:-}" ] && echo "$FAKE_DNS6 STREAM $2";; esac'
 stub id 'echo ${FAKE_UID:-0}'
 
@@ -91,6 +95,15 @@ expect "no firewall (as root) is confirmed" "CONFIRMED +no input firewall policy
 ENVV+=(FAKE_UID=1000)
 run
 expect "without root the firewall is unavailable, not assumed" "UNAVAILABLE +firewall rules \(run as root"
+# nftables present but empty, filtering done by iptables(-legacy): still seen.
+ENVV=("${base[@]}" FAKE_FW=none FAKE_IPT=drop)
+run
+expect "an iptables drop policy is found even when nft answers" "CONFIRMED +incoming connections are filtered \(iptables INPUT policy DROP"
+# firewalld style: input chain with policy accept and a final reject.
+ENVV=("${base[@]}" FAKE_FW=rules)
+run
+expect "input rules without a drop policy are possible, not 'no firewall'" "POSSIBLE +input rules exist but no drop policy"
+reject "input rules are not reported as no firewall" "no input firewall policy found"
 
 ENVV=("${base[@]}" FAKE_DNS4=198.51.100.20 FAKE_DNS6=2001:db8::99 FAKE_V6=2001:db8::10)
 run --hostname home.example.net
