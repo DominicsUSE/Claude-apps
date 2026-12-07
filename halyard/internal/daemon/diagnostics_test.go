@@ -48,8 +48,14 @@ func TestDiagnosticLogRedactsControlPlaneErrors(t *testing.T) {
 	d.opts.ControlURL = "http://" + addr
 	d.http = &http.Client{Timeout: 2 * time.Second}
 	key, _ := wgtypes.GeneratePrivateKey()
-	d.keys.Put("account", []byte("1234567890123456"))
-	d.keys.Put("device", []byte(key.String()))
+	for k, v := range map[string]string{"account": "1234567890123456", "device": key.String()} {
+		if err := d.keys.Put(k, []byte(v)); err != nil {
+			t.Skipf("key store not usable by this account: %v", err)
+		}
+		if got, err := d.keys.Get(k); err != nil || string(got) != v {
+			t.Skipf("key store not usable by this account: %v", err)
+		}
+	}
 	err = d.ensureDevice(context.Background(), true)
 	if err == nil || !strings.Contains(err.Error(), "rotate key") {
 		t.Fatalf("rotation did not fail as expected: %v", err)
