@@ -49,7 +49,12 @@ jobs:
           go vet ./...
           GOOS=windows go vet ./...
       - name: Known vulnerabilities in Go dependencies (govulncheck)
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+        run: |
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+          # The Windows service, WFP guard and pipe code only exist in the
+          # Windows build: analyse it too (the tool runs on Linux).
+          GOBIN=$RUNNER_TEMP go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          GOOS=windows $RUNNER_TEMP/govulncheck ./...
       - name: Static analysis (staticcheck)
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: Security lint (gosec, high severity)
@@ -60,7 +65,11 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm test
-          npm audit --omit=dev --audit-level=high
+          # The whole tree: Electron is a devDependency for npm, but its
+          # runtime ships inside the app, so --omit=dev would skip it.
+          npm audit --audit-level=high
+          # Electron must be a supported major (the latest three).
+          node -e 'const v=+require("electron/package.json").version.split(".")[0]; if (v < 43) { console.error("Electron " + v + " is out of support"); process.exit(1) }'
 
       - name: Secrets scan (gitleaks)
         working-directory: .
