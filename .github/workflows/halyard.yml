@@ -82,6 +82,9 @@ jobs:
       - name: Offline tools (root key, certificates, release signing)
         run: tests/offline-tools.sh
 
+      - name: Home network check (simulated networks; not real routers)
+        run: tests/home-network-check.sh
+
       - name: Software bill of materials (CycloneDX)
         run: |
           go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 mod -json -licenses=false -output sbom-go.cdx.json
@@ -136,11 +139,14 @@ jobs:
         env:
           CONTROL: ${{ vars.HALYARD_CONTROL_URL }}
           PINNED: ${{ vars.HALYARD_PINNED_KEYS }}
+        # Same settings as tests/reproducible-build.sh: the "reproducible"
+        # job rebuilds these on Linux and compares the hashes.
         run: |
+          $env:CGO_ENABLED = "0"; $env:GOFLAGS = "-buildvcs=false"; $env:GOAMD64 = "v1"
           $v = "0.1.0+$($env:GITHUB_SHA.Substring(0,7))"
-          $ld = "-s -w -X main.version=$v -X main.defaultControlURL=$env:CONTROL -X main.defaultPinnedKeys=$env:PINNED"
-          go build -trimpath -ldflags "$ld" -o desktop/resources/halyardd.exe ./cmd/halyardd
-          go build -trimpath -ldflags "-s -w" -o desktop/resources/halyard.exe ./cmd/halyard
+          $ld = "-s -w -buildid= -X main.version=$v"
+          go build -trimpath -ldflags "$ld -X main.defaultControlURL=$env:CONTROL -X main.defaultPinnedKeys=$env:PINNED" -o desktop/resources/halyardd.exe ./cmd/halyardd
+          go build -trimpath -ldflags "$ld" -o desktop/resources/halyard.exe ./cmd/halyard
 
       - name: Fetch WireGuardNT and verify its signature
         shell: pwsh
@@ -345,6 +351,87 @@ jobs:
   #   gh attestation verify <file> -R DominicsUSE/Claude-apps
   # This is not a release approval: releases are signed offline with the
   # release key (halyard-root release-sign), which CI never holds.
+  # Reduced persistence on a real, disposable VM: a GitHub-hosted runner is
+  # a fresh virtual machine that is deleted after the job, so the test may
+  # turn off swap, replace the firewall and change system settings.
+  persistence:
+    name: Reduced-persistence node on a disposable VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: halyard
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: halyard/go.mod
+          cache-dependency-path: halyard/go.sum
+      - name: Build
+        run: go build -trimpath -o bin/ ./cmd/halyard-node ./cmd/halyard-root
+      - name: Provision with --reduce-persistence and inspect the OS
+        run: sudo tests/persistence-vm.sh "$PWD/bin" "$PWD/persistence-report.md"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: halyard-persistence-report
+          path: halyard/persistence-report.md
+
+  # Reproducible builds: the same commit built on two different runner
+  # images (different VMs, OS versions and checkout paths) must give the
+  # same bytes, and match the Windows job's release build of the service.
+  reproducible-build:
+    name: Reproducible build (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: src-${{ matrix.os }}
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: src-${{ matrix.os }}/halyard/go.mod
+          cache: false
+      - name: Build
+        env:
+          CONTROL: ${{ vars.HALYARD_CONTROL_URL }}
+          PINNED: ${{ vars.HALYARD_PINNED_KEYS }}
+        run: VERSION="0.1.0+${GITHUB_SHA::7}" src-${{ matrix.os }}/halyard/tests/reproducible-build.sh out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: reproducible-${{ matrix.os }}
+          path: out/SHA256SUMS
+
+  reproducible:
+    name: Compare independent builds
+    needs: [reproducible-build, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: reproducible-*
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Halyard-VPN-Windows-Installer
+          path: win
+      - name: Compare
+        run: |
+          set -e
+          diff reproducible-ubuntu-24.04/SHA256SUMS reproducible-ubuntu-22.04/SHA256SUMS
+          echo "Linux builds on two runner images: identical"
+          cat reproducible-ubuntu-24.04/SHA256SUMS
+          for f in halyardd.exe halyard.exe; do
+            w=$(find win -name "$f" | head -1)
+            want=$(awk -v f="windows-amd64/$f" '$2==f {print $1}' reproducible-ubuntu-24.04/SHA256SUMS)
+            got=$(sha256sum "$w" | cut -d' ' -f1)
+            echo "$f: Windows build $got, Linux rebuild $want"
+            [ "$got" = "$want" ]
+          done
+          echo "The Windows release build of the service and CLI matches the Linux rebuilds."
+
   attest:
     name: Build provenance
     needs: windows
