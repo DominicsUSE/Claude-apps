@@ -29,7 +29,9 @@ if [ -z "$(tail -n +2 /proc/swaps)" ]; then
   info "created a 256 MB swap file first (the VM had none)"
 fi
 
-T=$(mktemp -d)
+# Not under /tmp: provisioning adds a tmpfs /tmp to fstab, and systemd may
+# mount it at once, hiding what was there.
+T=$(mktemp -d /root/halyard-persistence.XXXXXX)
 echo dummy-node-token > $T/token
 # The control plane is unreachable on purpose: this tests the host, not
 # the VPN. Any valid Ed25519 public key works as the lease key.
