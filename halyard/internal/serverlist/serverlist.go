@@ -114,9 +114,30 @@ func Sign(l *List, priv ed25519.PrivateKey) (*Envelope, error) {
 
 var ErrExpired = errors.New("server list has expired")
 
+// MaxListLifetime caps how long one signed list may claim to be valid. It
+// is checked against the list's own times, so it holds whatever the
+// client's clock says: a stolen signing key cannot mint a list that stays
+// valid for years.
+const MaxListLifetime = 30 * 24 * time.Hour
+
 // Verify checks the signature against any of the pinned keys (more than one
 // allows signing-key rotation) and rejects expired lists.
 func Verify(e *Envelope, pinned []ed25519.PublicKey, now time.Time) (*List, error) {
+	l, err := VerifySignature(e, pinned)
+	if err != nil {
+		return nil, err
+	}
+	if now.After(l.Expires) {
+		return nil, ErrExpired
+	}
+	return l, nil
+}
+
+// VerifySignature checks everything Verify does except expiry. Use it only
+// where an expired but genuine list is still useful: the kill switch keeps
+// the listed servers reachable so a computer that was off for weeks can
+// fetch a new list, but never connects with an expired one.
+func VerifySignature(e *Envelope, pinned []ed25519.PublicKey) (*List, error) {
 	payload, err := base64.StdEncoding.DecodeString(e.Payload)
 	if err != nil {
 		return nil, fmt.Errorf("payload: %w", err)
@@ -139,8 +160,8 @@ func Verify(e *Envelope, pinned []ed25519.PublicKey, now time.Time) (*List, erro
 	if err := json.Unmarshal(payload, &l); err != nil {
 		return nil, err
 	}
-	if now.After(l.Expires) {
-		return nil, ErrExpired
+	if l.Expires.Sub(l.GeneratedAt) > MaxListLifetime || !l.Expires.After(l.GeneratedAt) {
+		return nil, fmt.Errorf("server list claims an invalid lifetime (%s to %s)", l.GeneratedAt.UTC().Format(time.RFC3339), l.Expires.UTC().Format(time.RFC3339))
 	}
 	// Signed is not the same as well-formed: drop entries a client could
 	// misuse (bad ports or addresses) instead of trusting them blindly.

@@ -69,6 +69,7 @@ func New(cfg Config, st *Store) *Server {
 	if cfg.ListTTL == 0 {
 		cfg.ListTTL = 6 * time.Hour
 	}
+	cfg.ListTTL = min(cfg.ListTTL, serverlist.MaxListLifetime) // clients refuse a longer one
 	if cfg.NodeStaleAfter == 0 {
 		cfg.NodeStaleAfter = 90 * time.Second
 	}
@@ -195,8 +196,16 @@ func (s *Server) relays(w http.ResponseWriter, r *http.Request) {
 func (s *Server) signedList() (*serverlist.Envelope, error) {
 	s.st.mu.Lock()
 	now := time.Now()
-	s.st.d.ListSerial++
-	s.st.save()
+	// The serial is never lower than the current Unix time in ms, so a store
+	// restored from an old backup (or a lost write) still produces serials
+	// above any a client has seen, instead of lists every client refuses
+	// as a replay. It still increases by one when lists are made faster
+	// than once a millisecond or the clock went back.
+	s.st.d.ListSerial = max(s.st.d.ListSerial+1, uint64(max(now.UnixMilli(), 0))) // #nosec G115 -- clamped to >= 0
+	if err := s.st.save(); err != nil {
+		s.st.mu.Unlock()
+		return nil, fmt.Errorf("saving the list serial: %w", err)
+	}
 	l := &serverlist.List{Version: 1, Serial: s.st.d.ListSerial, GeneratedAt: now.UTC(), Expires: now.Add(s.cfg.ListTTL).UTC(), DNSv4: s.cfg.DNSv4, DNSv6: s.cfg.DNSv6}
 	for _, n := range s.st.d.Nodes {
 		switch {

@@ -105,6 +105,14 @@ type Daemon struct {
 	p        persisted
 	list     *serverlist.List
 	listRaw  []byte
+	// stale holds the servers of a genuine cached list that has expired.
+	// It is never used to connect, only to keep those servers reachable
+	// through the kill switch, so a computer that was off for longer than
+	// a list lives can still reach the control plane's fallback paths.
+	stale []netip.AddrPort
+
+	ctlMu    sync.Mutex
+	ctl      []netip.AddrPort      // control plane addresses, last resolved (also on disk)
 	trust    serverlist.TrustState // anti-rollback memory, kept in the key store
 	meas     map[string]measurement
 	failures map[string]int
@@ -149,8 +157,11 @@ func New(o Options) (*Daemon, error) {
 		}
 	}
 	if raw, err := os.ReadFile(d.path("servers.json")); err == nil {
-		d.acceptList(raw) // cached signed list; ignored if expired or unsigned
+		if err := d.acceptList(raw); errors.Is(err, serverlist.ErrExpired) {
+			d.stale = staleEndpoints(raw, o.PinnedKeys)
+		}
 	}
+	loadJSON(d.path("control-addrs.json"), &d.ctl)
 	d.status = Status{State: StateDisconnected, Version: o.Version, Protocol: "WireGuard"}
 	return d, nil
 }
@@ -330,9 +341,16 @@ func (d *Daemon) acceptList(raw []byte) error {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return err
 	}
-	l, err := serverlist.Verify(&env, d.opts.PinnedKeys, time.Now())
+	now := time.Now()
+	l, err := serverlist.Verify(&env, d.opts.PinnedKeys, now)
 	if err != nil {
 		return err
+	}
+	// CheckFresh never accepts a list generated before the newest one seen,
+	// so one dated far ahead would freeze this computer on it. Refuse it
+	// (a clock more than a day behind breaks TLS as well).
+	if l.GeneratedAt.After(now.Add(maxClockSkew)) {
+		return fmt.Errorf("server list is dated %s, in the future: check this computer's clock", l.GeneratedAt.UTC().Format(time.RFC3339))
 	}
 	var notes []string
 	defer func() { // logf takes d.mu: log after it is released
@@ -396,12 +414,46 @@ func (d *Daemon) RefreshServers(ctx context.Context) error {
 // whose certificates were revoked in the meantime.
 var listGrace = 72 * time.Hour
 
+const maxClockSkew = 24 * time.Hour
+
+var lookupNetIP = net.DefaultResolver.LookupNetIP // replaced in tests
+
+// staleEndpoints returns the server addresses of a genuine but expired
+// list, for the kill switch only.
+func staleEndpoints(raw []byte, pinned []ed25519.PublicKey) []netip.AddrPort {
+	var env serverlist.Envelope
+	if json.Unmarshal(raw, &env) != nil {
+		return nil
+	}
+	l, err := serverlist.VerifySignature(&env, pinned)
+	if err != nil {
+		return nil
+	}
+	return serverEndpoints(l)
+}
+
+func serverEndpoints(l *serverlist.List) []netip.AddrPort {
+	var r []netip.AddrPort
+	for _, s := range l.Servers {
+		if a, err := netip.ParseAddr(s.IPv4); err == nil {
+			r = append(r, netip.AddrPortFrom(a, uint16(s.Port))) // #nosec G115 -- ports range-checked in serverlist.Verify
+			if s.PingPort > 0 {
+				r = append(r, netip.AddrPortFrom(a, uint16(s.PingPort))) // #nosec G115 -- ports range-checked in serverlist.Verify
+			}
+			if s.MultihopPort > 0 {
+				r = append(r, netip.AddrPortFrom(a, uint16(s.MultihopPort))) // #nosec G115 -- ports range-checked in serverlist.Verify
+			}
+		}
+	}
+	return r
+}
+
 // refreshIfStale fetches the list when it is missing or older than ten
 // minutes. A failed fetch is an error when there is no list, or the cached
 // one expired more than listGrace ago.
 func (d *Daemon) refreshIfStale(ctx context.Context) error {
 	d.mu.Lock()
-	stale := d.list == nil || time.Since(d.list.GeneratedAt) > 10*time.Minute
+	stale := d.list == nil || time.Since(d.list.GeneratedAt) > 10*time.Minute || time.Since(d.list.GeneratedAt) < -10*time.Minute
 	d.mu.Unlock()
 	if !stale || d.opts.ControlURL == "" {
 		return nil
@@ -1242,37 +1294,28 @@ func (d *Daemon) blockWith(lookup bool, extra ...netip.AddrPort) error {
 	d.mu.Lock()
 	r := tunnel.BlockRules{AllowLAN: d.settings.AllowLAN, Allow: extra}
 	if d.list != nil {
-		for _, s := range d.list.Servers {
-			if a, err := netip.ParseAddr(s.IPv4); err == nil {
-				r.Allow = append(r.Allow, netip.AddrPortFrom(a, uint16(s.Port))) // #nosec G115 -- ports range-checked in serverlist.Verify
-				if s.PingPort > 0 {
-					r.Allow = append(r.Allow, netip.AddrPortFrom(a, uint16(s.PingPort))) // #nosec G115 -- ports range-checked in serverlist.Verify
-				}
-				if s.MultihopPort > 0 {
-					r.Allow = append(r.Allow, netip.AddrPortFrom(a, uint16(s.MultihopPort))) // #nosec G115 -- ports range-checked in serverlist.Verify
-				}
-			}
-		}
+		r.Allow = append(r.Allow, serverEndpoints(d.list)...)
+	} else {
+		r.Allow = append(r.Allow, d.stale...)
 	}
 	d.mu.Unlock()
 	if lookup {
 		r.Allow = append(r.Allow, d.controlAddrs()...)
 	} else {
-		ctlMu.Lock()
-		r.Allow = append(r.Allow, ctlCache...)
-		ctlMu.Unlock()
+		d.ctlMu.Lock()
+		r.Allow = append(r.Allow, d.ctl...)
+		d.ctlMu.Unlock()
 	}
 	return d.backend.Block(r)
 }
 
-var (
-	ctlMu    sync.Mutex
-	ctlCache []netip.AddrPort
-)
-
+// controlAddrs resolves the control plane and remembers the answer, also
+// on disk: after a reboot with the kill switch on, DNS is blocked before
+// it can be asked, and without the saved addresses the computer could
+// never reach the control plane again.
 func (d *Daemon) controlAddrs() []netip.AddrPort {
-	ctlMu.Lock()
-	defer ctlMu.Unlock()
+	d.ctlMu.Lock()
+	defer d.ctlMu.Unlock()
 	if d.opts.ControlURL == "" {
 		return nil
 	}
@@ -1289,15 +1332,21 @@ func (d *Daemon) controlAddrs() []netip.AddrPort {
 	fmt.Sscan(port, &pn)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil {
-		return ctlCache // resolution is blocked while blocking: keep the last answer
+	ips, err := lookupNetIP(ctx, "ip", host)
+	if err != nil || len(ips) == 0 {
+		return d.ctl // resolution is blocked while blocking: keep the last answer
 	}
-	ctlCache = nil
+	var got []netip.AddrPort
 	for _, ip := range ips {
-		ctlCache = append(ctlCache, netip.AddrPortFrom(ip.Unmap(), pn))
+		got = append(got, netip.AddrPortFrom(ip.Unmap(), pn))
 	}
-	return ctlCache
+	if !slices.Equal(got, d.ctl) {
+		d.ctl = got
+		if err := saveJSON(d.path("control-addrs.json"), d.ctl); err != nil {
+			d.logf("could not save the control plane's address: %v", err)
+		}
+	}
+	return d.ctl
 }
 
 // ---- settings ----
