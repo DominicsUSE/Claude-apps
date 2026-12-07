@@ -49,14 +49,15 @@ func secureStateDir(dir string) error {
 // SYSTEM nor Administrators owns, and every junction or link in it. Such
 // entries can only have been planted before the folder was secured (a
 // user could, for example, leave a control-addrs.json that opens the kill
-// switch to an address of their choosing). Nothing below a link is touched.
+// switch to an address of their choosing). This includes the key store's
+// secrets folder: a planted, unreadable ipc-identity.secret would stop the
+// service from starting, and its planter could keep rewriting it. Keys the
+// service wrote are owned by SYSTEM and stay. Nothing below a link is
+// touched.
 func removeUntrusted(dir string, logf func(string, ...any)) error {
 	return filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
 		if err != nil || path == dir {
 			return err
-		}
-		if e.IsDir() && path == filepath.Join(dir, "secrets") {
-			return fs.SkipDir // SYSTEM-only; the key store secures it itself
 		}
 		link := notReparsePoint(path) != nil
 		if !link && trustedFile(path) {

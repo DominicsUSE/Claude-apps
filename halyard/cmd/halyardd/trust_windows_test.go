@@ -62,6 +62,13 @@ func TestRemoveUntrustedPlantedEntries(t *testing.T) {
 	os.WriteFile(userOwned, []byte(`["198.51.100.1:443"]`), 0o600)
 	users, _ := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
 	madeUserOwned := windows.SetNamedSecurityInfo(userOwned, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, users, nil, nil, nil) == nil
+	// The same inside the key store's folder.
+	os.Mkdir(filepath.Join(dir, "secrets"), 0o700)
+	keepSecret := filepath.Join(dir, "secrets", "device.secret")
+	os.WriteFile(keepSecret, []byte("x"), 0o600)
+	plantedSecret := filepath.Join(dir, "secrets", "ipc-identity.secret")
+	os.WriteFile(plantedSecret, []byte("garbage"), 0o600)
+	windows.SetNamedSecurityInfo(plantedSecret, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, users, nil, nil, nil)
 	if err := removeUntrusted(dir, t.Logf); err != nil {
 		t.Fatal(err)
 	}
@@ -71,12 +78,17 @@ func TestRemoveUntrustedPlantedEntries(t *testing.T) {
 	if _, err := os.Stat(victim); err != nil {
 		t.Error("removed what the junction pointed to")
 	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Error("removed a file Administrators own")
+	for _, f := range []string{keep, keepSecret} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("removed %s, which Administrators own", f)
+		}
 	}
 	if madeUserOwned {
 		if _, err := os.Stat(userOwned); !os.IsNotExist(err) {
 			t.Error("user-owned file left in place")
+		}
+		if _, err := os.Stat(plantedSecret); !os.IsNotExist(err) {
+			t.Error("user-owned file in secrets left in place")
 		}
 	} else {
 		t.Log("could not hand a file to Users (needs SeRestorePrivilege); junction case only")
