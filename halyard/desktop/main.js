@@ -6,6 +6,7 @@ const { app, BrowserWindow, ipcMain, Tray, Menu, Notification, nativeImage, nati
 const path = require("path");
 const fs = require("fs");
 const { importConfig } = require("./import-config");
+const { notificationFor } = require("./notifications");
 const daemon = require("./daemon-client");
 const leaktest = require("./leaktest");
 
@@ -49,16 +50,8 @@ function onStatus(s) {
   last = s;
   if (win) win.webContents.send("status", s);
   updateTray();
-  if (!prev || prev.state === s.state) {
-    if (prev && s.state === "connected" && prev.server && s.server && prev.server.id !== s.server.id)
-      notify("Server changed", `Now connected to ${s.server.city}, ${s.server.countryName}.`);
-    return;
-  }
-  const where = s.server ? `${s.server.city}, ${s.server.countryName}` : "your server";
-  if (s.state === "connected") notify("Connected", `Your traffic now goes through ${where}.`);
-  else if (s.state === "blocked") notify("Kill switch is blocking traffic", s.error || "The VPN is not connected, so internet traffic is blocked to keep it private.");
-  else if (s.state === "error") notify("Could not connect", s.error || "The VPN connection failed.");
-  else if (s.state === "disconnected" && prev.state === "connected") notify("Disconnected", s.protections && s.protections.blocking ? "Traffic stays blocked (kill switch: always)." : "Your traffic is no longer protected by the VPN.");
+  const n = notificationFor(prev, s);
+  if (n) notify(n.title, n.body);
 }
 
 function trayIcon(state) {

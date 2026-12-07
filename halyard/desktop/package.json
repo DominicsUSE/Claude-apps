@@ -33,6 +33,7 @@
       "leaktest.js",
       "daemon-client.js",
       "import-config.js",
+      "notifications.js",
       "app/**/*",
       "package.json"
     ],
