@@ -228,18 +228,22 @@ jobs:
           $wd = "$env:ProgramData\halyard-ci-watchdog.cmd"
           Set-Content $wd "sc stop HalyardDaemon`r`nping -n 25 127.0.0.1 >nul`r`ntaskkill /f /im halyardd.exe`r`n`"$daemon`" recover`r`n"
           schtasks /create /tn HalyardCIRecover /tr $wd /sc once /st $at /ru SYSTEM /f | Out-Host
+          Step "control capture"
           $ctl = CapturedTo1111
           if ($ctl -lt 1) { throw "control capture saw no packets to 1.1.1.1 while online: the capture method does not work" }
           "control capture while online: $ctl packet lines to 1.1.1.1"
 
           try {
+            Step "setting always"
             & $cli set killSwitch always | Out-Null
             Start-Sleep 2
             & $cli status | Out-Host
             if (Online) { throw "kill switch 'always' did not block traffic" }
+            Step "listing WFP filters"
             $g = GuardFilters
             if ($g -lt 1) { throw "persistent WFP filters not found" }
             "kill switch blocks traffic, $g persistent WFP filter entries: ok"
+            Step "capturing while blocked"
             $cap = CapturedTo1111
             if ($cap -gt 0) { throw "$cap packet lines to 1.1.1.1 left the adapters while blocked" }
             "packet capture while blocked: nothing to 1.1.1.1 left the adapters: ok"
@@ -275,6 +279,7 @@ jobs:
             if (Online) { throw "'always' was not re-applied when the service started" }
             "block re-applied at service start: ok"
 
+            Step "setting off"
             & $cli set killSwitch off | Out-Null
             Start-Sleep 2
             if (-not (Online)) { throw "turning the kill switch off did not restore traffic" }
