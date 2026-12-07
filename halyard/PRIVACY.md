@@ -35,14 +35,21 @@ checked ([docs/testing.md](docs/testing.md)).
 | Device private key | Windows: DPAPI (LocalSystem), in a folder only SYSTEM can open. Linux: 0600 file | the tunnel | logging out deletes it |
 | Account number | same, encrypted | registering new device keys | logging out deletes it |
 | Settings and favourites | `settings.json` | your preferences | |
-| Recently used servers (last 5, no times) | `settings.json` | the Recent list | Settings: "Don't keep a list of recently used servers" deletes it and stops recording |
+| Recently used servers (last 5, no times) | `settings.json` | the Recent list | Settings: "Don't keep a list of recently used servers" deletes it and stops recording. This setting does **not** affect the Windows records listed below |
 | Trusted Wi-Fi networks | salted SHA-256 hashes of the names only | auto-connect on untrusted Wi-Fi | |
 | Signed server list | `servers.json` | works if the control plane is briefly unreachable | |
 | Last target, was-connected flag | `state.json` | restoring protection after a crash or reboot | |
 | Control plane's resolved addresses | `control-addrs.json` | reaching the control plane through the kill switch after a reboot, when DNS is blocked | |
 | Service identity public key | `ipc.pub` (public, no secret) | lets the app and CLI check they talk to the real service | |
-| Diagnostic log | memory only, off by default, never written or sent | support, if you copy it yourself. The support bundle leaves out the device key, tunnel addresses, expected exit address, excluded ranges, trusted networks and server history | |
+| Diagnostic log | memory only, off by default, never written or sent | support, if you copy it yourself. Each line has URLs, WireGuard keys and IP addresses replaced before it is stored. The support bundle leaves out the device key, tunnel addresses, expected exit address, excluded ranges, trusted networks, the current server and connection time | |
+| Windows only: tunnel service log (`tunnel\log.bin`) | disk, in a folder only SYSTEM and Administrators can open | written by the WireGuard tunnel service: start/stop times and the server's address | deleted after each disconnect and when the service starts; exists **while connected**, and deleted contents may be recoverable from the disk |
+| Windows only: Windows event log | Windows System log | the Service Control Manager records the "Halyard VPN tunnel" service being installed, started and stopped at every connect and disconnect | **not** removed by Halyard; an administrator can clear the System log |
+| Windows only: notifications | Windows notification history | "Connected", "Server changed" (no location) | Windows keeps the times; turn notifications off in Settings |
 | Latency measurements | memory, 15 minutes | server choice | |
+
+On Windows the files in the service's folder can be read only by SYSTEM and Administrators,
+except `ipc.pub`. Other users of the same PC can still ask the service, over its pipe, for
+settings (Favorites, Recents) and, unless the protection lock is on, the account's device list.
 
 The service never sees which sites you visit beyond what passes through the tunnel, and
 writes nothing about them.
@@ -57,17 +64,31 @@ writes nothing about them.
 | Nodes | public metadata (location, provider, IPs, certificate), node token HMAC, load, last heartbeat time | while registered |
 | Admins | name, role, token HMAC, TOTP secret (used codes remembered in memory for 90 s against replay) | while registered |
 | Audit log | time, actor (admin name, `cli` or `node:<id>`), action, target. Never client IPs; address changes of home servers are recorded **without** the address | permanent, hash-chained |
-| Client IP addresses | **not stored, not logged.** No access log; Go's server error log (which would print client IPs on TLS errors) is discarded. The rate limiter keeps HMAC(daily random salt, IP) in memory | memory, minutes |
-| Connection times, servers used, bandwidth per user | **not collected** | |
+| Client IP addresses | **not stored, not logged.** No access log; Go's server error log (which would print client IPs on TLS errors) is discarded. The rate limiter keeps HMAC(random salt, IP + route) in memory; idle entries are dropped after about 10 minutes and the salt (with every entry) is replaced every hour. Someone who takes a memory image of the running control plane can recover roughly the last hour of client IPv4 addresses by trying every address | memory, up to about an hour |
+| Connection times, servers used, bandwidth per user | **not stored**. They are, however, observable live by whoever runs the control plane: see below | |
+| Device allocations per account | count of device adds and key rotations for the current UTC day (date only) | today only |
 
 Rotating a device key gives the device new tunnel addresses (an address is never handed out
-twice), so a server that logs tunnel addresses cannot link traffic before and after a rotation
-by address. The control plane still knows both keys belong to the same account: rotation is
-**not** anonymity.
+twice). This does **not** stop a server operator from linking the old and new key: every node
+receives the full peer list about every 10 seconds, and a rotation shows up as exactly one key
+removed and one added, with the new address being the newest one handed out. The control
+plane itself knows both keys belong to the same account. Rotation is **not** anonymity.
 
-The control plane learns that a device key exists, never when or where it is used. While you
-are connected, the app's requests to the control plane travel through the tunnel, so the
-control plane sees the VPN server's address, not yours.
+What the control plane can observe live, without storing it:
+
+- When a device connects: the weekly key rotation and the device check happen at connect
+  time, from your real IP address, authenticated with your account number; within about
+  20 seconds the chosen node's peer count goes up by one.
+- After that, the app's list refreshes arrive through the tunnel from the VPN server's
+  address. On a **home server** where the control plane runs on the same machine, the node
+  rewrites these requests to its gateway address, so the control plane does not see which
+  device asks; it is still the same machine as the VPN server.
+- Each node's approximate load, which it publishes in coarse steps (25 %) and as 0 for home
+  servers.
+
+On untrusted networks the control plane's host name is visible in plaintext DNS and in the TLS
+handshake (SNI) whenever the app refreshes the list while disconnected; for a home server
+this is your dynamic DNS name.
 
 The end-to-end test checks that the client's IP appears neither in the control plane's store
 nor in its log, even after the client provoked a TLS error.
@@ -82,7 +103,7 @@ nor in its log, even after the client provoked a TLS error.
 | DNS answers | Unbound cache, in memory | **at most 1 hour** per name (5 minutes for negative answers). Queries are not logged |
 | Traffic content | not recorded | |
 | System logs | journald in RAM (`Storage=volatile`, 32 MB, 1 day), rsyslog off. The node's speed-test server writes no error log (Go's default would log tunnel addresses) | RAM only |
-| Aggregate load (peer count, bandwidth) | sent to the control plane | latest value only |
+| Aggregate load (peer count, bandwidth) | sent to the control plane every 20 s | latest value only; published to anyone in coarse steps (25 %), 0 for home servers |
 
 The end-to-end test checks that an idle client's IP disappears from the servers' WireGuard
 state, and that no client IP appears in the servers' logs.
@@ -149,7 +170,7 @@ Everything the Halyard app and service contact, and when:
 | Service | When | What it learns |
 | --- | --- | --- |
 | Your network's control plane | loading servers, logging in, key changes, every 15 minutes while running | your IP when not connected (not stored), account hash, device public key |
-| Your network's VPN servers | while connected; UDP latency probes when you measure latency | your IP; your traffic's destinations (not logged) |
+| Your network's VPN servers | while connected; UDP latency probes (plaintext, recognisable as Halyard) when you measure latency, and before connecting by quick connect or to a country (only that choice's candidates; never when you pick a server, never to a multihop exit) | your IP; your traffic's destinations (not logged) |
 | Cloudflare (1.1.1.1 trace, speed.cloudflare.com) | only when you run the privacy check or the Cloudflare speed test | the address you connect from |
 | Google DNS (o-o.myaddr.l.google.com) | only during the privacy check | which resolver asked |
 | Quad9 (9.9.9.9) | only during the privacy check: one direct lookup that should be blocked | nothing if protection works |
