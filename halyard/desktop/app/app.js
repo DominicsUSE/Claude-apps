@@ -146,7 +146,10 @@ function renderStatus() {
   const warn = $("#h-warn");
   warn.textContent = (s.warnings || []).join(" ");
   warn.hidden = !warn.textContent;
-  if (!s.account && !s.hasCustomConfig) {
+  const unknown = s.state === "unknown";
+  if (unknown) {
+    $("#h-target").textContent = "";
+  } else if (!s.account && !s.hasCustomConfig) {
     $("#h-target").textContent = "Log in or create an account in Settings, or import your own WireGuard server, to connect.";
   } else $("#h-target").textContent = "";
 
@@ -177,7 +180,9 @@ function renderStatus() {
 
   const p = s.protections || {};
   const ks = settings ? settings.killSwitch : "on";
-  const prot = [
+  // With the service unverified or unreachable, nothing is known about the
+  // protections: show that, not settings cached from an earlier answer.
+  const prot = unknown ? [["Protections", ["Unknown: the service did not answer or could not be verified", "warn"]]] : [
     ["Encryption", conn ? ["ChaCha20-Poly1305", "good"] : ["Off", ""]],
     ["Kill switch", p.killSwitch ? ["Active", "good"] : p.blocking ? ["Blocking traffic", "warn"] : [ks === "off" ? "Off" : `${ks === "always" ? "Always" : "On"}, ready`, ks === "off" ? "warn" : ""]],
     ["DNS", p.dnsProtected ? [`Through the tunnel (${(s.dns || [])[0] || ""})`, "good"] : ["Your provider's resolver", conn ? "warn" : ""]],
