@@ -105,8 +105,8 @@ run somewhere else, by someone else ([COSTS.md](COSTS.md#privacy-what-0-can-and-
 
 | Feature | State |
 | --- | --- |
-| WireGuard tunnel | Windows: WireGuardNT driver via the official embeddable tunnel service. Linux: wireguard-go (userspace). |
-| Kill switch | **On** (blocks while connected, reconnecting or switching) and **Always** (also while disconnected and while the app is closed). Windows: Windows Filtering Platform. Linux: nftables. |
+| WireGuard tunnel | Windows: WireGuardNT driver via the official embeddable tunnel service. Linux: wireguard-go (userspace). **Windows connections have not been verified end to end:** the December 2026 red-team review found that every Windows connection failed while saving the tunnel configuration (fixed, see RED_TEAM_FINDINGS.md C2-3); CI installs the app and tests the kill switch on Windows but does not connect. Linux connections are tested end to end in network namespaces. |
+| Kill switch | **On** (blocks while connected, reconnecting or switching) and **Always** (also while disconnected and while the app is closed). Windows: Windows Filtering Platform; "Always" also holds from boot (persistent filters). Linux: nftables; "Always" does **not** survive a reboot until the Halyard service has started again (no early-boot unit is shipped). With the kill switch **off**, traffic that leaves outside the tunnel while connected is still dropped (route-injection protection), but nothing is blocked while disconnected. |
 | DNS leak protection | DNS can only reach the resolver inside the tunnel. Verified by packet counters at a simulated ISP. |
 | IPv6 leak protection | IPv6 goes through the tunnel, or is blocked if the server has none. |
 | Auto-reconnect and failover | Dead tunnels are detected by handshake age and an in-tunnel probe; Halyard reconnects, then tries other servers. Traffic stays blocked meanwhile. Measured failover: 19 to 20 seconds. |
