@@ -117,8 +117,16 @@ func (s *Store) revokeKeys(keys ...string) error {
 	for _, k := range keys {
 		b = append(b, keyHash(k)+"\n"...)
 	}
+	// A failed write (disk full) can leave part of a line; cut it off again
+	// so the next append starts on a fresh line and the file stays readable.
+	var size int64
+	if st, serr := f.Stat(); serr == nil {
+		size = st.Size()
+	}
 	if _, err = f.Write(b); err == nil {
 		err = f.Sync()
+	} else {
+		f.Truncate(size)
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -143,6 +151,16 @@ func (s *Store) loadRevoked() (removed int, err error) {
 	}
 	if err != nil {
 		return 0, err
+	}
+	// Every append ends with a newline and is acknowledged only after it
+	// reached the disk, so text after the last newline is a write that was
+	// cut short (crash, power loss) and never acknowledged: drop it, and
+	// cut it from the file so later appends start on a fresh line.
+	if i := strings.LastIndexByte(string(b), '\n'); i+1 != len(b) {
+		b = b[:i+1]
+		if err := os.Truncate(s.revokedPath(), int64(len(b))); err != nil {
+			return 0, err
+		}
 	}
 	for i, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
 		if len(b) == 0 {

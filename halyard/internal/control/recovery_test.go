@@ -220,3 +220,40 @@ func TestMultihopPortUnique(t *testing.T) {
 		t.Errorf("patched onto a used port: %d", c)
 	}
 }
+
+// A write cut short (crash or full disk mid-append) leaves part of a line
+// at the end of the revocation file. That fragment was never acknowledged,
+// so it is dropped at start, and the next revocation is still read back.
+func TestRevocationFileTornAppend(t *testing.T) {
+	e := setup(t)
+	acct := e.newAccount()
+	k1, k2 := wgKey(t), wgKey(t)
+	e.addDevice(acct, k1)
+	e.addDevice(acct, k2)
+	e.do("DELETE", "/v1/devices/"+urlKey(k1), acct, nil, nil)
+	rev := e.path + ".revoked-keys"
+	f, _ := os.OpenFile(rev, os.O_WRONLY|os.O_APPEND, 0o600)
+	f.WriteString("0123456789abcdef01234") // torn line, no newline
+	f.Close()
+	st, err := OpenStore(e.path)
+	if err != nil {
+		t.Fatalf("torn final line stopped the control plane: %v", err)
+	}
+	e.reopen(st)
+	if !st.IsRevoked(k1) {
+		t.Fatal("complete revocation lost")
+	}
+	if c := e.do("DELETE", "/v1/devices/"+urlKey(k2), acct, nil, nil); c != 204 {
+		t.Fatalf("revoke after torn append: %d", c)
+	}
+	st, err = OpenStore(e.path)
+	if err != nil {
+		t.Fatalf("revocation file unreadable after the next append: %v", err)
+	}
+	if !st.IsRevoked(k1) || !st.IsRevoked(k2) {
+		t.Fatal("revocation lost")
+	}
+	if b, _ := os.ReadFile(rev); strings.Count(string(b), "\n") != 2 || len(b) != 2*65 {
+		t.Fatalf("revocation file not clean: %q", b)
+	}
+}
