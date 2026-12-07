@@ -217,7 +217,11 @@ jobs:
             Resolve-DnsName example.com -Server 1.1.1.1 -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue | Out-Null
             pktmon stop | Out-Null
             pktmon etl2txt "$env:TEMP\cap.etl" -o "$env:TEMP\cap.txt" | Out-Null
-            (Select-String -Path "$env:TEMP\cap.txt" -Pattern "1\.1\.1\.1").Count
+            # Count packets sent to the probe ("a.b.c.d.port > 1.1.1.1.443"),
+            # not other lines that mention it (pktmon prints its filters).
+            $m = Select-String -Path "$env:TEMP\cap.txt" -Pattern "> 1\.1\.1\.1\."
+            $m | Select-Object -First 5 | ForEach-Object { "    " + $_.Line.Trim() } | Out-Host
+            @($m).Count
           }
           # Watchdog: if anything below hangs while the runner is blocked,
           # the runner cannot report and the job never ends. A one-shot
@@ -230,7 +234,7 @@ jobs:
           schtasks /create /tn HalyardCIRecover /tr $wd /sc once /st $at /ru SYSTEM /f | Out-Host
           Step "control capture"
           $ctl = CapturedTo1111
-          if ($ctl -lt 1) { throw "control capture saw no packets to 1.1.1.1 while online: the capture method does not work" }
+          if ($ctl -lt 1) { Get-Content "$env:TEMP\cap.txt" -TotalCount 40 | Out-Host; throw "control capture saw no packets to 1.1.1.1 while online: the capture method does not work" }
           "control capture while online: $ctl packet lines to 1.1.1.1"
 
           try {
@@ -287,7 +291,12 @@ jobs:
             "turning 'always' off removes the persistent filters: ok"
           } finally {
             # Never leave the runner offline, whatever failed above.
-            if (-not (Online)) { & $daemon recover | Out-Null }
+            # The service's own block lasts while it runs: stop it first.
+            if (-not (Online)) {
+              Stop-Service HalyardDaemon -Force -ErrorAction SilentlyContinue
+              Stop-Process -Name halyardd -Force -ErrorAction SilentlyContinue
+              & $daemon recover | Out-Null
+            }
           }
 
           # Uninstalling with 'always' on must not leave the machine offline.
