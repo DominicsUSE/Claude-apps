@@ -18,6 +18,7 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -118,8 +119,40 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Admin is the administrative API, for a private listener only.
+//
+// A web page in the admin's browser can send requests to a loopback
+// address too. Two checks keep it out: on a loopback listener the Host
+// header must name a loopback host (a DNS-rebinding page sends its own
+// name), and a request with a body must declare it as JSON (a page can
+// send text/plain or form bodies without a CORS preflight, but not JSON).
 func (s *Server) Admin() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(s.adminMux, w, r) })
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if la, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr); ok && la.IP.IsLoopback() && !loopbackHost(r.Host) {
+			fail(w, http.StatusForbidden, "the admin API answers only to a loopback host name")
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.ContentLength != 0 {
+			if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+				fail(w, http.StatusUnsupportedMediaType, "Content-Type: application/json required")
+				return
+			}
+		}
+		serve(s.adminMux, w, r)
+	})
+}
+
+// loopbackHost reports whether a Host header names this machine's loopback
+// interface: localhost or a loopback IP, with or without a port.
+func loopbackHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 func serve(m *http.ServeMux, w http.ResponseWriter, r *http.Request) {
@@ -707,15 +740,8 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid request")
 		return
 	}
-	// Three wrong attempts per name, then one every 3 minutes, whoever
-	// sends them: every admin arrives from 127.0.0.1 through an SSH tunnel,
-	// so a per-address limit alone would not stop guessing one name. The
-	// answer is the same for unknown names, wrong secrets and a locked
+	// The answer is the same for unknown names, wrong secrets and a locked
 	// name, so the endpoint does not reveal which admin names exist.
-	if !s.logins.peek("admin:" + req.Name) {
-		fail(w, 401, "invalid credentials")
-		return
-	}
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	a := s.st.d.Admins[req.Name]
@@ -723,19 +749,39 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 	if a != nil {
 		tokenHash, secret = a.TokenHash, a.TOTPSecret
 	}
-	tokOK := subtle.ConstantTimeCompare([]byte(tokenHash), []byte(hashToken(s.cfg.Pepper, "admin:"+req.Token))) == 1
-	// TOTP only after the token matches: the replay guard records a used
-	// code, and a guesser without the token must not be able to burn it.
-	totpOK := tokOK && secret != "" && verifyTOTP(secret, req.TOTP, time.Now())
-	if a == nil || !tokOK || !totpOK {
-		s.logins.allow("admin:"+req.Name, 1.0/3)
+	// The 256-bit token first, in constant time (against a dummy hash for
+	// an unknown name). A wrong token is charged only to the sender's
+	// address (the route's limit): charging the name would let anyone who
+	// reaches this listener lock an admin out with junk. Failures are
+	// audited in memory and written with the next save, so a known name
+	// costs no more time than an unknown one.
+	if subtle.ConstantTimeCompare([]byte(tokenHash), []byte(hashToken(s.cfg.Pepper, "admin:"+req.Token))) != 1 || a == nil {
 		if a != nil {
 			s.st.auditLocked(req.Name, "admin.login_failed", "")
-			s.st.save()
 		}
 		fail(w, 401, "invalid credentials")
 		return
 	}
+	// The token is right; now the TOTP lockout: three wrong codes per name,
+	// then one every 3 minutes (every admin arrives from 127.0.0.1 through
+	// an SSH tunnel, so a per-address limit alone would not stop guessing).
+	// The attempt is charged before the code is checked, so concurrent
+	// attempts cannot all slip past the limit; a success is refunded.
+	// TOTP only after the token matches: the replay guard records a used
+	// code, and a guesser without the token must not be able to burn it.
+	if !s.logins.allow("admin:"+req.Name, 1.0/3) {
+		s.st.auditLocked(req.Name, "admin.login_locked", "")
+		s.st.save()
+		fail(w, 401, "invalid credentials")
+		return
+	}
+	if secret == "" || !verifyTOTP(secret, req.TOTP, time.Now()) {
+		s.st.auditLocked(req.Name, "admin.login_failed", "")
+		s.st.save()
+		fail(w, 401, "invalid credentials")
+		return
+	}
+	s.logins.refund("admin:" + req.Name)
 	exp := time.Now().Add(sessionTTL).Unix()
 	payload := fmt.Sprintf("%s|%s|%d|%s", req.Name, a.Role, exp, credentialID(a))
 	s.st.auditLocked(req.Name, "admin.login", "")

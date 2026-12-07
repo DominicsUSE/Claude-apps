@@ -61,6 +61,9 @@ func (e *env) do(method, path, auth string, body any, out any) int {
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	// Distinct remote addresses are not possible with httptest; tests stay
 	// under the rate limits instead.
 	res, err := http.DefaultClient.Do(req)

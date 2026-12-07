@@ -160,17 +160,3 @@ func (l *limiter) refund(key string) {
 		b.tokens = min(b.tokens+1, b.burst)
 	}
 }
-
-// peek reports whether key has a token left without spending it.
-func (l *limiter) peek(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.salt == nil {
-		return true
-	}
-	b := l.buckets[l.key(key)]
-	if b == nil {
-		return true
-	}
-	return b.tokens+l.now().Sub(b.last).Minutes()*b.rate >= 1
-}

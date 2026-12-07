@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -93,24 +94,26 @@ func TestAdminLoginLockoutPerName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	try := func(name, token string) int {
-		return e.do("POST", "/v1/admin/session", "", map[string]string{"Name": name, "Token": token, "TOTP": TOTPCode(secret, time.Now())}, nil)
+	try := func(name, token, code string) int {
+		return e.do("POST", "/v1/admin/session", "", map[string]string{"Name": name, "Token": token, "TOTP": code}, nil)
 	}
+	wrongCode := func() string { return wrongTOTP(secret) }
 	// The per-address limit (1/min, burst 3) would also stop this test, so
-	// reset it between attempts: the point is the per-name limit.
+	// reset it between attempts: the point is the per-name limit, which
+	// counts wrong codes sent with the right token.
 	for i := 0; i < 3; i++ {
 		e.srvLimiterReset()
-		if c := try("root", "wrong"); c != 401 {
+		if c := try("root", tok, wrongCode()); c != 401 {
 			t.Fatalf("attempt %d: %d", i, c)
 		}
 	}
 	e.srvLimiterReset()
-	if c := try("root", tok); c != 401 {
-		t.Fatalf("locked name accepted the right token: %d", c)
+	if c := try("root", tok, TOTPCode(secret, time.Now())); c != 401 {
+		t.Fatalf("locked name accepted the right token and code: %d", c)
 	}
 	// Unknown and locked names answer the same.
 	e.srvLimiterReset()
-	if c := try("nobody", "x"); c != 401 {
+	if c := try("nobody", "x", "000000"); c != 401 {
 		t.Fatalf("unknown name: %d", c)
 	}
 }
@@ -201,3 +204,100 @@ func TestLimiterFullTableAdmitsNewcomer(t *testing.T) {
 }
 
 func (e *env) srvLimiterReset() { e.s.limiter = newLimiter() }
+
+// wrongTOTP is a six-digit code that none of the accepted steps produce.
+func wrongTOTP(secret string) string {
+	now := time.Now()
+	valid := map[string]bool{}
+	for _, d := range []time.Duration{-30 * time.Second, 0, 30 * time.Second} {
+		valid[TOTPCode(secret, now.Add(d))] = true
+	}
+	for i := 0; ; i++ {
+		if c := fmt.Sprintf("%06d", i); !valid[c] {
+			return c
+		}
+	}
+}
+
+// Junk sent under a known admin name must not lock that admin out: a wrong
+// token is charged to the sender's address, not to the name (red team A-6).
+func TestAdminLoginWrongTokenDoesNotLockName(t *testing.T) {
+	e := setup(t)
+	tok, secret, err := e.st.AddAdmin([]byte("test-pepper-0123456789"), "owner", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 5; i++ {
+		e.srvLimiterReset()
+		if c := e.do("POST", "/v1/admin/session", "", map[string]string{"Name": "owner", "Token": "junk", "TOTP": "123456"}, nil); c != 401 {
+			t.Fatalf("junk attempt %d: %d", i, c)
+		}
+	}
+	e.srvLimiterReset()
+	if c := e.do("POST", "/v1/admin/session", "", map[string]string{"Name": "owner", "Token": tok, "TOTP": TOTPCode(secret, time.Now())}, nil); c != 200 {
+		t.Fatalf("owner locked out by junk attempts: %d", c)
+	}
+}
+
+// Concurrent logins with the right token and wrong codes cannot get more
+// than the three allowed code checks between them (red team A-7).
+func TestAdminLoginConcurrentAttemptsBounded(t *testing.T) {
+	e := setup(t)
+	tok, secret, err := e.st.AddAdmin([]byte("test-pepper-0123456789"), "root", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"Name":"root","Token":%q,"TOTP":%q}`, tok, wrongTOTP(secret))
+	var wg sync.WaitGroup
+	// Hold the store so every attempt is in flight before any finishes.
+	e.st.mu.Lock()
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e.s.adminLogin(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/admin/session", strings.NewReader(body)))
+		}()
+	}
+	time.Sleep(200 * time.Millisecond)
+	e.st.mu.Unlock()
+	wg.Wait()
+	checks := 0
+	for _, a := range e.st.d.Audit {
+		if a.Action == "admin.login_failed" {
+			checks++
+		}
+	}
+	if checks > 3 {
+		t.Fatalf("%d code checks for one name, want at most 3", checks)
+	}
+}
+
+// A page in the admin's browser can POST text/plain to loopback without a
+// preflight, or reach it under its own host name by DNS rebinding; the
+// admin API refuses both (red team A-8).
+func TestAdminRefusesCrossSiteRequests(t *testing.T) {
+	e := setup(t)
+	res, err := http.Post(e.adm.URL+"/v1/admin/session", "text/plain", strings.NewReader(`{"Name":"x","Token":"y","TOTP":"000000"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusUnsupportedMediaType {
+		t.Fatalf("text/plain admin POST: %d", res.StatusCode)
+	}
+	req, _ := http.NewRequest("GET", e.adm.URL+"/v1/admin/nodes", nil)
+	req.Host = "attacker.example:8444"
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("foreign Host header: %d", res.StatusCode)
+	}
+	for _, h := range []string{"localhost:8444", "127.0.0.1", "[::1]:8444"} {
+		if !loopbackHost(h) {
+			t.Errorf("loopbackHost(%q) = false", h)
+		}
+	}
+}
