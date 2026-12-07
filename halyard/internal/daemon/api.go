@@ -26,6 +26,15 @@ func peerAdmin(r *http.Request) bool { a, _ := r.Context().Value(peerKey{}).(boo
 // non-administrator tries to weaken protection.
 var errNeedsAdmin = errors.New("protection is locked: this change needs an administrator (sudo halyard ..., or an elevated prompt on Windows)")
 
+// customNeedsAdmin: on Windows every interactive user may open the pipe, and
+// a custom configuration sends the whole machine's traffic (every user,
+// every service) to a server nobody certified. Importing one therefore
+// needs an elevated caller there, whatever the protection lock says. On
+// Linux only members of the halyard group, added by root, reach the socket.
+var customNeedsAdmin = runtime.GOOS == "windows"
+
+var errCustomNeedsAdmin = errors.New("importing your own WireGuard server needs administrator rights on Windows (the app asks for them; or run `halyard import FILE` from an elevated prompt)")
+
 // allowedWeakening checks a change against the protection lock.
 func (d *Daemon) allowedWeakening(r *http.Request, what []string) error {
 	d.mu.Lock()
@@ -53,7 +62,7 @@ func (d *Daemon) Handler() http.Handler {
 		if errors.Is(err, ErrBusy) {
 			code = http.StatusConflict
 		}
-		if errors.Is(err, errNeedsAdmin) {
+		if errors.Is(err, errNeedsAdmin) || errors.Is(err, errCustomNeedsAdmin) {
 			code = http.StatusForbidden
 		}
 		w.WriteHeader(code)
@@ -121,6 +130,12 @@ func (d *Daemon) Handler() http.Handler {
 			bad(w, err)
 			return
 		}
+		if req.Custom {
+			if err := d.allowedWeakening(r, []string{"connecting to a custom configuration"}); err != nil {
+				bad(w, err)
+				return
+			}
+		}
 		if err := d.Connect(req.Target, req.Custom); err != nil {
 			bad(w, err)
 			return
@@ -128,6 +143,14 @@ func (d *Daemon) Handler() http.Handler {
 		ok(w, d.Status())
 	})
 	m.HandleFunc("POST /v1/disconnect", func(w http.ResponseWriter, r *http.Request) {
+		// With "always", disconnecting leaves traffic blocked; otherwise it
+		// goes out unprotected.
+		if d.Settings().KillSwitch != "always" {
+			if err := d.allowedWeakening(r, []string{"disconnecting"}); err != nil {
+				bad(w, err)
+				return
+			}
+		}
 		if err := d.Disconnect(); err != nil {
 			bad(w, err)
 			return
@@ -171,6 +194,10 @@ func (d *Daemon) Handler() http.Handler {
 		ok(w, map[string]string{"network": ssid})
 	})
 	m.HandleFunc("POST /v1/account/login", func(w http.ResponseWriter, r *http.Request) {
+		if err := d.allowedWeakening(r, []string{"changing the account"}); err != nil {
+			bad(w, err)
+			return
+		}
 		var req struct{ Account string }
 		if err := body(r, &req); err != nil {
 			bad(w, err)
@@ -185,6 +212,10 @@ func (d *Daemon) Handler() http.Handler {
 		ok(w, nil)
 	})
 	m.HandleFunc("POST /v1/account/create", func(w http.ResponseWriter, r *http.Request) {
+		if err := d.allowedWeakening(r, []string{"changing the account"}); err != nil {
+			bad(w, err)
+			return
+		}
 		c, cancel := ctx(r, 30*time.Second)
 		defer cancel()
 		acct, err := d.CreateAccount(c)
@@ -197,6 +228,10 @@ func (d *Daemon) Handler() http.Handler {
 		ok(w, map[string]string{"account": acct})
 	})
 	m.HandleFunc("POST /v1/account/logout", func(w http.ResponseWriter, r *http.Request) {
+		if err := d.allowedWeakening(r, []string{"logging out"}); err != nil {
+			bad(w, err)
+			return
+		}
 		c, cancel := ctx(r, 30*time.Second)
 		defer cancel()
 		d.Logout(c)
@@ -213,6 +248,10 @@ func (d *Daemon) Handler() http.Handler {
 		ok(w, v)
 	})
 	m.HandleFunc("POST /v1/devices/revoke", func(w http.ResponseWriter, r *http.Request) {
+		if err := d.allowedWeakening(r, []string{"revoking devices"}); err != nil {
+			bad(w, err)
+			return
+		}
 		var req struct{ PublicKey string }
 		if err := body(r, &req); err != nil {
 			bad(w, err)
@@ -242,6 +281,10 @@ func (d *Daemon) Handler() http.Handler {
 			return
 		}
 		// A custom config sends traffic to a server nobody certified.
+		if customNeedsAdmin && !peerAdmin(r) {
+			bad(w, errCustomNeedsAdmin)
+			return
+		}
 		if err := d.allowedWeakening(r, []string{"custom configuration"}); err != nil {
 			bad(w, err)
 			return
@@ -253,6 +296,10 @@ func (d *Daemon) Handler() http.Handler {
 		ok(w, nil)
 	})
 	m.HandleFunc("DELETE /v1/custom", func(w http.ResponseWriter, r *http.Request) {
+		if err := d.allowedWeakening(r, []string{"removing the custom configuration"}); err != nil {
+			bad(w, err)
+			return
+		}
 		d.RemoveCustom()
 		ok(w, nil)
 	})

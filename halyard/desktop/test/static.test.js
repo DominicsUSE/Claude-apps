@@ -39,7 +39,7 @@ test("interface ships no trackers or remote resources", () => {
 test("preload exposes only a fixed bridge", () => {
   const p = read("preload.js");
   const keys = [...p.matchAll(/^\s{2}(\w+):/gm)].map(m => m[1]).sort();
-  assert.deepStrictEqual(keys, ["call", "leakTest", "onDaemonDown", "onStatus", "openRecoveryGuide", "setTheme", "settingsChanged"]);
+  assert.deepStrictEqual(keys, ["call", "importConfig", "leakTest", "onDaemonDown", "onStatus", "openRecoveryGuide", "setTheme", "settingsChanged"]);
 });
 
 // Halyard checks signatures, not claims. The interface must not present an

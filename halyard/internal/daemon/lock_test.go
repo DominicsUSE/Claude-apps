@@ -59,3 +59,76 @@ func TestProtectionLock(t *testing.T) {
 		t.Fatalf("administrator refused: %d", c)
 	}
 }
+
+// With the lock on, every IPC route that lowers protection, or changes whose
+// account and devices this machine uses, is refused to a non-administrator
+// (any interactive user on Windows can open the pipe).
+func TestProtectionLockCoversEveryRoute(t *testing.T) {
+	b := &recBackend{}
+	d := newRecDaemon(t, b)
+	d.settings.KillSwitch = "on"
+	d.settings.DNSBlocking = 2
+	d.settings.AutoConnect = true
+	d.settings.Multihop = true
+	d.settings.LockProtection = true
+	h := d.Handler()
+	call := func(method, path, body string) int {
+		r := httptest.NewRequest(method, path, bytes.NewReader([]byte(body))).WithContext(WithPeer(context.Background(), false))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	for _, c := range [][3]string{
+		{"POST", "/v1/disconnect", ""},
+		{"POST", "/v1/connect", `{"target":"","custom":true}`},
+		{"POST", "/v1/account/login", `{"Account":"1234567890123456"}`},
+		{"POST", "/v1/account/create", ""},
+		{"POST", "/v1/account/logout", ""},
+		{"POST", "/v1/devices/revoke", `{"PublicKey":"x"}`},
+		{"DELETE", "/v1/custom", ""},
+	} {
+		if code := call(c[0], c[1], c[2]); code != http.StatusForbidden {
+			t.Errorf("%s %s by a normal user with the lock on: %d", c[0], c[1], code)
+		}
+	}
+	base := d.Settings()
+	for name, change := range map[string]func(*Settings){
+		"DNS filtering down": func(s *Settings) { s.DNSBlocking = 1 },
+		"auto-connect off":   func(s *Settings) { s.AutoConnect = false },
+		"multihop off":       func(s *Settings) { s.Multihop = false },
+	} {
+		s := base
+		change(&s)
+		j, _ := json.Marshal(s)
+		if code := call("PUT", "/v1/settings", string(j)); code != http.StatusForbidden {
+			t.Errorf("%s by a normal user with the lock on: %d", name, code)
+		}
+	}
+	if d.Settings().DNSBlocking != 2 || !d.Settings().AutoConnect || !d.Settings().Multihop {
+		t.Fatal("settings changed anyway")
+	}
+}
+
+// On Windows (every interactive user can open the pipe) a custom config,
+// which redirects every user's traffic, needs an administrator even with
+// the lock off.
+func TestCustomImportNeedsAdminOnWindows(t *testing.T) {
+	old := customNeedsAdmin
+	customNeedsAdmin = true
+	t.Cleanup(func() { customNeedsAdmin = old })
+	d := newRecDaemon(t, &recBackend{})
+	h := d.Handler()
+	r := httptest.NewRequest("POST", "/v1/custom", bytes.NewReader([]byte(`{"Config":"x"}`))).WithContext(WithPeer(context.Background(), false))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("custom import by a normal user (lock off): %d", w.Code)
+	}
+	// An administrator gets past the check (the config itself is invalid).
+	r = httptest.NewRequest("POST", "/v1/custom", bytes.NewReader([]byte(`{"Config":"x"}`))).WithContext(WithPeer(context.Background(), true))
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code == http.StatusForbidden {
+		t.Fatalf("administrator refused: %d %s", w.Code, w.Body)
+	}
+}

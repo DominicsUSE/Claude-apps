@@ -2,8 +2,10 @@
 // Halyard service (halyardd); this process shows its state and sends it
 // commands over a local pipe. It makes no network requests of its own except
 // the privacy check, and only when the user runs it.
-const { app, BrowserWindow, ipcMain, Tray, Menu, Notification, nativeImage, nativeTheme, session, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, Tray, Menu, Notification, nativeImage, nativeTheme, session, shell, dialog } = require("electron");
 const path = require("path");
+const fs = require("fs");
+const { importConfig } = require("./import-config");
 const daemon = require("./daemon-client");
 const leaktest = require("./leaktest");
 
@@ -94,6 +96,7 @@ app.whenReady().then(() => {
     try { return { ok: true, data: await daemon.call(method, p, body) }; }
     catch (e) { return { ok: false, error: e.message }; }
   });
+  ipcMain.handle("import-config", () => importConfig({ dialog, win, daemon, fs }));
   ipcMain.handle("leaktest", async () => leaktest.run(last));
   ipcMain.handle("theme", (_e, t) => { nativeTheme.themeSource = ["light", "dark", "system"].includes(t) ? t : "system"; });
   ipcMain.handle("settings-changed", (_e, s) => { settings = s; });

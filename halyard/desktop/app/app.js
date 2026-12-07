@@ -506,12 +506,13 @@ async function renderAccount() {
   } catch (e) { box.replaceChildren(el("p", { class: "hint" }, e.message)); }
 }
 
-$("#conf-file").addEventListener("change", e => act(null, async () => {
-  const file = e.target.files[0];
-  if (!file) return;
-  if (file.size > 64 * 1024) throw new Error("That file is too large to be a WireGuard config.");
-  await api("POST", "/v1/custom", { Config: await file.text() });
-  e.target.value = "";
+// The file is chosen and read in the app's main process; on Windows the
+// import runs elevated (Windows asks for administrator approval), because a
+// custom configuration redirects the whole machine's traffic.
+$("#conf-import").addEventListener("click", e => act(e.currentTarget, async () => {
+  const r = await window.halyard.importConfig();
+  if (r.canceled) return;
+  if (!r.ok) throw new Error(r.error);
   toast("Configuration imported. Its private key is now stored by the Halyard service.");
 }));
 $("#conf-connect").addEventListener("click", e => act(e.currentTarget, async () => { show("home"); await api("POST", "/v1/connect", { target: "", custom: true }); }));

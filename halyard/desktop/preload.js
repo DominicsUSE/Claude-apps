@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("halyard", {
   call: (method, path, body) => ipcRenderer.invoke("daemon", method, path, body),
+  importConfig: () => ipcRenderer.invoke("import-config"),
   leakTest: () => ipcRenderer.invoke("leaktest"),
   setTheme: t => ipcRenderer.invoke("theme", t),
   settingsChanged: s => ipcRenderer.invoke("settings-changed", s),

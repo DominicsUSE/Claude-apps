@@ -45,8 +45,12 @@ type Settings struct {
 	// LockProtection makes every change that weakens protection need an
 	// administrator (root, or an elevated process on Windows): turning the
 	// kill switch down, allowing the LAN, adding excluded ranges or trusted
-	// networks, importing a custom config, and turning this lock off. Off by
-	// default so the unelevated desktop app keeps working as before.
+	// networks, lowering DNS filtering, turning auto-connect or multihop off,
+	// importing or connecting to a custom config, disconnecting (unless the
+	// kill switch is "always"), logging in, creating an account, logging out,
+	// revoking devices, and turning this lock off. Off by default so the
+	// unelevated desktop app keeps working as before. (On Windows importing a
+	// custom config needs an administrator even with the lock off.)
 	LockProtection bool `json:"lockProtection"`
 }
 
@@ -72,6 +76,15 @@ func weakens(old, s Settings) []string {
 			w = append(w, "trusted networks")
 			break
 		}
+	}
+	if s.DNSBlocking < old.DNSBlocking {
+		w = append(w, "DNS filtering")
+	}
+	if (old.AutoConnect && !s.AutoConnect) || (old.AutoConnectUntrusted && !s.AutoConnectUntrusted) {
+		w = append(w, "auto-connect")
+	}
+	if old.Multihop && !s.Multihop {
+		w = append(w, "multihop")
 	}
 	if old.LockProtection && !s.LockProtection {
 		w = append(w, "protection lock")
