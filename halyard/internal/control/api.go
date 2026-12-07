@@ -275,7 +275,14 @@ func (s *Server) signedList() (*serverlist.Envelope, error) {
 	// could not recover that; and otherwise at most once an hour. The
 	// first list after start is always saved.
 	nowMs := uint64(max(now.UnixMilli(), 0)) // #nosec G115 -- clamped to >= 0
-	s.st.d.ListSerial = max(s.st.d.ListSerial+1, nowMs)
+	floor := nowMs
+	if s.serialSavedAt.IsZero() {
+		// The last serial before a restart may have equalled the clock
+		// without being saved; with a coarse clock (Windows) the restart
+		// can read the same millisecond. Start one above it.
+		floor++
+	}
+	s.st.d.ListSerial = max(s.st.d.ListSerial+1, floor)
 	if s.st.d.ListSerial > nowMs || s.serialSavedAt.IsZero() || now.Sub(s.serialSavedAt) >= time.Hour {
 		if err := s.st.save(); err != nil {
 			s.st.mu.Unlock()
