@@ -825,6 +825,28 @@ func validateServer(sv *serverlist.Server) error {
 	return nil
 }
 
+// portConflictLocked refuses a multihop port that another node already
+// uses, or that equals a VPN or latency port of any node: every node
+// listens on every other node's multihop port to forward to it, so two
+// exits on one port would send one exit's multihop users to the other.
+func (s *Server) portConflictLocked(sv *serverlist.Server) error {
+	for _, o := range s.st.d.Nodes {
+		if o.ID == sv.ID {
+			continue
+		}
+		if sv.MultihopPort > 0 && (sv.MultihopPort == o.MultihopPort || sv.MultihopPort == o.Port || sv.MultihopPort == o.PingPort) {
+			return fmt.Errorf("multihop port %d is already used by %s", sv.MultihopPort, o.ID)
+		}
+		if o.MultihopPort > 0 && (sv.Port == o.MultihopPort || sv.PingPort == o.MultihopPort) {
+			return fmt.Errorf("port %d is %s's multihop port", o.MultihopPort, o.ID)
+		}
+	}
+	if sv.MultihopPort > 0 && (sv.MultihopPort == sv.Port || sv.MultihopPort == sv.PingPort) {
+		return fmt.Errorf("multihop port %d equals this node's own VPN or latency port", sv.MultihopPort)
+	}
+	return nil
+}
+
 func (s *Server) adminAddNode(w http.ResponseWriter, r *http.Request, actor string) {
 	var sv serverlist.Server
 	if err := readJSON(r, &sv); err != nil {
@@ -844,6 +866,10 @@ func (s *Server) adminAddNode(w http.ResponseWriter, r *http.Request, actor stri
 	}
 	if _, exists := s.st.d.Nodes[sv.ID]; exists {
 		fail(w, 409, "node exists")
+		return
+	}
+	if err := s.portConflictLocked(&sv); err != nil {
+		fail(w, 409, err.Error())
 		return
 	}
 	tok := randomToken()
@@ -904,6 +930,10 @@ func (s *Server) adminPatchNode(w http.ResponseWriter, r *http.Request, actor st
 				return
 			}
 			c.ClaimsInto(&updated)
+		}
+		if err := s.portConflictLocked(&updated); err != nil {
+			fail(w, 409, err.Error())
+			return
 		}
 		if err := validateServer(&updated); err != nil {
 			fail(w, 400, err.Error())

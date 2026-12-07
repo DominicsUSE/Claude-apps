@@ -228,7 +228,7 @@ sudo bin/halyardd -control https://api.example.net -pinned <list-signing public 
 ```
 
 ```bash
-sudo bin/halyard create-account      # or: halyard login <number>
+sudo bin/halyard create-account      # or: halyard login (then type the number)
 ```
 
 ```bash

@@ -59,3 +59,17 @@ func TestSpeed(t *testing.T) {
 		t.Fatal("oversized download accepted")
 	}
 }
+
+// All answers together are capped, not only those to one address.
+func TestEchoGlobalCap(t *testing.T) {
+	old := maxEchoPerSecond
+	maxEchoPerSecond = 30
+	t.Cleanup(func() { maxEchoPerSecond = old })
+	pc, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	defer pc.Close()
+	go EchoServer(pc)
+	l, _ := UDPLatency(context.Background(), pc.LocalAddr().String(), 45, time.Millisecond, 300*time.Millisecond)
+	if l.Received > 30 || l.Received < 25 {
+		t.Fatalf("answered %d of 45 probes sent within a second; cap is 30", l.Received)
+	}
+}

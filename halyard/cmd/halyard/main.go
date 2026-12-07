@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -31,7 +32,7 @@ const usage = `usage: halyard <command>
   connect --custom            the imported self-hosted config
   disconnect
   create-account              new anonymous account (if the network allows it)
-  login <account-number>
+  login                       (reads the account number from standard input)
   logout                      removes this device from the account
   devices                     devices on the account
   revoke <public-key>
@@ -176,11 +177,16 @@ func main() {
 			fmt.Println("Write this account number down. It is the only way to log in, and it is not shown again:")
 		}
 	case "login":
-		if len(args) < 2 {
-			err = fmt.Errorf("login needs an account number")
+		// The account number is read from standard input: on the command
+		// line every user of the computer could read it (ps, /proc).
+		if len(args) > 1 {
+			err = fmt.Errorf("give the account number on standard input, not on the command line (other users can see command lines): halyard login, then type it")
 			break
 		}
-		err = call("POST", "/v1/account/login", map[string]string{"Account": args[1]}, nil)
+		var acct string
+		if acct, err = readAccount(os.Stdin); err == nil {
+			err = call("POST", "/v1/account/login", map[string]string{"Account": acct}, nil)
+		}
 	case "logout":
 		err = call("POST", "/v1/account/logout", nil, nil)
 	case "devices":
@@ -313,4 +319,22 @@ func ipcStdio() error {
 	}()
 	_, err = io.Copy(os.Stdout, c)
 	return err
+}
+
+func readAccount(r io.Reader) (string, error) {
+	fmt.Fprint(os.Stderr, "Account number: ")
+	line, err := bufio.NewReader(io.LimitReader(r, 256)).ReadString('\n')
+	if err != nil && line == "" {
+		return "", fmt.Errorf("no account number given")
+	}
+	acct := strings.Map(func(c rune) rune {
+		if c == ' ' || c == '-' || c == '\r' || c == '\n' {
+			return -1
+		}
+		return c
+	}, line)
+	if acct == "" {
+		return "", fmt.Errorf("no account number given")
+	}
+	return acct, nil
 }

@@ -30,12 +30,20 @@ const magic = 0x48594c44 // "HYLD"
 
 // ---- server ----
 
+// maxEchoPerSecond bounds all answers together: enough for a few hundred
+// clients measuring latency at once (a measurement is a handful of probes).
+var maxEchoPerSecond = 2000
+
 func EchoServer(conn net.PacketConn) {
 	type rate struct {
 		n     int
 		reset time.Time
 	}
 	limits := map[string]*rate{}
+	// A global cap as well: the per-address limit alone lets someone who
+	// spoofs many source addresses bounce 16-byte answers at as many
+	// victims (and a full table resets every address's count).
+	var total rate
 	buf := make([]byte, 64)
 	for {
 		n, addr, err := conn.ReadFrom(buf)
@@ -59,6 +67,12 @@ func EchoServer(conn net.PacketConn) {
 			limits[host] = r
 		}
 		if r.n++; r.n > 50 {
+			continue
+		}
+		if now.After(total.reset) {
+			total = rate{reset: now.Add(time.Second)}
+		}
+		if total.n++; total.n > maxEchoPerSecond {
 			continue
 		}
 		conn.WriteTo(buf[:16], addr)

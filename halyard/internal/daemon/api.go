@@ -273,11 +273,9 @@ func (d *Daemon) Handler() http.Handler {
 	})
 	m.HandleFunc("GET /v1/speedtest", func(w http.ResponseWriter, r *http.Request) { ok(w, d.SpeedResults()) })
 	m.HandleFunc("GET /v1/diagnostics", func(w http.ResponseWriter, r *http.Request) {
-		st := d.Status()
-		st.DevicePublic = "" // not needed for support
 		ok(w, map[string]any{
 			"version": d.opts.Version, "os": runtime.GOOS + "/" + runtime.GOARCH,
-			"status": st, "settings": d.Settings(), "logs": d.Logs(),
+			"status": diagnosticStatus(d.Status()), "settings": diagnosticSettings(d.Settings()), "logs": d.Logs(),
 			"note": "Contains no keys, account number or IP addresses of yours. Review before sharing.",
 		})
 	})
@@ -305,4 +303,29 @@ func (d *Daemon) Handler() http.Handler {
 		}
 	})
 	return m
+}
+
+// diagnosticStatus and diagnosticSettings remove what identifies this
+// device or its networks from a support bundle: the device key, its
+// tunnel addresses, the expected exit address, the excluded ranges, the
+// hashed trusted networks and the server history.
+func diagnosticStatus(st Status) Status {
+	st.DevicePublic = ""
+	st.TunnelAddrs = nil
+	st.ExpectedExitIP = ""
+	return st
+}
+
+func diagnosticSettings(s Settings) Settings {
+	s.Exclude = redactedCount(s.Exclude)
+	s.TrustedNetworks = redactedCount(s.TrustedNetworks)
+	s.Favorites, s.Recents = nil, nil
+	return s
+}
+
+func redactedCount(v []string) []string {
+	if len(v) == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf("(%d entries removed)", len(v))}
 }

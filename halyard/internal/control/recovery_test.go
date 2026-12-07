@@ -192,3 +192,31 @@ func TestCompromisedAdminRecovery(t *testing.T) {
 		t.Fatalf("undo: %d", c)
 	}
 }
+
+// Every node forwards each other node's multihop port to that node, so a
+// port may belong to one exit only.
+func TestMultihopPortUnique(t *testing.T) {
+	e := setup(t)
+	op := adminSession(t, e, "ops", "operator")
+	node := func(id string, mh int) map[string]any {
+		return map[string]any{"id": id, "country": "LT", "physicalCountry": "LT", "countryName": "Lithuania", "city": "Vilnius", "ipv4": "203.0.113.10", "port": 51820, "pingPort": 51821, "multihopPort": mh, "provider": "Example"}
+	}
+	if c := e.do("POST", "/v1/admin/nodes", op, node("lt-vno-001", 52001), nil); c != 201 {
+		t.Fatalf("first: %d", c)
+	}
+	for name, n := range map[string]map[string]any{
+		"same multihop port":           node("lt-vno-002", 52001),
+		"multihop on the VPN port":     node("lt-vno-003", 51820),
+		"multihop on the latency port": node("lt-vno-004", 51821),
+	} {
+		if c := e.do("POST", "/v1/admin/nodes", op, n, nil); c != 409 {
+			t.Errorf("%s: %d", name, c)
+		}
+	}
+	if c := e.do("POST", "/v1/admin/nodes", op, node("lt-vno-005", 52002), nil); c != 201 {
+		t.Fatalf("distinct port: %d", c)
+	}
+	if c := e.do("PATCH", "/v1/admin/nodes/lt-vno-005", op, map[string]any{"multihopPort": 52001}, nil); c != 409 {
+		t.Errorf("patched onto a used port: %d", c)
+	}
+}
