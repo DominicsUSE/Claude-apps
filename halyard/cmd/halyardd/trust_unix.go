@@ -23,3 +23,7 @@ func trustedFile(path string) bool {
 	sys, ok := st.Sys().(*syscall.Stat_t)
 	return ok && sys.Uid == 0 && st.Mode().Perm()&0o022 == 0
 }
+
+// removeUntrusted is a no-op here: /var/lib is writable only by root, so
+// nobody else can plant files in the state folder before installation.
+func removeUntrusted(string, func(string, ...any)) error { return nil }

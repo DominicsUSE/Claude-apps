@@ -4,7 +4,9 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 
 	"golang.org/x/sys/windows"
 )
@@ -41,6 +43,34 @@ func secureStateDir(dir string) error {
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		admins, nil, dacl, nil)
+}
+
+// removeUntrusted deletes everything in the state folder that neither
+// SYSTEM nor Administrators owns, and every junction or link in it. Such
+// entries can only have been planted before the folder was secured (a
+// user could, for example, leave a control-addrs.json that opens the kill
+// switch to an address of their choosing). Nothing below a link is touched.
+func removeUntrusted(dir string, logf func(string, ...any)) error {
+	return filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil || path == dir {
+			return err
+		}
+		if e.IsDir() && path == filepath.Join(dir, "secrets") {
+			return fs.SkipDir // SYSTEM-only; the key store secures it itself
+		}
+		link := notReparsePoint(path) != nil
+		if !link && trustedFile(path) {
+			return nil
+		}
+		logf("removing %s: planted before the state folder was secured (not owned by SYSTEM or Administrators, or a link)", path)
+		if e.IsDir() && !link {
+			if err := os.RemoveAll(path); err != nil {
+				return err
+			}
+			return fs.SkipDir
+		}
+		return os.Remove(path)
+	})
 }
 
 func notReparsePoint(path string) error {

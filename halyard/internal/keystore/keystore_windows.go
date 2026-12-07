@@ -3,6 +3,7 @@
 package keystore
 
 import (
+	"fmt"
 	"os"
 	"unsafe"
 
@@ -14,8 +15,26 @@ import (
 // LocalSystem account.
 const secretsSDDL = "O:SYG:SYD:P(A;OICI;GA;;;SY)"
 
+// A user may have created the folder (or a junction in its place) before
+// Halyard was installed: refuse a junction or link, and take ownership for
+// Administrators, so its creator cannot rewrite the ACL later.
 func secureDir(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	p, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	a, err := windows.GetFileAttributes(p)
+	if err != nil {
+		return err
+	}
+	if a&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return fmt.Errorf("%s is a junction or link; remove it and restart the service", dir)
+	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
 		return err
 	}
 	sd, err := windows.SecurityDescriptorFromString(secretsSDDL)
@@ -27,8 +46,8 @@ func secureDir(dir string) error {
 		return err
 	}
 	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-		nil, nil, dacl, nil)
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		admins, nil, dacl, nil)
 }
 
 var entropy = []byte("halyard-keystore-v1")

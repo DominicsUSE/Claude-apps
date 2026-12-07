@@ -60,6 +60,9 @@ func run(ctx context.Context, stateDir, control, pinned, roots, ca string) error
 	if err := secureStateDir(stateDir); err != nil {
 		return fmt.Errorf("state folder: %w", err)
 	}
+	if err := removeUntrusted(stateDir, log.Printf); err != nil {
+		return fmt.Errorf("state folder: %w", err)
+	}
 	var fc fileConfig
 	cfgPath := filepath.Join(stateDir, "halyard.json")
 	if b, err := os.ReadFile(cfgPath); err == nil {

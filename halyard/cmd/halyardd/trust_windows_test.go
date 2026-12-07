@@ -39,3 +39,46 @@ func TestSecureStateDirTakesOwnership(t *testing.T) {
 		t.Fatal("a junction was accepted as the state folder")
 	}
 }
+
+// Entries planted in the state folder before it was secured are removed:
+// a junction (without touching what it points to) and, where this account
+// can make one, a file owned by an ordinary user.
+func TestRemoveUntrustedPlantedEntries(t *testing.T) {
+	dir := t.TempDir()
+	keep := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(keep, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !trustedFile(keep) {
+		t.Skip("files this account creates are not owned by Administrators (not elevated)")
+	}
+	target := t.TempDir()
+	victim := filepath.Join(target, "important")
+	os.WriteFile(victim, []byte("x"), 0o600)
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(dir, "planted"), target).CombinedOutput(); err != nil {
+		t.Skipf("mklink: %v %s", err, out)
+	}
+	userOwned := filepath.Join(dir, "control-addrs.json")
+	os.WriteFile(userOwned, []byte(`["198.51.100.1:443"]`), 0o600)
+	users, _ := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	madeUserOwned := windows.SetNamedSecurityInfo(userOwned, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, users, nil, nil, nil) == nil
+	if err := removeUntrusted(dir, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "planted")); !os.IsNotExist(err) {
+		t.Error("junction left in place")
+	}
+	if _, err := os.Stat(victim); err != nil {
+		t.Error("removed what the junction pointed to")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Error("removed a file Administrators own")
+	}
+	if madeUserOwned {
+		if _, err := os.Stat(userOwned); !os.IsNotExist(err) {
+			t.Error("user-owned file left in place")
+		}
+	} else {
+		t.Log("could not hand a file to Users (needs SeRestorePrivilege); junction case only")
+	}
+}
