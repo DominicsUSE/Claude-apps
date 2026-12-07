@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
@@ -49,7 +50,30 @@ const usage = `usage: halyard <command>
 
 var client = ipc.Client()
 
+var helloDone bool
+
+// hello checks, once, that the service speaks the protocol this client
+// was built for. Every reply, this one included, is signature-checked by
+// the client's transport.
+func hello() error {
+	if helloDone {
+		return nil
+	}
+	var h struct{ Protocol int }
+	helloDone = true
+	if err := call("GET", "/v1/hello", nil, &h); err != nil {
+		return err
+	}
+	if h.Protocol != ipc.Protocol {
+		return fmt.Errorf("the Halyard service speaks IPC protocol %d, this program protocol %d: install matching versions", h.Protocol, ipc.Protocol)
+	}
+	return nil
+}
+
 func call(method, path string, body any, out any) error {
+	if err := hello(); err != nil {
+		return err
+	}
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -83,6 +107,9 @@ func main() {
 	if s := os.Getenv("HALYARD_SOCKET"); s != "" {
 		ipc.Path = s
 	}
+	if s := os.Getenv("HALYARD_IPC_KEY"); s != "" {
+		ipc.KeyPath = s
+	}
 	args := os.Args[1:]
 	if len(args) == 0 {
 		fmt.Print(usage)
@@ -91,6 +118,15 @@ func main() {
 	var err error
 	var out any
 	switch args[0] {
+	case "ipc-stdio":
+		// Used by the desktop app on Windows: Node cannot ask which process
+		// serves a named pipe, so it talks through this helper, whose Dial
+		// checks that the server is the SYSTEM service.
+		if err := ipcStdio(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	case "verify-release":
 		err = verifyRelease(args[1:])
 		if err == nil {
@@ -259,4 +295,22 @@ func verifyRelease(a []string) error {
 	}
 	fmt.Printf("All files match %s %s, signed %s.\n", m.Product, m.Version, time.Unix(m.IssuedAt, 0).UTC().Format(time.DateOnly))
 	return nil
+}
+
+// ipcStdio connects to the service and relays bytes between it and
+// stdin/stdout until the service closes the connection.
+func ipcStdio() error {
+	c, err := ipc.Dial(context.Background())
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	go func() {
+		io.Copy(c, os.Stdin)
+		if cw, ok := c.(interface{ CloseWrite() error }); ok {
+			cw.CloseWrite()
+		}
+	}()
+	_, err = io.Copy(os.Stdout, c)
+	return err
 }

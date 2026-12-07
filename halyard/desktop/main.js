@@ -35,7 +35,7 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 }
 
-const STATE_TEXT = { connected: "Connected", connecting: "Connecting", reconnecting: "Reconnecting", disconnected: "Disconnected", blocked: "Blocking traffic", error: "Not connected" };
+const STATE_TEXT = { unknown: "Status unknown", connected: "Connected", connecting: "Connecting", reconnecting: "Reconnecting", disconnected: "Disconnected", blocked: "Blocking traffic", error: "Not connected" };
 
 function notify(title, body) {
   if (settings && settings.notifications === false) return;
@@ -104,7 +104,13 @@ app.whenReady().then(() => {
   updateTray();
   createWindow();
   daemon.call("GET", "/v1/settings").then(s => { settings = s; nativeTheme.themeSource = s.theme; }).catch(() => {});
-  daemon.subscribe(onStatus, () => { if (win) win.webContents.send("daemon-down"); });
+  // Service gone or not authenticated: forget the last state, so neither
+  // the tray nor the window keeps showing "Connected".
+  daemon.subscribe(onStatus, e => {
+    last = { state: "unknown" };
+    updateTray();
+    if (win) win.webContents.send("daemon-down", { untrusted: e && e.code === "UNTRUSTED", message: e ? e.message : "" });
+  });
 });
 
 app.on("window-all-closed", e => e.preventDefault());

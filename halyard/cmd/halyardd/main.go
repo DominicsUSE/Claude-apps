@@ -117,11 +117,20 @@ func run(ctx context.Context, stateDir, control, pinned, roots, ca string) error
 		return err
 	}
 	d.Start(ctx)
+	idKey, err := d.IPCIdentity()
+	if err != nil {
+		return fmt.Errorf("ipc identity: %w", err)
+	}
+	// Rewritten at every start: replaces any file planted before the state
+	// folder was locked down.
+	if err := ipc.WritePublicKey(filepath.Join(stateDir, "ipc.pub"), idKey.Public().(ed25519.PublicKey)); err != nil {
+		return fmt.Errorf("ipc identity: %w", err)
+	}
 	l, err := ipc.Listen()
 	if err != nil {
 		return fmt.Errorf("ipc: %w", err)
 	}
-	srv := &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second,
+	srv := &http.Server{Handler: ipc.Sign(d.Handler(), idKey, map[string]bool{"/v1/events": true}), ReadHeaderTimeout: 10 * time.Second,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context { return daemon.WithPeer(ctx, ipc.PeerAdmin(c)) }}
 	go func() {
 		<-ctx.Done()

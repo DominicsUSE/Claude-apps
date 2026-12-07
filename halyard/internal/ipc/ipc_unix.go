@@ -9,11 +9,32 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
 var Path = "/run/halyard/halyard.sock"
+
+// KeyPath is where the service publishes its IPC identity public key.
+var KeyPath = "/var/lib/halyard/ipc.pub"
+
+// trustedKey reports whether only root can have written path: the file and
+// its folder are owned by root and writable by no one else. A key in a
+// folder another user can write to could have been swapped.
+func trustedKey(path string) bool {
+	for _, p := range []string{path, filepath.Dir(path)} {
+		st, err := os.Lstat(p)
+		if err != nil || st.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+		sys, ok := st.Sys().(*syscall.Stat_t)
+		if !ok || sys.Uid != 0 || st.Mode().Perm()&0o022 != 0 {
+			return false
+		}
+	}
+	return true
+}
 
 // Listen creates the socket readable by root and the "halyard" group (the
 // installer adds desktop users to it); 0600 if that group does not exist.

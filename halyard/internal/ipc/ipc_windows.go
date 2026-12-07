@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
@@ -13,10 +15,38 @@ import (
 
 var Path = `\\.\pipe\halyard`
 
+// KeyPath is where the service publishes its IPC identity public key.
+var KeyPath = filepath.Join(os.Getenv("ProgramData"), "Halyard", "ipc.pub")
+
+// trustedKey reports whether path and its folder are owned by SYSTEM or
+// Administrators and are not links: a standard user cannot have written it.
+func trustedKey(path string) bool {
+	for _, p := range []string{path, filepath.Dir(path)} {
+		st, err := os.Lstat(p)
+		if err != nil || st.Mode()&os.ModeSymlink != 0 || st.Mode()&os.ModeIrregular != 0 {
+			return false
+		}
+		sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+		if err != nil {
+			return false
+		}
+		owner, _, err := sd.Owner()
+		if err != nil || !(owner.IsWellKnown(windows.WinLocalSystemSid) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)) {
+			return false
+		}
+	}
+	return true
+}
+
 // SYSTEM and Administrators: full control. Interactively logged-on users:
 // read/write (they can control the VPN, as with every desktop VPN client).
 // Network logons and services running as other accounts get nothing.
-const pipeSDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)"
+//
+// Users get 0x12019b = FILE_GENERIC_READ | FILE_GENERIC_WRITE without
+// FILE_CREATE_PIPE_INSTANCE (0x4). GENERIC_WRITE would include that right
+// and let any logged-on user add their own instance of the service's pipe
+// and answer some of the clients in its place.
+const pipeSDDL = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;IU)"
 
 func Listen() (net.Listener, error) {
 	return winio.ListenPipe(Path, &winio.PipeConfig{SecurityDescriptor: pipeSDDL, InputBufferSize: 65536, OutputBufferSize: 65536})
@@ -28,7 +58,9 @@ func Listen() (net.Listener, error) {
 // number). The server's process must be SYSTEM or an elevated
 // administrator, which such a user cannot be.
 func Dial(ctx context.Context) (net.Conn, error) {
-	c, err := winio.DialPipeContext(ctx, Path)
+	// Ask only for what the pipe ACL grants users: read, and write data
+	// without the right to create pipe instances.
+	c, err := winio.DialPipeAccess(ctx, Path, windows.GENERIC_READ|windows.FILE_WRITE_DATA)
 	if err != nil {
 		return nil, err
 	}

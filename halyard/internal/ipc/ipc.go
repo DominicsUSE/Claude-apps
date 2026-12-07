@@ -6,14 +6,21 @@ package ipc
 
 import (
 	"context"
+	"crypto/ed25519"
 	"net"
 	"net/http"
 	"time"
 )
 
-// Client returns an HTTP client whose every request goes over the IPC channel.
+// Client returns an HTTP client whose every request goes over the IPC
+// channel and whose every response must carry the service's signature
+// (see auth.go). The key is read from KeyPath, which must be writable only
+// by administrators (root).
 func Client() *http.Client {
-	return &http.Client{Transport: &http.Transport{
+	base := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return Dial(ctx) },
-	}, Timeout: 120 * time.Second}
+	}
+	return &http.Client{Transport: verifyingTransport{base: base, key: func() (ed25519.PublicKey, error) {
+		return ReadPublicKey(KeyPath, trustedKey)
+	}}, Timeout: 120 * time.Second}
 }

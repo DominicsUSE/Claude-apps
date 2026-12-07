@@ -30,6 +30,7 @@ NSS="hy-isp hy-client hy-srv1 hy-srv2 hy-web"
 C="ip netns exec hy-client"; ISP="ip netns exec hy-isp"; WEB="ip netns exec hy-web"
 S1="ip netns exec hy-srv1"; S2="ip netns exec hy-srv2"
 export HALYARD_SOCKET=$W/halyard.sock
+export HALYARD_IPC_KEY=$W/client/ipc.pub
 hy() { $BIN/halyard "$@"; }
 
 cleanup() {
@@ -213,6 +214,35 @@ check "admin API does not exist on the public listener" test "$(code -X POST $AP
 check "a node token cannot use the admin API" test "$(code $ADM/v1/admin/nodes -H "Authorization: Bearer $(cat $W/lt-vno-001/token)")" = 401
 sockmode=$(stat -c %a $HALYARD_SOCKET)
 check "the service's IPC socket is not open to other users (mode $sockmode)" sh -c "[ \$(( 0$sockmode & 7 )) = 0 ] && ! runuser -u nobody -- env HALYARD_SOCKET=$HALYARD_SOCKET $BIN/halyard status >/dev/null 2>&1"
+# IPC identity: the service signs every answer with a key from its key
+# store. A program that takes over the socket name cannot.
+check "the service publishes its IPC identity key, owned by root and not writable by others" sh -c "[ \"\$(stat -c %u:%a $HALYARD_IPC_KEY)\" = 0:644 ]"
+cat > $W/fake-ipc.py <<'PY'
+import http.server, socketserver, sys, os
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        b = b'{"protocol":1,"state":"connected"}'
+        self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a): pass
+class S(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    def get_request(self):
+        r, _ = super().get_request(); return r, ("local", 0)
+p = sys.argv[1]
+if os.path.exists(p): os.remove(p)
+S(p, H).serve_forever()
+PY
+python3 $W/fake-ipc.py $W/fake.sock & PIDS+=($!)
+for i in $(seq 50); do [ -S $W/fake.sock ] && break; sleep 0.1; done
+check "the CLI refuses a fake service that answers on the socket but cannot sign" sh -c "! HALYARD_SOCKET=$W/fake.sock $BIN/halyard status > $W/fake.out 2>&1 && grep -q 'could not prove its identity' $W/fake.out && ! grep -q connected $W/fake.out"
+mkdir -p $W/loose && chmod 777 $W/loose && cp $HALYARD_IPC_KEY $W/loose/ipc.pub
+check "the CLI refuses an identity key that other users could have replaced" sh -c "! HALYARD_IPC_KEY=$W/loose/ipc.pub $BIN/halyard status >/dev/null 2>&1"
+if command -v node >/dev/null; then
+  DC=$BIN/../desktop/daemon-client.js
+  check "the desktop client accepts the genuine service (signatures, owner checks, protocol)" sh -c "node -e 'require(process.argv[1]).createClient({socket:process.argv[2],keyPath:process.argv[3],helper:null}).call(\"GET\",\"/v1/status\").then(s=>process.exit(s&&s.state?0:1),e=>{console.error(e.message);process.exit(1)})' $DC $HALYARD_SOCKET $HALYARD_IPC_KEY"
+  check "the desktop client refuses the fake service and shows no status" sh -c "node -e 'require(process.argv[1]).createClient({socket:process.argv[2],keyPath:process.argv[3],helper:null}).call(\"GET\",\"/v1/status\").then(()=>process.exit(1),e=>process.exit(e.code===\"UNTRUSTED\"?0:1))' $DC $W/fake.sock $HALYARD_IPC_KEY"
+else
+  skip "desktop client against the real service" "node is not installed"
+fi
 # A taken-over control plane can sign any list, but cannot certify servers:
 # relabel a real server as another country, as such an attacker could.
 refresh() { curl -s -X POST --unix-socket $HALYARD_SOCKET http://halyard/v1/servers/refresh >/dev/null; }

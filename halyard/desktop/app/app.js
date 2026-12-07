@@ -94,6 +94,7 @@ const fmtDur = ms => {
 };
 const flag = cc => el("img", { class: "flag", src: `flags/${cc.toLowerCase()}.svg`, alt: "" });
 const STATE = {
+  unknown: ["Status unknown", "warn"],
   connected: ["Connected", "ok"], connecting: ["Connecting", "busy"], reconnecting: ["Reconnecting", "busy"],
   disconnected: ["Disconnected", ""], blocked: ["Blocking traffic", "warn"], error: ["Not connected", "warn"],
 };
@@ -124,6 +125,9 @@ function renderStatus() {
   } else if (s.profile === "custom" && s.state === "connected") {
     $("#h-place").textContent = "Your own server";
     $("#h-sub").textContent = "Connected to the WireGuard server you imported.";
+  } else if (s.state === "unknown") {
+    $("#h-place").textContent = "Status unknown";
+    $("#h-sub").textContent = s.error || "The Halyard service is not answering, so this app cannot tell whether your traffic is protected.";
   } else if (s.state === "blocked") {
     $("#h-place").textContent = "Traffic is blocked";
     $("#h-sub").textContent = (s.error ? s.error + ". " : "") + "The kill switch keeps your traffic from leaving outside the VPN. Connect, or change the kill switch in Settings.";
@@ -520,10 +524,15 @@ function renderAbout() {
 
 // ---------- startup ----------
 window.halyard.onStatus(s => { status = s; $("#banner").hidden = true; renderStatus(); });
-window.halyard.onDaemonDown(() => {
+// The service is gone, or something that is not the service answered: show
+// no connection state from before, and say which.
+window.halyard.onDaemonDown(d => {
   const b = $("#banner");
-  b.textContent = "The Halyard service is not responding. If you just installed or updated Halyard, wait a few seconds. Otherwise restart Windows or reinstall Halyard.";
+  b.textContent = d.untrusted ? d.message
+    : "The Halyard service is not responding. If you just installed or updated Halyard, wait a few seconds. Otherwise restart Windows or reinstall Halyard.";
   b.hidden = false;
+  status = { state: "unknown", error: d.untrusted ? "Not verified: this app could not confirm it is talking to the Halyard service." : "", protections: {} };
+  renderStatus();
 });
 (async () => {
   try {

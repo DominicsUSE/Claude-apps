@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"runtime"
 	"time"
+
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/ipc"
 )
 
 type peerKey struct{}
@@ -66,6 +68,9 @@ func (d *Daemon) Handler() http.Handler {
 		return context.WithTimeout(r.Context(), t)
 	}
 
+	m.HandleFunc("GET /v1/hello", func(w http.ResponseWriter, r *http.Request) {
+		ok(w, map[string]any{"protocol": ipc.Protocol, "version": d.opts.Version})
+	})
 	m.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) { ok(w, d.Status()) })
 	m.HandleFunc("GET /v1/servers", func(w http.ResponseWriter, r *http.Request) {
 		c, cancel := ctx(r, 30*time.Second)

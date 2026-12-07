@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -26,6 +27,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/ipc"
 	"github.com/DominicsUSE/Claude-apps/halyard/internal/keystore"
 	"github.com/DominicsUSE/Claude-apps/halyard/internal/probe"
 	"github.com/DominicsUSE/Claude-apps/halyard/internal/serverlist"
@@ -1393,4 +1395,24 @@ func (d *Daemon) Shutdown() {
 	}
 	d.backend.Down()
 	d.backend.Unblock()
+}
+
+// IPCIdentity returns the key the service signs its IPC responses with,
+// creating it on first use. It lives in the key store (DPAPI-protected,
+// SYSTEM-only on Windows; root-only on Linux), so a local user who
+// impersonates the service's pipe or socket cannot sign as it.
+func (d *Daemon) IPCIdentity() (ed25519.PrivateKey, error) {
+	seed, err := d.keys.Get("ipc-identity")
+	if errors.Is(err, keystore.ErrNotFound) {
+		seed = make([]byte, ed25519.SeedSize)
+		if _, err := rand.Read(seed); err != nil {
+			return nil, err
+		}
+		if err := d.keys.Put("ipc-identity", seed); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	return ipc.IdentityKey(seed)
 }

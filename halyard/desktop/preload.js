@@ -8,5 +8,5 @@ contextBridge.exposeInMainWorld("halyard", {
   settingsChanged: s => ipcRenderer.invoke("settings-changed", s),
   openRecoveryGuide: () => ipcRenderer.invoke("open-recovery-guide"),
   onStatus: cb => ipcRenderer.on("status", (_e, s) => cb(s)),
-  onDaemonDown: cb => ipcRenderer.on("daemon-down", () => cb()),
+  onDaemonDown: cb => ipcRenderer.on("daemon-down", (_e, d) => cb({ untrusted: !!(d && d.untrusted), message: String((d && d.message) || "") })),
 });

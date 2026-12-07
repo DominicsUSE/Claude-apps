@@ -15,7 +15,6 @@ import (
 // control; users may only read (the keys live in a SYSTEM-only subfolder).
 const stateDirSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)"
 
-//
 // A user could also create the folder before Halyard is installed. Then the
 // user owns it (an owner can always rewrite the ACL), or it is a junction
 // to a folder of the user's choosing. So: refuse a reparse point, and take
