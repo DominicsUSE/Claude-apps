@@ -86,6 +86,7 @@ func TestProtectionLockCoversEveryRoute(t *testing.T) {
 		{"POST", "/v1/account/logout", ""},
 		{"POST", "/v1/devices/revoke", `{"PublicKey":"x"}`},
 		{"DELETE", "/v1/custom", ""},
+		{"GET", "/v1/devices", ""}, // the account's device list: other users of the computer
 	} {
 		if code := call(c[0], c[1], c[2]); code != http.StatusForbidden {
 			t.Errorf("%s %s by a normal user with the lock on: %d", c[0], c[1], code)
@@ -106,6 +107,11 @@ func TestProtectionLockCoversEveryRoute(t *testing.T) {
 	}
 	if d.Settings().DNSBlocking != 2 || !d.Settings().AutoConnect || !d.Settings().Multihop {
 		t.Fatal("settings changed anyway")
+	}
+	// Lock off: the desktop app (not elevated) still lists devices.
+	d.settings.LockProtection = false
+	if code := call("GET", "/v1/devices", ""); code == http.StatusForbidden {
+		t.Error("device list refused with the lock off")
 	}
 }
 

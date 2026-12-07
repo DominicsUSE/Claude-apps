@@ -36,7 +36,8 @@ func (b *rulesBackend) allowed() []netip.AddrPort {
 	if len(b.rules) == 0 {
 		return nil
 	}
-	return b.rules[len(b.rules)-1].Allow
+	r := b.rules[len(b.rules)-1]
+	return append(append([]netip.AddrPort(nil), r.Allow...), r.Control...)
 }
 
 // A computer with the kill switch set to "always" that was off for longer
@@ -98,7 +99,7 @@ func TestRebootWithBlockedDNSAndExpiredListNotLockedOut(t *testing.T) {
 	d2.Start(ctx)
 	b2.rmu.Lock()
 	n := len(b2.rules)
-	first := b2.rules[0].Allow
+	first := append(append([]netip.AddrPort(nil), b2.rules[0].Allow...), b2.rules[0].Control...)
 	b2.rmu.Unlock()
 	if n < 2 {
 		t.Fatalf("%d blocks", n)
@@ -111,6 +112,13 @@ func TestRebootWithBlockedDNSAndExpiredListNotLockedOut(t *testing.T) {
 		if !slices.Contains(allow, srv) {
 			t.Errorf("block %d after reboot does not allow the expired list's server (%v)", i, allow)
 		}
+	}
+	// Servers are opened for UDP only, the control plane for TCP only.
+	b2.rmu.Lock()
+	last := b2.rules[len(b2.rules)-1]
+	b2.rmu.Unlock()
+	if slices.Contains(last.Allow, ctl) || !slices.Contains(last.Control, ctl) || slices.Contains(last.Control, srv) {
+		t.Errorf("server and control plane holes mixed up: udp %v tcp %v", last.Allow, last.Control)
 	}
 	// Connecting still needs a valid list.
 	if v := d2.Servers(); len(v) != 0 {

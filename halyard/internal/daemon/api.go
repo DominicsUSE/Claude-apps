@@ -238,6 +238,13 @@ func (d *Daemon) Handler() http.Handler {
 		ok(w, nil)
 	})
 	m.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
+		// Every interactive user of the computer may reach the service
+		// (on Windows, anyone who can open the pipe). With the protection
+		// lock on, the account's device list is for administrators only.
+		if err := d.allowedWeakening(r, []string{"listing this account's devices"}); err != nil {
+			bad(w, err)
+			return
+		}
 		c, cancel := ctx(r, 30*time.Second)
 		defer cancel()
 		v, err := d.Devices(c)
@@ -360,6 +367,8 @@ func diagnosticStatus(st Status) Status {
 	st.DevicePublic = ""
 	st.TunnelAddrs = nil
 	st.ExpectedExitIP = ""
+	// Which servers, and since when: a location history, not a diagnosis.
+	st.Server, st.Entry, st.ConnectedAt = nil, nil, nil
 	return st
 }
 

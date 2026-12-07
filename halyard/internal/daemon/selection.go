@@ -92,3 +92,36 @@ func pick(views []ServerView, target string) []ServerView {
 	})
 	return c
 }
+
+// probeSet returns the servers worth measuring before connecting to target.
+// Probes leave from the user's real address in clear, so:
+//
+//   - an explicit server (the exit, with multihop) is never probed: there
+//     is nothing to choose, and a probe would only tell that server the
+//     user's address moments before the tunnel arrives;
+//   - with multihop no exit candidate is ever probed, because the exit must
+//     not learn the real address (or link it by timing to the handshake
+//     that arrives through the entry); only entry candidates are measured;
+//   - otherwise only the candidates for this target are measured.
+func probeSet(views []ServerView, target string, multihop bool, entryWant string) []ServerView {
+	isServer := func(id string) bool {
+		return id != "" && slices.ContainsFunc(views, func(v ServerView) bool { return v.ID == id })
+	}
+	if isServer(target) {
+		return nil
+	}
+	exits := pick(views, target)
+	if !multihop {
+		return exits
+	}
+	if isServer(entryWant) {
+		return nil
+	}
+	var out []ServerView
+	for _, e := range pick(views, entryWant) {
+		if !slices.ContainsFunc(exits, func(x ServerView) bool { return x.ID == e.ID }) {
+			out = append(out, e)
+		}
+	}
+	return out
+}

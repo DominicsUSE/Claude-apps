@@ -308,7 +308,7 @@ func (d *Daemon) logf(format string, a ...any) {
 	if !on {
 		return
 	}
-	line := time.Now().UTC().Format("15:04:05 ") + fmt.Sprintf(format, a...)
+	line := time.Now().UTC().Format("15:04:05 ") + redactLog(fmt.Sprintf(format, a...))
 	d.logMu.Lock()
 	d.logRing = append(d.logRing, line)
 	if len(d.logRing) > 200 {
@@ -572,6 +572,16 @@ func (d *Daemon) Probe(ctx context.Context) error {
 	if connected {
 		return errors.New("latency is measured while disconnected; the cached results are shown")
 	}
+	d.probeServers(ctx, servers)
+	return nil
+}
+
+var udpLatency = probe.UDPLatency // replaced in tests
+
+// probeServers measures the given servers. Each probe goes out from the
+// user's real address in clear (UDP echo), so callers keep the set as
+// small as the decision needs.
+func (d *Daemon) probeServers(ctx context.Context, servers []serverlist.Server) {
 	sem := make(chan struct{}, 16)
 	var wg sync.WaitGroup
 	for _, s := range servers {
@@ -583,7 +593,7 @@ func (d *Daemon) Probe(ctx context.Context) error {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			l, err := probe.UDPLatency(ctx, net.JoinHostPort(s.IPv4, fmt.Sprint(s.PingPort)), 5, 20*time.Millisecond, 800*time.Millisecond)
+			l, err := udpLatency(ctx, net.JoinHostPort(s.IPv4, fmt.Sprint(s.PingPort)), 5, 20*time.Millisecond, 800*time.Millisecond)
 			m := measurement{latencyMs: -1, lossPct: 100, at: time.Now()}
 			if err == nil {
 				m = measurement{latencyMs: l.MedianMs, lossPct: l.LossPct, at: time.Now()}
@@ -595,7 +605,6 @@ func (d *Daemon) Probe(ctx context.Context) error {
 	}
 	wg.Wait()
 	d.broadcast()
-	return nil
 }
 
 // ---- keys & account ----
@@ -1026,10 +1035,17 @@ func serversOf(raw []byte) []byte {
 func (d *Daemon) connectCandidates(ctx context.Context, key wgtypes.Key, target string) error {
 	d.mu.Lock()
 	views := d.viewsLocked()
-	measured := slices.ContainsFunc(views, func(v ServerView) bool { return v.LatencyMs >= 0 })
+	multihop, entryWant := d.settings.Multihop, d.settings.MultihopEntry
+	connected := d.status.State == StateConnected
 	d.mu.Unlock()
-	if !measured && len(views) > 1 {
-		d.Probe(ctx)
+	set := probeSet(views, target, multihop, entryWant)
+	measured := slices.ContainsFunc(set, func(v ServerView) bool { return v.LatencyMs >= 0 })
+	if !measured && len(set) > 1 && !connected {
+		servers := make([]serverlist.Server, len(set))
+		for i, v := range set {
+			servers[i] = v.Server
+		}
+		d.probeServers(ctx, servers)
 		d.mu.Lock()
 		views = d.viewsLocked()
 		d.mu.Unlock()
@@ -1130,9 +1146,9 @@ func (d *Daemon) tryServer(key wgtypes.Key, s ServerView, entry *ServerView) err
 		cfg.MTU = 1340 // headroom for the extra hop's NAT path
 	}
 	for _, a := range addrs {
-		p, err := netip.ParsePrefix(a)
+		p, err := checkDeviceAddr(a)
 		if err != nil {
-			return fmt.Errorf("device address: %w", err)
+			return err
 		}
 		cfg.Addresses = append(cfg.Addresses, p)
 	}
@@ -1148,6 +1164,33 @@ func (d *Daemon) tryServer(key wgtypes.Key, s ServerView, entry *ServerView) err
 	d.mu.Unlock()
 	d.connected()
 	return nil
+}
+
+// reservedTunnelAddrs are inside tunnelRanges but belong to the node:
+// the network address, the gateway and the resolvers.
+var reservedTunnelAddrs = []netip.Prefix{
+	netip.MustParsePrefix("10.64.0.0/31"), netip.MustParsePrefix("10.127.255.0/24"),
+	netip.MustParsePrefix("fd68:616c::/127"), netip.MustParsePrefix("fd68:616c::53:0/112"),
+}
+
+// checkDeviceAddr accepts a device address from the control plane only if
+// it is a single address (/32 or /128) inside the tunnel's own ranges and
+// not one of the node's. Anything else (a LAN /24, someone else's network,
+// the resolver's address) would make this computer treat other hosts as
+// on-link or answer for them.
+func checkDeviceAddr(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("device address: %w", err)
+	}
+	if p.Bits() != p.Addr().BitLen() || p.Addr().Zone() != "" || p.Addr().Is4In6() {
+		return netip.Prefix{}, fmt.Errorf("device address %s refused: not a single address", s)
+	}
+	if !slices.ContainsFunc(tunnelRanges, func(t netip.Prefix) bool { return t.Contains(p.Addr()) }) ||
+		slices.ContainsFunc(reservedTunnelAddrs, func(t netip.Prefix) bool { return t.Contains(p.Addr()) }) {
+		return netip.Prefix{}, fmt.Errorf("device address %s refused: outside the tunnel's address ranges", s)
+	}
+	return p, nil
 }
 
 func (d *Daemon) connectCustom() error {
@@ -1360,10 +1403,10 @@ func (d *Daemon) blockWith(lookup bool, extra ...netip.AddrPort) error {
 	}
 	d.mu.Unlock()
 	if lookup {
-		r.Allow = append(r.Allow, d.controlAddrs()...)
+		r.Control = append(r.Control, d.controlAddrs()...)
 	} else {
 		d.ctlMu.Lock()
-		r.Allow = append(r.Allow, d.ctl...)
+		r.Control = append(r.Control, d.ctl...)
 		d.ctlMu.Unlock()
 	}
 	return d.backend.Block(r)

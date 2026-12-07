@@ -41,8 +41,14 @@ type Stats struct {
 // BlockRules describe the "blocked" state used when there is no tunnel but
 // the kill switch must keep traffic from leaving: only loopback, DHCP/ND and
 // the listed hosts the daemon itself needs (VPN endpoints, control plane).
+//
+// Server addresses come from the signed list, which a compromised control
+// plane could alter, so each hole is as narrow as the service behind it:
+// VPN endpoints (WireGuard, latency echo, multihop) are UDP only, the
+// control plane (HTTPS, resolved locally from the configured URL) TCP only.
 type BlockRules struct {
-	Allow    []netip.AddrPort
+	Allow    []netip.AddrPort // UDP: VPN servers' WireGuard, echo and multihop ports
+	Control  []netip.AddrPort // TCP: the control plane
 	AllowLAN bool
 }
 

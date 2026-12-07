@@ -329,6 +329,16 @@ func protectRules(cfg *wgconf.Config, ep netip.AddrPort, opts Options) string {
 		// Without the kill switch IPv6 outside the tunnel is still blocked
 		// (link-local and ND excepted) so a v4-only tunnel cannot leak v6.
 		o.WriteString("meta nfproto ipv6 ip6 daddr != fe80::/10 counter drop comment \"halyard-ipv6\"\n")
+		// IPv4 too, while the tunnel is up: the routing rules defer to any
+		// more specific route in the main table (suppress_prefixlength 0),
+		// so a rogue DHCP server pushing classless routes (option 121,
+		// 0.0.0.0/1 + 128.0.0.0/1) would otherwise pull all traffic out of
+		// the tunnel in cleartext. This also keeps multicast name lookups
+		// (mDNS, LLMNR) off the local network. "Off" still means no
+		// blocking while disconnected: this table only exists while up.
+		if cfg == nil || fullV4(cfg) {
+			o.WriteString("meta nfproto ipv4 counter drop comment \"halyard-leak\"\n")
+		}
 	}
 	return fmt.Sprintf(`table inet %[1]s {
 	chain output {
@@ -347,6 +357,8 @@ func protectRules(cfg *wgconf.Config, ep netip.AddrPort, opts Options) string {
 `, nftTable, policy, indent(o.String()), indent(i.String()), indent(f.String()))
 }
 
+func fullV4(cfg *wgconf.Config) bool { v4, _ := cfg.FullTunnel(); return v4 }
+
 func blockRules(r BlockRules) string {
 	var o strings.Builder
 	o.WriteString("oifname \"lo\" accept\n")
@@ -362,6 +374,12 @@ func blockRules(r BlockRules) string {
 			fam = "ip6"
 		}
 		fmt.Fprintf(&o, "%s daddr %s udp dport %d accept\n", fam, ap.Addr(), ap.Port())
+	}
+	for _, ap := range r.Control {
+		fam := "ip"
+		if ap.Addr().Is6() {
+			fam = "ip6"
+		}
 		fmt.Fprintf(&o, "%s daddr %s tcp dport %d accept\n", fam, ap.Addr(), ap.Port())
 	}
 	if r.AllowLAN {
