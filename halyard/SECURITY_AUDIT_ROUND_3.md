@@ -6,8 +6,8 @@ and Halyard must not be described or released as "security-audited". Budget: €
 bought: no servers, domains, certificates, tools or trials.
 
 Round 3 started from the open items of [SECURITY_AUDIT_ROUND_2.md](SECURITY_AUDIT_ROUND_2.md)
-and from a fresh review of the code (findings F1 to F14 below), and ended with a second
-review of the round-3 changes themselves.
+and from a fresh review of the code (findings F1 to F17 below), and ended with a second
+review of the round-3 changes themselves (F18 to F26, all fixed in this round).
 
 ## Evidence labels
 
@@ -52,6 +52,15 @@ Every result carries one of these:
 | F15 | Admin sessions survived removing and re-adding the same name | Fixed and tested | unit-tested |
 | F16 | Revoked device keys came back when the control plane store was restored from a backup | Fixed and tested | unit-tested |
 | F17 | Damaged client rollback-protection store was silently reset | Fixed and tested | unit-tested |
+| F18 | Node service never started on a kernel-WireGuard host: `ReadWritePaths` named a missing `/var/run/wireguard` (systemd status 226/NAMESPACE) | Fixed and tested | VM (found by the persistence job; see P5) |
+| F19 | Windows: a standard user's CLI/desktop could not identify the genuine service (opening a SYSTEM token needs rights they lack), so the app would have shown "Status unknown" for everyone non-elevated | Fixed but not fully tested | real Windows machine (CI: `servicePID` finds a running service's process, 0 for a missing one); not run as a non-elevated user |
+| F20 | An interrupted rotation followed by a failed device check orphaned a device key on the account (took a device slot for good) | Fixed and tested | unit-tested (reply lost, then device list refused with 429) |
+| F21 | Windows: user-owned files planted in `secrets\` before install survived; a garbage `ipc-identity.secret` stopped the service | Fixed but not fully tested | real Windows machine (test runs only where the runner may hand a file to Users) |
+| F22 | Windows desktop read `ipc.pub` without the owner check the CLI does | Fixed and tested | unit-tested (helper refusal reported as unauthenticated); the owner check itself is the CLI's existing `trustedKey` |
+| F23 | A torn append to the revocation file (full disk, crash) stopped the control plane at its next start | Fixed and tested | unit-tested |
+| F24 | The echo's global cap could be used up by one host with many addresses, hiding a node from automatic selection | Partially mitigated | unit-tested (limit counted per /24 and /64); an attacker with many prefixes, or spoofing, can still use up the cap. Latency only orders servers; it grants nothing |
+| F25 | Desktop in "Status unknown" still showed cached protections and a login prompt | Fixed and tested | unit-tested in a browser (Playwright; runs where Playwright is installed, skipped in CI) |
+| F26 | `check-home-network.sh` skipped iptables when nft answered and called firewalld-style rules "no firewall" | Fixed and tested (logic only) | simulated (37 checks) |
 
 Round 2 items still open are listed at the end.
 
@@ -199,7 +208,7 @@ ever asked for status and lists (`upnpc -s`, `upnpc -l`); the test asserts that.
 `tests/home-network-check.sh` runs it against nine simulated networks (34 checks). **Not
 tested on real routers or ISPs.**
 
-## F1 to F17 notes
+## F1 to F26 notes
 
 - **F1** The control plane's resolved addresses are saved (`control-addrs.json`) and used by
   the first block after a start; servers of a genuine but expired list stay reachable through
@@ -214,6 +223,13 @@ tested on real routers or ISPs.**
   `skuid`, Windows service SIDs in the block rules); the kill switch would otherwise block
   the service's own control-plane requests.
 - **F12** A 16-byte answer to a 16-byte probe, at most 50/s per address and 2000/s in total.
+- **F18 to F26** came from the second review of the round-3 changes and from the
+  persistence VM. F18 was a real deployment bug: every node provisioned with the previous
+  unit file on a kernel-WireGuard host would have failed to start its agent.
+- **Upgrade compatibility (not a weakness, a deployment note):** node agents older than
+  this round get "nonce required" from the control plane and keep their last peers; new
+  agents refuse to start without `leaseKeys`. Upgrade the control plane and every node
+  together.
 - **F14** The chain detects edits by anyone who does not recompute it. Keying it with the
   pepper only helps against someone who can write the store but not read the pepper; on the
   supported setups both live on the same machine under the same account, so it was not done.
@@ -236,8 +252,8 @@ tested on real routers or ISPs.**
 
 | Status | Items |
 | --- | --- |
-| Fixed and tested | P2, P3, P4, P7 (store, trust store, admin), P8 (Go binaries), P9 (logic), F1, F2, F3, F4, F10, F11, F13, F15, F16, F17, R2-26, R2-27, R2-28 |
-| Fixed but not fully tested | P5 (no reboot or power loss), F5 (Windows planted files) |
-| Partially mitigated | P1 (Halyard clean of high/critical; build-time moderates accepted; default-branch alerts are other projects'), P6 (reboot procedure written, not run), F12, R2-25/R2-29 |
+| Fixed and tested | P2, P3, P4, P7 (store, trust store, admin), P8 (Go binaries), P9 (logic), F1, F2, F3, F4, F10, F11, F13, F15, F16, F17, F18, F20, F22, F23, F25, F26, R2-26, R2-27, R2-28 |
+| Fixed but not fully tested | P5 (no reboot or power loss), F5 and F21 (Windows planted files), F19 (not run as a standard user) |
+| Partially mitigated | P1 (Halyard clean of high/critical; build-time moderates accepted; default-branch alerts are other projects'), P6 (reboot procedure written, not run), F12, F24, R2-25/R2-29 |
 | Unresolved | F6, F7, F8, F9, F14, R2-30 (Authenticode), independent audit |
 | Cannot realistically be eliminated | Traffic before BFE starts on Windows (by Halyard); an administrator/root on the client or server; immediate revocation on a node cut off from the control plane (bounded to one lease instead); the operator linking an account's keys across rotations |
