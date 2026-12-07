@@ -175,6 +175,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
           node build.js
+          node check-fuses.js
 
       - name: Checksums
         shell: pwsh

@@ -11,19 +11,27 @@ const { spawn } = require("child_process");
 
 const WIN = process.platform === "win32";
 
-// psQuote returns s as a PowerShell single-quoted string.
-function psQuote(s) { return "'" + String(s).replace(/'/g, "''") + "'"; }
+// psQuote returns s as a PowerShell single-quoted string. PowerShell also
+// treats the typographic quotes U+2018..U+201B as single quotes, and file
+// names may contain them, so they are doubled as well.
+function psQuote(s) { return "'" + String(s).replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&") + "'"; }
 
-// elevatedCommand builds the PowerShell command that runs the helper
-// elevated and exits with its exit code.
+// ELEVATED is the fixed PowerShell command that runs the helper elevated
+// and exits with its exit code. The helper and the file name reach it in
+// environment variables, never as script text: a file name the user
+// downloaded cannot inject PowerShell (red team C2-1).
+const ELEVATED = `$p = Start-Process -FilePath $env:HALYARD_IMPORT_HELPER -ArgumentList @('import', ('"' + $env:HALYARD_IMPORT_FILE + '"')) -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode`;
+
+// elevatedCommand returns the command and the environment it runs with.
 function elevatedCommand(helper, file) {
-  return `$p = Start-Process -FilePath ${psQuote(helper)} -ArgumentList @('import', ${psQuote('"' + file + '"')}) -Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit $p.ExitCode`;
+  return { command: ELEVATED, env: { HALYARD_IMPORT_HELPER: String(helper), HALYARD_IMPORT_FILE: String(file) } };
 }
 
 function runElevated(helper, file) {
   return new Promise(resolve => {
     const ps = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-    const c = spawn(ps, ["-NoProfile", "-NonInteractive", "-Command", elevatedCommand(helper, file)], { windowsHide: true });
+    const { command, env } = elevatedCommand(helper, file);
+    const c = spawn(ps, ["-NoProfile", "-NonInteractive", "-Command", command], { windowsHide: true, env: { ...process.env, ...env } });
     let err = "";
     c.stderr.on("data", d => { err += d; });
     c.on("error", e => resolve({ ok: false, error: e.message }));

@@ -45,7 +45,8 @@
           "halyardd.exe",
           "halyard.exe",
           "wireguard.dll",
-          "halyard.json"
+          "halyard.json",
+          "RECOVERY.txt"
         ]
       }
     ],
@@ -71,6 +72,14 @@
       "shortcutName": "Halyard VPN",
       "include": "build/installer.nsh",
       "artifactName": "Halyard-VPN-Setup-${version}.exe"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
     }
   },
   "overrides": {

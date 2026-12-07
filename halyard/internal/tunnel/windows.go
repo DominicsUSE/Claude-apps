@@ -96,9 +96,50 @@ func New(stateDir string) (Backend, error) {
 	if err != nil {
 		return nil, err
 	}
-	conf.PresetRootDirectory(filepath.Join(stateDir, "tunnel"))
+	root := filepath.Join(stateDir, "tunnel")
+	if err := secureTunnelDir(root); err != nil {
+		return nil, fmt.Errorf("tunnel folder: %w", err)
+	}
+	conf.PresetRootDirectory(root)
 	tunnel.UseFixedGUIDInsteadOfDeterministic = true
+	removeTunnelLog()
 	return &winBackend{exe: exe}, nil
+}
+
+// The tunnel folder holds the encrypted tunnel configuration and the tunnel
+// service's log. Only SYSTEM and Administrators may open it: it must not
+// inherit the state folder's read access for users. The library only
+// creates the Configurations folder below it, never the folder itself.
+const tunnelDirSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+
+func secureTunnelDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if st, err := os.Lstat(dir); err != nil || st.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !st.IsDir() {
+		return fmt.Errorf("%s is not a plain folder", dir)
+	}
+	sd, err := windows.SecurityDescriptorFromString(tunnelDirSDDL)
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil)
+}
+
+// removeTunnelLog deletes the tunnel service's ring log (log.bin), which
+// records tunnel start and stop times and server endpoints and would
+// otherwise stay on disk across reboots. It exists only while connected;
+// while the tunnel service runs the file is in use and deletion fails, so
+// this is called after the service stops and at start-up.
+func removeTunnelLog() {
+	if p, err := conf.LogFile(false); err == nil {
+		os.Remove(p)
+	}
 }
 
 // RunTunnelService is the entry point when the executable is started by the
@@ -229,6 +270,7 @@ func (b *winBackend) Down() error {
 	defer m.Disconnect()
 	removeService(m)
 	conf.DeleteName(InterfaceName)
+	removeTunnelLog()
 	b.tunPerm.Close()
 	b.tunPerm = nil
 	b.up = false
