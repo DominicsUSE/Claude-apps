@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"unsafe"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
@@ -52,11 +53,21 @@ func Listen() (net.Listener, error) {
 	return winio.ListenPipe(Path, &winio.PipeConfig{SecurityDescriptor: pipeSDDL, InputBufferSize: 65536, OutputBufferSize: 65536})
 }
 
+// ServiceName is the Windows service that serves the pipe.
+const ServiceName = "HalyardDaemon"
+
 // Dial connects to the service and checks that the pipe belongs to it.
 // While the service is stopped, any local user could create a pipe with
 // the same name and answer in its place (fake status, read the account
-// number). The server's process must be SYSTEM or an elevated
-// administrator, which such a user cannot be.
+// number). The server's process must be the one the Service Control
+// Manager reports for the Halyard service (only an administrator can
+// install a service under that name), or run as SYSTEM or elevated.
+//
+// The service-PID check is what works for a standard user: opening the
+// token of a SYSTEM process needs rights a non-elevated user normally lacks,
+// so privileged() alone would refuse the genuine service for them. Querying
+// a service's status is granted to interactive users by Windows' default
+// service security.
 func Dial(ctx context.Context) (net.Conn, error) {
 	// Ask only for what the pipe ACL grants users: read, and write data
 	// without the right to create pipe instances.
@@ -66,7 +77,7 @@ func Dial(ctx context.Context) (net.Conn, error) {
 	}
 	f, ok := c.(interface{ Fd() uintptr })
 	var pid uint32
-	if !ok || windows.GetNamedPipeServerProcessId(windows.Handle(f.Fd()), &pid) != nil || !privileged(pid) {
+	if !ok || windows.GetNamedPipeServerProcessId(windows.Handle(f.Fd()), &pid) != nil || !(pid == servicePID(ServiceName) || privileged(pid)) {
 		c.Close()
 		return nil, errors.New("the Halyard pipe is not served by the Halyard service (another program created it); restart the service")
 	}
@@ -86,6 +97,35 @@ func PeerAdmin(c net.Conn) bool {
 		return false
 	}
 	return privileged(pid)
+}
+
+// servicePID returns the process id the Service Control Manager reports
+// for a running service, or 0 (never a valid pipe server) if the service is
+// not running or cannot be queried.
+func servicePID(name string) uint32 {
+	m, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseServiceHandle(m)
+	n, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return 0
+	}
+	s, err := windows.OpenService(m, n, windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return 0
+	}
+	defer windows.CloseServiceHandle(s)
+	var st windows.SERVICE_STATUS_PROCESS
+	var need uint32
+	if windows.QueryServiceStatusEx(s, windows.SC_STATUS_PROCESS_INFO, (*byte)(unsafe.Pointer(&st)), uint32(unsafe.Sizeof(st)), &need) != nil {
+		return 0
+	}
+	if st.CurrentState != windows.SERVICE_RUNNING && st.CurrentState != windows.SERVICE_START_PENDING && st.CurrentState != windows.SERVICE_STOP_PENDING {
+		return 0
+	}
+	return st.ProcessId
 }
 
 // privileged reports whether process pid runs as SYSTEM or with an

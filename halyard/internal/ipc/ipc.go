@@ -24,3 +24,9 @@ func Client() *http.Client {
 		return ReadPublicKey(KeyPath, trustedKey)
 	}}, Timeout: 120 * time.Second}
 }
+
+// KeyTrusted reports whether the published IPC public key file could only
+// have been written by root/SYSTEM/Administrators. Programs that read the
+// key themselves (the desktop app, through `halyard ipc-stdio`) rely on the
+// helper having checked this.
+func KeyTrusted() bool { return trustedKey(KeyPath) }

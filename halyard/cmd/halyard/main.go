@@ -306,6 +306,11 @@ func verifyRelease(a []string) error {
 // ipcStdio connects to the service and relays bytes between it and
 // stdin/stdout until the service closes the connection.
 func ipcStdio() error {
+	// The desktop app reads ipc.pub itself to verify every answer; it can
+	// only check the file's owner through us.
+	if !ipc.KeyTrusted() {
+		return fmt.Errorf("the service's identity key (%s) is missing or could have been written by an ordinary user; restart the Halyard service", ipc.KeyPath)
+	}
 	c, err := ipc.Dial(context.Background())
 	if err != nil {
 		return err

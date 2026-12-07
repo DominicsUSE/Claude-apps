@@ -172,6 +172,11 @@ test("helper path: works through the helper; a helper that finds a foreign pipe 
   assert.deepStrictEqual(await ok.call("GET", "/v1/status"), { state: "connected" });
   const no = createClient({ socket: "unused", keyPath, helper: bad, trusted });
   await assert.rejects(no.call("GET", "/v1/status"), e => e.code === "UNTRUSTED");
+  // The helper also refuses when ipc.pub is not owned by SYSTEM/Administrators.
+  const badKey = path.join(dir, "helper-badkey");
+  fs.writeFileSync(badKey, "#!/bin/sh\necho \"the service's identity key (x) is missing or could have been written by an ordinary user; restart the Halyard service\" >&2\nexit 1\n", { mode: 0o755 });
+  const nk = createClient({ socket: "unused", keyPath, helper: badKey, trusted });
+  await assert.rejects(nk.call("GET", "/v1/status"), e => e.code === "UNTRUSTED");
   await close(s);
 });
 

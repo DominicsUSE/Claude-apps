@@ -87,7 +87,10 @@ function createClient(o = {}) {
   const socket = o.socket || process.env.HALYARD_SOCKET || (WIN ? "\\\\.\\pipe\\halyard" : "/run/halyard/halyard.sock");
   const keyPath = o.keyPath || process.env.HALYARD_IPC_KEY ||
     (WIN ? path.join(process.env.ProgramData || "C:\\ProgramData", "Halyard", "ipc.pub") : "/var/lib/halyard/ipc.pub");
-  // Windows: the identity check on the pipe server is done by the helper.
+  // Windows: the helper checks both the pipe server (the Halyard service's
+  // own process) and that ipc.pub is owned by SYSTEM/Administrators, and
+  // refuses to relay otherwise; this side then reports the endpoint as
+  // unauthenticated.
   const helper = o.helper !== undefined ? o.helper
     : process.env.HALYARD_IPC_HELPER || (WIN && process.resourcesPath ? path.join(process.resourcesPath, "daemon", "halyard.exe") : null);
   const trusted = o.trusted || (WIN ? () => true : rootOwned);
@@ -113,7 +116,9 @@ function createClient(o = {}) {
           child.on("error", e => d.destroy(untrusted(`cannot start ${path.basename(helper)}: ${e.message}`)));
           child.on("close", code => {
             if (!code) return d.push(null);
-            d.destroy(/not served by the Halyard service/.test(err) ? untrusted("the pipe is served by another program") : new Error(NOT_RUNNING));
+            d.destroy(/not served by the Halyard service/.test(err) ? untrusted("the pipe is served by another program")
+              : /identity key/.test(err) ? untrusted("the service's identity key file is not protected")
+              : new Error(NOT_RUNNING));
           });
           d.on("close", () => child.kill());
           return d;
