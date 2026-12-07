@@ -1,8 +1,11 @@
 package control
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"encoding/json"
 	"maps"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -63,6 +66,52 @@ func TestListNotSignedWhenSerialUnsaved(t *testing.T) {
 	e.st.path = "/nonexistent-dir/store.json"
 	if _, err := e.s.signedList(); err == nil {
 		t.Fatal("list signed although its serial was not saved")
+	}
+}
+
+// Regenerating the list does not rewrite the store when nothing else
+// changed, so store.json does not record when lists were fetched; serials
+// still increase (red team F-9).
+func TestListRegenerationDoesNotRewriteStore(t *testing.T) {
+	e := setup(t)
+	listOf(t, e.s, e.pub) // the first list after start saves its serial
+	before, _ := os.ReadFile(e.path)
+	saves := e.st.saves
+	var last uint64
+	for range 100 {
+		time.Sleep(2 * time.Millisecond) // list requests, not a burst within one millisecond
+		e.s.invalidateList()
+		rec := httptest.NewRecorder()
+		e.s.relays(rec, httptest.NewRequest("GET", "/v1/relays", nil))
+		var env serverlist.Envelope
+		if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		l, err := serverlist.Verify(&env, []ed25519.PublicKey{e.pub}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l.Serial <= last {
+			t.Fatalf("serial %d after %d", l.Serial, last)
+		}
+		last = l.Serial
+	}
+	after, _ := os.ReadFile(e.path)
+	if e.st.saves != saves || !bytes.Equal(before, after) {
+		t.Fatalf("store rewritten %d times by list regeneration alone", e.st.saves-saves)
+	}
+	// A restart (a store as last saved, a later clock) still continues
+	// above every serial handed out, even right after a burst of lists
+	// that ran the serial ahead of the clock.
+	for range 50 {
+		last = listOf(t, e.s, e.pub).Serial
+	}
+	st, err := OpenStore(e.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := listOf(t, New(e.s.cfg, st), e.pub); l.Serial <= last {
+		t.Fatalf("after restart serial %d, clients have seen %d", l.Serial, last)
 	}
 }
 

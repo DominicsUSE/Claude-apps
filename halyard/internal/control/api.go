@@ -75,6 +75,8 @@ type Server struct {
 	cached    []byte
 	cacheAt   time.Time
 	listDirty atomic.Bool
+	// serialSavedAt is when signedList last saved the list serial (under st.mu).
+	serialSavedAt time.Time
 }
 
 func New(cfg Config, st *Store) *Server {
@@ -263,10 +265,23 @@ func (s *Server) signedList() (*serverlist.Envelope, error) {
 	// above any a client has seen, instead of lists every client refuses
 	// as a replay. It still increases by one when lists are made faster
 	// than once a millisecond or the clock went back.
-	s.st.d.ListSerial = max(s.st.d.ListSerial+1, uint64(max(now.UnixMilli(), 0))) // #nosec G115 -- clamped to >= 0
-	if err := s.st.save(); err != nil {
-		s.st.mu.Unlock()
-		return nil, fmt.Errorf("saving the list serial: %w", err)
+	//
+	// While it equals the clock, a restart (with a later clock) yields
+	// higher serials without it being saved, so it is not written for
+	// every list (that would keep a record of when lists were last
+	// fetched, to the millisecond). It is saved with any other change to
+	// the store; on its own when it runs ahead of the clock (lists faster
+	// than once a millisecond, or the clock went back), since a restart
+	// could not recover that; and otherwise at most once an hour. The
+	// first list after start is always saved.
+	nowMs := uint64(max(now.UnixMilli(), 0)) // #nosec G115 -- clamped to >= 0
+	s.st.d.ListSerial = max(s.st.d.ListSerial+1, nowMs)
+	if s.st.d.ListSerial > nowMs || s.serialSavedAt.IsZero() || now.Sub(s.serialSavedAt) >= time.Hour {
+		if err := s.st.save(); err != nil {
+			s.st.mu.Unlock()
+			return nil, fmt.Errorf("saving the list serial: %w", err)
+		}
+		s.serialSavedAt = now
 	}
 	l := &serverlist.List{Version: 1, Serial: s.st.d.ListSerial, GeneratedAt: now.UTC(), Expires: now.Add(s.cfg.ListTTL).UTC(), DNSv4: s.cfg.DNSv4, DNSv6: s.cfg.DNSv6}
 	for _, n := range s.st.d.Nodes {
