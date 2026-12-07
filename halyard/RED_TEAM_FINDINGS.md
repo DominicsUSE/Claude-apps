@@ -678,7 +678,42 @@ Checked and rejected by the teams:
 
 ## Fix review (team H)
 
-_Pending: added when team H reports._
+Team H received the code after the fixes, not the reasoning behind them. It tried to break
+each fix and reverted each fix to check that its regression test fails without it. Those
+tests did fail on the reverted code: root self-revocation, the serial bound, the per-root
+serial key, `checkFeed` and the IPv4 leak drop. Team H found two real bypasses (H-1, H-2) and
+six smaller gaps. All eight are now fixed, each with a test.
+
+| ID | Severity | Evidence | Bypass of | Finding | Status | Test |
+|---|---|---|---|---|---|---|
+| H-1 | MEDIUM | Confirmed and reproduced (fake WireGuard) | A-10 | `checkFeed` checked one feed only, and Sync never reapplied the addresses of a peer it already had. Feed 2 moved the victim to a new address and gave the old one to the attacker's key. Both peers then listed the address, and WireGuard gives it to the last one. | **fixed**: a known peer whose addresses changed is reconfigured | `TestFeedTwoStepAddressTakeover` (failed before the fix) |
+| H-2 | MEDIUM | Confirmed by code inspection (no Windows host) | C-1 | `AdminOnly` skipped every ACE type except a plain allow, so it missed conditional and object allow entries. A pre-created folder could pass an inheritable conditional "full access for Users" entry to a file. This mainly affects `caFile`, which can be any path. | **fixed**: any allow entry other than a plain one makes the file untrusted | `TestTrustedFileChecksWriteAccess` (Windows CI) |
+| H-3 | LOW-MEDIUM | Confirmed and reproduced | A-2/B-1 | Without `-roots` (the default in every deploy script), an owner session could upload an unsigned "root revoked" blob. It then refused every genuine list from that root, for good. | **fixed**: only a verified self-revocation locks the root; startup warns without `-roots`. Without `-roots` an owner can still store a forged list with a higher number: that is inherent in not verifying. | `TestUnsignedSelfRevocationDoesNotLockRoot`, `TestRevocationsVerifiedWithRootKeys` |
+| H-4 | LOW-MEDIUM | Confirmed and reproduced (generated rules) | D-2 | With the kill switch off, the leak drop covered only this computer's own traffic. Forwarded traffic (containers, VMs) still followed DHCP option 121 routes. A config split into 0.0.0.0/1 + 128.0.0.0/1 got no drop at all. | **fixed** | `TestNoKillSwitchStillDropsRouteLeaks`, `TestFullV4Split` |
+| H-5 | LOW | Confirmed and reproduced | C-3 | With the lock on and the kill switch off, a connect to a server that does not exist tore the tunnel down: a disconnect by another route. Turning auto-reconnect off was not counted as weakening. | **fixed**: replacing a live tunnel with the kill switch off needs an administrator; auto-reconnect added | `TestProtectionLockCoversEveryRoute` |
+| H-6 | LOW | Confirmed and reproduced | F-6 | Redaction missed `word:address`, IPv6 ending in `::` and keys without padding, in base64url or in hex. | **fixed** | `TestRedactLogOtherSpellings` |
+| H-7 | LOW | Confirmed and reproduced | A-6/A-7 | Every admin connects from 127.0.0.1, so the login route's per-address limit was shared. Three junk requests returned 429 to the real owner. | **fixed**: only a wrong token is charged | `TestJunkLoginsDoNotLockOutAdmins` |
+| H-8 | LOW | Confirmed by code inspection | A-9 | An operator could delete a node and add it again. That issued a new node token, which is what the owner-only token rotation was meant to prevent. | **fixed**: deleting a node is owner-only | `TestOwnerOnlyRoutes` |
+| H-9 | LOW/INFO | Code | A-3 | The daily allocation budget is per account. With open registration the per-address account limit still decides the rate; one IPv6 /48 could still use up the address space. Any local user can use up the account's 8 rotations a day. | **open**, documented | — |
+| H-10 | LOW | Code | A-13 | A home node's control-port SNAT puts all its tunnel clients in one rate-limit bucket. | **open**, documented | — |
+| H-11 | LOW | Strongly suspected | D-1/D-5 | The router's WAN-side global IPv6 address is not in the blocked sets. A new WAN IPv4 address is unprotected for up to 5 minutes. Unbound does not refuse `::ffff:0:0/96` answers. The SSH limit sets fail open when full. | **open**, documented | — |
+| H-12 | INFO | Code | various | Coarse load rounds 88–94 % up to 100, so clients skip those nodes, and home nodes are never skipped. The CI comment claimed the installer was reproduced (**fixed**: comment corrected). Node tests call the host's real `nft`. A dead `connected` guard in `connectCandidates`. | partly fixed | — |
+
+Windows CI found one more problem in the fixes: on a reinstall, `install-config` runs as an
+administrator, not SYSTEM, and stopped at the key store's folder, which only SYSTEM can list.
+Every upgrade over an existing installation would have failed. It now skips a trusted folder
+it cannot list. The test is the "install-config" smoke step on the Windows runner.
+
+Team H also checked these fixes and found they held: maxSerialAhead (a stolen list key can
+stall clients for about 48 hours at most), the rate limiter's memory bound, the Host and
+Content-Type checks, the public-only node addresses (only NAT64 `64:ff9b::/96` is not
+refused, INFO), the speed server limits, probe-set selection, the kill-switch port holes,
+custom import on Windows, Electron fuses, the CI link-time value checks and the Windows
+tunnel folder.
+
+Team H could not check on a real system: anything Windows-only, loaded nftables rules,
+systemd hardening, Unbound's behaviour, or real WireGuard address stealing (H-1 relies on
+WireGuard's documented behaviour).
 
 ## Results by attacker position
 
@@ -686,8 +721,8 @@ _Pending: added when team H reports._
 |---|---|---|
 | External attacker | A-4 global lockout of new clients; A-3 address exhaustion (with an account) | Fixed. Open registration still lets anyone create accounts. |
 | Unprivileged local user | C-1/C-5/C2-2: control `halyard.json` on Windows; C2-4 pipe squatting; C2-7 reading the network salt | Fixed. C2-6 race remains (theoretical). F-14 partly open. |
-| Compromised control plane | A-1 freeze every client; A-10 intercept return traffic; A-11 relay; F-1 and F-5 linkability | A-1 and A-10 fixed. A-11 relay and F-5 timing remain. |
+| Compromised control plane | A-1 freeze every client; A-10 intercept return traffic; A-11 relay; F-1 and F-5 linkability | A-1 and A-10 fixed (A-10 again after team H's two-step bypass, H-1). A-11 relay and F-5 timing remain. |
 | Compromised node | A-5 network-wide outage; F-1 rotation linking; D-3/D-4 neighbour denial of service | A-5, D-3 and D-4 fixed. F-1 open. A node still sees everything that passes through it in cleartext at that point (by design). |
-| Malicious administrator (no root key) | A-9 operator can do everything; A-2 block revocations; A-6 lock out the owner | Fixed for operators. An owner without the root key still controls the server list and enrolment (by design). |
+| Malicious administrator (no root key) | A-9 operator can do everything; A-2 block revocations; A-6 lock out the owner | Fixed for operators (including H-8 delete and re-add, H-7 login lockout). An owner without the root key still controls the server list and enrolment (by design). |
 | Malicious dependency or CI | G-1 untrusted artifacts; G-2 attestation without reproducibility; G-7 linker flag injection | Fixed. G-5 (sibling workflow), G-3 and G-4 open. Builds are not code-signed. |
 | Hosting provider / ISP | F-4 probes reveal Halyard and every server; F-11 control-plane hostname; D-2 route injection on hostile Wi-Fi | D-2 fixed. F-4 reduced. F-11 open. Traffic analysis is out of scope. |

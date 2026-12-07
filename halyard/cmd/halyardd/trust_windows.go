@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -59,6 +60,12 @@ func secureStateDir(dir string) error {
 // touched.
 func removeUntrusted(dir string, logf func(string, ...any)) error {
 	return filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil && e != nil && e.IsDir() && path != dir && errors.Is(err, fs.ErrPermission) && trustedFile(path) {
+			// A folder only SYSTEM can list (the key store's, seen by the
+			// installer running as an administrator). It is trusted, so only
+			// SYSTEM or administrators can have added anything to it.
+			return fs.SkipDir
+		}
 		if err != nil || path == dir {
 			return err
 		}
