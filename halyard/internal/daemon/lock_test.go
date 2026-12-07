@@ -97,6 +97,7 @@ func TestProtectionLockCoversEveryRoute(t *testing.T) {
 		"DNS filtering down": func(s *Settings) { s.DNSBlocking = 1 },
 		"auto-connect off":   func(s *Settings) { s.AutoConnect = false },
 		"multihop off":       func(s *Settings) { s.Multihop = false },
+		"auto-reconnect off": func(s *Settings) { s.AutoReconnect = false },
 	} {
 		s := base
 		change(&s)
@@ -107,6 +108,17 @@ func TestProtectionLockCoversEveryRoute(t *testing.T) {
 	}
 	if d.Settings().DNSBlocking != 2 || !d.Settings().AutoConnect || !d.Settings().Multihop {
 		t.Fatal("settings changed anyway")
+	}
+	// With the kill switch off, a connect replaces a live tunnel; if it
+	// fails traffic is unprotected, so it counts as disconnecting (H-5).
+	d.settings.KillSwitch = "off"
+	d.status.State = StateConnected
+	if code := call("POST", "/v1/connect", `{"target":"nowhere"}`); code != http.StatusForbidden {
+		t.Errorf("replacing a live tunnel with the kill switch off: %d", code)
+	}
+	d.status.State = StateDisconnected
+	if code := call("POST", "/v1/connect", `{"target":"nowhere"}`); code == http.StatusForbidden {
+		t.Error("connect while disconnected refused by the lock")
 	}
 	// Lock off: the desktop app (not elevated) still lists devices.
 	d.settings.LockProtection = false

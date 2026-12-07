@@ -107,12 +107,12 @@ func New(cfg Config, st *Store) *Server {
 	r("DELETE /v1/devices/{key}", s.limit(5, s.account(s.removeDevice)))
 	r("GET /v1/node/peers", s.node(30, 10, s.nodePeers))
 	r("POST /v1/node/heartbeat", s.node(12, 5, s.nodeHeartbeat))
-	a("POST /v1/admin/session", s.limit(1, s.adminLogin))
+	a("POST /v1/admin/session", s.adminLogin)
 	a("GET /v1/admin/nodes", s.admin("auditor", s.adminListNodes))
 	a("POST /v1/admin/nodes", s.admin("operator", s.adminAddNode))
 	a("PATCH /v1/admin/nodes/{id}", s.admin("operator", s.adminPatchNode))
 	a("POST /v1/admin/nodes/{id}/token", s.admin("owner", s.adminRotateNodeToken))
-	a("DELETE /v1/admin/nodes/{id}", s.admin("operator", s.adminDeleteNode))
+	a("DELETE /v1/admin/nodes/{id}", s.admin("owner", s.adminDeleteNode))
 	a("POST /v1/admin/accounts", s.admin("operator", s.adminCreateAccount))
 	a("POST /v1/admin/accounts/delete", s.admin("owner", s.adminDeleteAccount))
 	a("POST /v1/admin/devices/revoke", s.admin("operator", s.adminRevokeDevice))
@@ -839,12 +839,19 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		tokenHash, secret = a.TokenHash, a.TOTPSecret
 	}
 	// The 256-bit token first, in constant time (against a dummy hash for
-	// an unknown name). A wrong token is charged only to the sender's
-	// address (the route's limit): charging the name would let anyone who
-	// reaches this listener lock an admin out with junk. Failures are
-	// audited in memory and written with the next save, so a known name
-	// costs no more time than an unknown one.
+	// an unknown name). Only a wrong token is charged, to the sender's
+	// address: every admin arrives from 127.0.0.1, so charging every
+	// request there would let junk logins lock the real admins out (red
+	// team H-7), and charging the name would do the same per name. Failures
+	// are audited in memory and written with the next save, so a known name
+	// costs no more time than an unknown one; past the limit they are not
+	// audited, which bounds the memory a flood can use.
 	if subtle.ConstantTimeCompare([]byte(tokenHash), []byte(hashToken(s.cfg.Pepper, "admin:"+req.Token))) != 1 || a == nil {
+		if !s.limiter.allow(limitKey(clientIP(r))+" admin-login-failed", 1) {
+			w.Header().Set("Retry-After", "60")
+			fail(w, http.StatusTooManyRequests, "rate limited")
+			return
+		}
 		if a != nil {
 			s.st.auditLocked(req.Name, "admin.login_failed", "")
 		}
@@ -1212,10 +1219,21 @@ func (s *Server) adminPutRevocations(w http.ResponseWriter, r *http.Request, act
 		fail(w, 400, "not a revocation list signed by a configured root")
 		return
 	}
+	// A self-revocation is always stored, but it locks the root's later
+	// lists out only when its signature was verified: without -roots an
+	// unsigned "root revoked" blob could otherwise lock a root out for good
+	// (red team H-3).
+	verified := len(s.cfg.RootKeys) > 0
 	if old, ok := s.st.d.Revocations[rl.Root]; ok {
 		prev, err := serverlist.PeekRevocations(&old)
+		prevRevoked := false
+		if verified {
+			if p, perr := serverlist.ParseRevocations(&old, s.cfg.RootKeys); perr == nil {
+				prevRevoked = p.RootRevoked
+			}
+		}
 		switch {
-		case err == nil && prev.RootRevoked && !rl.RootRevoked:
+		case prevRevoked && !rl.RootRevoked:
 			fail(w, 409, "this root has revoked itself; no further list replaces that")
 			return
 		case rl.RootRevoked:

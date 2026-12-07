@@ -83,6 +83,9 @@ func weakens(old, s Settings) []string {
 	if (old.AutoConnect && !s.AutoConnect) || (old.AutoConnectUntrusted && !s.AutoConnectUntrusted) {
 		w = append(w, "auto-connect")
 	}
+	if old.AutoReconnect && !s.AutoReconnect {
+		w = append(w, "auto-reconnect")
+	}
 	if old.Multihop && !s.Multihop {
 		w = append(w, "multihop")
 	}

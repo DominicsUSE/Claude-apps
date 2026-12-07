@@ -313,6 +313,13 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 	if c := e.do("GET", "/v1/admin/nodes", op, nil, nil); c != 200 {
 		t.Fatalf("operator list: %d", c)
 	}
+	// Delete and re-add would hand out a new node token (red team H-8).
+	if c := e.do("DELETE", "/v1/admin/nodes/lt-vno-001", op, nil, nil); c != 403 {
+		t.Fatalf("operator delete node: %d", c)
+	}
+	if c := e.do("DELETE", "/v1/admin/nodes/lt-vno-001", own, nil, nil); c != 204 {
+		t.Fatalf("owner delete node: %d", c)
+	}
 }
 
 // Clients must never be sent to loopback, LAN or other non-public node

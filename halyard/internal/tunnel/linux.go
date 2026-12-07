@@ -5,12 +5,15 @@ package tunnel
 import (
 	"bufio"
 	"bytes"
+	"cmp"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -329,6 +332,9 @@ func protectRules(cfg *wgconf.Config, ep netip.AddrPort, opts Options) string {
 		// Without the kill switch IPv6 outside the tunnel is still blocked
 		// (link-local and ND excepted) so a v4-only tunnel cannot leak v6.
 		o.WriteString("meta nfproto ipv6 ip6 daddr != fe80::/10 counter drop comment \"halyard-ipv6\"\n")
+		// Forwarded traffic (containers, VMs, a shared connection) the same
+		// way (red team H-4).
+		f.WriteString("meta nfproto ipv6 ip6 daddr != fe80::/10 counter drop comment \"halyard-ipv6\"\n")
 		// IPv4 too, while the tunnel is up: the routing rules defer to any
 		// more specific route in the main table (suppress_prefixlength 0),
 		// so a rogue DHCP server pushing classless routes (option 121,
@@ -338,6 +344,7 @@ func protectRules(cfg *wgconf.Config, ep netip.AddrPort, opts Options) string {
 		// blocking while disconnected: this table only exists while up.
 		if cfg == nil || fullV4(cfg) {
 			o.WriteString("meta nfproto ipv4 counter drop comment \"halyard-leak\"\n")
+			f.WriteString("meta nfproto ipv4 counter drop comment \"halyard-leak\"\n")
 		}
 	}
 	return fmt.Sprintf(`table inet %[1]s {
@@ -357,7 +364,30 @@ func protectRules(cfg *wgconf.Config, ep netip.AddrPort, opts Options) string {
 `, nftTable, policy, indent(o.String()), indent(i.String()), indent(f.String()))
 }
 
-func fullV4(cfg *wgconf.Config) bool { v4, _ := cfg.FullTunnel(); return v4 }
+// fullV4 reports whether the peer's allowed addresses cover all of IPv4,
+// as 0.0.0.0/0 or split (0.0.0.0/1 + 128.0.0.0/1, as some providers write
+// their configs).
+func fullV4(cfg *wgconf.Config) bool {
+	type span struct{ lo, hi uint64 }
+	var l []span
+	for _, p := range cfg.Peer.AllowedIPs {
+		if !p.Addr().Is4() {
+			continue
+		}
+		b := p.Masked().Addr().As4()
+		lo := uint64(binary.BigEndian.Uint32(b[:]))
+		l = append(l, span{lo, lo + 1<<(32-p.Bits())})
+	}
+	slices.SortFunc(l, func(a, b span) int { return cmp.Compare(a.lo, b.lo) })
+	var end uint64
+	for _, s := range l {
+		if s.lo > end {
+			return false
+		}
+		end = max(end, s.hi)
+	}
+	return end == 1<<32
+}
 
 func blockRules(r BlockRules) string {
 	var o strings.Builder

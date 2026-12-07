@@ -127,4 +127,14 @@ func TestTrustedFileChecksWriteAccess(t *testing.T) {
 	if trustedFile(f) {
 		t.Fatal("a file everyone can write was trusted")
 	}
+	// A conditional allow entry (red team H-2): its layout differs from a
+	// plain allow, so it must not be skipped as harmless.
+	set(`D:P(A;;FA;;;SY)(A;;FA;;;BA)(XA;;FA;;;BU;(Exists WIN://SYSAPPID))`)
+	if trustedFile(f) {
+		t.Fatal("a file with a conditional allow entry for users was trusted")
+	}
+	set("D:P(D;;FA;;;BG)(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)")
+	if !trustedFile(f) {
+		t.Fatal("a deny entry made the file untrusted")
+	}
 }

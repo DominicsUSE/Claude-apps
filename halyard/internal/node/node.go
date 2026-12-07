@@ -529,22 +529,27 @@ func (a *Agent) Sync(ctx context.Context) error {
 		want[k] = p
 	}
 	var cfgs []wgtypes.PeerConfig
-	have := map[wgtypes.Key]bool{}
+	// The addresses each peer on the device has now. A peer already there
+	// is reconfigured when the feed gives it other addresses: checkFeed
+	// only sees one feed, so without this a later feed could move a
+	// device to a new address and give its old one to another key, and
+	// the device would keep both peers listing the old address.
+	have := map[wgtypes.Key]string{}
 	for _, p := range dev.Peers {
-		have[p.PublicKey] = true
+		have[p.PublicKey] = ipsKey(p.AllowedIPs)
 		if _, ok := want[p.PublicKey]; !ok {
 			cfgs = append(cfgs, wgtypes.PeerConfig{PublicKey: p.PublicKey, Remove: true})
 		}
 	}
 	for k, p := range want {
-		if have[k] {
-			continue
-		}
 		var ips []net.IPNet
 		for _, s := range []string{p.IPv4, p.IPv6} {
 			if pf, err := netip.ParsePrefix(s); err == nil {
 				ips = append(ips, net.IPNet{IP: pf.Addr().AsSlice(), Mask: net.CIDRMask(pf.Bits(), pf.Addr().BitLen())})
 			}
+		}
+		if cur, ok := have[k]; ok && cur == ipsKey(ips) {
+			continue
 		}
 		cfgs = append(cfgs, wgtypes.PeerConfig{PublicKey: k, ReplaceAllowedIPs: true, AllowedIPs: ips})
 	}
@@ -587,6 +592,21 @@ func nodeAddr(a netip.Addr) bool {
 // victim's address would receive the victim's return traffic. Every device
 // has at most one IPv4 /32 and one IPv6 /128, inside the tunnel ranges and
 // not one of the node's own; no address or key may appear twice.
+// ipsKey is an order-independent form of a peer's allowed addresses.
+func ipsKey(ips []net.IPNet) string {
+	l := make([]string, 0, len(ips))
+	for _, n := range ips {
+		a, _ := netip.AddrFromSlice(n.IP)
+		ones, _ := n.Mask.Size()
+		if a.Is4In6() && ones <= 32 {
+			a = a.Unmap()
+		}
+		l = append(l, netip.PrefixFrom(a, ones).String())
+	}
+	slices.Sort(l)
+	return strings.Join(l, ",")
+}
+
 func checkFeed(peers []control.PeerEntry) error {
 	keys := map[wgtypes.Key]bool{}
 	addrs := map[netip.Addr]bool{}

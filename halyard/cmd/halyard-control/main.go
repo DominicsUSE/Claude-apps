@@ -113,6 +113,9 @@ func main() {
 			}
 			rootKeys = append(rootKeys, k)
 		}
+		if len(rootKeys) == 0 {
+			log.Print("warning: no -roots given: uploaded revocation lists are stored without checking their signature, and an admin owner session can replace a root's genuine list with a forged one of a higher number")
+		}
 		srv := control.New(control.Config{Pepper: readSecret(*dir + "/pepper"), SigningKey: ed25519.NewKeyFromSeed(seed), OpenRegistration: *open, PeerLease: *lease, RootKeys: rootKeys,
 			AllowPrivateNodeAddresses: *privateNodes}, st)
 		go serveAdmin(*adminListen, srv.Admin(), *cert, *key)

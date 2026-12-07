@@ -3,6 +3,8 @@
 package tunnel
 
 import (
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/wgconf"
+
 	"bytes"
 	"net/netip"
 	"os"
@@ -105,5 +107,39 @@ func TestNoKillSwitchStillDropsRouteLeaks(t *testing.T) {
 	}
 	if strings.Contains(r, "policy drop") {
 		t.Error("kill switch off must not change the chains' policy")
+	}
+	// Forwarded traffic too, after the tunnel and LAN accepts (red team H-4).
+	fwd := r[strings.Index(r, "chain forward"):]
+	fd := strings.Index(fwd, "meta nfproto ipv4 counter drop")
+	if fd < 0 || !strings.Contains(fwd, "halyard-ipv6") {
+		t.Fatalf("no leak drops for forwarded traffic:\n%s", fwd)
+	}
+	for _, before := range []string{"oifname \"" + linuxIfName + "\" accept", "ip daddr 192.168.0.0/16 accept"} {
+		if i := strings.Index(fwd, before); i < 0 || i > fd {
+			t.Errorf("forward: %q must come before the leak drop", before)
+		}
+	}
+}
+
+// A config that splits IPv4 into halves is a full IPv4 tunnel (red team H-4).
+func TestFullV4Split(t *testing.T) {
+	for _, c := range []struct {
+		ips  string
+		want bool
+	}{
+		{"0.0.0.0/0", true},
+		{"0.0.0.0/1,128.0.0.0/1", true},
+		{"128.0.0.0/1,0.0.0.0/2,64.0.0.0/2,::/0", true},
+		{"0.0.0.0/1", false},
+		{"0.0.0.0/1,192.0.0.0/2", false},
+		{"10.0.0.0/8,::/0", false},
+	} {
+		cfg := &wgconf.Config{}
+		for _, p := range strings.Split(c.ips, ",") {
+			cfg.Peer.AllowedIPs = append(cfg.Peer.AllowedIPs, netip.MustParsePrefix(p))
+		}
+		if got := fullV4(cfg); got != c.want {
+			t.Errorf("%s: %v, want %v", c.ips, got, c.want)
+		}
 	}
 }

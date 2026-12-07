@@ -476,7 +476,10 @@ jobs:
 
   attest:
     name: Build provenance
-    # Only binaries that an independent rebuild reproduced are attested.
+    # Runs only when the independent rebuild reproduced the Go binaries
+    # (halyardd.exe, halyard.exe). The installer is attested too, as built
+    # by this workflow, but it is not reproduced: its attestation shows
+    # where it was built, not that anyone rebuilt it.
     needs: [windows, reproducible]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04

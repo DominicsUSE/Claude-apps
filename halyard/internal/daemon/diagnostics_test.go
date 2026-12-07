@@ -84,3 +84,23 @@ func TestRedactLogKeepsHarmlessText(t *testing.T) {
 		t.Errorf("addresses left: %q", got)
 	}
 }
+
+// Address and key spellings the first version missed (red team H-6).
+func TestRedactLogOtherSpellings(t *testing.T) {
+	for in, want := range map[string]string{
+		"server:203.0.113.7":           "server:(address)",
+		"via:2001:db8::1":              "via:(address)",
+		"addr 2001:db8:abcd:12::":      "addr (address)",
+		"prefix 2001:db8:abcd::/48":    "prefix (address)/48",
+		"endpoint [2001:db8::1]:51820": "endpoint [(address)]:51820",
+		"fe80::1%eth0.100":             "(address)",
+		"hexkey 8f2a1c0d9e3b4a5f6c7d8e9fa0b1c2d3e4f5061728394a5b6c7d8e9fa0b1c2d3": "hexkey (key)",
+		"key BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSY":                         "key (key)",
+		"urlsafe yMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5uc=":                    "urlsafe (key)",
+		"open /var/lib/halyard/secrets/device_private_key failed":                 "open /var/lib/halyard/secrets/device_private_key failed",
+	} {
+		if got := redactLog(in); got != want {
+			t.Errorf("redactLog(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

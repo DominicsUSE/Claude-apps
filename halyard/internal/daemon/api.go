@@ -130,11 +130,19 @@ func (d *Daemon) Handler() http.Handler {
 			bad(w, err)
 			return
 		}
+		var what []string
 		if req.Custom {
-			if err := d.allowedWeakening(r, []string{"connecting to a custom configuration"}); err != nil {
-				bad(w, err)
-				return
-			}
+			what = append(what, "connecting to a custom configuration")
+		}
+		// A new connection takes the current tunnel down first; if it then
+		// fails, with the kill switch off, traffic goes out unprotected,
+		// the same as disconnecting (red team H-5).
+		if st := d.Status().State; d.Settings().KillSwitch == "off" && (st == StateConnected || st == StateReconnecting) {
+			what = append(what, "replacing the current connection")
+		}
+		if err := d.allowedWeakening(r, what); err != nil {
+			bad(w, err)
+			return
 		}
 		if err := d.Connect(req.Target, req.Custom); err != nil {
 			bad(w, err)

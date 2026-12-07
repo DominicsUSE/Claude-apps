@@ -178,3 +178,42 @@ func TestProvisionScriptRules(t *testing.T) {
 		}
 	}
 }
+
+// A later feed cannot hand a device's address to another key by moving the
+// device to a new address in the same feed: the device's peer is
+// reconfigured, so no address ends up on two peers (red team H-1).
+func TestFeedTwoStepAddressTakeover(t *testing.T) {
+	e := newLeaseEnv(t)
+	if err := e.sync(); err != nil || e.peers() != 1 {
+		t.Fatalf("first sync: %v", err)
+	}
+	victim := e.cp.feed.Peers[0]
+	e.wait(10 * time.Second)
+	e.cp.mu.Lock()
+	e.cp.feed.Revision = 2
+	e.cp.feed.Peers = []control.PeerEntry{
+		{PublicKey: victim.PublicKey, IPv4: "10.64.9.9/32", IPv6: "fd68:616c::999/128"},
+		{PublicKey: peerKey(), IPv4: victim.IPv4, IPv6: victim.IPv6},
+	}
+	e.cp.mu.Unlock()
+	if err := e.sync(); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, p := range e.wg.peers {
+		for _, n := range p.AllowedIPs {
+			if seen[n.String()]++; seen[n.String()] > 1 {
+				t.Fatalf("%s is on two peers", n.String())
+			}
+		}
+	}
+	if len(seen) != 4 {
+		t.Fatalf("addresses on the device: %v", seen)
+	}
+	// Unchanged peers are not reconfigured on the next sync.
+	e.wait(10 * time.Second)
+	before := len(e.wg.peers)
+	if err := e.sync(); err != nil || len(e.wg.peers) != before {
+		t.Fatalf("resync: %v", err)
+	}
+}

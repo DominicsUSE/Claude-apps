@@ -16,6 +16,12 @@ const writeRights = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | windows
 
 const inheritOnlyACE = 0x08
 
+const (
+	accessDeniedObjectACE         = 6
+	accessDeniedCallbackACE       = 10
+	accessDeniedCallbackObjectACE = 12
+)
+
 var trustedInstaller, _ = windows.StringToSid("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
 
 func privilegedSID(s *windows.SID) bool {
@@ -46,8 +52,17 @@ func AdminOnly(path string) bool {
 		if windows.GetAce(dacl, i, &ace) != nil {
 			return false
 		}
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags&inheritOnlyACE != 0 {
+		if ace.Header.AceFlags&inheritOnlyACE != 0 {
 			continue
+		}
+		switch ace.Header.AceType {
+		case windows.ACCESS_ALLOWED_ACE_TYPE:
+		case windows.ACCESS_DENIED_ACE_TYPE, accessDeniedObjectACE, accessDeniedCallbackACE, accessDeniedCallbackObjectACE:
+			continue // denying never lets anyone write
+		default:
+			// Object and conditional (callback) allow entries have another
+			// layout; rather than parse them, refuse the file.
+			return false
 		}
 		if uint32(ace.Mask)&writeRights == 0 {
 			continue
