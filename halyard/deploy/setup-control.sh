@@ -22,8 +22,11 @@ fi
 install -m 0644 "$(dirname "$0")/halyard-control.service" /etc/systemd/system/
 # journald volatile: the control plane writes no access log, keep it that way.
 install -d /etc/systemd/journald.conf.d
-printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=64M\n' > /etc/systemd/journald.conf.d/halyard.conf
+# Same retention as the nodes: logs in RAM for at most a day.
+printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=64M\nMaxRetentionSec=1day\n' > /etc/systemd/journald.conf.d/halyard.conf
 systemctl restart systemd-journald
+# rsyslog would copy the journal (SSH logins included) to /var/log on disk.
+systemctl disable --now rsyslog 2>/dev/null || true
 systemctl daemon-reload
 systemctl enable --now halyard-control
 echo "Control plane running at https://$HOST"
