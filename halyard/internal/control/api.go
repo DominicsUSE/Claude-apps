@@ -43,11 +43,14 @@ type Config struct {
 	// or a cut-off node stops sooner. Longer: nodes ride out longer
 	// control-plane outages before they drop every client.
 	PeerLease        time.Duration
-	OpenRegistration bool          // allow POST /v1/accounts (test networks; payments come later)
-	MaxDevices       int           // per account
-	ListTTL          time.Duration // how long a signed list stays valid
-	NodeStaleAfter   time.Duration // a node with no heartbeat for this long is hidden
-	DNSv4, DNSv6     string
+	OpenRegistration bool // allow POST /v1/accounts (test networks; payments come later)
+	MaxDevices       int  // per account
+	// MaxAllocsPerDay is how many new tunnel addresses (device adds plus
+	// key rotations) one account may take per UTC day (default 8).
+	MaxAllocsPerDay int
+	ListTTL         time.Duration // how long a signed list stays valid
+	NodeStaleAfter  time.Duration // a node with no heartbeat for this long is hidden
+	DNSv4, DNSv6    string
 	// RootKeys are the offline roots' public keys. When set, revocation
 	// lists are verified before they are stored; without them the control
 	// plane can only read a list's claimed root and number, and an
@@ -77,6 +80,9 @@ type Server struct {
 func New(cfg Config, st *Store) *Server {
 	if cfg.MaxDevices == 0 {
 		cfg.MaxDevices = 5
+	}
+	if cfg.MaxAllocsPerDay == 0 {
+		cfg.MaxAllocsPerDay = 8
 	}
 	if cfg.ListTTL == 0 {
 		cfg.ListTTL = 6 * time.Hour
@@ -407,6 +413,9 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request, id string, a 
 		fail(w, 503, "address space exhausted")
 		return
 	}
+	if !s.takeAllocLocked(w, id) {
+		return
+	}
 	d := &Device{Account: id, Index: s.st.d.NextIndex, Created: today()}
 	s.st.d.NextIndex++
 	s.st.d.Devices[key] = d
@@ -417,6 +426,24 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request, id string, a 
 		return
 	}
 	writeJSON(w, 201, s.view(key, d))
+}
+
+// takeAllocLocked counts one new tunnel address against the account's daily
+// budget, or answers 429 when it is used up. Every add and rotation takes
+// an index that is never reused, so without it a client with many
+// addresses could use up the whole plan. The count is saved with the
+// device change it pays for; only today's counts are kept.
+func (s *Server) takeAllocLocked(w http.ResponseWriter, acct string) bool {
+	if d := today(); s.st.d.AllocDay != d || s.st.d.Allocs == nil {
+		s.st.d.AllocDay, s.st.d.Allocs = d, map[string]int{}
+	}
+	if s.st.d.Allocs[acct] >= s.cfg.MaxAllocsPerDay {
+		w.Header().Set("Retry-After", "3600")
+		fail(w, http.StatusTooManyRequests, fmt.Sprintf("this account added or rotated %d devices today; try again tomorrow", s.cfg.MaxAllocsPerDay))
+		return false
+	}
+	s.st.d.Allocs[acct]++
+	return true
 }
 
 // rotateDevice swaps a device's key and gives it new tunnel addresses from
@@ -460,7 +487,11 @@ func (s *Server) rotateDevice(w http.ResponseWriter, r *http.Request, id string,
 		fail(w, 503, "address space exhausted")
 		return
 	}
+	if !s.takeAllocLocked(w, id) {
+		return
+	}
 	if err := s.st.revokeKeys(old); err != nil {
+		s.st.d.Allocs[id]-- // nothing was allocated
 		fail(w, 500, "internal error")
 		return
 	}
@@ -1270,6 +1301,7 @@ func (s *Server) adminDeleteAccount(w http.ResponseWriter, r *http.Request, acto
 		s.dropDeviceLocked(key)
 	}
 	delete(s.st.d.Accounts, id)
+	delete(s.st.d.Allocs, id)
 	s.st.auditLocked(actor, "account.delete", fmt.Sprintf("%d devices", len(keys)))
 	if err := s.st.save(); err != nil {
 		fail(w, 500, "internal error")

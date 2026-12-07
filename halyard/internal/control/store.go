@@ -83,6 +83,12 @@ type data struct {
 	// root ID; the control plane cannot create or alter them.
 	ListSerial  uint64                           `json:"listSerial"`
 	Revocations map[string]serverlist.SignedBlob `json:"revocations,omitempty"`
+	// Allocs counts the tunnel addresses (device adds and key rotations)
+	// each account took on AllocDay, the current UTC date; the counts are
+	// discarded when the date changes. Addresses are never reused, so
+	// without a budget a client could use up the whole address plan.
+	AllocDay string         `json:"allocDay,omitempty"`
+	Allocs   map[string]int `json:"allocs,omitempty"`
 }
 
 type Store struct {

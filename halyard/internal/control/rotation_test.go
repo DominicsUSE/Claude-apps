@@ -35,6 +35,7 @@ func (e *env) feed() map[string]PeerEntry {
 // out twice, and survives a failed store write.
 func TestRotationNewAddress(t *testing.T) {
 	e := setup(t)
+	e.s.cfg.MaxAllocsPerDay = 1000 // the daily budget is not what this tests
 	var acct map[string]string
 	e.do("POST", "/v1/accounts", "", nil, &acct)
 	auth := "Account " + acct["account"]
@@ -124,6 +125,58 @@ func TestRotationNewAddress(t *testing.T) {
 	e.srvLimiterReset()
 	if c := e.do("PUT", "/v1/devices/"+esc(cur), auth, map[string]string{"publicKey": k2}, nil); c != 200 {
 		t.Fatalf("retry after a failed write: %d", c)
+	}
+}
+
+// Adds and rotations take addresses that are never reused, so each account
+// gets a daily budget of them; it survives a restart and does not touch
+// other accounts (red team A-3).
+func TestAllocationBudgetPerAccount(t *testing.T) {
+	e := setup(t)
+	acct, other := e.newAccount(), e.newAccount()
+	cur := key()
+	if c := e.addDevice(acct, cur); c != 201 {
+		t.Fatalf("add: %d", c)
+	}
+	rotate := func(auth string) int {
+		e.srvLimiterReset() // the per-address limit is not what this tests
+		nk := key()
+		c := e.do("PUT", "/v1/devices/"+esc(cur), auth, map[string]string{"publicKey": nk}, nil)
+		if c == 200 {
+			cur = nk
+		}
+		return c
+	}
+	for i := 1; i < 8; i++ { // the add above was the first of 8
+		if c := rotate(acct); c != 200 {
+			t.Fatalf("rotation %d: %d", i, c)
+		}
+	}
+	if c := rotate(acct); c != 429 {
+		t.Fatalf("9th allocation today: %d, want 429", c)
+	}
+	e.srvLimiterReset()
+	if c := e.addDevice(acct, key()); c != 429 {
+		t.Fatalf("add past the budget: %d, want 429", c)
+	}
+	// A restart does not reset the budget.
+	st, err := OpenStore(e.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.reopen(st)
+	if c := rotate(acct); c != 429 {
+		t.Fatalf("after restart: %d, want 429", c)
+	}
+	// Another account is unaffected.
+	e.srvLimiterReset()
+	if c := e.addDevice(other, key()); c != 201 {
+		t.Fatalf("other account: %d", c)
+	}
+	// A new day starts a new budget.
+	e.st.d.AllocDay = "2000-01-01"
+	if c := rotate(acct); c != 200 {
+		t.Fatalf("next day: %d", c)
 	}
 }
 
