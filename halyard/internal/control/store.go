@@ -94,6 +94,7 @@ type Store struct {
 	// before the store, so restoring store.json from an older backup (or
 	// any rollback of it) cannot bring a revoked key back.
 	revoked map[string]bool
+	saves   int // successful writes of the store, for tests
 }
 
 func (s *Store) revokedPath() string { return s.path + ".revoked-keys" }
@@ -234,7 +235,11 @@ func (s *Store) save() error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	if err := os.Rename(tmp, s.path); err != nil {
+		return err
+	}
+	s.saves++
+	return nil
 }
 
 func today() string { return time.Now().UTC().Format("2006-01-02") }
@@ -267,6 +272,17 @@ func (s *Store) auditLocked(actor, action, target string) {
 	e := AuditEntry{Time: time.Now().UTC().Truncate(time.Second), Actor: actor, Action: action, Target: target, Prev: prev}
 	e.Hash = auditHash(e)
 	s.d.Audit = append(s.d.Audit, e)
+}
+
+// auditCollapsedLocked is auditLocked for events a node can repeat at will:
+// the same event right after itself adds nothing and is not recorded again.
+func (s *Store) auditCollapsedLocked(actor, action, target string) {
+	if n := len(s.d.Audit); n > 0 {
+		if l := s.d.Audit[n-1]; l.Actor == actor && l.Action == action && l.Target == target {
+			return
+		}
+	}
+	s.auditLocked(actor, action, target)
 }
 
 func auditHash(e AuditEntry) string {

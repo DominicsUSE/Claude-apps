@@ -62,9 +62,12 @@ type Server struct {
 	cfg       Config
 	st        *Store
 	limiter   *limiter
-	logins    *limiter       // failed admin logins, per name
-	mux       *http.ServeMux // public: clients and nodes
-	adminMux  *http.ServeMux // private: administrators only, see Admin
+	logins    *limiter // admin TOTP attempts, per name
+	nodes     *limiter // node requests, per node token
+	now       func() time.Time
+	addrMoved map[string]time.Time // node ID -> last accepted address change (memory only)
+	mux       *http.ServeMux       // public: clients and nodes
+	adminMux  *http.ServeMux       // private: administrators only, see Admin
 	listMu    sync.Mutex
 	cached    []byte
 	cacheAt   time.Time
@@ -85,7 +88,7 @@ func New(cfg Config, st *Store) *Server {
 	if cfg.DNSv4 == "" {
 		cfg.DNSv4, cfg.DNSv6 = "10.64.0.1", "fd68:616c::1"
 	}
-	s := &Server{cfg: cfg, st: st, limiter: newLimiter(), logins: newLimiter(), mux: http.NewServeMux(), adminMux: http.NewServeMux()}
+	s := &Server{cfg: cfg, st: st, limiter: newLimiter(), logins: newLimiter(), nodes: newLimiter(), now: time.Now, addrMoved: map[string]time.Time{}, mux: http.NewServeMux(), adminMux: http.NewServeMux()}
 	r := s.mux.HandleFunc
 	a := s.adminMux.HandleFunc
 	r("GET /v1/relays", s.limit(10, s.relays))
@@ -94,8 +97,8 @@ func New(cfg Config, st *Store) *Server {
 	r("POST /v1/devices", s.limit(2, s.account(s.addDevice)))
 	r("PUT /v1/devices/{key}", s.limit(2, s.account(s.rotateDevice)))
 	r("DELETE /v1/devices/{key}", s.limit(5, s.account(s.removeDevice)))
-	r("GET /v1/node/peers", s.node(s.nodePeers))
-	r("POST /v1/node/heartbeat", s.node(s.nodeHeartbeat))
+	r("GET /v1/node/peers", s.node(30, 10, s.nodePeers))
+	r("POST /v1/node/heartbeat", s.node(12, 5, s.nodeHeartbeat))
 	a("POST /v1/admin/session", s.limit(1, s.adminLogin))
 	a("GET /v1/admin/nodes", s.admin("auditor", s.adminListNodes))
 	a("POST /v1/admin/nodes", s.admin("operator", s.adminAddNode))
@@ -525,7 +528,10 @@ func (s *Server) dropDeviceLocked(key string) {
 
 type nodeHandler func(w http.ResponseWriter, r *http.Request, n *Node)
 
-func (s *Server) node(h nodeHandler) http.HandlerFunc {
+// node authenticates a node token and limits each token to perMin requests
+// a minute on the route (with the given burst), so one token cannot flood
+// the store lock, the disk or the audit log.
+func (s *Server) node(perMin, burst float64, h nodeHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || tok == "" {
@@ -548,7 +554,12 @@ func (s *Server) node(h nodeHandler) http.HandlerFunc {
 		for _, n := range s.st.d.Nodes {
 			if subtle.ConstantTimeCompare([]byte(n.TokenHash), []byte(th)) == 1 {
 				found = true
-				h(rec, r, n)
+				if s.nodes.take(th+" "+r.Pattern, perMin, burst) {
+					h(rec, r, n)
+				} else {
+					rec.Header().Set("Retry-After", "5")
+					fail(rec, http.StatusTooManyRequests, "rate limited")
+				}
 				break
 			}
 		}
@@ -664,6 +675,8 @@ type Heartbeat struct {
 	IPv6 string `json:"ipv6,omitempty"`
 }
 
+const addressChangeInterval = 5 * time.Minute
+
 func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request, n *Node) {
 	var hb Heartbeat
 	if err := readJSON(r, &hb); err != nil || hb.Load < 0 || hb.Load > 100 || hb.Peers < 0 {
@@ -683,25 +696,31 @@ func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request, n *Node) 
 			// machine. Either way clients must not be sent to the new key
 			// until an operator has looked: the node is disabled and needs
 			// a new certificate (which pins the key) and node-patch enabled.
-			s.st.auditLocked("node:"+n.ID, "node.key_changed_disabled", n.ID)
+			s.st.auditCollapsedLocked("node:"+n.ID, "node.key_changed_disabled", n.ID)
 			n.Enabled = false
 		}
 		n.PublicKey = key
 		s.invalidateList()
 		s.st.save()
 	}
-	if n.DynamicAddress && hb.IPv4 != "" && hb.IPv4 != n.IPv4 {
+	if n.DynamicAddress {
+		v4, v6 := n.IPv4, n.IPv6
 		if ip, err := netip.ParseAddr(hb.IPv4); err == nil && ip.Is4() && publicAddr(ip, s.cfg.AllowPrivateNodeAddresses) {
-			s.st.auditLocked("node:"+n.ID, "node.address_changed", n.ID)
-			n.IPv4 = hb.IPv4
-			s.invalidateList()
-			s.st.save()
+			v4 = hb.IPv4
 		}
-	}
-	if n.DynamicAddress && hb.IPv6 != "" && hb.IPv6 != n.IPv6 {
 		if ip, err := netip.ParseAddr(hb.IPv6); err == nil && ip.Is6() && !ip.Is4In6() && publicAddr(ip, s.cfg.AllowPrivateNodeAddresses) {
-			s.st.auditLocked("node:"+n.ID, "node.address_changed", n.ID)
-			n.IPv6 = hb.IPv6
+			v6 = hb.IPv6
+		}
+		// At most one address change per node every 5 minutes: a home
+		// connection gets a new address now and then, not every heartbeat.
+		// Changes inside the window keep the old address, with no write and
+		// no audit entry, so a flapping (or hostile) node cannot flood the
+		// disk or the audit log.
+		now := s.now()
+		if (v4 != n.IPv4 || v6 != n.IPv6) && now.Sub(s.addrMoved[n.ID]) >= addressChangeInterval {
+			s.addrMoved[n.ID] = now
+			n.IPv4, n.IPv6 = v4, v6
+			s.st.auditCollapsedLocked("node:"+n.ID, "node.address_changed", n.ID)
 			s.invalidateList()
 			s.st.save()
 		}

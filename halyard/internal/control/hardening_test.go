@@ -1,6 +1,8 @@
 package control
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -204,6 +206,64 @@ func TestLimiterFullTableAdmitsNewcomer(t *testing.T) {
 }
 
 func (e *env) srvLimiterReset() { e.s.limiter = newLimiter() }
+
+// A node token flapping its reported address cannot flood the audit log or
+// the disk: heartbeats are rate limited per token, and an address change is
+// accepted at most once per node every 5 minutes (red team A-5).
+func TestFlappingHeartbeatsBounded(t *testing.T) {
+	e := setup(t)
+	own := adminSession(t, e, "alice", "owner")
+	var created map[string]string
+	e.do("POST", "/v1/admin/nodes", own, map[string]any{"id": "lt-vno-001", "country": "LT", "physicalCountry": "LT", "countryName": "Lithuania", "city": "Vilnius", "ipv4": "203.0.113.10", "port": 51820, "provider": "Home", "ownership": "home"}, &created)
+	e.do("PATCH", "/v1/admin/nodes/lt-vno-001", own, map[string]any{"dynamicAddress": true}, nil)
+	auth := "Bearer " + created["nodeToken"]
+	nk := key()
+	addrChanges := func() (n int) {
+		for _, a := range e.st.d.Audit {
+			if a.Action == "node.address_changed" {
+				n++
+			}
+		}
+		return n
+	}
+	saves := e.st.saves
+	ok, limited := 0, 0
+	for i := 0; i < 1000; i++ {
+		switch e.do("POST", "/v1/node/heartbeat", auth, Heartbeat{PublicKey: nk, Healthy: true, IPv4: fmt.Sprintf("198.51.100.%d", 1+i%2)}, nil) {
+		case 204:
+			ok++
+		case 429:
+			limited++
+		}
+	}
+	if ok > 6 || ok+limited != 1000 {
+		t.Fatalf("%d heartbeats accepted, %d limited", ok, limited)
+	}
+	if n, s := addrChanges(), e.st.saves-saves; n > 1 || s > 3 {
+		t.Fatalf("over HTTP: %d address-change audit entries, %d store writes", n, s)
+	}
+
+	// Past the per-token limit (one heartbeat a second for 1000 seconds),
+	// changes still land at most once every 5 minutes, and repeated ones
+	// collapse into one audit entry.
+	now := time.Now()
+	e.s.now = func() time.Time { return now }
+	saves = e.st.saves
+	e.st.mu.Lock()
+	n := e.st.d.Nodes["lt-vno-001"]
+	for i := 0; i < 1000; i++ {
+		now = now.Add(time.Second)
+		b, _ := json.Marshal(Heartbeat{PublicKey: nk, Healthy: true, IPv4: fmt.Sprintf("198.51.100.%d", 1+i%2)})
+		e.s.nodeHeartbeat(httptest.NewRecorder(), httptest.NewRequest("POST", "/v1/node/heartbeat", bytes.NewReader(b)), n)
+	}
+	e.st.mu.Unlock()
+	if s := e.st.saves - saves; s > 5 {
+		t.Fatalf("%d store writes for 1000 flapping heartbeats", s)
+	}
+	if n := addrChanges(); n > 1 {
+		t.Fatalf("%d address-change audit entries", n)
+	}
+}
 
 // wrongTOTP is a six-digit code that none of the accepted steps produce.
 func wrongTOTP(secret string) string {
