@@ -16,7 +16,7 @@ import (
 // until an operator re-enables it.
 func TestHeartbeatKeyChangeDisablesNode(t *testing.T) {
 	e := setup(t)
-	op := adminSession(t, e, "ops", "operator")
+	op := adminSession(t, e, "ops", "owner")
 	var created map[string]string
 	e.do("POST", "/v1/admin/nodes", op, map[string]any{"id": "lt-vno-001", "country": "LT", "physicalCountry": "LT", "countryName": "Lithuania", "city": "Vilnius", "ipv4": "203.0.113.10", "port": 51820, "provider": "Example"}, &created)
 	auth := "Bearer " + created["nodeToken"]

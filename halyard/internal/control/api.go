@@ -97,13 +97,13 @@ func New(cfg Config, st *Store) *Server {
 	a("GET /v1/admin/nodes", s.admin("auditor", s.adminListNodes))
 	a("POST /v1/admin/nodes", s.admin("operator", s.adminAddNode))
 	a("PATCH /v1/admin/nodes/{id}", s.admin("operator", s.adminPatchNode))
-	a("POST /v1/admin/nodes/{id}/token", s.admin("operator", s.adminRotateNodeToken))
+	a("POST /v1/admin/nodes/{id}/token", s.admin("owner", s.adminRotateNodeToken))
 	a("DELETE /v1/admin/nodes/{id}", s.admin("operator", s.adminDeleteNode))
 	a("POST /v1/admin/accounts", s.admin("operator", s.adminCreateAccount))
-	a("POST /v1/admin/accounts/delete", s.admin("operator", s.adminDeleteAccount))
+	a("POST /v1/admin/accounts/delete", s.admin("owner", s.adminDeleteAccount))
 	a("POST /v1/admin/devices/revoke", s.admin("operator", s.adminRevokeDevice))
 	a("PUT /v1/admin/planned/{id}", s.admin("operator", s.adminPutPlanned))
-	a("PUT /v1/admin/revocations", s.admin("operator", s.adminPutRevocations))
+	a("PUT /v1/admin/revocations", s.admin("owner", s.adminPutRevocations))
 	a("DELETE /v1/admin/planned/{id}", s.admin("operator", s.adminDeletePlanned))
 	a("GET /v1/admin/audit", s.admin("auditor", s.adminAudit))
 	r("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
@@ -829,6 +829,11 @@ func (s *Server) admin(minRole string, h adminHandler) http.HandlerFunc {
 	}
 }
 
+func (s *Server) isOwnerLocked(name string) bool {
+	a := s.st.d.Admins[name]
+	return a != nil && a.Role == "owner"
+}
+
 func (s *Server) adminListNodes(w http.ResponseWriter, r *http.Request, _ string) {
 	type nv struct {
 		*Node
@@ -990,6 +995,17 @@ func (s *Server) adminPatchNode(w http.ResponseWriter, r *http.Request, actor st
 			fail(w, 400, err.Error())
 			return
 		}
+	}
+	// Sending clients to a machine is the owner's decision: enabling a
+	// node, changing where it is (address, port, key) or letting it report
+	// its own address. Operators keep routine work, including disabling.
+	if !s.isOwnerLocked(actor) && ((patch.Enabled != nil && *patch.Enabled && !n.Enabled) ||
+		(patch.DynamicAddress != nil && *patch.DynamicAddress && !n.DynamicAddress) ||
+		updated.IPv4 != n.IPv4 || updated.IPv6 != n.IPv6 || updated.Port != n.Port || updated.PublicKey != n.PublicKey) {
+		fail(w, 403, "only an owner can enable a node, change its address or key, or allow a dynamic address")
+		return
+	}
+	if len(fields) > 0 {
 		n.Server = updated
 		s.st.auditLocked(actor, "node.update", n.ID)
 	}

@@ -22,7 +22,7 @@ func bogusRevocations(root ed25519.PublicKey, n uint64) serverlist.SignedBlob {
 // self-revocation (red team B-2/A-2).
 func TestSelfRevocationAlwaysStored(t *testing.T) {
 	e := setup(t)
-	sess := adminSession(t, e, "opera", "operator")
+	sess := adminSession(t, e, "opera", "owner")
 	pub, priv, _ := ed25519.GenerateKey(nil)
 	if c := e.do("PUT", "/v1/admin/revocations", sess, bogusRevocations(pub, ^uint64(0)), nil); c != 204 {
 		t.Fatalf("setup upload: %d", c)
@@ -48,7 +48,7 @@ func TestRevocationsVerifiedWithRootKeys(t *testing.T) {
 	s := New(Config{Pepper: []byte("test-pepper-0123456789"), SigningKey: lpriv, RootKeys: []ed25519.PublicKey{pub}}, e.st)
 	e.adm = httptest.NewServer(s.Admin())
 	t.Cleanup(e.adm.Close)
-	sess := adminSession(t, e, "opera", "operator")
+	sess := adminSession(t, e, "opera", "owner")
 	if c := e.do("PUT", "/v1/admin/revocations", sess, bogusRevocations(pub, ^uint64(0)), nil); c != 400 {
 		t.Fatalf("unsigned list with pinned roots: %d", c)
 	}

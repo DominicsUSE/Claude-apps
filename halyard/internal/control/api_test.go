@@ -163,7 +163,7 @@ func adminSession(t *testing.T, e *env, name, role string) string {
 
 func TestNodesOnlyListedWhenEnabledAndHealthy(t *testing.T) {
 	e := setup(t)
-	op := adminSession(t, e, "ops", "operator")
+	op := adminSession(t, e, "ops", "owner")
 	node := map[string]any{"id": "lt-vno-001", "country": "LT", "physicalCountry": "LT", "countryName": "Lithuania", "city": "Vilnius", "ipv4": "203.0.113.10", "port": 51820, "provider": "Example Hosting UAB"}
 	var created map[string]string
 	if c := e.do("POST", "/v1/admin/nodes", op, node, &created); c != 201 {
@@ -264,9 +264,56 @@ func TestRBACAndAudit(t *testing.T) {
 	}
 }
 
-func TestUnlistedPlannedAndDynamicAddress(t *testing.T) {
+// Decisions that send clients somewhere or destroy data are the owner's;
+// operators keep routine work (red team A-9).
+func TestOwnerOnlyRoutes(t *testing.T) {
 	e := setup(t)
 	op := adminSession(t, e, "ops", "operator")
+	e.srvLimiterReset()
+	own := adminSession(t, e, "alice", "owner")
+	node := map[string]any{"id": "lt-vno-001", "country": "LT", "physicalCountry": "LT", "countryName": "Lithuania", "city": "Vilnius", "ipv4": "203.0.113.10", "port": 51820, "provider": "Example"}
+	if c := e.do("POST", "/v1/admin/nodes", op, node, nil); c != 201 {
+		t.Fatalf("operator add node: %d", c)
+	}
+	var acct map[string]string
+	e.do("POST", "/v1/admin/accounts", op, nil, &acct)
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	now := time.Now()
+	revs, _ := serverlist.SignRevocations(serverlist.Revocations{Number: 1, IssuedAt: now.Unix(), Expires: now.AddDate(0, 1, 0).Unix()}, priv)
+	ownerOnly := []struct {
+		method, path string
+		body         any
+		ok           int
+	}{
+		{"PATCH", "/v1/admin/nodes/lt-vno-001", map[string]any{"enabled": true}, 200},
+		{"PATCH", "/v1/admin/nodes/lt-vno-001", map[string]any{"ipv4": "198.51.100.20"}, 200},
+		{"PATCH", "/v1/admin/nodes/lt-vno-001", map[string]any{"port": 51900}, 200},
+		{"PATCH", "/v1/admin/nodes/lt-vno-001", map[string]any{"publicKey": key()}, 200},
+		{"PATCH", "/v1/admin/nodes/lt-vno-001", map[string]any{"dynamicAddress": true}, 200},
+		{"POST", "/v1/admin/nodes/lt-vno-001/token", nil, 200},
+		{"PUT", "/v1/admin/revocations", revs, 204},
+		{"POST", "/v1/admin/accounts/delete", map[string]string{"Account": acct["account"]}, 204},
+	}
+	for _, r := range ownerOnly {
+		if c := e.do(r.method, r.path, op, r.body, nil); c != 403 {
+			t.Errorf("operator %s %s %v: %d, want 403", r.method, r.path, r.body, c)
+		}
+		if c := e.do(r.method, r.path, own, r.body, nil); c != r.ok {
+			t.Errorf("owner %s %s %v: %d, want %d", r.method, r.path, r.body, c, r.ok)
+		}
+	}
+	// Routine work stays with operators.
+	if c := e.do("PATCH", "/v1/admin/nodes/lt-vno-001", op, map[string]any{"enabled": false, "city": "Kaunas"}, nil); c != 200 {
+		t.Fatalf("operator disable and rename: %d", c)
+	}
+	if c := e.do("GET", "/v1/admin/nodes", op, nil, nil); c != 200 {
+		t.Fatalf("operator list: %d", c)
+	}
+}
+
+func TestUnlistedPlannedAndDynamicAddress(t *testing.T) {
+	e := setup(t)
+	op := adminSession(t, e, "ops", "owner")
 	node := map[string]any{"id": "lt-vno-001", "country": "LT", "physicalCountry": "LT", "countryName": "Lithuania", "city": "Vilnius", "ipv4": "203.0.113.10", "port": 51820, "provider": "Home connection", "ownership": "home"}
 	var created map[string]string
 	if c := e.do("POST", "/v1/admin/nodes", op, node, &created); c != 201 {
@@ -327,7 +374,7 @@ func TestUnlistedPlannedAndDynamicAddress(t *testing.T) {
 
 func TestAdminAccounts(t *testing.T) {
 	e := setup(t)
-	op := adminSession(t, e, "ops", "operator")
+	op := adminSession(t, e, "ops", "owner")
 	var acct map[string]string
 	if c := e.do("POST", "/v1/admin/accounts", op, nil, &acct); c != 201 || len(acct["account"]) != 16 {
 		t.Fatalf("create: %d %v", c, acct)
