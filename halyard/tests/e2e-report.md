@@ -1,6 +1,6 @@
 # Halyard end-to-end test report
 
-Run: 2026-12-07 09:42 UTC on Linux 6.18.44-fc-v1300. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
+Run: 2026-12-07 10:06 UTC on Linux 6.18.44-fc-v1300. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
 
 **83 passed, 0 failed, 2 skipped.**
 
