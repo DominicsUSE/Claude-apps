@@ -64,7 +64,9 @@ root.
    in use; servers without a valid root certificate dropped.
 3. **Device key.** Created on first use in the OS key store; the public key is registered
    with the control plane, which assigns tunnel addresses.
-4. **Choice.** Up to three candidates ranked by `latency × (1 + 2·(load/100)²) + loss + recent
+4. **Choice.** For quick connect or a country/city, the candidates of that choice are probed
+   (UDP, from your real IP) before connecting; an explicitly chosen server and a multihop
+   exit are not probed. Up to three candidates ranked by `latency × (1 + 2·(load/100)²) + loss + recent
    failures` (+ a small penalty for virtual locations, a bonus for favorites). Servers at 95%+
    load, or not measurable, are skipped.
 5. **Tunnel.** WireGuard is configured (Windows: WireGuardNT through the embeddable tunnel
@@ -111,6 +113,11 @@ issue time and duration (default 10 minutes, at most 1 hour). The node takes the
 "when I sent the request + duration" on its monotonic clock, renews every sync, and removes
 every peer when the deadline passes or when it starts.
 
+Before applying a feed the node checks it (`checkFeed`): every key at most once, and each
+peer at most one IPv4 /32 and one IPv6 /128 inside the tunnel ranges, never one of the
+node's own addresses, no address twice. A feed that fails is refused whole, so a compromised
+control plane cannot give one peer another device's address and receive its return traffic.
+
 ## Recovery data
 
 - `store.json.revoked-keys` (control plane): append-only SHA-256 of every removed or replaced
@@ -127,12 +134,21 @@ runs in a separate service created on demand from a DPAPI-encrypted config, usin
 WireGuard project's own embeddable tunnel code (WireGuardNT driver plus its WFP firewall).
 The "blocked" state uses a WFP dynamic session owned by the service. Limitation: dynamic
 sessions vanish when the owning process exits.
+The installer writes `halyard.json` through `halyardd install-config`, which first secures
+`%ProgramData%\Halyard` (SYSTEM and Administrators full control, users list and read the
+folder only; planted junctions and user-owned files removed) and accepts the result only if
+no non-administrator can write it. The tunnel service's folder `<state>\tunnel` is
+SYSTEM/Administrators only, and its log (`log.bin`) is deleted at start and after every
+disconnect. If another process holds the pipe name, the service keeps the block in place and
+retries with backoff instead of exiting.
 
 **Linux.** wireguard-go on interface `halyard0`, packets marked 51820 and routed through table
 51820. nftables: table `inet halyard` (protection while connected) and `inet halyard_block`
 (the blocked state). Rules are replaced atomically and persist if the service dies. DNS is
 set through `resolvectl` or by rewriting `/etc/resolv.conf` with a backup that is restored,
-including after a crash.
+including after a crash. With the kill switch off, the connected table still drops IPv6
+outside the tunnel and, for a full IPv4 tunnel, IPv4 outside it (`halyard-leak`), so DHCP
+classless routes (option 121) cannot pull traffic out of the tunnel.
 
 **macOS (future).** The daemon, control plane protocol and selection logic are platform
 independent; a backend implementing `tunnel.Backend` (Up, Down, Stats, Block, Unblock,

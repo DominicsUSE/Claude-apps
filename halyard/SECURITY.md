@@ -71,7 +71,11 @@ Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
 - Admins: role-based (owner, operator, auditor), token **and** TOTP (RFC 6238, replay
   protected), 15-minute sessions, every action in a hash-chained audit log that is verified
   on start. Admins are created and removed (`admin-remove`) only from the server's command
-  line.
+  line. Root keys and revocation lists are owner-only routes. Admin requests must carry
+  `Content-Type: application/json` and a loopback `Host` (no cross-site form posts or DNS
+  rebinding from a browser on the server).
+- With `-roots` (the base64 root public keys) the control plane verifies uploaded revocation
+  lists before storing them, and always stores a root's own self-revocation.
 - Rate limiting on every public endpoint; request size limits; strict JSON decoding;
   `Cache-Control: no-store` on every response.
 - No access log; Go's server error log is discarded because it prints client IPs.
@@ -183,6 +187,11 @@ code signing, and it says nothing about whether that commit is safe.
 - Windows filters before the Base Filtering Engine starts (WFP boot-time filters): the gap
   from early boot until BFE runs is not covered.
 - RAM-only servers ([PRIVACY.md](PRIVACY.md#ram-only-servers)).
+- Open red team findings ([RED_TEAM_FINDINGS.md](RED_TEAM_FINDINGS.md)): server addresses
+  and ports are not in the root certificate (A-11/B-6); key rotation can be linked by
+  comparing node peer feeds (F-1); the control plane sees when an account connects (F-5);
+  the control plane hostname is visible in DNS and TLS SNI (F-11); Linux "Always" does not
+  survive a reboot (D-10); Windows connect has never been tested end to end in CI (C2-3).
 - Remote attestation of what a server runs: today nobody outside can verify a server's
   software or that its retention settings are in effect.
 

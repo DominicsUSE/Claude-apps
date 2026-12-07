@@ -125,6 +125,26 @@ gitleaks: all pass in CI. govulncheck could not run locally (its database host i
 reachable from the build machine); in CI it found standard-library vulnerabilities in Go
 1.26.0, fixed by requiring 1.26.11.
 
+## Red team (December 2026) additions, with evidence labels
+
+Regression tests for the findings in [RED_TEAM_FINDINGS.md](../RED_TEAM_FINDINGS.md). Each
+one was run against the code before its fix where that was practical and failed there.
+Labels as above, plus **real Linux** (this development container, root, network namespaces)
+and **not run**.
+
+| Area | Tests | Evidence |
+| --- | --- | --- |
+| Trust (A-1, B-1, B-3, B-4) | `TestRootSelfRevocationBeatsHigherNumber`, `TestNodeSerialIsPerRoot`, `TestRevokedRootCannotPoisonNodeSerial`, `TestImplausibleSerialRefused` | unit-tested (Linux and Windows CI); failed before the fix |
+| Revocation upload (A-2, B-2) | `TestSelfRevocationAlwaysStored`, `TestRevocationsVerifiedWithRootKeys` | unit-tested |
+| Root tool counters (B-5) | `TestCounterSurvivesRestore`; `tests/offline-tools.sh` | unit-tested; integration-tested (real binaries) |
+| Control plane abuse (A-3 to A-9, A-14, F-2, F-3) | `TestLimiterForgetsIdleClients`, `TestLimiterFullTableAdmitsNewcomer`, `TestAdminLoginConcurrentAttemptsBounded`, `TestAdminLoginWrongTokenDoesNotLockName`, `TestAdminRefusesCrossSiteRequests`, `TestOwnerOnlyRoutes`, `TestNodeAddressMustBePublic`, `TestFlappingHeartbeatsBounded`, `TestAllocationBudgetPerAccount`, `TestUnlistedPlannedAndDynamicAddress`, `TestPublishedLoadCoarse`, `TestListRegenerationDoesNotRewriteStore` | unit-tested; the e2e suite runs against the stricter admin API |
+| Node (A-10, D-1, D-3 to D-7) | `TestFeedWithForeignAddressRefused`, `TestFeedOrdinaryAccepted`, `TestHomePrefixes6`, `TestTunnelEchoLimitPerAddress`, `TestSpeedServerTimeouts`, `TestSpeedServerClosesStalledConnections`, `TestLimitListener`, `TestOnLinkRefreshedOnRenewal`, `TestProvisionScriptRules` | unit-tested. The router-WAN hole (D-1, IPv4) was reproduced in network namespaces (real Linux); the fix is checked by the ruleset test, not re-run in namespaces |
+| Client (A-11 partial, A-15, D-2, F-4, F-6) | `TestBlockServerEndpointsUDPOnly`, `TestDeviceAddressChecked`, `TestConnectRefusesForeignDeviceAddress`, `TestNoKillSwitchStillDropsRouteLeaks`, `TestProbeOnlyCandidates`, `TestNoProbeForExplicitServer`, `TestDiagnosticLogRedactsControlPlaneErrors`, `TestRedactLogKeepsHarmlessText` | unit-tested. The DHCP option 121 leak (D-2) was reproduced in network namespaces (real Linux); the fix is checked by the ruleset test, not re-run in namespaces |
+| Windows local (C-1 to C-3, C2-x) | `TestCustomImportNeedsAdminOnWindows`, `TestProtectionLockCoversEveryRoute`, `TestTrustedFileChecksWriteAccess`, `TestListenIPCWaitsForSquattedPipe`, `TestTunnelConfigSavesInFreshStateDir`; CI smoke steps "install-config ACL" and "state files hidden from ordinary users" | real Windows machine (GitHub runner). The tunnel test skips its last step when the runner refuses the SYSTEM owner |
+| Desktop (C2-x, F-8, G-10) | `electron fuses lock the executable…`, `elevated import command keeps file names out of the script`, `notifications never name the server, city or country`, `recovery guide is packaged`; `node check-fuses.js` on the packaged app | unit-tested (node); real Windows machine for the fuse check |
+| Supply chain (G-1, G-2, G-6, G-7) | CI: PR artifacts named `UNTRUSTED-pull-request-build`, attestation needs the reproducible job, empty hashes fail the compare, link-time values validated | CI configuration; observed on GitHub runs |
+| A real Windows VPN connection (C2-3) | none | not run: CI does not connect, and no Windows machine with a server was available |
+
 ## What was not tested, and why
 
 | Not tested | Why | Risk |
