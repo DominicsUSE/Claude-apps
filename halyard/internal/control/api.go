@@ -47,6 +47,11 @@ type Config struct {
 	ListTTL          time.Duration // how long a signed list stays valid
 	NodeStaleAfter   time.Duration // a node with no heartbeat for this long is hidden
 	DNSv4, DNSv6     string
+	// RootKeys are the offline roots' public keys. When set, revocation
+	// lists are verified before they are stored; without them the control
+	// plane can only read a list's claimed root and number, and an
+	// unverifiable upload could take the place of a genuine list.
+	RootKeys []ed25519.PublicKey
 }
 
 type Server struct {
@@ -985,9 +990,10 @@ func (s *Server) adminDeleteNode(w http.ResponseWriter, r *http.Request, actor s
 	w.WriteHeader(204)
 }
 
-// adminPutRevocations stores a root-signed revocation list for clients. The
-// control plane cannot verify or change it; it only keeps the newest per
-// root, so an operator mistake cannot replace a newer list with an older one.
+// adminPutRevocations stores a root-signed revocation list for clients. With
+// RootKeys configured it verifies the signature; it never changes a list. It
+// keeps the newest per root, so an operator mistake cannot replace a newer
+// list with an older one, except that a root's self-revocation always wins.
 func (s *Server) adminPutRevocations(w http.ResponseWriter, r *http.Request, actor string) {
 	defer s.invalidateList()
 	var b serverlist.SignedBlob
@@ -995,13 +1001,28 @@ func (s *Server) adminPutRevocations(w http.ResponseWriter, r *http.Request, act
 		fail(w, 400, "invalid request")
 		return
 	}
-	rl, err := serverlist.PeekRevocations(&b)
+	var rl *serverlist.Revocations
+	var err error
+	if len(s.cfg.RootKeys) > 0 {
+		rl, err = serverlist.ParseRevocations(&b, s.cfg.RootKeys)
+	} else {
+		rl, err = serverlist.PeekRevocations(&b)
+	}
 	if err != nil || rl.Root == "" {
-		fail(w, 400, "not a revocation list")
+		fail(w, 400, "not a revocation list signed by a configured root")
 		return
 	}
 	if old, ok := s.st.d.Revocations[rl.Root]; ok {
-		if prev, err := serverlist.PeekRevocations(&old); err == nil && prev.Number >= rl.Number {
+		prev, err := serverlist.PeekRevocations(&old)
+		switch {
+		case err == nil && prev.RootRevoked && !rl.RootRevoked:
+			fail(w, 409, "this root has revoked itself; no further list replaces that")
+			return
+		case rl.RootRevoked:
+			// A root's self-revocation is always stored, whatever the
+			// number of the list it replaces (which a stolen root key
+			// could have set to the maximum).
+		case err == nil && prev.Number >= rl.Number:
 			fail(w, 409, "a revocation list with the same or a higher number is already stored")
 			return
 		}

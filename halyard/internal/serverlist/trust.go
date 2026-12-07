@@ -253,8 +253,23 @@ type TrustState struct {
 	ListGeneratedAt time.Time             `json:"listGeneratedAt"`
 	Revocations     map[string]SignedBlob `json:"revocations,omitempty"` // newest accepted, by root ID
 	RevokedRoots    map[string]bool       `json:"revokedRoots,omitempty"`
-	NodeSerial      map[string]uint64     `json:"nodeSerial,omitempty"` // highest accepted, by server ID
+	// NodeSerial is the highest certificate serial accepted per root and
+	// server ("rootID|serverID"). Serials are numbered per root, so a
+	// floor shared between roots would refuse a new root's first
+	// certificates after a rotation, and let a compromised root (serial
+	// near the maximum) block a server's certificates from every other
+	// root for good. Entries in the older per-server format are dropped.
+	NodeSerial map[string]uint64 `json:"nodeSerial,omitempty"`
 }
+
+func nodeSerialKey(root, id string) string { return root + "|" + id }
+
+// maxSerialAhead is how far a list's serial may run ahead of its own
+// GeneratedAt in milliseconds. The control plane uses max(previous+1, now in
+// ms), so honest serials stay at or just above that; a serial near the
+// maximum (from a stolen list key) would otherwise make every later list
+// look like a rollback for good.
+const maxSerialAhead = 24 * 60 * 60 * 1000
 
 // ErrRollback is returned for a list older than one already accepted.
 var ErrRollback = errors.New("server list is older than the one already in use (possible replay)")
@@ -262,6 +277,9 @@ var ErrRollback = errors.New("server list is older than the one already in use (
 // CheckFresh refuses a list that goes backwards and records it otherwise.
 // Call it only after the list's signature has been verified.
 func (st *TrustState) CheckFresh(l *List) error {
+	if ms := l.GeneratedAt.UnixMilli(); ms > 0 && l.Serial > uint64(ms)+maxSerialAhead {
+		return fmt.Errorf("server list serial %d is implausibly far ahead of its date", l.Serial)
+	}
 	if l.Serial < st.ListSerial || l.GeneratedAt.Before(st.ListGeneratedAt) {
 		return ErrRollback
 	}
@@ -278,6 +296,11 @@ func (st *TrustState) init() {
 	}
 	if st.NodeSerial == nil {
 		st.NodeSerial = map[string]uint64{}
+	}
+	for k := range st.NodeSerial {
+		if !strings.Contains(k, "|") {
+			delete(st.NodeSerial, k)
+		}
 	}
 }
 
@@ -298,6 +321,12 @@ func ApplyTrust(l *List, roots []ed25519.PublicKey, st *TrustState, now time.Tim
 		r, err := ParseRevocations(&b, roots)
 		if err != nil {
 			continue
+		}
+		// A root's self-revocation counts whatever its number: someone
+		// holding a stolen root key could otherwise sign an ordinary list
+		// with a higher number and keep the revocation from taking effect.
+		if r.RootRevoked {
+			st.RevokedRoots[r.Root] = true
 		}
 		if old, ok := st.Revocations[r.Root]; ok {
 			if prev, err := ParseRevocations(&old, roots); err == nil && prev.Number >= r.Number {
@@ -346,8 +375,8 @@ func ApplyTrust(l *List, roots []ed25519.PublicKey, st *TrustState, now time.Tim
 	})
 	for i := range l.Servers {
 		c, _, _ := ParseCert(l.Servers[i].Cert, trusted)
-		if c.Serial > st.NodeSerial[c.ID] {
-			st.NodeSerial[c.ID] = c.Serial
+		if k := nodeSerialKey(c.Root, c.ID); c.Serial > st.NodeSerial[k] {
+			st.NodeSerial[k] = c.Serial
 		}
 		l.Servers[i].Trust = &Trust{Certified: true, Root: c.Root, Serial: c.Serial, Expires: c.Expires,
 			LocationBasis: c.LocationBasis, LocationEvidence: c.LocationEvidence}
@@ -370,7 +399,7 @@ func (c *NodeCert) validFor(s Server, r *Revocations, st *TrustState, now time.T
 		return "certificate revoked"
 	case c.Serial < r.NodeMinSerial[c.ID]:
 		return "certificate superseded by a newer one"
-	case c.Serial < st.NodeSerial[c.ID]:
+	case c.Serial < st.NodeSerial[nodeSerialKey(c.Root, c.ID)]:
 		return "older certificate than one already seen (replay)"
 	case c.ID != s.ID || c.PublicKey != s.PublicKey:
 		return "certificate is for a different server or key"
