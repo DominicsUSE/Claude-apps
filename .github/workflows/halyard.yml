@@ -187,6 +187,14 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+      # The installer on its own, not zipped: the artifact's download link
+      # gives the .exe itself (named after the file).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: halyard/desktop/dist/Halyard-VPN-Setup-*.exe
+          archive: false
+          if-no-files-found: error
+
       # Installs for real, then checks the parts that only exist on Windows:
       # the service, the named pipe and the WFP kill switch.
       - name: Smoke test (install, persistent kill switch, crash, recovery, uninstall)
