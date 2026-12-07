@@ -17,7 +17,15 @@ AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
 LimitCORE=0
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/etc/halyard-node /var/run/wireguard
+ReadWritePaths=/etc/halyard-node
+# wireguard-go (userspace fallback) puts its control socket in
+# /run/wireguard. A path listed in ReadWritePaths that does not exist stops
+# systemd from starting the service at all (status 226/NAMESPACE, found on
+# the persistence VM, where the kernel module is used and the folder is
+# never created), so let systemd create it instead.
+RuntimeDirectory=wireguard
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 ProtectHome=yes
 PrivateTmp=yes
 ProtectKernelModules=yes
