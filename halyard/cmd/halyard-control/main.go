@@ -24,7 +24,7 @@ import (
 
 const usage = `usage:
   halyard-control init -dir /etc/halyard-control          create pepper and list-signing key
-  halyard-control serve -dir ... -listen :443 [-admin-listen 127.0.0.1:8444] [-acme host] [-cert f -key f] [-open-registration]
+  halyard-control serve -dir ... -listen :443 [-admin-listen 127.0.0.1:8444] [-acme host] [-cert f -key f] [-open-registration] [-allow-private-node-addresses]
   halyard-control pubkey -dir ...                         print the list-signing public key
   halyard-control admin-remove -dir ... -name alice        (with the control plane stopped)
   halyard-control admin-add -dir ... -name alice -role owner|operator|auditor
@@ -58,6 +58,7 @@ func main() {
 	insecure := fs.Bool("insecure-http", false, "serve plain HTTP (local tests only)")
 	lease := fs.Duration("peer-lease", 10*time.Minute, "how long a node may serve its peer set without renewing it (max 1h): shorter cuts off revoked devices and unreachable nodes sooner, longer rides out control-plane outages")
 	roots := fs.String("roots", "", "offline root public keys (base64, comma-separated): revocation lists are verified against them before they are stored")
+	privateNodes := fs.Bool("allow-private-node-addresses", false, "accept private and carrier-grade NAT node addresses (lab networks only; loopback and link-local are always refused)")
 	name := fs.String("name", "", "admin name")
 	role := fs.String("role", "", "admin role")
 	fs.Parse(os.Args[2:])
@@ -112,7 +113,8 @@ func main() {
 			}
 			rootKeys = append(rootKeys, k)
 		}
-		srv := control.New(control.Config{Pepper: readSecret(*dir + "/pepper"), SigningKey: ed25519.NewKeyFromSeed(seed), OpenRegistration: *open, PeerLease: *lease, RootKeys: rootKeys}, st)
+		srv := control.New(control.Config{Pepper: readSecret(*dir + "/pepper"), SigningKey: ed25519.NewKeyFromSeed(seed), OpenRegistration: *open, PeerLease: *lease, RootKeys: rootKeys,
+			AllowPrivateNodeAddresses: *privateNodes}, st)
 		go serveAdmin(*adminListen, srv.Admin(), *cert, *key)
 		hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second,
 			// No access log anywhere: the server never records client IPs.

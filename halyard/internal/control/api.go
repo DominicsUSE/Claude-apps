@@ -53,6 +53,9 @@ type Config struct {
 	// plane can only read a list's claimed root and number, and an
 	// unverifiable upload could take the place of a genuine list.
 	RootKeys []ed25519.PublicKey
+	// AllowPrivateNodeAddresses accepts private and shared (CGNAT) node
+	// addresses, for lab networks. Never loopback, link-local or multicast.
+	AllowPrivateNodeAddresses bool
 }
 
 type Server struct {
@@ -688,7 +691,7 @@ func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request, n *Node) 
 		s.st.save()
 	}
 	if n.DynamicAddress && hb.IPv4 != "" && hb.IPv4 != n.IPv4 {
-		if ip, err := netip.ParseAddr(hb.IPv4); err == nil && ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+		if ip, err := netip.ParseAddr(hb.IPv4); err == nil && ip.Is4() && publicAddr(ip, s.cfg.AllowPrivateNodeAddresses) {
 			s.st.auditLocked("node:"+n.ID, "node.address_changed", n.ID)
 			n.IPv4 = hb.IPv4
 			s.invalidateList()
@@ -696,7 +699,7 @@ func (s *Server) nodeHeartbeat(w http.ResponseWriter, r *http.Request, n *Node) 
 		}
 	}
 	if n.DynamicAddress && hb.IPv6 != "" && hb.IPv6 != n.IPv6 {
-		if ip, err := netip.ParseAddr(hb.IPv6); err == nil && ip.Is6() && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+		if ip, err := netip.ParseAddr(hb.IPv6); err == nil && ip.Is6() && !ip.Is4In6() && publicAddr(ip, s.cfg.AllowPrivateNodeAddresses) {
 			s.st.auditLocked("node:"+n.ID, "node.address_changed", n.ID)
 			n.IPv6 = hb.IPv6
 			s.invalidateList()
@@ -851,18 +854,63 @@ func (s *Server) adminListNodes(w http.ResponseWriter, r *http.Request, _ string
 var nodeIDRe = regexp.MustCompile(`^[a-z]{2}-[a-z]{3}-[0-9]{3}$`)
 var ccRe = regexp.MustCompile(`^[A-Z]{2}$`)
 
-func validateServer(sv *serverlist.Server) error {
+// nonPublic are ranges that IsGlobalUnicast accepts but that no client
+// should be sent to: this network, shared address space (carrier-grade
+// NAT), IETF protocol assignments, benchmarking, reserved, discard-only and
+// local-use NAT64. Documentation ranges (192.0.2.0/24, 198.51.100.0/24,
+// 203.0.113.0/24, 2001:db8::/32) are allowed: they route nowhere, and
+// tests use them.
+var nonPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+}
+
+// publicAddr reports whether clients may be sent to a node at ip: not
+// loopback, link-local, multicast, unspecified, private or otherwise
+// reserved. With allowPrivate (lab networks), private and shared ranges
+// are accepted too, but never loopback, link-local, multicast or
+// unspecified.
+func publicAddr(ip netip.Addr, allowPrivate bool) bool {
+	if ip.Zone() != "" || !ip.IsGlobalUnicast() {
+		return false
+	}
+	if allowPrivate {
+		return true
+	}
+	if ip.IsPrivate() {
+		return false
+	}
+	for _, p := range nonPublic {
+		if p.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateServer(sv *serverlist.Server, allowPrivate bool) error {
 	if !nodeIDRe.MatchString(sv.ID) {
 		return errors.New("id must look like lt-vno-001")
 	}
 	if !ccRe.MatchString(sv.Country) || !ccRe.MatchString(sv.PhysicalCountry) {
 		return errors.New("country and physicalCountry must be ISO 3166 alpha-2")
 	}
-	if ip := net.ParseIP(sv.IPv4); ip == nil || ip.To4() == nil {
+	if ip, err := netip.ParseAddr(sv.IPv4); err != nil || !ip.Is4() {
 		return errors.New("invalid ipv4")
+	} else if !publicAddr(ip, allowPrivate) {
+		return errors.New("ipv4 must be a public address")
 	}
-	if sv.IPv6 != "" && net.ParseIP(sv.IPv6) == nil {
-		return errors.New("invalid ipv6")
+	if sv.IPv6 != "" {
+		if ip, err := netip.ParseAddr(sv.IPv6); err != nil || !ip.Is6() || ip.Is4In6() {
+			return errors.New("invalid ipv6")
+		} else if !publicAddr(ip, allowPrivate) {
+			return errors.New("ipv6 must be a public address")
+		}
 	}
 	if sv.Port < 1 || sv.Port > 65535 || sv.PingPort < 0 || sv.PingPort > 65535 || sv.MultihopPort < 0 || sv.MultihopPort > 65535 {
 		return errors.New("invalid port")
@@ -916,7 +964,7 @@ func (s *Server) adminAddNode(w http.ResponseWriter, r *http.Request, actor stri
 		sv.Ownership = "rented"
 	}
 	sv.Diskless = false // only set after verification, via PATCH
-	if err := validateServer(&sv); err != nil {
+	if err := validateServer(&sv, s.cfg.AllowPrivateNodeAddresses); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
@@ -995,7 +1043,7 @@ func (s *Server) adminPatchNode(w http.ResponseWriter, r *http.Request, actor st
 			fail(w, 409, err.Error())
 			return
 		}
-		if err := validateServer(&updated); err != nil {
+		if err := validateServer(&updated, s.cfg.AllowPrivateNodeAddresses); err != nil {
 			fail(w, 400, err.Error())
 			return
 		}

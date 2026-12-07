@@ -315,6 +315,64 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 	}
 }
 
+// Clients must never be sent to loopback, LAN or other non-public node
+// addresses, whether an admin sets them or a dynamic node reports them
+// (red team A-12).
+func TestNodeAddressMustBePublic(t *testing.T) {
+	base := serverlist.Server{ID: "lt-vno-001", Country: "LT", PhysicalCountry: "LT", CountryName: "Lithuania", City: "Vilnius",
+		Port: 51820, Provider: "Example", Ownership: "rented"}
+	for _, a := range []string{"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "240.0.0.1", "::ffff:8.8.8.8"} {
+		sv := base
+		sv.IPv4 = a
+		if err := validateServer(&sv, false); err == nil {
+			t.Errorf("ipv4 %s accepted", a)
+		}
+	}
+	for _, a := range []string{"::1", "fe80::1", "fd00::1", "ff02::1", "::", "::ffff:10.0.0.1"} {
+		sv := base
+		sv.IPv4, sv.IPv6 = "198.51.100.1", a
+		if err := validateServer(&sv, false); err == nil {
+			t.Errorf("ipv6 %s accepted", a)
+		}
+	}
+	for _, a := range [][2]string{{"8.8.8.8", "2606:4700::1111"}, {"203.0.113.10", "2001:db8::1"}} {
+		sv := base
+		sv.IPv4, sv.IPv6 = a[0], a[1]
+		if err := validateServer(&sv, false); err != nil {
+			t.Errorf("%v refused: %v", a, err)
+		}
+	}
+	// Lab networks may opt in to private addresses, never to loopback.
+	sv := base
+	sv.IPv4 = "172.30.2.2"
+	if err := validateServer(&sv, true); err != nil {
+		t.Errorf("private address refused in lab mode: %v", err)
+	}
+	sv.IPv4 = "127.0.0.1"
+	if err := validateServer(&sv, true); err == nil {
+		t.Error("loopback accepted in lab mode")
+	}
+	// A dynamic node cannot report a CGNAT or loopback address either.
+	e := setup(t)
+	own := adminSession(t, e, "alice", "owner")
+	var created map[string]string
+	node := map[string]any{"id": "lt-vno-001", "country": "LT", "physicalCountry": "LT", "countryName": "Lithuania", "city": "Vilnius", "ipv4": "203.0.113.10", "port": 51820, "provider": "Home", "ownership": "home"}
+	if c := e.do("POST", "/v1/admin/nodes", own, node, &created); c != 201 {
+		t.Fatalf("add: %d", c)
+	}
+	if c := e.do("POST", "/v1/admin/nodes", own, map[string]any{"id": "lt-vno-002", "country": "LT", "physicalCountry": "LT", "countryName": "Lithuania", "city": "Vilnius", "ipv4": "127.0.0.1", "port": 51820, "provider": "Home"}, nil); c != 400 {
+		t.Fatalf("loopback node added: %d", c)
+	}
+	e.do("PATCH", "/v1/admin/nodes/lt-vno-001", own, map[string]any{"dynamicAddress": true}, nil)
+	nk := key()
+	for _, a := range []string{"100.64.1.1", "127.0.0.1"} {
+		e.do("POST", "/v1/node/heartbeat", "Bearer "+created["nodeToken"], Heartbeat{PublicKey: nk, Healthy: true, IPv4: a}, nil)
+		if got := e.st.d.Nodes["lt-vno-001"].IPv4; got != "203.0.113.10" {
+			t.Fatalf("heartbeat moved the node to %s", got)
+		}
+	}
+}
+
 func TestUnlistedPlannedAndDynamicAddress(t *testing.T) {
 	e := setup(t)
 	op := adminSession(t, e, "ops", "owner")
