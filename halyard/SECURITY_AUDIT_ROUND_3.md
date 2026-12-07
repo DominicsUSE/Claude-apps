@@ -30,7 +30,7 @@ Every result carries one of these:
 | P2 | Desktop and CLI cannot tell the real service from an impostor on the IPC endpoint | Fixed and tested | unit-tested (Go 6 tests, Node 12 tests), integration-tested (e2e: genuine accepted; fake socket server refused by CLI and desktop client; loose key folder refused), real Windows machine (signed pipe answers, new pipe ACL, CLI through it) |
 | P3 | Rotated key kept its tunnel address (linkable across rotations) | Fixed and tested | unit-tested (control plane: 20 rotations, no address reuse, failed write; client: lost request, lost reply), integration-tested (e2e: address changes, old one gone from servers) |
 | P4 | Node kept its last peer set while cut off from the control plane (revoked devices kept working) | Fixed and tested (bounded, not immediate) | unit-tested (renewal, expiry, bad signature, replay, wrong set, over-long lease, revoked device, wall-clock jumps, restart, missing keys), integration-tested (e2e: control plane killed, node empties within the lease, recovers) |
-| P5 | `--reduce-persistence` never run on a real system | Fixed but not fully tested | VM (CI job "Reduced-persistence node"); reboot and power loss not tested. See below |
+| P5 | `--reduce-persistence` never run on a real system | Fixed but not fully tested | VM (CI job "Reduced-persistence node", 24 of 24 checks on the final commit); reboot and power loss not tested. The VM run found two real provisioning bugs (duplicate Unbound trust anchor; F18). See below |
 | P6 | Windows "Always" not observed across a reboot; nothing before BFE starts | Partially mitigated (reboot procedure written, not run) / Cannot realistically be eliminated (pre-BFE window, by Halyard) | not tested (`tests/windows-reboot-test.ps1` written; CI runners cannot reboot) |
 | P7 | Recovery scenarios | Fixed and tested (control plane store, client trust store, admin removal); documented and tested earlier (root, node, outage) | unit-tested, integration-tested; see the table below |
 | P8 | Reproducible builds | Fixed and tested for the Go binaries; Electron/NSIS installer not reproducible | VM (two different Ubuntu images, different checkout paths, no cache: identical SHA-256; the Windows job's `halyardd.exe`/`halyard.exe` identical to a Linux rebuild) |
@@ -144,6 +144,14 @@ volatile; no persistent journal; no key or token in the logs; rsyslog off; `/tmp
 `/var/tmp` tmpfs from the next boot; the node writes nothing in temp folders; key and token
 0600, folder 0700; service running, WireGuard up, firewall loaded, outbound HTTPS and the
 resolver work.
+
+**Result on the final commit:** 24 passed, 0 failed (VM). Earlier runs on the same VM image
+failed and found two real bugs, both fixed: `provision-node.sh` added a second Unbound
+`auto-trust-anchor-file` line next to Ubuntu's own, so Unbound refused to start; and the
+node's unit file named a missing `/var/run/wireguard`, so the node agent never started
+(F18). One check was corrected, not loosened: systemd's `PrivateTmp` folders for the node
+(`/tmp/systemd-private-*-halyard-node.service-*`) matched the old name pattern; the check
+now looks at the files inside them, which it did not before.
 
 **Remaining exposure (not tested):** a reboot and a power cut (the VM cannot be rebooted
 inside a job); `/tmp` tmpfs takes effect only after a reboot; the WireGuard private key and
