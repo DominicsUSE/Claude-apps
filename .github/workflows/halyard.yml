@@ -223,7 +223,11 @@ jobs:
           # the runner cannot report and the job never ends. A one-shot
           # SYSTEM task restores the network after 6 minutes regardless.
           $at = (Get-Date).AddMinutes(6).ToString("HH:mm")
-          schtasks /create /tn HalyardCIRecover /tr "`"$daemon`" recover" /sc once /st $at /ru SYSTEM /f | Out-Host
+          # The service's own (dynamic) block lasts while it runs, so stop
+          # and kill it before removing the persistent filters.
+          $wd = "$env:ProgramData\halyard-ci-watchdog.cmd"
+          Set-Content $wd "sc stop HalyardDaemon`r`nping -n 25 127.0.0.1 >nul`r`ntaskkill /f /im halyardd.exe`r`n`"$daemon`" recover`r`n"
+          schtasks /create /tn HalyardCIRecover /tr $wd /sc once /st $at /ru SYSTEM /f | Out-Host
           $ctl = CapturedTo1111
           if ($ctl -lt 1) { throw "control capture saw no packets to 1.1.1.1 while online: the capture method does not work" }
           "control capture while online: $ctl packet lines to 1.1.1.1"
@@ -302,9 +306,13 @@ jobs:
         shell: pwsh
         timeout-minutes: 3
         run: |
+          Stop-Service HalyardDaemon -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name halyardd -Force -ErrorAction SilentlyContinue
           foreach ($p in "$env:ProgramFiles\Halyard VPN\resources\daemon\halyardd.exe", "halyard/desktop/resources/halyardd.exe") {
             if (Test-Path $p) { & $p recover; break }
           }
+          Get-Service HalyardDaemon -ErrorAction SilentlyContinue | Out-Host
+          if (Test-Path "$env:ProgramData\Halyard\settings.json") { Get-Content "$env:ProgramData\Halyard\settings.json" | Out-Host }
 
   # Build provenance: a signed statement (Sigstore, free for public
   # repositories) that these files were built by this workflow from this
