@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -34,7 +35,27 @@ const magic = 0x48594c44 // "HYLD"
 // clients measuring latency at once (a measurement is a handful of probes).
 var maxEchoPerSecond = 2000
 
-func EchoServer(conn net.PacketConn) {
+// EchoServer answers probes on a public address: limited per source /24
+// (IPv4) or /64 (IPv6) and in total, as sources there can be spoofed.
+func EchoServer(conn net.PacketConn) { echoServe(conn, sourcePrefix, maxEchoPerSecond) }
+
+// TunnelEchoServer answers probes inside the tunnel, where WireGuard
+// authenticates each source address: limited per single address, so clients
+// that share a /24 of tunnel addresses cannot use up each other's budget
+// (the daemon's connection check reconnects after a few missed probes).
+// There is no global cap: answers can only go to authenticated peers, and
+// one would let a few clients together starve every other one.
+func TunnelEchoServer(conn net.PacketConn) { echoServe(conn, sourceAddr, 0) }
+
+func sourceAddr(a net.Addr) string {
+	if u, ok := a.(*net.UDPAddr); ok {
+		return u.IP.String()
+	}
+	host, _, _ := net.SplitHostPort(a.String())
+	return host
+}
+
+func echoServe(conn net.PacketConn, source func(net.Addr) string, maxTotal int) {
 	type rate struct {
 		n     int
 		reset time.Time
@@ -56,7 +77,7 @@ func EchoServer(conn net.PacketConn) {
 		if n != 16 || binary.BigEndian.Uint32(buf) != magic {
 			continue // not a probe: silently ignore (no amplification, no fingerprinting help)
 		}
-		host := sourcePrefix(addr)
+		host := source(addr)
 		now := time.Now()
 		r := limits[host]
 		if r == nil || now.After(r.reset) {
@@ -72,7 +93,7 @@ func EchoServer(conn net.PacketConn) {
 		if now.After(total.reset) {
 			total = rate{reset: now.Add(time.Second)}
 		}
-		if total.n++; total.n > maxEchoPerSecond {
+		if total.n++; maxTotal > 0 && total.n > maxTotal {
 			continue
 		}
 		conn.WriteTo(buf[:16], addr)
@@ -97,6 +118,93 @@ func sourcePrefix(a net.Addr) string {
 }
 
 const maxDownload = 1 << 30
+
+// Speed-test server limits. The process also serves every client's DNS, so a
+// client must not be able to tie up its memory with connections that never
+// finish. A real test (Download for 8 s, cancelled by the client after 13 s;
+// Upload for 6 s, given 21 s) fits well inside the timeouts, and it uses one
+// connection at a time.
+const (
+	speedReadTimeout   = 30 * time.Second // whole request, upload body included
+	speedWriteTimeout  = 30 * time.Second // from the end of the headers to the end of the answer
+	speedIdleTimeout   = 15 * time.Second
+	speedMaxConns      = 64
+	speedMaxConnsPerIP = 4
+)
+
+// SpeedServer is the HTTP server for SpeedHandler, with the timeouts above.
+func SpeedServer() *http.Server {
+	return &http.Server{
+		Handler:           SpeedHandler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       speedReadTimeout,
+		WriteTimeout:      speedWriteTimeout,
+		IdleTimeout:       speedIdleTimeout,
+		MaxHeaderBytes:    8 << 10,
+		// No error log: Go's default would write client tunnel addresses to
+		// the journal on connection errors.
+		ErrorLog: log.New(io.Discard, "", 0),
+	}
+}
+
+// ServeSpeed serves the speed test on ln with a cap on connections, in total
+// and per source address.
+func ServeSpeed(ln net.Listener) error {
+	return SpeedServer().Serve(LimitListener(ln, speedMaxConns, speedMaxConnsPerIP))
+}
+
+// LimitListener closes accepted connections beyond total open ones, or
+// beyond perIP open ones from the same address, at once.
+func LimitListener(ln net.Listener, total, perIP int) net.Listener {
+	return &limitListener{Listener: ln, total: total, perIP: perIP, open: map[string]int{}}
+}
+
+type limitListener struct {
+	net.Listener
+	total, perIP int
+	mu           sync.Mutex
+	n            int
+	open         map[string]int
+}
+
+func (l *limitListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+		l.mu.Lock()
+		if l.n >= l.total || l.open[host] >= l.perIP {
+			l.mu.Unlock()
+			c.Close()
+			continue
+		}
+		l.n++
+		l.open[host]++
+		l.mu.Unlock()
+		return &limitConn{Conn: c, release: func() {
+			l.mu.Lock()
+			l.n--
+			if l.open[host]--; l.open[host] <= 0 {
+				delete(l.open, host)
+			}
+			l.mu.Unlock()
+		}}, nil
+	}
+}
+
+type limitConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *limitConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
+}
 
 func SpeedHandler() http.Handler {
 	mux := http.NewServeMux()

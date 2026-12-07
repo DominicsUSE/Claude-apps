@@ -34,6 +34,17 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
+# Sockets: IP, netlink (WireGuard, nftables, addresses and routes) and UNIX
+# (wireguard-go's control socket). It writes no sysctls (provision-node.sh
+# sets them). Not used: PrivateDevices and ProtectClock, which restrict
+# device access and would hide /dev/net/tun from the wireguard-go fallback.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

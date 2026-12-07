@@ -96,6 +96,9 @@ type Agent struct {
 	// onlink is the last applied set of directly attached networks.
 	onlink     string
 	onlinkWarn bool
+	// home6 is the last applied set of home IPv6 prefixes (home nodes).
+	home6     string
+	home6Warn bool
 	// Peer lease: the applied peer set's hash and until when (monotonic
 	// clock) the node may serve it. Zero leaseUntil: no lease held.
 	leaseKeys  []ed25519.PublicKey
@@ -289,15 +292,15 @@ func (a *Agent) startServices() error {
 	if err != nil {
 		return err
 	}
-	go probe.EchoServer(pc)
+	// Inside the tunnel the source address is authenticated by WireGuard:
+	// each client is limited on its own, so a neighbour cannot make its
+	// connection checks fail.
+	go probe.TunnelEchoServer(pc)
 	ln, err := net.Listen("tcp", net.JoinHostPort(serverlist.GatewayV4, "8080"))
 	if err != nil {
 		return err
 	}
-	// No error log: Go's default would write client tunnel addresses to the
-	// journal on connection errors.
-	go (&http.Server{Handler: probe.SpeedHandler(), ReadHeaderTimeout: 10 * time.Second,
-		ErrorLog: log.New(io.Discard, "", 0)}).Serve(ln)
+	go probe.ServeSpeed(ln)
 	return nil
 }
 
@@ -406,11 +409,8 @@ func (a *Agent) ForgetIdle() error {
 	if err := a.wg.ConfigureDevice(a.cfg.Interface, wgtypes.Config{Peers: remove}); err != nil {
 		return err
 	}
-	if err := a.wg.ConfigureDevice(a.cfg.Interface, wgtypes.Config{Peers: readd}); err != nil {
-		return err
-	}
-	log.Printf("forgot the last address of %d idle client(s)", len(remove))
-	return nil
+	// No log line: on a node with one user it would record when they left.
+	return a.wg.ConfigureDevice(a.cfg.Interface, wgtypes.Config{Peers: readd})
 }
 
 func (a *Agent) request(ctx context.Context, method, path string, body any) (*http.Response, error) {
@@ -458,6 +458,9 @@ func (a *Agent) checkLease() error {
 // is added or removed. A response without a valid lease changes nothing,
 // and the current lease keeps counting down.
 func (a *Agent) Sync(ctx context.Context) error {
+	// On every sync, lease renewals included: a home's IPv6 prefix can
+	// change while the peer set does not.
+	defer a.refreshOnLink()
 	nb := make([]byte, 32)
 	if _, err := rand.Read(nb); err != nil {
 		return err
@@ -509,6 +512,10 @@ func (a *Agent) Sync(ctx context.Context) error {
 	if l.Revision != feed.Revision || l.PeersHash != control.FeedHash(feed) {
 		return errors.Join(errors.New("peer lease refused: it does not match the peer set sent with it"), a.checkLease())
 	}
+	if err := checkFeed(feed.Peers); err != nil {
+		// Keep serving the set applied before; its lease runs out on time.
+		return errors.Join(fmt.Errorf("peer set refused: %w", err), a.checkLease())
+	}
 	dev, err := a.wg.Device(a.cfg.Interface)
 	if err != nil {
 		return err
@@ -550,7 +557,64 @@ func (a *Agent) Sync(ctx context.Context) error {
 		log.Printf("multihop: %v", err)
 	}
 	a.revision, a.peersHash, a.leaseUntil = feed.Revision, l.PeersHash, until
-	a.refreshOnLink()
+	return nil
+}
+
+var (
+	tunnelV4 = netip.MustParsePrefix("10.64.0.0/10")
+	tunnelV6 = netip.MustParsePrefix("fd68:616c::/64")
+	// The node's own tunnel addresses (gateway, resolvers) and the block
+	// kept for resolvers are never a device's.
+	resolverBlock4 = netip.MustParsePrefix("10.127.255.0/24")
+)
+
+func nodeAddr(a netip.Addr) bool {
+	if a == tunnelV4.Addr() || a == tunnelV6.Addr() || resolverBlock4.Contains(a) ||
+		a == netip.MustParseAddr(serverlist.GatewayV4) || a == netip.MustParseAddr(serverlist.GatewayV6) {
+		return true
+	}
+	for lvl := 0; lvl < 3; lvl++ {
+		if a == netip.MustParseAddr(serverlist.ResolverV6(lvl)) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkFeed refuses a peer set that would let one peer take over another's
+// traffic: WireGuard gives an address to the last peer that lists it, so a
+// feed (from a compromised control plane, say) listing its own key with a
+// victim's address would receive the victim's return traffic. Every device
+// has at most one IPv4 /32 and one IPv6 /128, inside the tunnel ranges and
+// not one of the node's own; no address or key may appear twice.
+func checkFeed(peers []control.PeerEntry) error {
+	keys := map[wgtypes.Key]bool{}
+	addrs := map[netip.Addr]bool{}
+	for _, p := range peers {
+		k, err := wgtypes.ParseKey(p.PublicKey)
+		if err != nil {
+			continue // skipped when applied, as before
+		}
+		if keys[k] {
+			return fmt.Errorf("key %s listed twice", k)
+		}
+		keys[k] = true
+		for i, s := range []string{p.IPv4, p.IPv6} {
+			if s == "" {
+				continue
+			}
+			r := []netip.Prefix{tunnelV4, tunnelV6}[i]
+			pf, err := netip.ParsePrefix(s)
+			a := pf.Addr()
+			if err != nil || a.Zone() != "" || pf.Bits() != a.BitLen() || a.Is4() != r.Addr().Is4() || !r.Contains(a) || nodeAddr(a) {
+				return fmt.Errorf("peer %s: %q is not a single device address in %s", k, s, r)
+			}
+			if addrs[a] {
+				return fmt.Errorf("address %s listed twice", a)
+			}
+			addrs[a] = true
+		}
+	}
 	return nil
 }
 
@@ -668,20 +732,90 @@ func (a *Agent) refreshOnLink() {
 	if len(v6) > 0 {
 		fmt.Fprintf(&b, "add element inet halyard_node onlink6 { %s }\n", strings.Join(v6, ", "))
 	}
-	if b.String() == a.onlink {
+	if b.String() != a.onlink {
+		if err := runNft(b.String()); err != nil {
+			if !a.onlinkWarn { // without provision-node.sh's table (tests, custom setups)
+				log.Printf("on-link protection not applied (no halyard_node firewall table?): %v", err)
+				a.onlinkWarn = true
+			}
+		} else {
+			a.onlink = b.String()
+			log.Printf("blocking tunnel access to %d directly attached network(s)", len(v4)+len(v6))
+		}
+	}
+	if a.cfg.PublicHostname != "" {
+		a.refreshHome6()
+	}
+}
+
+// homePrefixLen is the size of the IPv6 prefix a home connection is
+// assumed to be delegated (the common size; a /64 or /60 is inside it).
+const homePrefixLen = 56
+
+// homePrefixes6 returns the /56 around each global IPv6 address of the
+// host. On a home connection that is the delegated prefix: the router's own
+// addresses and the home's other networks, which are not "on-link" (they
+// are reached through the router) but must not be reachable from the tunnel
+// any more than the LAN is.
+func homePrefixes6(addrs []netip.Addr) []string {
+	var out []string
+	for _, a := range addrs {
+		if !a.Is6() || a.Is4In6() || !a.IsGlobalUnicast() || a.IsPrivate() {
+			continue // unique-local (fc00::/7) is dropped by the firewall already
+		}
+		p, _ := a.Prefix(homePrefixLen)
+		if s := p.String(); !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// refreshHome6 keeps the firewall's home6 set (created by provision-node.sh
+// on home servers) in step with the host's global IPv6 addresses, so an
+// ISP's prefix change is followed within one sync.
+func (a *Agent) refreshHome6() {
+	list, err := netlink.AddrList(nil, netlink.FAMILY_V6)
+	if err != nil {
 		return
 	}
-	cmd := exec.Command("nft", "-f", "-")
-	cmd.Stdin = strings.NewReader(b.String())
-	if out, err := cmd.CombinedOutput(); err != nil {
-		if !a.onlinkWarn { // without provision-node.sh's table (tests, custom setups)
-			log.Printf("on-link protection not applied (no halyard_node firewall table?): %s", strings.TrimSpace(string(out)))
-			a.onlinkWarn = true
+	var addrs []netip.Addr
+	for _, ad := range list {
+		if l, err := netlink.LinkByIndex(ad.LinkIndex); err == nil && l.Attrs().Name == a.cfg.Interface {
+			continue
+		}
+		if ip, ok := netip.AddrFromSlice(ad.IP); ok {
+			addrs = append(addrs, ip)
+		}
+	}
+	p := homePrefixes6(addrs)
+	script := "flush set inet halyard_node home6\n"
+	if len(p) > 0 {
+		script += fmt.Sprintf("add element inet halyard_node home6 { %s }\n", strings.Join(p, ", "))
+	}
+	if script == a.home6 {
+		return
+	}
+	if err := runNft(script); err != nil {
+		if !a.home6Warn {
+			log.Printf("home IPv6 prefix protection not applied (firewall from an older provision-node.sh?): %v", err)
+			a.home6Warn = true
 		}
 		return
 	}
-	a.onlink = b.String()
-	log.Printf("blocking tunnel access to %d directly attached network(s)", len(v4)+len(v6))
+	a.home6 = script
+	log.Printf("blocking tunnel access to %d home IPv6 prefix(es)", len(p))
+}
+
+// runNft applies an nft script (a variable so tests can stand in for it).
+var runNft = func(script string) error {
+	cmd := exec.Command("nft", "-f", "-")
+	cmd.Stdin = strings.NewReader(script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return errors.New(strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // applyMultihop forwards UDP arriving on each exit's multihop port to that

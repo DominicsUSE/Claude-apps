@@ -107,34 +107,58 @@ sysctl -q --system
 # private networks or the cloud metadata service.
 # On a home machine the rules go in their own table and leave the rest of the
 # ruleset alone (a packet must pass every table, so nothing else is weakened).
-NFTFILE=/etc/nftables.conf HEAD="flush ruleset" CTLRULE="" HOMENAT=""
+NFTFILE=/etc/nftables.conf HEAD="flush ruleset" CTLRULE="" HOMENAT="" HOMESETS="" HOMEFWD=""
 # multihop entry ports; a home server is never a multihop entry
 MHRULE="udp dport 52000-52999 accept"
 [ -z "$HOMEHOST" ] || MHRULE=""
+if [ -n "$HOMEHOST" ] || [ -n "$CTLPORT" ]; then
+  # @wan4 holds the address the dynamic DNS name points to: the home
+  # router's public address. @home6 holds the home's IPv6 prefix (the /56
+  # around each of this host's global addresses; halyard-node keeps it up to
+  # date). Tunnel clients reach neither: the router would take them for a
+  # device on the home network (its admin page, the home's other networks).
+  HOMESETS="set wan4 { type ipv4_addr; }
+  set home6 { type ipv6_addr; flags interval; auto-merge; }"
+  HOMEFWD="iifname \"wg0\" ip daddr @wan4 drop
+    iifname \"wg0\" ip6 daddr @home6 drop"
+fi
 if [ -n "$HOMEHOST" ]; then
   NFTFILE=/etc/halyard-node/firewall.nft
   HEAD="table inet halyard_node
 delete table inet halyard_node"
 fi
 if [ -n "$CTLPORT" ]; then
-  # From outside only: tunnel clients reach the control plane through the
-  # prerouting redirect below (to the home's public address), never the
-  # host's own services directly.
-  CTLRULE="iifname != \"wg0\" tcp dport $CTLPORT accept"
+  # From outside: open. From the tunnel: only connections the prerouting
+  # redirect below delivered (to the home's public address), never the
+  # host's own services directly. (After the redirect the packet still
+  # arrives on wg0.)
+  CTLRULE="iifname != \"wg0\" tcp dport $CTLPORT accept
+    iifname \"wg0\" tcp dport $CTLPORT ct status dnat accept"
   # Clients in the tunnel reach the control plane at this home's public
   # address; deliver that here instead of relying on NAT loopback in the
-  # router. @wan4 holds the address the dynamic DNS name points to.
-  HOMENAT="set wan4 { type ipv4_addr; }
-  chain prerouting {
+  # router. The control plane then sees the gateway address, not which
+  # device is asking.
+  HOMENAT="chain prerouting {
     type nat hook prerouting priority -100;
     iifname \"wg0\" ip daddr @wan4 tcp dport $CTLPORT redirect to :$CTLPORT
+  }
+  chain input_nat {
+    type nat hook input priority 100;
+    iifname \"wg0\" tcp dport $CTLPORT ct status dnat snat ip to 10.64.0.1
   }"
 fi
 cat > $NFTFILE <<NFT
 #!/usr/sbin/nft -f
 $HEAD
 table inet halyard_node {
+  $HOMESETS
   $HOMENAT
+  # Per-source rate limits (an IPv6 /64 or, for the probe, an IPv4 /24
+  # counts as one source), so one sender cannot use up everyone's share.
+  set ssh4 { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 1m; }
+  set ssh6 { type ipv6_addr; size 65535; flags dynamic,timeout; timeout 1m; }
+  set probe4 { type ipv4_addr; size 65535; flags dynamic,timeout; timeout 10s; }
+  set probe6 { type ipv6_addr; size 65535; flags dynamic,timeout; timeout 10s; }
   set private4 { type ipv4_addr; flags interval; elements = {
     10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12,
     192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } }
@@ -152,11 +176,17 @@ table inet halyard_node {
     ip protocol icmp accept
     meta l4proto ipv6-icmp accept
     # SSH only from outside the tunnel: VPN clients must not reach the host.
-    iifname != "wg0" tcp dport 22 ct state new limit rate 10/minute accept
+    # (A full set lets new sources through rather than lock the operator out.)
+    iifname != "wg0" tcp dport 22 ct state new update @ssh4 { ip saddr limit rate over 10/minute burst 5 packets } drop
+    iifname != "wg0" tcp dport 22 ct state new update @ssh6 { ip6 saddr and ffff:ffff:ffff:ffff:: limit rate over 10/minute burst 5 packets } drop
+    iifname != "wg0" tcp dport 22 ct state new accept
     $CTLRULE
     udp dport 51820 accept
     # latency probe: rate limited so it cannot be used to reflect traffic
-    udp dport 51821 limit rate 200/second burst 50 packets accept
+    # (the same limits as halyard-node's own: 50/s per source, 2000/s in all)
+    udp dport 51821 update @probe4 { ip saddr and 255.255.255.0 limit rate over 50/second burst 50 packets } drop
+    udp dport 51821 update @probe6 { ip6 saddr and ffff:ffff:ffff:ffff:: limit rate over 50/second burst 50 packets } drop
+    udp dport 51821 limit rate 2000/second burst 200 packets accept
     $MHRULE
     iifname "wg0" udp dport { 53, 7 } accept
     iifname "wg0" tcp dport { 53, 8080 } accept
@@ -169,6 +199,8 @@ table inet halyard_node {
     iifname "wg0" ip6 daddr { fc00::/7, fe80::/10, ::1/128, ff00::/8 } drop
     iifname "wg0" ip daddr @onlink4 drop
     iifname "wg0" ip6 daddr @onlink6 drop
+    $HOMEFWD
+    iifname "wg0" fib daddr type local drop
     iifname "wg0" oifname "$PUBIF" accept
     # multihop: entry forwards encrypted UDP to exit servers
     oifname "$PUBIF" udp dport 51820 ct status dnat accept
@@ -184,6 +216,19 @@ if [ -z "$HOMEHOST" ]; then
   systemctl enable --now nftables
   nft -f /etc/nftables.conf
 else
+  # Keep @wan4 in step with the dynamic DNS name, on every home server: the
+  # forward chain drops tunnel traffic to it (and --control-port redirects
+  # it). A lookup without an answer keeps the last address. The firewall
+  # unit refills it whenever it reloads the table ("-": not fatal while the
+  # name does not resolve; the timer catches up).
+  cat > /usr/local/sbin/halyard-wan4 <<SH
+#!/bin/sh
+set -e
+ips=\$(getent ahostsv4 "$HOMEHOST" | awk '{print \$1}' | sort -u | tr '\\n' ',' | sed 's/,\$//')
+[ -n "\$ips" ] || { echo "could not resolve $HOMEHOST; keeping the last address" >&2; exit 1; }
+printf 'flush set inet halyard_node wan4\nadd element inet halyard_node wan4 { %s }\n' "\$ips" | nft -f -
+SH
+  chmod 0755 /usr/local/sbin/halyard-wan4
   cat > /etc/systemd/system/halyard-firewall.service <<UNIT
 [Unit]
 Description=Halyard VPN node firewall table
@@ -194,24 +239,12 @@ After=nftables.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/sbin/nft -f $NFTFILE
+ExecStartPost=-/usr/local/sbin/halyard-wan4
 
 [Install]
 WantedBy=multi-user.target
 UNIT
-  systemctl daemon-reload
-  systemctl enable --now halyard-firewall
-  systemctl restart halyard-firewall
-  if [ -n "$CTLPORT" ]; then
-    # Keep @wan4 in step with the dynamic DNS name.
-    cat > /usr/local/sbin/halyard-wan4 <<SH
-#!/bin/sh
-set -e
-ips=\$(getent ahostsv4 "$HOMEHOST" | awk '{print \$1}' | sort -u | tr '\\n' ',' | sed 's/,\$//')
-nft flush set inet halyard_node wan4
-[ -z "\$ips" ] || nft add element inet halyard_node wan4 "{ \$ips }"
-SH
-    chmod 0755 /usr/local/sbin/halyard-wan4
-    cat > /etc/systemd/system/halyard-wan4.service <<UNIT
+  cat > /etc/systemd/system/halyard-wan4.service <<UNIT
 [Unit]
 Description=Update the Halyard home address set
 After=halyard-firewall.service network-online.target
@@ -219,7 +252,7 @@ After=halyard-firewall.service network-online.target
 Type=oneshot
 ExecStart=/usr/local/sbin/halyard-wan4
 UNIT
-    cat > /etc/systemd/system/halyard-wan4.timer <<UNIT
+  cat > /etc/systemd/system/halyard-wan4.timer <<UNIT
 [Unit]
 Description=Update the Halyard home address set every 5 minutes
 [Timer]
@@ -228,10 +261,11 @@ OnUnitActiveSec=5min
 [Install]
 WantedBy=timers.target
 UNIT
-    systemctl daemon-reload
-    systemctl enable --now halyard-wan4.timer
-    systemctl start halyard-wan4.service || echo "warning: could not resolve $HOMEHOST yet"
-  fi
+  systemctl daemon-reload
+  systemctl enable --now halyard-firewall
+  systemctl restart halyard-firewall
+  systemctl enable --now halyard-wan4.timer
+  systemctl start halyard-wan4.service || echo "warning: could not resolve $HOMEHOST yet"
 fi
 
 # --- DNS resolver: no query log, no persistent cache --------------------
@@ -259,6 +293,32 @@ server:
   cache-max-negative-ttl: 300
   harden-glue: yes
   harden-dnssec-stripped: yes
+  # Tunnel clients can make Unbound look up names in zones they control:
+  # never send queries into private, link-local or metadata ranges (a
+  # delegation there would probe the node's own networks), and drop answers
+  # pointing into them (DNS rebinding). Unbound only resolves public names;
+  # the tunnel's own addresses are answered by halyard-node, not by it.
+  do-not-query-localhost: yes
+  do-not-query-address: 10.0.0.0/8
+  do-not-query-address: 172.16.0.0/12
+  do-not-query-address: 192.168.0.0/16
+  do-not-query-address: 169.254.0.0/16
+  do-not-query-address: 100.64.0.0/10
+  do-not-query-address: 127.0.0.0/8
+  do-not-query-address: 0.0.0.0/8
+  do-not-query-address: fc00::/7
+  do-not-query-address: fe80::/10
+  do-not-query-address: ::1/128
+  private-address: 10.0.0.0/8
+  private-address: 172.16.0.0/12
+  private-address: 192.168.0.0/16
+  private-address: 169.254.0.0/16
+  private-address: 100.64.0.0/10
+  private-address: 127.0.0.0/8
+  private-address: 0.0.0.0/8
+  private-address: fc00::/7
+  private-address: fe80::/10
+  private-address: ::1/128
 $ANCHOR
 UNB
 unbound-checkconf >/dev/null || { unbound-checkconf; echo "unbound configuration rejected"; exit 1; }
