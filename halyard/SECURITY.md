@@ -160,11 +160,15 @@ sha256sum -c SHA256SUMS.txt
 ```
 
 ```bash
-gh attestation verify Halyard-VPN-Setup-<version>.exe -R DominicsUSE/Claude-apps
+gh attestation verify Halyard-VPN-Setup-<version>.exe -R DominicsUSE/Claude-apps --signer-workflow DominicsUSE/Claude-apps/.github/workflows/halyard.yml --source-ref refs/heads/main
 ```
 
-This shows that the file was built by this repository's workflow from a specific commit. It
-does not replace code signing, and it says nothing about whether that commit is safe.
+This shows that the file was built by this repository's Halyard workflow from a specific
+commit on `main`. Without `--signer-workflow` and `--source-ref`, any workflow in the
+repository, on any branch, would pass. Only files whose service and CLI were reproduced by an
+independent rebuild are attested. Artifacts from pull requests are never attested, are named
+`UNTRUSTED-pull-request-build`, and should not be installed. An attestation does not replace
+code signing, and it says nothing about whether that commit is safe.
 
 ## Not done yet
 

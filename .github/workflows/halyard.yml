@@ -139,13 +139,20 @@ jobs:
         env:
           CONTROL: ${{ vars.HALYARD_CONTROL_URL }}
           PINNED: ${{ vars.HALYARD_PINNED_KEYS }}
-        # Same settings as tests/reproducible-build.sh: the "reproducible"
-        # job rebuilds these on Linux and compares the hashes.
+          ROOTS: ${{ vars.HALYARD_ROOT_KEYS }}
+        # Same settings and checks as tests/reproducible-build.sh: the
+        # "reproducible" job rebuilds these on Linux and compares the hashes.
         run: |
           $env:CGO_ENABLED = "0"; $env:GOFLAGS = "-buildvcs=false"; $env:GOAMD64 = "v1"
+          $key = '[A-Za-z0-9+/]{43}='
+          if ($env:CONTROL -and $env:CONTROL -cnotmatch '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$') { throw "invalid HALYARD_CONTROL_URL" }
+          foreach ($n in "PINNED", "ROOTS") {
+            $val = [Environment]::GetEnvironmentVariable($n)
+            if ($val -and $val -cnotmatch "^$key(,$key)*$") { throw "invalid $n (comma-separated base64 Ed25519 keys)" }
+          }
           $v = "0.1.0+$($env:GITHUB_SHA.Substring(0,7))"
           $ld = "-s -w -buildid= -X main.version=$v"
-          go build -trimpath -ldflags "$ld -X main.defaultControlURL=$env:CONTROL -X main.defaultPinnedKeys=$env:PINNED" -o desktop/resources/halyardd.exe ./cmd/halyardd
+          go build -trimpath -ldflags "$ld -X main.defaultControlURL=$env:CONTROL -X main.defaultPinnedKeys=$env:PINNED -X main.defaultRootKeys=$env:ROOTS" -o desktop/resources/halyardd.exe ./cmd/halyardd
           go build -trimpath -ldflags "$ld" -o desktop/resources/halyard.exe ./cmd/halyard
 
       - name: Fetch WireGuardNT and verify its signature
@@ -176,9 +183,11 @@ jobs:
           $files | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content halyard/desktop/dist/SHA256SUMS.txt
           Get-Content halyard/desktop/dist/SHA256SUMS.txt
 
+      # Pull-request builds run code nobody has reviewed yet: their artifact
+      # carries a name that says so, and they get no stand-alone .exe.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Halyard-VPN-Windows-Installer
+          name: ${{ github.event_name == 'pull_request' && 'UNTRUSTED-pull-request-build' || 'Halyard-VPN-Windows-Installer' }}
           path: |
             halyard/desktop/dist/Halyard-VPN-Setup-*.exe
             halyard/desktop/dist/SHA256SUMS.txt
@@ -190,6 +199,7 @@ jobs:
       # The installer on its own, not zipped: the artifact's download link
       # gives the .exe itself (named after the file).
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
         with:
           path: halyard/desktop/dist/Halyard-VPN-Setup-*.exe
           archive: false
@@ -356,7 +366,9 @@ jobs:
   # repositories) that these files were built by this workflow from this
   # commit. Only this job can mint the signing token, and it runs no build
   # or package code. Verify with:
-  #   gh attestation verify <file> -R DominicsUSE/Claude-apps
+  #   gh attestation verify <file> -R DominicsUSE/Claude-apps \
+  #     --signer-workflow DominicsUSE/Claude-apps/.github/workflows/halyard.yml \
+  #     --source-ref refs/heads/main
   # This is not a release approval: releases are signed offline with the
   # release key (halyard-root release-sign), which CI never holds.
   # Reduced persistence on a real, disposable VM: a GitHub-hosted runner is
@@ -407,6 +419,7 @@ jobs:
         env:
           CONTROL: ${{ vars.HALYARD_CONTROL_URL }}
           PINNED: ${{ vars.HALYARD_PINNED_KEYS }}
+          ROOTS: ${{ vars.HALYARD_ROOT_KEYS }}
         run: VERSION="0.1.0+${GITHUB_SHA::7}" src-${{ matrix.os }}/halyard/tests/reproducible-build.sh out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -423,7 +436,7 @@ jobs:
           pattern: reproducible-*
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: Halyard-VPN-Windows-Installer
+          name: ${{ github.event_name == 'pull_request' && 'UNTRUSTED-pull-request-build' || 'Halyard-VPN-Windows-Installer' }}
           path: win
       - name: Compare
         run: |
@@ -434,6 +447,7 @@ jobs:
           for f in halyardd.exe halyard.exe; do
             w=$(find win -name "$f" | head -1)
             want=$(awk -v f="windows-amd64/$f" '$2==f {print $1}' reproducible-ubuntu-24.04/SHA256SUMS)
+            [ -n "$w" ] && [ -n "$want" ] || { echo "missing $f in one of the builds"; exit 1; }
             got=$(sha256sum "$w" | cut -d' ' -f1)
             echo "$f: Windows build $got, Linux rebuild $want"
             [ "$got" = "$want" ]
@@ -442,7 +456,8 @@ jobs:
 
   attest:
     name: Build provenance
-    needs: windows
+    # Only binaries that an independent rebuild reproduced are attested.
+    needs: [windows, reproducible]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
