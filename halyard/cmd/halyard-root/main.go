@@ -147,13 +147,13 @@ func main() {
 			die("the request has no valid WireGuard public key")
 		}
 		now := time.Now()
-		c.ID, c.PublicKey, c.Serial = req.ID, req.PublicKey, st.NextSerial
+		c.ID, c.PublicKey, c.Serial = req.ID, req.PublicKey, nextCounter(st.NextSerial-1, now)
 		c.IssuedAt, c.Expires = now.Unix(), now.AddDate(0, 0, orDefault(*days, 365)).Unix()
 		b, err := serverlist.SignCert(c, priv)
 		if err != nil {
 			die("%v", err)
 		}
-		st.NextSerial++
+		st.NextSerial = c.Serial + 1
 		st.NodeMinSerial[c.ID] = c.Serial // older certificates for this server stop counting
 		st.Issued = append(st.Issued, issued{c.Serial, c.ID, c.PublicKey, c.Expires})
 		writeCRL(*dir, priv, st, 90)
@@ -263,8 +263,8 @@ func main() {
 }
 
 func writeCRL(dir string, priv ed25519.PrivateKey, st *state, days int) {
-	st.CRLNumber++
 	now := time.Now()
+	st.CRLNumber = nextCounter(st.CRLNumber, now)
 	b, err := serverlist.SignRevocations(serverlist.Revocations{Number: st.CRLNumber, IssuedAt: now.Unix(),
 		Expires: now.AddDate(0, 0, days).Unix(), Serials: st.Revoked, NodeMinSerial: st.NodeMinSerial}, priv)
 	must(err)
@@ -345,4 +345,13 @@ func must(err error) {
 func die(f string, a ...any) {
 	fmt.Fprintf(os.Stderr, "halyard-root: "+f+"\n", a...)
 	os.Exit(1)
+}
+
+// nextCounter returns a number above prev and at least the current Unix time.
+// Anchoring certificate serials and revocation-list numbers to the clock
+// means that restoring an older copy of the root's state cannot reissue a
+// number that clients already saw: they would refuse such a revocation
+// list as older, and such a certificate as a replay.
+func nextCounter(prev uint64, now time.Time) uint64 {
+	return max(prev+1, uint64(max(now.Unix(), 0))) // #nosec G115 -- clamped to >= 0
 }

@@ -24,7 +24,9 @@ echo '{"country":"LT","countryName":"Lithuania","city":"Vilnius","physicalCountr
 $R sign -dir "$W/root" -request "$W/req.json" -claims "$W/bad.json" 2>/dev/null && fail "independent without evidence" || ok "'independent' location without evidence is refused"
 echo '{"id":"other","country":"LT"}' > "$W/mismatch.json"
 $R sign -dir "$W/root" -request "$W/req.json" -claims "$W/mismatch.json" 2>/dev/null && fail "claims for another server" || ok "claims naming another server are refused"
-$R revoke -dir "$W/root" -serial 1 2>/dev/null && ok "revoke serial 1" || fail "revoke"
+SERIAL=$(python3 -c 'import json,sys,base64; print(json.loads(base64.b64decode(json.load(open(sys.argv[1]))["cert"]["data"]))["serial"])' "$W/cert.json")
+[ "$SERIAL" -ge "$(($(date +%s) - 600))" ] && ok "certificate serial follows the clock (survives a state restore)" || fail "serial $SERIAL"
+$R revoke -dir "$W/root" -serial "$SERIAL" 2>/dev/null && ok "revoke the issued serial" || fail "revoke"
 $R revoke -dir "$W/root" -serial 99 2>/dev/null && fail "revoke unknown" || ok "revoking a serial never issued is refused"
 $R crl -dir "$W/root" -days 10 2>/dev/null && ok "revocation list re-signed" || fail "crl"
 $R revoke-root -key "$W/root/root.key" -out "$W/rootrev.json" 2>/dev/null && grep -q '"sig"' "$W/rootrev.json" && ok "root self-revocation written" || fail "revoke-root"
