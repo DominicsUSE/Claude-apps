@@ -186,7 +186,7 @@ func TestNodesOnlyListedWhenEnabledAndHealthy(t *testing.T) {
 		t.Fatalf("bad node token: %d", c)
 	}
 	nk := key()
-	if c := e.do("POST", "/v1/node/heartbeat", nodeAuth, Heartbeat{PublicKey: nk, Healthy: true, Load: 12}, nil); c != 204 {
+	if c := e.do("POST", "/v1/node/heartbeat", nodeAuth, Heartbeat{PublicKey: nk, Healthy: true, Load: 40}, nil); c != 204 {
 		t.Fatalf("heartbeat: %d", c)
 	}
 	if n := len(relays()); n != 0 {
@@ -197,7 +197,7 @@ func TestNodesOnlyListedWhenEnabledAndHealthy(t *testing.T) {
 	s := New(Config{Pepper: []byte("test-pepper-0123456789"), SigningKey: ed25519.NewKeyFromSeed(make([]byte, 32))}, e.st)
 	env1, _ := s.signedList()
 	l, _ := serverlist.Verify(env1, []ed25519.PublicKey{ed25519.NewKeyFromSeed(make([]byte, 32)).Public().(ed25519.PublicKey)}, time.Now())
-	if len(l.Servers) != 1 || l.Servers[0].PublicKey != nk || l.Servers[0].Load != 12 {
+	if len(l.Servers) != 1 || l.Servers[0].PublicKey != nk || l.Servers[0].Load != 50 {
 		t.Fatalf("enabled healthy node missing: %+v", l.Servers)
 	}
 	// Stale heartbeat hides it again.

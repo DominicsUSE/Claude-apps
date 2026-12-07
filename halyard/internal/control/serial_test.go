@@ -2,6 +2,7 @@ package control
 
 import (
 	"crypto/ed25519"
+	"maps"
 	"os"
 	"testing"
 	"time"
@@ -62,6 +63,31 @@ func TestListNotSignedWhenSerialUnsaved(t *testing.T) {
 	e.st.path = "/nonexistent-dir/store.json"
 	if _, err := e.s.signedList(); err == nil {
 		t.Fatal("list signed although its serial was not saved")
+	}
+}
+
+// The public list shows load only in 25% steps, and none for home nodes
+// (red team F-3).
+func TestPublishedLoadCoarse(t *testing.T) {
+	e := setup(t)
+	for id, n := range map[string]struct {
+		ownership string
+		load      int
+	}{"lt-vno-001": {"rented", 37}, "lt-vno-002": {"rented", 63}, "lt-vno-003": {"home", 88}} {
+		e.st.d.Nodes[id] = &Node{Server: serverlist.Server{ID: id, IPv4: "203.0.113.10", Port: 51820, PublicKey: key(), Ownership: n.ownership, Load: n.load},
+			Enabled: true, LastHeartbeat: time.Now()}
+	}
+	got := map[string]int{}
+	for _, sv := range listOf(t, e.s, e.pub).Servers {
+		got[sv.ID] = sv.Load
+	}
+	if want := map[string]int{"lt-vno-001": 25, "lt-vno-002": 75, "lt-vno-003": 0}; !maps.Equal(got, want) {
+		t.Fatalf("published load %v, want %v", got, want)
+	}
+	for in, want := range map[int]int{0: 0, 12: 0, 13: 25, 50: 50, 87: 75, 88: 100, 100: 100} {
+		if l := publishedLoad(serverlist.Server{Load: in, Ownership: "owned"}); l != want {
+			t.Errorf("publishedLoad(%d) = %d, want %d", in, l, want)
+		}
 	}
 }
 

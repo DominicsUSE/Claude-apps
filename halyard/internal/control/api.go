@@ -240,6 +240,18 @@ func (s *Server) relays(w http.ResponseWriter, r *http.Request) {
 	w.Write(s.cached)
 }
 
+// publishedLoad is the load the public list shows for a node. The list is
+// unauthenticated and changes every few seconds, so an exact figure would
+// let anyone follow a server's use over time, and on a home connection the
+// household's own use. It is rounded to the nearest 25%, and for home
+// nodes always 0 (the field stays so clients still parse it).
+func publishedLoad(sv serverlist.Server) int {
+	if sv.Ownership == "home" {
+		return 0
+	}
+	return (min(max(sv.Load, 0), 100) + 12) / 25 * 25
+}
+
 // signedList includes only nodes an operator enabled AND that sent a healthy
 // heartbeat recently. A country appears in the app only while a real,
 // reachable server there is reporting in.
@@ -260,7 +272,9 @@ func (s *Server) signedList() (*serverlist.Envelope, error) {
 	for _, n := range s.st.d.Nodes {
 		switch {
 		case n.Enabled && n.PublicKey != "" && now.Sub(n.LastHeartbeat) < s.cfg.NodeStaleAfter:
-			l.Servers = append(l.Servers, n.Server)
+			sv := n.Server
+			sv.Load = publishedLoad(sv)
+			l.Servers = append(l.Servers, sv)
 		case n.Enabled:
 			// Registered but silent: shown as unavailable, without its
 			// address or key, so nobody mistakes it for a working server.
