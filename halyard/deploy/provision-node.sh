@@ -235,7 +235,12 @@ UNIT
 fi
 
 # --- DNS resolver: no query log, no persistent cache --------------------
-cat > /etc/unbound/unbound.conf.d/halyard.conf <<'UNB'
+# Debian and Ubuntu's package already declares the root trust anchor
+# (root-auto-trust-anchor-file.conf); declaring it a second time makes
+# unbound refuse to start. Add it only where nothing else does.
+ANCHOR='  auto-trust-anchor-file: "/var/lib/unbound/root.key"'
+if grep -rqsE '^[[:space:]]*auto-trust-anchor-file:' /etc/unbound/unbound.conf /etc/unbound/unbound.conf.d --exclude=halyard.conf; then ANCHOR=""; fi
+cat > /etc/unbound/unbound.conf.d/halyard.conf <<UNB
 server:
   interface: 127.0.0.1@5335
   access-control: 127.0.0.0/8 allow
@@ -254,9 +259,10 @@ server:
   cache-max-negative-ttl: 300
   harden-glue: yes
   harden-dnssec-stripped: yes
-  auto-trust-anchor-file: "/var/lib/unbound/root.key"
+$ANCHOR
 UNB
-systemctl restart unbound
+unbound-checkconf >/dev/null || { unbound-checkconf; echo "unbound configuration rejected"; exit 1; }
+systemctl restart unbound || { journalctl -u unbound -n 20 --no-pager; exit 1; }
 
 # --- logs: RAM only, small ----------------------------------------------
 install -d /etc/systemd/journald.conf.d
