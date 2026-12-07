@@ -69,7 +69,15 @@ if systemctl is-active -q rsyslog; then bad "rsyslog still writes /var/log/syslo
 # --- temporary files ----------------------------------------------------
 check "/tmp and /var/tmp are tmpfs from the next boot (fstab)" sh -c 'grep -qE "^tmpfs[[:space:]]+/tmp[[:space:]]" /etc/fstab && grep -qE "^tmpfs[[:space:]]+/var/tmp[[:space:]]" /etc/fstab'
 for d in /tmp /var/tmp; do info "$d is now $(findmnt -n -o FSTYPE --target $d) (tmpfs only after a reboot on this VM)"; done
-check "the node writes nothing under /tmp or /var/tmp" sh -c '[ -z "$(find /tmp /var/tmp -newer '$T'/token -user root -name "*halyard*" 2>/dev/null)" ]'
+# The node runs with PrivateTmp=yes: systemd gives it its own folders,
+# /tmp/systemd-private-*-halyard-node.service-*/tmp (and the same under
+# /var/tmp). Those folders are created by systemd, not by the node, so count
+# what is inside them, plus any halyard file anywhere else in /tmp or /var/tmp.
+tmpfiles=$( { find /tmp /var/tmp -path '*systemd-private-*halyard-node.service-*/tmp/*' -newer $T/token 2>/dev/null
+  find /tmp /var/tmp -newer $T/token -user root -name '*halyard*' -not -path '*systemd-private-*' 2>/dev/null; } )
+info "systemd's private temp folders for the node: $(find /tmp /var/tmp -maxdepth 1 -name 'systemd-private-*halyard-node*' 2>/dev/null | tr '\n' ' ')"
+check "the node writes nothing under /tmp or /var/tmp (its private temp folders included)" test -z "$tmpfiles"
+[ -n "$tmpfiles" ] && printf '      %s\n' $tmpfiles
 
 # --- what stays on disk (by design) -------------------------------------
 check "node private key on disk is readable by root only (0600)" sh -c '[ "$(stat -c %a /etc/halyard-node/wg.key)" = 600 ]'
