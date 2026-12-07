@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -126,5 +127,51 @@ func TestFutureDatedListRefused(t *testing.T) {
 	}
 	if err := d.acceptList(f.list(t, 2, time.Now(), f.good)); err != nil {
 		t.Fatalf("current list refused after the future one: %v", err)
+	}
+}
+
+// A damaged rollback-protection store is not silently reset: it is rebuilt
+// from the last saved signed list (so an older list is still refused) and
+// the status says what happened.
+func TestDamagedTrustStoreRebuiltNotReset(t *testing.T) {
+	needsStore(t)
+	f := newFixture(t)
+	dir := t.TempDir()
+	opts := Options{StateDir: dir, PinnedKeys: []ed25519.PublicKey{f.listPub}, RootKeys: []ed25519.PublicKey{f.rootPub}, Backend: &recBackend{}}
+	now := time.Now()
+	oldList := f.list(t, 3, now.Add(-2*time.Hour), f.good)
+	newList := f.list(t, 9, now.Add(-time.Hour), f.good)
+	d, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.acceptList(newList); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "servers.json"), newList, 0o600)
+	if err := d.keys.Put("trust", []byte("{damaged")); err != nil {
+		t.Fatal(err)
+	}
+
+	d2, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d2.acceptList(oldList); err == nil {
+		t.Fatal("after the damage an older list was accepted: protection was reset")
+	}
+	if w := d2.Status().Warnings; len(w) != 1 || !strings.Contains(w[0], "rebuilt") {
+		t.Fatalf("warnings %q", w)
+	}
+
+	// Nothing to rebuild from: the status says protection is weakened.
+	os.Remove(filepath.Join(dir, "servers.json"))
+	d2.keys.Put("trust", []byte("{damaged"))
+	d3, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := d3.Status().Warnings; len(w) != 1 || !strings.Contains(w[0], "could be replayed") {
+		t.Fatalf("warnings %q", w)
 	}
 }

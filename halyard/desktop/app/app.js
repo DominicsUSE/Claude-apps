@@ -143,6 +143,9 @@ function renderStatus() {
       ? "Kill switch is set to always. Connect to use the internet."
       : "Your traffic goes directly through your internet provider.";
   }
+  const warn = $("#h-warn");
+  warn.textContent = (s.warnings || []).join(" ");
+  warn.hidden = !warn.textContent;
   if (!s.account && !s.hasCustomConfig) {
     $("#h-target").textContent = "Log in or create an account in Settings, or import your own WireGuard server, to connect.";
   } else $("#h-target").textContent = "";

@@ -341,6 +341,12 @@ func (s *Server) addDevice(w http.ResponseWriter, r *http.Request, id string, a 
 		fail(w, 400, "invalid public key")
 		return
 	}
+	if s.st.IsRevoked(key) {
+		// A key removed or replaced once is never accepted again: whoever
+		// took it (or a stale client) cannot put it back.
+		fail(w, 409, "this key was revoked; generate a new one")
+		return
+	}
 	if d, exists := s.st.d.Devices[key]; exists {
 		if d.Account == id {
 			writeJSON(w, 200, s.view(key, d))
@@ -402,8 +408,16 @@ func (s *Server) rotateDevice(w http.ResponseWriter, r *http.Request, id string,
 		fail(w, 409, "key already registered")
 		return
 	}
+	if s.st.IsRevoked(nk) {
+		fail(w, 409, "this key was revoked; generate a new one")
+		return
+	}
 	if s.st.d.NextIndex >= maxIndex {
 		fail(w, 503, "address space exhausted")
+		return
+	}
+	if err := s.st.revokeKeys(old); err != nil {
+		fail(w, 500, "internal error")
 		return
 	}
 	// One store write replaces the old key and address with the new ones:
@@ -436,7 +450,10 @@ func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request, id string,
 		fail(w, 404, "no such device")
 		return
 	}
-	s.deleteDeviceLocked(key)
+	if err := s.deleteDeviceLocked(key); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
 	if err := s.st.save(); err != nil {
 		fail(w, 500, "internal error")
 		return
@@ -444,7 +461,17 @@ func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request, id string,
 	w.WriteHeader(204)
 }
 
-func (s *Server) deleteDeviceLocked(key string) {
+// deleteDeviceLocked records the key as revoked first; if that fails the
+// device stays.
+func (s *Server) deleteDeviceLocked(key string) error {
+	if err := s.st.revokeKeys(key); err != nil {
+		return err
+	}
+	s.dropDeviceLocked(key)
+	return nil
+}
+
+func (s *Server) dropDeviceLocked(key string) {
 	d := s.st.d.Devices[key]
 	if a := s.st.d.Accounts[d.Account]; a != nil {
 		a.Devices = slices.DeleteFunc(a.Devices, func(k string) bool { return k == key })
@@ -992,9 +1019,15 @@ func (s *Server) adminRevokeDevice(w http.ResponseWriter, r *http.Request, actor
 		fail(w, 404, "no such device")
 		return
 	}
-	s.deleteDeviceLocked(key)
+	if err := s.deleteDeviceLocked(key); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
 	s.st.auditLocked(actor, "device.revoke", key[:8]+"…")
-	s.st.save()
+	if err := s.st.save(); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
 	w.WriteHeader(204)
 }
 
@@ -1026,16 +1059,25 @@ func (s *Server) adminDeleteAccount(w http.ResponseWriter, r *http.Request, acto
 		fail(w, 404, "no such account")
 		return
 	}
-	n := 0
+	var keys []string
 	for key, d := range s.st.d.Devices {
 		if d.Account == id {
-			s.deleteDeviceLocked(key)
-			n++
+			keys = append(keys, key)
 		}
 	}
+	if err := s.st.revokeKeys(keys...); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	for _, key := range keys {
+		s.dropDeviceLocked(key)
+	}
 	delete(s.st.d.Accounts, id)
-	s.st.auditLocked(actor, "account.delete", fmt.Sprintf("%d devices", n))
-	s.st.save()
+	s.st.auditLocked(actor, "account.delete", fmt.Sprintf("%d devices", len(keys)))
+	if err := s.st.save(); err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
 	w.WriteHeader(204)
 }
 

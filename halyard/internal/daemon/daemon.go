@@ -83,6 +83,10 @@ type Status struct {
 	Version        string             `json:"version"`
 	ListUpdated    *time.Time         `json:"serverListUpdated,omitempty"`
 	Protocol       string             `json:"protocol"`
+	// Warnings are problems the service recovered from in a way the user
+	// should know about (for example, a damaged rollback-protection store
+	// rebuilt from the last signed list).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // persisted is non-secret state kept between runs.
@@ -114,6 +118,7 @@ type Daemon struct {
 	ctlMu    sync.Mutex
 	ctl      []netip.AddrPort      // control plane addresses, last resolved (also on disk)
 	trust    serverlist.TrustState // anti-rollback memory, kept in the key store
+	warnings []string
 	meas     map[string]measurement
 	failures map[string]int
 	status   Status
@@ -150,13 +155,32 @@ func New(o Options) (*Daemon, error) {
 	// Kept in the key store (DPAPI on Windows, root-only on Linux): what the
 	// highest list serial, newest revocation lists and certificate serials
 	// were, so old signed data cannot be replayed to this computer.
+	damaged := false
 	if b, err := ks.Get("trust"); err == nil {
 		if err := json.Unmarshal(b, &d.trust); err != nil {
-			d.logf("trust state unreadable, starting afresh: %v", err)
-			d.trust = serverlist.TrustState{}
+			damaged = true
+			d.logf("rollback-protection store unreadable: %v", err)
 		}
+	} else if !errors.Is(err, keystore.ErrNotFound) {
+		damaged = true
+		d.logf("rollback-protection store unreadable: %v", err)
 	}
-	if raw, err := os.ReadFile(d.path("servers.json")); err == nil {
+	if damaged {
+		d.trust = serverlist.TrustState{}
+	}
+	raw, rerr := os.ReadFile(d.path("servers.json"))
+	if damaged {
+		// Starting afresh would accept any older signed list and forget
+		// revoked certificates. Rebuild the floor from the last signed
+		// list this computer kept (expired or not), and say so.
+		msg := "The rollback-protection store was damaged and was rebuilt from the last saved server list; protection against replayed older lists only covers what that list contained."
+		if rerr != nil || d.rebuildTrust(raw) != nil {
+			msg = "The rollback-protection store was damaged and no saved server list was left to rebuild it from; older signed server lists could be replayed to this computer until a current one is fetched."
+		}
+		d.warnings = append(d.warnings, msg)
+		d.logf("%s", msg)
+	}
+	if rerr == nil {
 		if err := d.acceptList(raw); errors.Is(err, serverlist.ErrExpired) {
 			d.stale = staleEndpoints(raw, o.PinnedKeys)
 		}
@@ -322,6 +346,7 @@ func (d *Daemon) Status() Status {
 		t := d.list.GeneratedAt
 		s.ListUpdated = &t
 	}
+	s.Warnings = slices.Clone(d.warnings)
 	d.mu.Unlock()
 	_, err := d.keys.Get("custom")
 	s.HasCustom = err == nil
@@ -417,6 +442,28 @@ var listGrace = 72 * time.Hour
 const maxClockSkew = 24 * time.Hour
 
 var lookupNetIP = net.DefaultResolver.LookupNetIP // replaced in tests
+
+// rebuildTrust restores the rollback-protection state from a saved list
+// (signature checked; expiry ignored, the list is not used to connect) and
+// saves it.
+func (d *Daemon) rebuildTrust(raw []byte) error {
+	var env serverlist.Envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return err
+	}
+	l, err := serverlist.VerifySignature(&env, d.opts.PinnedKeys)
+	if err != nil {
+		return err
+	}
+	var st serverlist.TrustState
+	if err := st.CheckFresh(l); err != nil {
+		return err
+	}
+	serverlist.ApplyTrust(l, d.opts.RootKeys, &st, time.Now())
+	d.trust = st
+	b, _ := json.Marshal(st)
+	return d.keys.Put("trust", b)
+}
 
 // staleEndpoints returns the server addresses of a genuine but expired
 // list, for the kill switch only.

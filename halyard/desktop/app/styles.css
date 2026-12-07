@@ -59,6 +59,7 @@ h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 28px 0 8px;
 
 /* banner (daemon unavailable, errors) */
 .banner { border: 1px solid var(--warn); color: var(--ink); background: color-mix(in srgb, var(--warn) 9%, var(--surface)); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 20px; max-width: 920px; }
+.sub.warn { color: var(--ink); border-left: 3px solid var(--warn); padding-left: 10px; }
 
 /* home */
 .hero { display: grid; grid-template-columns: 56px 1fr; gap: 24px; padding: 8px 0 28px; border-bottom: 1px solid var(--line); }

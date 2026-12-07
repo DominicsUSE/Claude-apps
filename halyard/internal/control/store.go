@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -87,12 +89,96 @@ type Store struct {
 	mu   sync.Mutex
 	path string
 	d    data
+	// revoked holds hashes of every device key ever removed or replaced.
+	// It is kept in its own append-only file next to the store, written
+	// before the store, so restoring store.json from an older backup (or
+	// any rollback of it) cannot bring a revoked key back.
+	revoked map[string]bool
+}
+
+func (s *Store) revokedPath() string { return s.path + ".revoked-keys" }
+
+func keyHash(key string) string {
+	h := sha256.Sum256([]byte("halyard-revoked-device-v1\n" + key))
+	return hex.EncodeToString(h[:])
+}
+
+// IsRevoked reports whether a device key was removed or replaced before.
+func (s *Store) IsRevoked(key string) bool { return s.revoked[keyHash(key)] }
+
+// revokeKeys appends the keys to the revocation file and syncs it. Call it
+// before the change is saved to the store: if it fails, change nothing.
+func (s *Store) revokeKeys(keys ...string) error {
+	f, err := os.OpenFile(s.revokedPath(), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	var b []byte
+	for _, k := range keys {
+		b = append(b, keyHash(k)+"\n"...)
+	}
+	if _, err = f.Write(b); err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("recording revoked device keys: %w", err)
+	}
+	for _, k := range keys {
+		s.revoked[keyHash(k)] = true
+	}
+	return nil
+}
+
+// loadRevoked reads the revocation file and removes every revoked key the
+// store still lists (after a restore from backup). A damaged line stops
+// the control plane: guessing would either lose a revocation or invent one.
+func (s *Store) loadRevoked() (removed int, err error) {
+	s.revoked = map[string]bool{}
+	b, err := os.ReadFile(s.revokedPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	for i, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+		if len(b) == 0 {
+			break
+		}
+		if len(line) != 64 || strings.Trim(line, "0123456789abcdef") != "" {
+			return 0, fmt.Errorf("%s line %d is damaged; restore it (never from a backup older than the store) or repair it by hand", s.revokedPath(), i+1)
+		}
+		s.revoked[line] = true
+	}
+	for key, d := range s.d.Devices {
+		if s.revoked[keyHash(key)] {
+			if a := s.d.Accounts[d.Account]; a != nil {
+				a.Devices = slices.DeleteFunc(a.Devices, func(k string) bool { return k == key })
+			}
+			delete(s.d.Devices, key)
+			removed++
+		}
+	}
+	if removed > 0 {
+		s.d.Revision++
+		s.auditLocked("control", "device.revoked_after_restore", fmt.Sprintf("%d devices", removed))
+		return removed, s.save()
+	}
+	return 0, nil
 }
 
 func OpenStore(path string) (*Store, error) {
 	s := &Store{path: path, d: data{NextIndex: 2, Accounts: map[string]*Account{}, Devices: map[string]*Device{}, Nodes: map[string]*Node{}, Admins: map[string]*Admin{}, Planned: map[string]*serverlist.Location{}}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
+		// A missing store with a revocation file left is a lost store,
+		// not a new one: loadRevoked keeps the revocations either way.
+		if _, err := s.loadRevoked(); err != nil {
+			return nil, err
+		}
 		return s, s.save()
 	}
 	if err != nil {
@@ -102,6 +188,9 @@ func OpenStore(path string) (*Store, error) {
 		return nil, fmt.Errorf("store: %w", err)
 	}
 	if err := s.verifyAudit(); err != nil {
+		return nil, err
+	}
+	if _, err := s.loadRevoked(); err != nil {
 		return nil, err
 	}
 	if s.d.Planned == nil {
