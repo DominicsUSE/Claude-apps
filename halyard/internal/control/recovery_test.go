@@ -147,3 +147,48 @@ func TestRevocationNotLostOnWriteFailure(t *testing.T) {
 		t.Fatal("device removed although its revocation was not recorded")
 	}
 }
+
+// Compromised administrator: after removal their session no longer works, and what they did is in the (hash-chained) audit log for
+// the other administrators to undo. Nodes they added carry no root
+// certificate, so clients refuse them anyway (see e2e: "a server invented
+// by the control plane ... is refused").
+func TestCompromisedAdminRecovery(t *testing.T) {
+	e := setup(t)
+	mallory := adminSession(t, e, "mallory", "owner")
+	node := map[string]any{"id": "us-nyc-009", "country": "US", "physicalCountry": "US", "countryName": "United States", "city": "New York", "ipv4": "198.51.100.9", "port": 51820, "provider": "Example"}
+	if c := e.do("POST", "/v1/admin/nodes", mallory, node, nil); c != 201 {
+		t.Fatalf("add node: %d", c)
+	}
+	if err := e.st.RemoveAdmin("mallory"); err != nil {
+		t.Fatal(err)
+	}
+	// Removal takes effect at once, without a restart.
+	if c := e.do("GET", "/v1/admin/nodes", mallory, nil, nil); c < 400 {
+		t.Fatalf("removed admin's session still works: %d", c)
+	}
+	// Re-adding the name with a new credential does not revive the stolen
+	// session (sessions are bound to the credential they were made with).
+	e.srvLimiterReset()
+	e.s.logins = newLimiter() // adminSession's deliberate wrong attempts lock the name
+	newMallory := adminSession(t, e, "mallory", "owner")
+	if c := e.do("GET", "/v1/admin/nodes", mallory, nil, nil); c != 401 {
+		t.Fatalf("old session works again after the name was re-added: %d", c)
+	}
+	if c := e.do("GET", "/v1/admin/nodes", newMallory, nil, nil); c != 200 {
+		t.Fatalf("new credential's session: %d", c)
+	}
+	e.srvLimiterReset()
+	owner := adminSession(t, e, "alice", "owner")
+	var audit []AuditEntry
+	e.do("GET", "/v1/admin/audit", owner, nil, &audit)
+	found := false
+	for _, a := range audit {
+		found = found || (a.Actor == "mallory" && a.Action == "node.add" && a.Target == "us-nyc-009")
+	}
+	if !found {
+		t.Fatalf("the removed admin's action is not in the audit log: %+v", audit)
+	}
+	if c := e.do("DELETE", "/v1/admin/nodes/us-nyc-009", owner, nil, nil); c != 204 {
+		t.Fatalf("undo: %d", c)
+	}
+}

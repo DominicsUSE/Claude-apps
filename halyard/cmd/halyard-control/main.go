@@ -84,7 +84,7 @@ func main() {
 		st, err := control.OpenStore(*dir + "/store.json")
 		must(err)
 		must(st.RemoveAdmin(*name))
-		fmt.Printf("admin %s removed; restart the control plane to end their sessions\n", *name)
+		fmt.Printf("admin %s removed; start the control plane again: it refuses their sessions from then on\n", *name)
 	case "admin-add":
 		st, err := control.OpenStore(*dir + "/store.json")
 		must(err)

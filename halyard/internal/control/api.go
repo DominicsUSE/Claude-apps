@@ -682,6 +682,12 @@ var roles = map[string]int{"auditor": 1, "operator": 2, "owner": 3}
 
 const sessionTTL = 15 * time.Minute
 
+// credentialID names an admin's current token without revealing it.
+func credentialID(a *Admin) string {
+	h := sha256.Sum256([]byte("halyard-admin-credential-v1\n" + a.TokenHash))
+	return base64.RawURLEncoding.EncodeToString(h[:12])
+}
+
 func (s *Server) sessionMAC(payload string) string {
 	m := hmac.New(sha256.New, s.cfg.Pepper)
 	m.Write([]byte("session:" + payload))
@@ -726,7 +732,7 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	exp := time.Now().Add(sessionTTL).Unix()
-	payload := fmt.Sprintf("%s|%s|%d", req.Name, a.Role, exp)
+	payload := fmt.Sprintf("%s|%s|%d|%s", req.Name, a.Role, exp, credentialID(a))
 	s.st.auditLocked(req.Name, "admin.login", "")
 	s.st.save()
 	writeJSON(w, 200, map[string]any{"session": base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + s.sessionMAC(payload), "expires": exp})
@@ -749,7 +755,7 @@ func (s *Server) admin(minRole string, h adminHandler) http.HandlerFunc {
 		}
 		parts := strings.Split(string(raw), "|")
 		var exp int64
-		if len(parts) != 3 || func() bool { _, err := fmt.Sscan(parts[2], &exp); return err != nil }() || time.Now().Unix() > exp {
+		if len(parts) != 4 || func() bool { _, err := fmt.Sscan(parts[2], &exp); return err != nil }() || time.Now().Unix() > exp {
 			fail(w, 401, "session expired")
 			return
 		}
@@ -757,7 +763,14 @@ func (s *Server) admin(minRole string, h adminHandler) http.HandlerFunc {
 		defer s.st.mu.Unlock()
 		a := s.st.d.Admins[parts[0]]
 		// Role comes from the store, not the token, so demotion is immediate.
-		if a == nil || roles[a.Role] < roles[minRole] {
+		// The session is bound to the credential it was made with: removing
+		// an admin and adding one with the same name (for example after the
+		// old token leaked) ends every session of the old credential.
+		if a == nil || !hmac.Equal([]byte(parts[3]), []byte(credentialID(a))) {
+			fail(w, 401, "admin session required")
+			return
+		}
+		if roles[a.Role] < roles[minRole] {
 			fail(w, 403, "insufficient role")
 			return
 		}
