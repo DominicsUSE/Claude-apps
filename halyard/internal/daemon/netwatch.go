@@ -2,9 +2,7 @@ package daemon
 
 import (
 	"context"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -18,10 +16,10 @@ func currentSSID() string {
 	defer cancel()
 	switch runtime.GOOS {
 	case "windows":
-		// Full path: the service runs as SYSTEM, and a PATH lookup could
-		// find a netsh.exe in a folder an ordinary user can write.
-		netsh := filepath.Join(os.Getenv("SystemRoot"), "System32", "netsh.exe")
-		out, err := exec.CommandContext(ctx, netsh, "wlan", "show", "interfaces").Output()
+		// Full path from the system, not PATH or the environment: the
+		// service runs as SYSTEM, and a lookup could find a netsh.exe in a
+		// folder an ordinary user can write.
+		out, err := exec.CommandContext(ctx, netshPath(), "wlan", "show", "interfaces").Output() // #nosec G204 G702 -- fixed system path
 		if err != nil {
 			return ""
 		}

@@ -3,10 +3,12 @@
 package tunnel
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"golang.org/x/sys/windows"
 	"golang.zx2c4.com/wireguard/windows/conf"
 )
 
@@ -28,7 +30,17 @@ func TestTunnelConfigSavesInFreshStateDir(t *testing.T) {
 	}
 	c := &conf.Config{Name: "halyardtest"}
 	c.Interface.PrivateKey = *k
-	if err := c.Save(true); err != nil {
+	err = c.Save(true)
+	if errors.Is(err, windows.ERROR_INVALID_OWNER) {
+		// The library makes SYSTEM the file's owner, which only the
+		// service (running as SYSTEM) may do. Before the fix this failed
+		// earlier, creating the Configurations folder.
+		if st, err := os.Stat(filepath.Join(root, "Configurations")); err != nil || !st.IsDir() {
+			t.Fatalf("Configurations folder not created: %v", err)
+		}
+		t.Skip("saving needs the SYSTEM account; the folders it needs exist")
+	}
+	if err != nil {
 		t.Fatalf("save tunnel config: %v", err)
 	}
 	defer conf.DeleteName(c.Name)
