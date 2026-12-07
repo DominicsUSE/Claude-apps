@@ -48,6 +48,7 @@ Status words:
 | R2-28 | Info | node | Node keeps its last peer set while the control plane is unreachable | known limitation |
 | R2-29 | Info | servers | Not RAM-only; persistence only reduced | known limitation |
 | R2-30 | Info | windows | Installer and binaries not Authenticode-signed | not implemented (costs money) |
+| R2-31 | Medium | Windows recovery | `halyardd recover` removed the persistent filters but a running service set to "Always" kept its own block: the user stayed offline (found by the CI smoke test, which hung the runner) | implemented, automated-tested (CI Windows) |
 
 ## Findings
 
@@ -206,6 +207,17 @@ Each entry: root cause, what an attacker needs, exposure, the change, how it is 
 - R2-22: control plane URL must be https whatever the CA (`TestControlURLNeedsTLS`).
 - R2-23: IPv6 tunnel addresses added with `IFA_F_NODAD` (e2e "node 1 brought up
   WireGuard").
+
+### R2-31 Recovery left the service's own block in place (Medium)
+
+- **Root cause:** with "Always", two blocks exist: the persistent filters and the running
+  service's dynamic session. `recover` removed only the first.
+- **Attacker capability:** none; a lockout risk for the user (no permanent lockout:
+  stopping the service or uninstalling also worked).
+- **Solution:** `recover` stops the service (and its tunnel service) before removing the
+  filters; the CI recovery paths do the same.
+- **Verification:** CI smoke test runs `recover` with the service running and checks the
+  service is stopped and the network is back.
 
 ### R2-24 Releases (Info)
 

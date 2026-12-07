@@ -51,12 +51,19 @@ func platformMain() (bool, error) {
 		case "uninstall":
 			return true, uninstall()
 		case "recover":
-			// The way out when the persistent kill switch blocks traffic
-			// and the service cannot lift it. Needs an elevated prompt.
+			// The way out when the kill switch blocks traffic and the app
+			// cannot lift it. Needs an elevated prompt. A running service
+			// set to "Always" keeps its own block, so it is stopped first
+			// (it starts again at the next boot).
+			if m, err := mgr.Connect(); err == nil {
+				stopServices(m, false)
+				m.Disconnect()
+			}
 			if err := wfpguard.Remove(); err != nil {
 				return true, err
 			}
-			fmt.Println("Halyard's persistent kill switch was removed. Traffic is no longer protected.")
+			fmt.Println("Halyard's service was stopped and its persistent kill switch removed. Traffic is no longer protected.")
+			fmt.Println("The service starts again with Windows; change the kill switch setting in the app before restarting.")
 			return true, nil
 		}
 	}
@@ -175,22 +182,30 @@ func uninstall() error {
 		return err
 	}
 	defer m.Disconnect()
+	stopServices(m, true)
+	// Uninstalling must not leave the computer offline.
+	return wfpguard.Remove()
+}
+
+// stopServices stops the Halyard service and its tunnel service, waiting
+// up to 30 seconds each, and deletes them if asked.
+func stopServices(m *mgr.Mgr, del bool) {
 	for _, name := range []string{serviceName, `WireGuardTunnel$Halyard`} {
 		s, err := m.OpenService(name)
 		if err != nil {
 			continue
 		}
 		s.Control(svc.Stop)
-		for i := 0; i < 50; i++ {
+		for i := 0; i < 150; i++ {
 			st, err := s.Query()
 			if err != nil || st.State == svc.Stopped {
 				break
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
-		s.Delete()
+		if del {
+			s.Delete()
+		}
 		s.Close()
 	}
-	// Uninstalling must not leave the computer offline.
-	return wfpguard.Remove()
 }

@@ -16,10 +16,11 @@ offline and the app cannot fix it, use the first step that works:
 
      "C:\Program Files\Halyard VPN\resources\daemon\halyardd.exe" recover
 
-   This removes Halyard's persistent firewall filters at once. It works with
-   the service stopped and without a network. The service puts them back on
-   its next start while the kill switch is set to "Always", so change the
-   setting afterwards (step 1).
+   This stops the Halyard service and removes its persistent firewall
+   filters at once. It works without a network. The service starts again
+   with Windows and puts the block back while the kill switch is set to
+   "Always", so open the app and change the setting (step 1) before you
+   restart, or start the service by hand (services.msc, "Halyard VPN").
 
 4. Last resort: uninstall Halyard (Settings > Apps). Uninstalling stops the
    tunnel and removes the services and all Halyard firewall filters.

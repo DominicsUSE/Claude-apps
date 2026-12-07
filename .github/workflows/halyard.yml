@@ -270,11 +270,12 @@ jobs:
             Start-Sleep 6
             if ((Get-Service HalyardDaemon).Status -ne "Running") { throw "service did not restart after the crash" }
 
-            # Recovery without the service, from an elevated prompt.
-            Step "stopping the service for recover"
-            Stop-Service HalyardDaemon
+            # Recovery from an elevated prompt while the service runs with
+            # 'always' (its own block included): recover must stop it.
+            Step "recover with the service running"
             & $daemon recover | Out-Host
             Start-Sleep 2
+            if ((Get-Service HalyardDaemon).Status -ne "Stopped") { throw "'halyardd recover' left the service running" }
             if (-not (Online)) { throw "'halyardd recover' did not lift the block" }
             if ((GuardFilters) -gt 0) { throw "recover left WFP filters behind" }
             "halyardd recover lifts the block and removes the filters: ok"
