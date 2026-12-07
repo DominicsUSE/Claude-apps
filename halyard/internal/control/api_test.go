@@ -302,6 +302,10 @@ func TestOwnerOnlyRoutes(t *testing.T) {
 			t.Errorf("owner %s %s %v: %d, want %d", r.method, r.path, r.body, c, r.ok)
 		}
 	}
+	// A malformed flag is refused, not ignored (red team A-14).
+	if c := e.do("PATCH", "/v1/admin/nodes/lt-vno-001", own, map[string]any{"enabled": "false"}, nil); c != 400 || !e.st.d.Nodes["lt-vno-001"].Enabled {
+		t.Fatalf(`{"enabled":"false"}: %d, enabled %v`, c, e.st.d.Nodes["lt-vno-001"].Enabled)
+	}
 	// Routine work stays with operators.
 	if c := e.do("PATCH", "/v1/admin/nodes/lt-vno-001", op, map[string]any{"enabled": false, "city": "Kaunas"}, nil); c != 200 {
 		t.Fatalf("operator disable and rename: %d", c)

@@ -955,7 +955,11 @@ func (s *Server) adminPatchNode(w http.ResponseWriter, r *http.Request, actor st
 		Enabled        *bool `json:"enabled"`
 		DynamicAddress *bool `json:"dynamicAddress"`
 	}
-	json.Unmarshal(body, &patch)
+	if err := json.Unmarshal(body, &patch); err != nil {
+		// {"enabled":"false"} must not answer 200 and leave the node on.
+		fail(w, 400, "invalid request: enabled and dynamicAddress must be true or false")
+		return
+	}
 	updated := n.Server
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
