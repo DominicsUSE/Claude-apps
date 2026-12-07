@@ -199,7 +199,10 @@ func WritePublicKey(path string, pub ed25519.PublicKey) error {
 		f.Close()
 		return err
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return makePublicReadable(path)
 }
 
 // IdentityKey derives the service's IPC signing key from a 32-byte seed

@@ -129,8 +129,9 @@ func run(ctx context.Context, stateDir, control, pinned, roots, ca string) error
 	if err := ipc.WritePublicKey(filepath.Join(stateDir, "ipc.pub"), idKey.Public().(ed25519.PublicKey)); err != nil {
 		return fmt.Errorf("ipc identity: %w", err)
 	}
-	l, err := ipc.Listen()
+	l, err := listenIPC(ctx)
 	if err != nil {
+		d.Shutdown()
 		return fmt.Errorf("ipc: %w", err)
 	}
 	srv := &http.Server{Handler: ipc.Sign(d.Handler(), idKey, map[string]bool{"/v1/events": true}), ReadHeaderTimeout: 10 * time.Second,
@@ -148,6 +149,28 @@ func run(ctx context.Context, stateDir, control, pinned, roots, ca string) error
 	// the block when the service starts again.
 	d.Shutdown()
 	return nil
+}
+
+// listenIPC keeps trying while another process holds the IPC name (on
+// Windows any interactive user can create the pipe while the service is
+// down). Exiting instead would drop the service's kill switch with it and,
+// after the service manager's retries, leave traffic unprotected or the
+// machine offline (red team C2-4). The block stays up while this waits.
+func listenIPC(ctx context.Context) (net.Listener, error) {
+	delay := time.Second
+	for {
+		l, err := ipc.Listen()
+		if err == nil {
+			return l, nil
+		}
+		log.Printf("cannot open %s (%v); another process may hold the name, retrying in %s", ipc.Path, err, delay)
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, time.Minute)
+	}
 }
 
 func main() {

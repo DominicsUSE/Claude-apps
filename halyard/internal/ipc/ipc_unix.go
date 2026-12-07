@@ -79,3 +79,6 @@ func PeerAdmin(c net.Conn) bool {
 	})
 	return admin
 }
+
+// makePublicReadable: the file is created 0644 on Unix already.
+func makePublicReadable(string) error { return nil }

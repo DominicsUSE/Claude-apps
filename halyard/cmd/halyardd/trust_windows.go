@@ -15,8 +15,10 @@ import (
 // The state folder must not inherit ProgramData's ACL, which lets every
 // user create files: a planted halyard.json could point the service at
 // another control plane and signing key. SYSTEM and Administrators get full
-// control; users may only read (the keys live in a SYSTEM-only subfolder).
-const stateDirSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;BU)"
+// control. Users may list the folder but inherit no access to the files in
+// it (settings, server history, the network-name salt): only ipc.pub is
+// made readable to them, when it is written (red team C2-7).
+const stateDirSDDL = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;FRFX;;;BU)"
 
 // A user could also create the folder before Halyard is installed. Then the
 // user owns it (an owner can always rewrite the ACL), or it is a junction

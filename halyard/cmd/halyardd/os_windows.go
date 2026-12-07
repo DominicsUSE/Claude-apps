@@ -116,7 +116,7 @@ func (s *service) Execute(args []string, r <-chan svc.ChangeRequest, changes cha
 func checkDowngrade() error {
 	rec := filepath.Join(defaultStateDir(), "installed-version")
 	prev, err := os.ReadFile(rec)
-	if err != nil || os.Getenv("HALYARD_ALLOW_DOWNGRADE") == "1" {
+	if err != nil || !trustedFile(rec) || os.Getenv("HALYARD_ALLOW_DOWNGRADE") == "1" {
 		return nil
 	}
 	c, err := release.Compare(version, strings.TrimSpace(string(prev)))
@@ -138,6 +138,15 @@ func recordVersion() {
 }
 
 func install() error {
+	// The state folder may have been created (or made a junction) by an
+	// ordinary user before installation: secure it before reading or
+	// writing anything in it (red team C2-2).
+	if err := secureStateDir(defaultStateDir()); err != nil {
+		return fmt.Errorf("state folder: %w", err)
+	}
+	if err := removeUntrusted(defaultStateDir(), func(f string, a ...any) { fmt.Printf(f+"\n", a...) }); err != nil {
+		return err
+	}
 	if err := checkDowngrade(); err != nil {
 		return err
 	}

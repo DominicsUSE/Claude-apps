@@ -229,6 +229,12 @@ jobs:
             ($_.FileSystemRights.ToString() -match "Write|Modify|FullControl|CreateFiles|AppendData") }
           if ($weak) { $weak | Format-List | Out-Host; throw "state folder is writable by non-administrators" }
           "state folder ACL: ok"
+          # Ordinary users may read only ipc.pub in it, nothing else.
+          Get-ChildItem "$env:ProgramData\Halyard" -File | Where-Object Name -ne "ipc.pub" | ForEach-Object {
+            $r = (Get-Acl $_.FullName).Access | Where-Object { $_.IdentityReference -match "Users|Everyone|Authenticated|INTERACTIVE" -and $_.AccessControlType -eq "Allow" }
+            if ($r) { $r | Format-List | Out-Host; throw "$($_.Name) is readable by ordinary users" }
+          }
+          "state files hidden from ordinary users: ok"
 
           # The installer's halyard.json path: the service secures the folder,
           # then writes the file fresh; ordinary users must not be able to
