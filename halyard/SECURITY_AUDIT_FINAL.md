@@ -152,7 +152,7 @@ Evidence labels:
 | --- | --- | --- |
 | Go unit tests, all packages (`go test ./...`) | real Linux | pass, after the team H fixes |
 | `go vet ./...` and `GOOS=windows go vet ./...` | real Linux | pass |
-| End-to-end suite (`tests/e2e.sh`): real WireGuard between namespaces, leak counters, failover, revocation, multihop, compromise cases | real Linux, simulated network | see [tests/e2e-report.md](tests/e2e-report.md). It was 83/83 before the team H fixes and was re-run after them |
+| End-to-end suite (`tests/e2e.sh`): real WireGuard between namespaces, leak counters, failover, revocation, multihop, compromise cases | real Linux, simulated network | 83 passed, 0 failed after the team H fixes (two IPv6 checks skipped: this kernel has no IPv6 stack; they run in CI). See [tests/e2e-report.md](tests/e2e-report.md) |
 | Home-network simulation (`tests/home-network-check.sh`) | simulated | 37/37 |
 | Offline root tool (`tests/offline-tools.sh`) | real Linux, real binaries | 23/23 |
 | Desktop unit tests (`npm test`) | real Linux (node) | 25/25 |
