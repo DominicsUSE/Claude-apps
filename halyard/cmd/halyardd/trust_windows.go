@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/DominicsUSE/Claude-apps/halyard/internal/ipc"
 	"golang.org/x/sys/windows"
 )
 
@@ -89,16 +90,7 @@ func notReparsePoint(path string) error {
 	return nil
 }
 
-// trustedFile reports whether path is owned by SYSTEM or Administrators,
-// i.e. was written by the installer or an administrator.
-func trustedFile(path string) bool {
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return false
-	}
-	owner, _, err := sd.Owner()
-	if err != nil {
-		return false
-	}
-	return owner.IsWellKnown(windows.WinLocalSystemSid) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)
-}
+// trustedFile reports whether path is owned by SYSTEM or Administrators
+// and writable by nobody else, i.e. only the installer, the service or an
+// administrator can have written its content.
+func trustedFile(path string) bool { return ipc.AdminOnly(path) }

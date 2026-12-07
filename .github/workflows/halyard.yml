@@ -229,6 +229,19 @@ jobs:
           if ($weak) { $weak | Format-List | Out-Host; throw "state folder is writable by non-administrators" }
           "state folder ACL: ok"
 
+          # The installer's halyard.json path: the service secures the folder,
+          # then writes the file fresh; ordinary users must not be able to
+          # write it. An empty object changes no setting.
+          Set-Content "$env:TEMP\cfg.json" "{}"
+          & "$dir\halyardd.exe" install-config "$env:TEMP\cfg.json"
+          if ($LASTEXITCODE -ne 0) { throw "install-config failed" }
+          $weak = (Get-Acl "$env:ProgramData\Halyard\halyard.json").Access | Where-Object {
+            $_.IdentityReference -match "Users|Everyone|Authenticated|INTERACTIVE" -and $_.AccessControlType -eq "Allow" -and
+            ($_.FileSystemRights.ToString() -match "Write|Modify|FullControl|AppendData|ChangePermissions|TakeOwnership|Delete") }
+          if ($weak) { $weak | Format-List | Out-Host; throw "installed halyard.json is writable by non-administrators" }
+          Remove-Item "$env:ProgramData\Halyard\halyard.json"
+          "installed halyard.json ACL: ok"
+
           function Online { try { (Invoke-WebRequest https://www.cloudflare.com/cdn-cgi/trace -TimeoutSec 8 -UseBasicParsing).StatusCode -eq 200 } catch { $false } }
           if (-not (Online)) { throw "runner has no internet before the test" }
           $daemon = "$dir\halyardd.exe"

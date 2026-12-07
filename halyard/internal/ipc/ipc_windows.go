@@ -20,19 +20,15 @@ var Path = `\\.\pipe\halyard`
 var KeyPath = filepath.Join(os.Getenv("ProgramData"), "Halyard", "ipc.pub")
 
 // trustedKey reports whether path and its folder are owned by SYSTEM or
-// Administrators and are not links: a standard user cannot have written it.
+// Administrators, writable by nobody else, and not links: a standard user
+// cannot have written it.
 func trustedKey(path string) bool {
 	for _, p := range []string{path, filepath.Dir(path)} {
 		st, err := os.Lstat(p)
 		if err != nil || st.Mode()&os.ModeSymlink != 0 || st.Mode()&os.ModeIrregular != 0 {
 			return false
 		}
-		sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-		if err != nil {
-			return false
-		}
-		owner, _, err := sd.Owner()
-		if err != nil || !(owner.IsWellKnown(windows.WinLocalSystemSid) || owner.IsWellKnown(windows.WinBuiltinAdministratorsSid)) {
+		if !AdminOnly(p) {
 			return false
 		}
 	}

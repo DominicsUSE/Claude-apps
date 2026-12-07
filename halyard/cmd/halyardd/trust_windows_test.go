@@ -94,3 +94,37 @@ func TestRemoveUntrustedPlantedEntries(t *testing.T) {
 		t.Log("could not hand a file to Users (needs SeRestorePrivilege); junction case only")
 	}
 }
+
+// A file owned by Administrators that ordinary users may still write (for
+// example created by the installer inside a folder a user made beforehand)
+// is not trusted (red team C-1).
+func TestTrustedFileChecksWriteAccess(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "halyard.json")
+	if err := os.WriteFile(f, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set := func(sddl string) {
+		sd, err := windows.SecurityDescriptorFromString(sddl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dacl, _, _ := sd.DACL()
+		if err := windows.SetNamedSecurityInfo(f, windows.SE_FILE_OBJECT,
+			windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)")
+	if !trustedFile(f) {
+		t.Skip("files this account creates are not owned by Administrators (not elevated)")
+	}
+	set("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFW;;;BU)")
+	if trustedFile(f) {
+		t.Fatal("a file ordinary users can write was trusted")
+	}
+	set("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;WD)")
+	if trustedFile(f) {
+		t.Fatal("a file everyone can write was trusted")
+	}
+}

@@ -38,11 +38,15 @@ func signalContext() (context.Context, context.CancelFunc) {
 //
 //	halyardd.exe /tunnelservice <conf>  started by SCM for the tunnel
 //	halyardd.exe install | uninstall    used by the installer
+//	halyardd.exe install-config FILE    used by the installer: halyard.json
 //	halyardd.exe recover                removes the persistent kill switch
 //	(started by SCM)                     the daemon service itself
 func platformMain() (bool, error) {
 	if len(os.Args) == 3 && os.Args[1] == "/tunnelservice" {
 		return true, tunnel.RunTunnelService(os.Args[2])
+	}
+	if len(os.Args) == 3 && os.Args[1] == "install-config" {
+		return true, installConfig(os.Args[2])
 	}
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
@@ -208,4 +212,39 @@ func stopServices(m *mgr.Mgr, del bool) {
 		}
 		s.Close()
 	}
+}
+
+// installConfig puts the deployment's halyard.json into the state folder.
+// The folder is secured first (owner, ACL, no junction, planted entries
+// removed), so the file is created fresh with the folder's ACL: an ordinary
+// user who made C:\ProgramData\Halyard before installation can neither
+// redirect the copy nor keep write access to it.
+func installConfig(src string) error {
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	dir := defaultStateDir()
+	if err := secureStateDir(dir); err != nil {
+		return err
+	}
+	if err := removeUntrusted(dir, func(f string, a ...any) { fmt.Printf(f+"\n", a...) }); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, "halyard.json.*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if !trustedFile(f.Name()) {
+		return fmt.Errorf("%s is writable by ordinary users after securing the folder", f.Name())
+	}
+	return os.Rename(f.Name(), filepath.Join(dir, "halyard.json"))
 }
