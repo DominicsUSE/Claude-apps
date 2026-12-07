@@ -134,6 +134,9 @@ Stated plainly, because a VPN that overstates itself is worse than none.
 - The home-server setup was tested in Linux network namespaces with systemd stubbed out,
   not yet on a real home connection and router.
 - **Not independently audited.** No third party has reviewed this code or infrastructure.
+  Three internal review rounds are documented ([round 3](SECURITY_AUDIT_ROUND_3.md) is the
+  latest, with what is fixed, tested, partly mitigated and still open); they are not an
+  audit, and Halyard must not be called "security-audited".
 - **Windows was not tested by hand.** Development happened on Linux. Windows code is
   compiled, vetted and exercised by a CI smoke test on a GitHub-hosted Windows runner:
   install, state folder permissions, the persistent kill switch (packet capture, service
@@ -144,7 +147,8 @@ Stated plainly, because a VPN that overstates itself is worse than none.
   or crashes, until it restarts (seconds). With "Always", Halyard also installs persistent
   filters that survive a service stop, a crash and a reboot; Windows restores them when its
   Base Filtering Engine starts, early in boot. Before that moment nothing is filtered. A
-  reboot is not exercised in CI. To get the network back without the app, see
+  reboot is not exercised in CI; a reboot test (`tests/windows-reboot-test.ps1`) is
+  written but has not been run. To get the network back without the app, see
   `RECOVERY.txt` in the install folder (`halyardd.exe recover`, as administrator). The Linux
   kill switch persists across a crash of the service.
 - **No per-app split tunneling.** Doing it safely needs a WFP callout driver on Windows,
@@ -157,14 +161,19 @@ Stated plainly, because a VPN that overstates itself is worse than none.
   Releases can carry an offline signature (`halyard-root release-sign`), checked with
   `halyard verify-release`, plus SHA-256 sums and a CI provenance attestation; the installer
   refuses to install an older version over a newer one. Install only builds you produced
-  or verified.
+  or verified. The Go programs build reproducibly (CI compares builds from two Ubuntu
+  images and Windows); the Electron app and installer do not.
 - **IPv6 end-to-end checks** could not run on the development machine (no IPv6 kernel
   stack). They pass in CI.
 - **Sleep/wake** is handled by the same dead-tunnel detection as any outage, but was not
   tested on real hardware.
 - **Servers are not diskless.** The provisioning script keeps logs in RAM and writes no
   connection logs, but the operating system, keys and token are on disk. See
-  [privacy](PRIVACY.md#ram-only-servers).
+  [privacy](PRIVACY.md#ram-only-servers). `--reduce-persistence` is checked on a disposable
+  CI VM; not across a reboot or power loss.
+- **Revocation on servers is bounded, not immediate.** A node cut off from the control plane
+  keeps serving its current devices until its signed lease runs out (10 minutes by
+  default), then serves nobody.
 
 ## How a VPN works, and how Halyard does it
 
@@ -490,13 +499,15 @@ tampered server list and malicious configs, relabels a server from the control p
 tries the admin API from places it should not work. The ISP's counters must show **zero**
 plaintext or DNS packets leaving the client at every step, and no destination other than the
 network's own servers. It also checks that the servers forget the client's IP address.
-Latest local run: **66 of 66 passed** (IPv6 checks skipped: no IPv6 kernel on the dev
+Latest local run: **83 of 83 passed** (IPv6 checks skipped: no IPv6 kernel on the dev
 machine; CI runs them). What each test proves and does not prove:
 [docs/testing.md](docs/testing.md#what-the-privacy-and-security-tests-prove). Report:
 [tests/e2e-report.md](tests/e2e-report.md).
 
-CI also runs govulncheck, staticcheck, gosec, `npm audit`, gitleaks, and a Windows smoke test
-of the installer and the kill switch. What was not or could not be tested is listed in
+CI also runs govulncheck, staticcheck, gosec, `npm audit`, gitleaks, a Windows smoke test
+of the installer and the kill switch, a reproducible-build comparison, the
+`--reduce-persistence` check on a disposable VM, and the home-network check against simulated
+networks. Dependencies: [DEPENDENCY_SECURITY_REVIEW.md](DEPENDENCY_SECURITY_REVIEW.md). What was not or could not be tested is listed in
 [docs/testing.md](docs/testing.md).
 
 ## Infrastructure cost

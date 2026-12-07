@@ -87,6 +87,38 @@ root.
 | fd68:616c::53:1 / :2 / :3 | IPv6 equivalents |
 
 Because a device has the same address on every node, failover needs no new registration.
+Rotating the device key moves it to a new index (new addresses); indexes only grow and are
+never reused.
+
+## Service identity (IPC)
+
+The service keeps an Ed25519 identity key in its key store and writes the public half to
+`ipc.pub` in its state folder (owned by root or SYSTEM). Every IPC request carries a random
+nonce; every answer carries `X-Halyard-Sig`, a signature over
+`halyard-ipc-v1\n<nonce>\n<METHOD> <path>\n<status>\n<sha256(body)>`. The status stream
+signs each event with its sequence number. `GET /v1/hello` returns the protocol version. The
+CLI (`internal/ipc`) and the desktop app (`desktop/daemon-client.js`) verify every answer and
+treat anything else as "not the service". On Windows the app talks through
+`halyard.exe ipc-stdio`, because Node cannot open the pipe with the narrower rights its ACL
+grants to users.
+
+## Node peer leases
+
+A node asks for peers with a fresh nonce (`GET /v1/node/peers?nonce=…&since=<revision>`).
+The answer holds the feed (omitted if unchanged) and a lease signed with the list-signing key
+under the domain `halyard-peer-lease-v1`: nonce, revision, SHA-256 of the sorted peer set,
+issue time and duration (default 10 minutes, at most 1 hour). The node takes the deadline as
+"when I sent the request + duration" on its monotonic clock, renews every sync, and removes
+every peer when the deadline passes or when it starts.
+
+## Recovery data
+
+- `store.json.revoked-keys` (control plane): append-only SHA-256 of every removed or replaced
+  device key; written and synced before the store; reconciled when the store opens.
+- `control-addrs.json` (client): the control plane's last resolved addresses, so the kill
+  switch can let the service reach it after a reboot while DNS is blocked.
+- The client's rollback-protection state lives in the key store; if it is damaged it is
+  rebuilt from the saved signed list and the status carries a warning.
 
 ## Platform backends
 

@@ -1,8 +1,11 @@
 # Halyard security
 
 Halyard has **not** had an independent security audit. This page describes the design, what
-has been checked, and how to report problems. The findings of the second internal review and
-the status of each are in [SECURITY_AUDIT_ROUND_2.md](SECURITY_AUDIT_ROUND_2.md).
+has been checked, and how to report problems. The findings of the internal reviews and the
+status of each are in [SECURITY_AUDIT_ROUND_3.md](SECURITY_AUDIT_ROUND_3.md) (latest) and
+[SECURITY_AUDIT_ROUND_2.md](SECURITY_AUDIT_ROUND_2.md); dependencies in
+[DEPENDENCY_SECURITY_REVIEW.md](DEPENDENCY_SECURITY_REVIEW.md). Halyard must not be
+described as security-audited.
 
 ## Reporting a vulnerability
 
@@ -19,8 +22,14 @@ Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
   Node in the page, strict content security policy with `connect-src 'none'`, navigation and
   new windows blocked). It reaches the service through a fixed list of endpoints.
 - The service (`halyardd`) runs as SYSTEM/root and owns the tunnel, firewall and keys. Its
-  IPC is a named pipe (`D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)`: SYSTEM, administrators
-  and interactively logged-on users) or a Unix socket (`0660`, group `halyard`).
+  IPC is a named pipe (`D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;IU)`: SYSTEM and
+  administrators full; interactive users may read and write but not create pipe instances)
+  or a Unix socket (`0660`, group `halyard`).
+- The service proves its identity on every IPC answer: an Ed25519 signature over the
+  client's nonce, method, path, status and body (each event of the status stream is signed
+  with its sequence number). The public key is published in a file only root/SYSTEM can
+  write. The CLI and the desktop app refuse any answer that does not verify, and the app
+  then shows "Status unknown", never "Connected".
 - The kill switch fails closed: the firewall block goes up **before** the tunnel is changed,
   stays up through reconnects, failover, failed connects and a crash of the service, and a
   protection that cannot be enabled is an error, never a silent downgrade. With "Always",
@@ -30,8 +39,8 @@ Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
 - "Lock protection" (optional) makes every weakening change (kill switch down, local network
   or trusted networks allowed, excluded ranges, custom configs) require an administrator;
   the service checks the caller's token or uid, not anything the caller sends.
-- On Windows the CLI refuses a pipe not served by SYSTEM or an elevated administrator. The
-  desktop app does not check this yet (Node has no API for the pipe's server process).
+- On Windows the CLI refuses a pipe not served by the service's process; the desktop app
+  reaches the pipe through the bundled `halyard.exe ipc-stdio`, which does the same check.
 - The server list is signed with Ed25519; clients pin the public key(s) and reject unsigned,
   re-signed, expired (6 h) or tampered lists. Malformed entries in a signed list are dropped.
   A list older than the highest one ever accepted is refused, also after a restart or a
@@ -78,9 +87,14 @@ Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
 - `LimitCORE=0` on the services; `provision-node.sh --reduce-persistence` also turns off swap
   and core dumps system-wide and puts `/tmp` on tmpfs; `halyard-persistence-report` lists
   what can still reach the disk. This does not make a server RAM-only.
-- If the control plane refuses a node (401/403), the node drops all peers. If the control
-  plane is unreachable, the node keeps its last peer set, so revocations made meanwhile take
-  effect only when it can sync again (or when the agent stops).
+- If the control plane refuses a node (401/403), the node drops all peers. Every peer feed
+  carries a signed lease (default 10 minutes, at most 1 hour) that the node measures on its
+  own monotonic clock: a node cut off from the control plane removes every peer when the
+  lease runs out, and a restarted node serves nobody until it has a lease. Revocation is
+  therefore bounded by one lease period, not immediate.
+- A device key that was removed or replaced is recorded in an append-only file next to the
+  control plane's store; it cannot be registered again, and restoring the store from an
+  older backup does not bring it back.
 - Short memory: an idle client's address is wiped from WireGuard after 5 minutes, NAT
   entries expire after 1 hour idle (instead of 5 days), DNS answers after at most 1 hour;
   logs are in RAM. Details in [PRIVACY.md](PRIVACY.md).
@@ -106,6 +120,10 @@ Full threat model: [THREAT_MODEL.md](THREAT_MODEL.md).
 | gitleaks (secrets in the repository) | CI |
 | Desktop security properties (CSP, sandbox, IPC whitelist) | `desktop/test`, CI |
 | SHA-256 checksums and a signed build provenance attestation (Sigstore) for the Windows build | CI, on pushes |
+| Reproducible Go binaries: built on ubuntu-24.04 and ubuntu-22.04 from different paths without a cache, and on Windows; SHA-256 compared | CI |
+| `--reduce-persistence` on a disposable Ubuntu VM (`tests/persistence-vm.sh`): swap, core dumps, journald, tmpfs, key permissions, logs. No reboot or power loss | CI |
+| `check-home-network.sh` against simulated networks (`tests/home-network-check.sh`); not real routers | CI |
+| Windows reboot with "Always" (`tests/windows-reboot-test.ps1`) | written, **not yet run** (needs a Windows VM that can reboot) |
 
 During development these found and fixed, among others:
 
@@ -154,7 +172,9 @@ does not replace code signing, and it says nothing about whether that commit is 
 - Authenticode code signing of the Windows installer and binaries (costs money; see
   COSTS.md). Releases can be signed offline with `halyard-root release-sign` and checked with
   `halyard verify-release`; there are no automatic updates.
-- Reproducible builds (builds use `-trimpath`, but nobody has compared two builds).
+- Reproducible builds beyond the Go binaries: CI compares the Go binaries built on two
+  different runner images and on Windows (identical), but the Electron app and the NSIS
+  installer are not reproducible, and no unrelated party has rebuilt them.
 - Fuzzing of the config parser and the control plane's JSON handlers.
 - Windows filters before the Base Filtering Engine starts (WFP boot-time filters): the gap
   from early boot until BFE runs is not covered.

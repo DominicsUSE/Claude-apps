@@ -33,7 +33,7 @@ certificate purchase, a plan upgrade or paid API use without the owner's explici
 | deSEC (deSEC e.V., non-profit, Berlin) | dynamic DNS name under dedyn.io ([ddns-update.sh](deploy/ddns-update.sh)) | €0, donation-funded | a small number of names per account; read the current terms at sign-up | none known; no payment details needed to sign up |
 | DuckDNS | dynamic DNS under duckdns.org | €0 | 5 subdomains per account | none known |
 | Your router's built-in DDNS | same | €0 | depends on the router; some offer only paid providers | do not pick a paid provider in the router menu |
-| api.ipify.org, icanhazip.com | `check-home-network.sh` asks one of them for your public address | €0, no account | none | none. They learn your IP address |
+| api.ipify.org, icanhazip.com, api64.ipify.org | `check-home-network.sh` asks them for your public IPv4 and IPv6 address | €0, no account | none | none. They learn your IP address |
 | Cloudflare trace and speed test, Google DNS, Quad9 | the app's privacy check and optional speed test, only when you run them | €0, no account | none | none. See [PRIVACY.md](PRIVACY.md) for what they learn |
 
 ## Privacy: what €0 can and cannot buy
@@ -110,3 +110,12 @@ applied for), an independent security audit, paid servers in each advertised cou
 | New subscriptions, services, domains, certificates | €0 |
 | Electricity for a home server | already-paid household electricity; see above |
 | **Total new spending** | **€0** |
+
+## Round 3 (security fixes): spending
+
+Nothing was bought for round 3. The new checks run on GitHub's free hosted runners
+(public repository): a disposable Ubuntu VM for `--reduce-persistence`, two Ubuntu images
+and the Windows runner for the reproducible-build comparison. Not bought, and therefore not
+done: an Authenticode certificate (Windows shows "unknown publisher"), a Windows machine
+that can be rebooted for the reboot test, real routers for the home-network check, and an
+independent audit.

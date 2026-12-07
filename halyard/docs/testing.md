@@ -6,8 +6,34 @@
 go test -race ./...                      # unit tests
 sudo tests/e2e.sh                        # end-to-end, writes tests/e2e-report.md
 tests/offline-tools.sh                   # halyard-root and release signing
-cd desktop && npm test                   # desktop security properties
+tests/home-network-check.sh              # check-home-network.sh against simulated networks
+tests/reproducible-build.sh OUT          # Go binaries with fixed settings + SHA256SUMS
+sudo tests/persistence-vm.sh BIN REPORT  # DISPOSABLE VM ONLY: --reduce-persistence checks
+cd desktop && npm test                   # desktop security properties and IPC client
 ```
+
+`tests/windows-reboot-test.ps1` is for a disposable Windows VM (it reboots the machine).
+
+## Round 3 additions, with evidence labels
+
+Labels: **unit-tested**, **integration-tested** (`tests/e2e.sh` or real binaries),
+**real Windows machine** (GitHub's hosted Windows runner), **VM** (GitHub's hosted Ubuntu
+runner as a disposable VM), **simulated** (stubbed commands), **not tested**.
+
+| Area | Tests | Label |
+| --- | --- | --- |
+| IPC service identity | genuine, missing service, missing/malformed/replaceable key, unsigned, wrong key, bad header, tampered body/status, replay, other path, bad nonce, stream events dropped/reordered/altered, restart, unexpected protocol (Go `internal/ipc`, Node `desktop/test/ipc.test.js`); e2e: fake socket server refused by CLI and desktop client, loose key folder refused | unit-tested, integration-tested, real Windows machine (pipe ACL and signed answers in the smoke test; the helper test is skipped there) |
+| Key rotation address | 20 rotations without address reuse, failed write, reload; client recovery after a lost request or lost reply; e2e address change | unit-tested, integration-tested |
+| Peer leases | renewal, expiry, invalid signature, replayed nonce, wrong peer set, over-long lease, revoked device, wall-clock jumps (monotonic deadline), node restart, missing keys; e2e: control plane killed, node empties within the lease and recovers | unit-tested, integration-tested |
+| Kill switch after reboot | DNS blocked and cached list expired: control plane and the list's servers still allowed, list not used to connect | unit-tested |
+| List times | 30-day lifetime cap, future-dated list refused, serial survives a store restore, list not signed when the serial cannot be saved | unit-tested |
+| Recovery | revoked keys survive a restored backup and a lost store, cannot be re-registered; damaged store or revocation file refused; revocation not lost on write failure; damaged client trust store rebuilt with a warning; removed admin's session refused, also after re-adding the name | unit-tested |
+| Windows planted files | junction and user-owned file in the state folder removed; key store folder owner | real Windows machine (cases skip when the runner lacks the rights) |
+| Diagnostics, CLI login, multihop ports, echo cap | redaction; account number from stdin; port conflicts refused; global answer cap | unit-tested |
+| `--reduce-persistence` | `tests/persistence-vm.sh` (swap, core dumps, journald, tmpfs, key permissions, logs, service health) | VM; reboot and power loss not tested |
+| Reproducible builds | Go binaries on ubuntu-24.04 and ubuntu-22.04, different paths, no cache; Windows build compared with a Linux rebuild | VM, real Windows machine |
+| Home network check | nine simulated networks, 34 checks, read-only assertion | simulated; not real routers |
+| Windows reboot with "Always" | `tests/windows-reboot-test.ps1` | not tested |
 
 ## What is tested
 
@@ -111,6 +137,6 @@ reachable from the build machine); in CI it found standard-library vulnerabiliti
 | The home setup on a real home connection, router and Raspberry Pi / VM | not available here | port forwarding, CGNAT detection and dynamic DNS are untested against real routers and ISPs |
 | `check-home-network.sh` against real routers | no router here; public-IP services blocked by this environment's proxy | its UPnP/NAT-PMP queries are read-only |
 | Load and soak tests (thousands of peers) | not done | node sync is a diff, but untested at scale |
-| A Windows reboot with "Always" on | a CI runner cannot be rebooted mid-job | the filters are persistent WFP objects that Windows restores at BFE start; not observed |
-| `--reduce-persistence` on a real server | the container has no swap or systemd | `halyard-persistence-report` was run in the dev VM only |
-| Independent penetration test or audit | none has taken place | see SECURITY.md and SECURITY_AUDIT_ROUND_2.md |
+| A Windows reboot with "Always" on | a CI runner cannot be rebooted mid-job; no other Windows machine | `tests/windows-reboot-test.ps1` is written but not run; the filters are persistent WFP objects that Windows restores at BFE start; not observed |
+| `--reduce-persistence` across a reboot or power loss | the CI VM cannot be rebooted inside a job | the settings are checked on a running disposable VM only; `/tmp` tmpfs applies from the next boot |
+| Independent penetration test or audit | none has taken place | see SECURITY.md and SECURITY_AUDIT_ROUND_3.md |

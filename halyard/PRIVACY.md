@@ -39,7 +39,9 @@ checked ([docs/testing.md](docs/testing.md)).
 | Trusted Wi-Fi networks | salted SHA-256 hashes of the names only | auto-connect on untrusted Wi-Fi | |
 | Signed server list | `servers.json` | works if the control plane is briefly unreachable | |
 | Last target, was-connected flag | `state.json` | restoring protection after a crash or reboot | |
-| Diagnostic log | memory only, off by default, never written or sent | support, if you copy it yourself | |
+| Control plane's resolved addresses | `control-addrs.json` | reaching the control plane through the kill switch after a reboot, when DNS is blocked | |
+| Service identity public key | `ipc.pub` (public, no secret) | lets the app and CLI check they talk to the real service | |
+| Diagnostic log | memory only, off by default, never written or sent | support, if you copy it yourself. The support bundle leaves out the device key, tunnel addresses, expected exit address, excluded ranges, trusted networks and server history | |
 | Latency measurements | memory, 15 minutes | server choice | |
 
 The service never sees which sites you visit beyond what passes through the tunnel, and
@@ -51,11 +53,17 @@ writes nothing about them.
 | --- | --- | --- |
 | Account | HMAC-SHA256(pepper, account number) and creation **date** (no time) | until deleted |
 | Device | WireGuard public key, account HMAC, tunnel address index, creation date | until revoked |
+| Revoked device keys | SHA-256 of each removed or replaced device public key, no account link, no time | permanent (append-only file `store.json.revoked-keys`), so a revoked key never comes back |
 | Nodes | public metadata (location, provider, IPs, certificate), node token HMAC, load, last heartbeat time | while registered |
 | Admins | name, role, token HMAC, TOTP secret (used codes remembered in memory for 90 s against replay) | while registered |
 | Audit log | time, actor (admin name, `cli` or `node:<id>`), action, target. Never client IPs; address changes of home servers are recorded **without** the address | permanent, hash-chained |
 | Client IP addresses | **not stored, not logged.** No access log; Go's server error log (which would print client IPs on TLS errors) is discarded. The rate limiter keeps HMAC(daily random salt, IP) in memory | memory, minutes |
 | Connection times, servers used, bandwidth per user | **not collected** | |
+
+Rotating a device key gives the device new tunnel addresses (an address is never handed out
+twice), so a server that logs tunnel addresses cannot link traffic before and after a rotation
+by address. The control plane still knows both keys belong to the same account: rotation is
+**not** anonymity.
 
 The control plane learns that a device key exists, never when or where it is used. While you
 are connected, the app's requests to the control plane travel through the tunnel, so the
