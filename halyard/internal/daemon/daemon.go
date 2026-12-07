@@ -759,7 +759,16 @@ func (d *Daemon) ensureDevice(ctx context.Context, forceRotate bool) error {
 	} else if err != nil {
 		return err
 	}
-	if rec, err := d.recoverRotation(ctx); err != nil {
+	if rec, err := d.recoverRotation(ctx); errors.Is(err, errRotationUnchecked) {
+		// Never start another rotation over a pending one: that would
+		// overwrite "device-next" and, if the earlier swap did happen,
+		// register a new device and orphan the swapped-in key. Keep the
+		// current key; an explicit rotation reports why it cannot run.
+		if forceRotate {
+			return err
+		}
+		return nil
+	} else if err != nil {
 		return err
 	} else if rec {
 		key, _ = d.deviceKey()
@@ -802,6 +811,10 @@ func (d *Daemon) ensureDevice(ctx context.Context, forceRotate bool) error {
 	return nil
 }
 
+// errRotationUnchecked: an interrupted rotation is pending and the control
+// plane could not be asked whether it made the swap.
+var errRotationUnchecked = errors.New("an interrupted key rotation cannot be checked yet; try again later")
+
 // recoverRotation finishes or abandons a key rotation that was interrupted
 // after its new key was chosen. It reports whether the device key changed.
 // If the control plane cannot be asked, the old key is kept for now: if the
@@ -821,7 +834,7 @@ func (d *Daemon) recoverRotation(ctx context.Context) (bool, error) {
 	var list []Device
 	if _, err := d.api(ctx, "GET", "/v1/devices", nil, &list); err != nil {
 		d.logf("cannot check an interrupted key rotation yet: %v", err)
-		return false, nil
+		return false, fmt.Errorf("%w (%v)", errRotationUnchecked, err)
 	}
 	for _, dev := range list {
 		if dev.PublicKey == nk.PublicKey().String() {
