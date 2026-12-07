@@ -2,7 +2,8 @@
 # Turns a fresh Debian 12 / Ubuntu 24.04 server into a Halyard VPN node.
 #
 #   sudo ./provision-node.sh --id lt-vno-001 --control https://api.example.net \
-#        --token-file ./lt-vno-001.token --binary ./halyard-node [--ca ca.pem]
+#        --token-file ./lt-vno-001.token --binary ./halyard-node \
+#        --lease-key <control plane list-signing public key> [--ca ca.pem]
 #        [--home-hostname myhome.dedyn.io --control-port 8443] [--reduce-persistence]
 #
 # --reduce-persistence turns off swap and core dumps and mounts /tmp and
@@ -15,6 +16,11 @@
 # firewall is added as its own table instead of replacing the machine's
 # whole ruleset. --control-port opens the control plane's port on the same
 # machine and lets tunnel clients reach it without NAT loopback on the router.
+#
+# --lease-key is the control plane's list-signing public key (printed by
+# setup-control.sh). The node serves clients only while it holds a peer
+# lease signed with it, renewed every 10 s and valid for 10 minutes: cut off
+# from the control plane, the node stops serving within that time.
 #
 # The node token comes from the control plane when an operator adds the node
 # (POST /v1/admin/nodes). It is copied to /etc/halyard-node/token (0600) and
@@ -30,7 +36,7 @@
 #     the node key and token are on disk. See PRIVACY.md.
 set -euo pipefail
 
-ID="" CONTROL="" TOKEN="" BIN="" CA="" PUBIF="" HOMEHOST="" CTLPORT="" REDUCE=""
+ID="" CONTROL="" TOKEN="" BIN="" CA="" PUBIF="" HOMEHOST="" CTLPORT="" REDUCE="" LEASEKEY=""
 while [ $# -gt 0 ]; do
   case $1 in
     --id) ID=$2; shift 2;; --control) CONTROL=$2; shift 2;;
@@ -38,10 +44,13 @@ while [ $# -gt 0 ]; do
     --ca) CA=$2; shift 2;; --public-if) PUBIF=$2; shift 2;;
     --home-hostname) HOMEHOST=$2; shift 2;; --control-port) CTLPORT=$2; shift 2;;
     --reduce-persistence) REDUCE=1; shift;;
+    --lease-key) LEASEKEY=$2; shift 2;;
     *) echo "unknown option $1"; exit 2;;
   esac
 done
-[ -n "$ID" ] && [ -n "$CONTROL" ] && [ -f "$TOKEN" ] && [ -x "$BIN" ] || { sed -n 2,8p "$0"; exit 2; }
+[ -n "$ID" ] && [ -n "$CONTROL" ] && [ -f "$TOKEN" ] && [ -x "$BIN" ] && [ -n "$LEASEKEY" ] || { sed -n 2,9p "$0"; exit 2; }
+case $LEASEKEY in *[!A-Za-z0-9+/=]*) echo "bad --lease-key"; exit 1;; esac
+[ ${#LEASEKEY} = 44 ] || { echo "bad --lease-key"; exit 1; }
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
 case $CONTROL in https://*) ;; *) echo "--control must be https://"; exit 1;; esac
 case $CTLPORT in ""|[0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9]) ;; *) echo "bad --control-port"; exit 1;; esac
@@ -67,7 +76,7 @@ cat > /etc/halyard-node/config.json <<JSON
  "privateKeyFile":"/etc/halyard-node/wg.key","interface":"wg0","listenPort":51820,
  "pingPort":51821,"upstreamDNS":"127.0.0.1:5335",
  "trackerList":"/var/lib/halyard-node/trackers.txt","malwareList":"/var/lib/halyard-node/malware.txt",
- "maxPeers":500,"capacityMbps":1000$CAJSON$HOSTJSON}
+ "maxPeers":500,"capacityMbps":1000,"leaseKeys":["$LEASEKEY"]$CAJSON$HOSTJSON}
 JSON
 chmod 0600 /etc/halyard-node/config.json
 

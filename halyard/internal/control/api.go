@@ -35,8 +35,13 @@ import (
 )
 
 type Config struct {
-	Pepper           []byte // HMAC key for account numbers and tokens (secret)
-	SigningKey       ed25519.PrivateKey
+	Pepper     []byte // HMAC key for account numbers and tokens (secret)
+	SigningKey ed25519.PrivateKey
+	// PeerLease is how long a node may serve a peer set without renewing
+	// it (default 10 minutes, at most 1 hour). Shorter: a revoked device
+	// or a cut-off node stops sooner. Longer: nodes ride out longer
+	// control-plane outages before they drop every client.
+	PeerLease        time.Duration
 	OpenRegistration bool          // allow POST /v1/accounts (test networks; payments come later)
 	MaxDevices       int           // per account
 	ListTTL          time.Duration // how long a signed list stays valid
@@ -502,8 +507,36 @@ type MultihopRoute struct {
 	ExitPort int    `json:"exitPort"`
 }
 
+// LeaseResponse is the node peer feed: the peer set (omitted when the node
+// already has this revision) and a signed lease for it.
+type LeaseResponse struct {
+	Feed  *PeerFeed             `json:"feed,omitempty"`
+	Lease serverlist.SignedBlob `json:"lease"`
+}
+
+// FeedHash identifies a peer set and its multihop routes independently of
+// order; the node computes it over what it applied and compares it with
+// the lease.
+func FeedHash(f *PeerFeed) string {
+	peers := slices.Clone(f.Peers)
+	slices.SortFunc(peers, func(a, b PeerEntry) int { return strings.Compare(a.PublicKey, b.PublicKey) })
+	mh := slices.Clone(f.Multihop)
+	slices.SortFunc(mh, func(a, b MultihopRoute) int { return a.Port - b.Port })
+	b, _ := json.Marshal(struct {
+		Peers    []PeerEntry     `json:"peers"`
+		Multihop []MultihopRoute `json:"multihop"`
+	}{peers, mh})
+	h := sha256.Sum256(b)
+	return base64.StdEncoding.EncodeToString(h[:])
+}
+
+var leaseNonce = regexp.MustCompile(`^[A-Za-z0-9_-]{22,86}$`)
+
 // nodePeers gives every node the full device list (keys and tunnel
-// addresses only). Nodes learn nothing about accounts.
+// addresses only) with a short signed lease. Nodes learn nothing about
+// accounts. A node removes every peer when its lease runs out, so a node
+// cut off from the control plane (outage, or an attacker blocking it to
+// keep revoked devices connected) stops serving within one lease length.
 func (s *Server) nodePeers(w http.ResponseWriter, r *http.Request, n *Node) {
 	if !n.Enabled {
 		// A disabled node serves nobody: its agent removes every peer when
@@ -511,8 +544,9 @@ func (s *Server) nodePeers(w http.ResponseWriter, r *http.Request, n *Node) {
 		fail(w, 403, "node disabled")
 		return
 	}
-	if r.URL.Query().Get("since") == fmt.Sprint(s.st.d.Revision) {
-		w.WriteHeader(http.StatusNotModified)
+	nonce := r.URL.Query().Get("nonce")
+	if !leaseNonce.MatchString(nonce) {
+		fail(w, 400, "nonce required")
 		return
 	}
 	f := PeerFeed{Revision: s.st.d.Revision, Peers: make([]PeerEntry, 0, len(s.st.d.Devices))}
@@ -525,7 +559,21 @@ func (s *Server) nodePeers(w http.ResponseWriter, r *http.Request, n *Node) {
 			f.Multihop = append(f.Multihop, MultihopRoute{Port: o.MultihopPort, IPv4: o.IPv4, ExitPort: o.Port})
 		}
 	}
-	writeJSON(w, 200, f)
+	secs := int64(s.cfg.PeerLease / time.Second)
+	if secs <= 0 {
+		secs = 600
+	}
+	lease, err := serverlist.SignLease(serverlist.PeerLease{Nonce: nonce, Revision: f.Revision, PeersHash: FeedHash(&f),
+		IssuedAt: time.Now().Unix(), Seconds: min(secs, serverlist.MaxLeaseSeconds)}, s.cfg.SigningKey)
+	if err != nil {
+		fail(w, 500, "internal error")
+		return
+	}
+	out := LeaseResponse{Lease: *lease}
+	if r.URL.Query().Get("since") != fmt.Sprint(f.Revision) {
+		out.Feed = &f
+	}
+	writeJSON(w, 200, out)
 }
 
 type Heartbeat struct {

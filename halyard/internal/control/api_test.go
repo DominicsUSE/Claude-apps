@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -208,12 +209,33 @@ func TestNodesOnlyListedWhenEnabledAndHealthy(t *testing.T) {
 	e.do("POST", "/v1/accounts", "", nil, &acct)
 	dk := key()
 	e.do("POST", "/v1/devices", "Account "+acct["account"], map[string]string{"publicKey": dk}, nil)
-	var feed PeerFeed
-	e.do("GET", "/v1/node/peers", nodeAuth, nil, &feed)
-	if len(feed.Peers) != 1 || feed.Peers[0].PublicKey != dk {
-		t.Fatalf("feed: %+v", feed)
+	if c := e.do("GET", "/v1/node/peers", nodeAuth, nil, nil); c != 400 {
+		t.Fatalf("peer feed without a nonce: %d", c)
 	}
-	b, _ := json.Marshal(feed)
+	nonce := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	var lr LeaseResponse
+	e.do("GET", "/v1/node/peers?nonce="+nonce, nodeAuth, nil, &lr)
+	if lr.Feed == nil || len(lr.Feed.Peers) != 1 || lr.Feed.Peers[0].PublicKey != dk {
+		t.Fatalf("feed: %+v", lr.Feed)
+	}
+	lease, err := serverlist.OpenLease(&lr.Lease, []ed25519.PublicKey{e.pub})
+	if err != nil || lease.Nonce != nonce || lease.Revision != lr.Feed.Revision || lease.PeersHash != FeedHash(lr.Feed) || lease.Seconds != 600 {
+		t.Fatalf("lease: %+v %v", lease, err)
+	}
+	// Unchanged set: a renewed lease, no feed.
+	var again LeaseResponse
+	e.do("GET", fmt.Sprintf("/v1/node/peers?nonce=%s&since=%d", nonce, lr.Feed.Revision), nodeAuth, nil, &again)
+	if again.Feed != nil {
+		t.Fatal("unchanged feed sent again")
+	}
+	if l2, err := serverlist.OpenLease(&again.Lease, []ed25519.PublicKey{e.pub}); err != nil || l2.PeersHash != lease.PeersHash {
+		t.Fatalf("renewal: %+v %v", l2, err)
+	}
+	// A lease is not a server list, or anything else signed with this key.
+	if _, err := serverlist.ParseRevocations(&lr.Lease, []ed25519.PublicKey{e.pub}); err == nil {
+		t.Fatal("lease accepted as another document type")
+	}
+	b, _ := json.Marshal(lr.Feed)
 	if strings.Contains(string(b), "account") {
 		t.Fatal("node feed leaks account data")
 	}

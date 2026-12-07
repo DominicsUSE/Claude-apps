@@ -13,5 +13,5 @@ runcmd:
   - curl -fsSL -o /root/halyard/halyard-node.tar.gz "REPLACE_WITH_RELEASE_URL"
   - echo "REPLACE_WITH_SHA256  /root/halyard/halyard-node.tar.gz" | sha256sum -c -
   - tar -xzf /root/halyard/halyard-node.tar.gz -C /root/halyard
-  - /root/halyard/provision-node.sh --id REPLACE_ID --control https://REPLACE_CONTROL_HOST --token-file /root/halyard/node.token --binary /root/halyard/halyard-node
+  - /root/halyard/provision-node.sh --id REPLACE_ID --control https://REPLACE_CONTROL_HOST --token-file /root/halyard/node.token --binary /root/halyard/halyard-node --lease-key REPLACE_LIST_SIGNING_PUBLIC_KEY
   - shred -u /root/halyard/node.token

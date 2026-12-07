@@ -119,13 +119,13 @@ func TestSyncDropsPeersWhenCutOff(t *testing.T) {
 		}
 		srv.Close()
 	}
-	// A plain outage (500) keeps them: availability while the control
-	// plane restarts.
+	// A plain outage (500) keeps them while the lease lasts: availability
+	// while the control plane restarts. (lease_test.go covers expiry.)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
 	defer srv.Close()
 	k, _ := wgtypes.GeneratePrivateKey()
 	f := &fakeWG{peers: []wgtypes.Peer{{PublicKey: k.PublicKey()}}}
-	a := &Agent{cfg: Config{ControlURL: srv.URL}, wg: f, http: srv.Client()}
+	a := &Agent{cfg: Config{ControlURL: srv.URL}, wg: f, http: srv.Client(), peersHash: "x", leaseUntil: time.Now().Add(time.Minute)}
 	a.Sync(context.Background())
 	if len(f.peers) != 1 {
 		t.Error("outage removed peers")

@@ -56,6 +56,7 @@ func main() {
 	key := fs.String("key", "", "TLS key file")
 	open := fs.Bool("open-registration", false, "allow anyone to create an account (test networks)")
 	insecure := fs.Bool("insecure-http", false, "serve plain HTTP (local tests only)")
+	lease := fs.Duration("peer-lease", 10*time.Minute, "how long a node may serve its peer set without renewing it (max 1h): shorter cuts off revoked devices and unreachable nodes sooner, longer rides out control-plane outages")
 	name := fs.String("name", "", "admin name")
 	role := fs.String("role", "", "admin role")
 	fs.Parse(os.Args[2:])
@@ -99,7 +100,7 @@ func main() {
 		}
 		st, err := control.OpenStore(*dir + "/store.json")
 		must(err)
-		srv := control.New(control.Config{Pepper: readSecret(*dir + "/pepper"), SigningKey: ed25519.NewKeyFromSeed(seed), OpenRegistration: *open}, st)
+		srv := control.New(control.Config{Pepper: readSecret(*dir + "/pepper"), SigningKey: ed25519.NewKeyFromSeed(seed), OpenRegistration: *open, PeerLease: *lease}, st)
 		go serveAdmin(*adminListen, srv.Admin(), *cert, *key)
 		hs := &http.Server{Addr: *listen, Handler: srv, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second,
 			// No access log anywhere: the server never records client IPs.

@@ -231,7 +231,7 @@ print(json.dumps({"country": cc, "countryName": name, "city": city, "physicalCou
 PY
 fi
 "$HERE/provision-node.sh" --id "$ID" --control "https://127.0.0.1:$PORT" --token-file "$TOKFILE" \
-  --binary "$BINDIR/halyard-node" --ca $H/ca.pem --home-hostname "$HOST" --control-port "$PORT"
+  --binary "$BINDIR/halyard-node" --ca $H/ca.pem --home-hostname "$HOST" --control-port "$PORT" --lease-key "$PUB"
 shred -u "$TOKFILE" 2>/dev/null || rm -f "$TOKFILE"
 
 echo "== Waiting for the node to report in"

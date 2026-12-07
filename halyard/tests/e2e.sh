@@ -131,8 +131,13 @@ PUB=$($BIN/halyard-control init -dir $CTL | tail -1)
 ADMIN=$($BIN/halyard-control admin-add -dir $CTL -name ops -role operator)
 ATOK=$(echo "$ADMIN" | sed -n 's/^Admin token (shown once): //p')
 ASEC=$(echo "$ADMIN" | sed -n 's/^TOTP secret.*: //p')
-$WEB $BIN/halyard-control serve -dir $CTL -listen 172.30.4.2:8443 -admin-listen 127.0.0.1:8444 -cert $W/tls.pem -key $W/tls.key -open-registration >$W/control.log 2>&1 &
-PIDS+=($!)
+# Peer leases of 40 s (default 10 min) so the expiry test below is quick.
+start_control() {
+  $WEB $BIN/halyard-control serve -dir $CTL -listen 172.30.4.2:8443 -admin-listen 127.0.0.1:8444 -cert $W/tls.pem -key $W/tls.key -open-registration -peer-lease 40s >>$W/control.log 2>&1 &
+  CTLPID=$!
+  PIDS+=($CTLPID)
+}
+start_control
 sleep 1
 API="https://172.30.4.2:8443"
 ADM="http://127.0.0.1:8444"   # admin API: loopback of the control plane's host only
@@ -164,7 +169,7 @@ start_node() { # ns id cc city ip v6 mhport iface
 {"controlURL":"$API","nodeTokenFile":"$W/$id/token","privateKeyFile":"$W/$id/wg.key",
  "interface":"$ifc","listenPort":51820,"userspace":true,"pingPort":51821,
  "upstreamDNS":"172.30.4.2:53","trackerList":"$W/trackers.txt","maxPeers":100,
- "capacityMbps":1000,"caCertFile":"$W/ca.pem","forgetAfterSeconds":45}
+ "capacityMbps":1000,"caCertFile":"$W/ca.pem","forgetAfterSeconds":45,"leaseKeys":["$PUB"]}
 EOF
   local pk; pk=$($BIN/halyard-node -config $W/$id/config.json -pubkey)
   local body="{\"id\":\"$id\",\"country\":\"$3\",\"physicalCountry\":\"$3\",\"countryName\":\"$4\",\"city\":\"$5\",\"ipv4\":\"$6\",\"ipv6\":\"$7\",\"port\":51820,\"pingPort\":51821,\"multihopPort\":$8,\"publicKey\":\"$pk\",\"provider\":\"Local test namespace\"}"
@@ -374,6 +379,7 @@ check "connection works again after crash recovery" sh -c "$C curl -s -m 8 http:
 
 say "key rotation"
 OLD=$(status 'd["devicePublicKey"]')
+OLDIP=$($S1 wg show wglt allowed-ips | grep -F "$OLD" | awk '{print $2}')
 hy rotate-key >/dev/null
 sleep 2
 wait_state connected 60
@@ -383,6 +389,8 @@ check "tunnel works with the rotated key" sh -c "$C curl -s -m 8 http://172.30.4
 sleep 11
 check "old key removed from the VPN servers" sh -c "! $S1 wg show wglt peers | grep -qF '$OLD'"
 check "new key present on the VPN servers" sh -c "$S1 wg show wglt peers | grep -qF '$NEW'"
+NEWIP=$($S1 wg show wglt allowed-ips | grep -F "$NEW" | awk '{print $2}')
+check "the rotated key has a new tunnel address ($OLDIP -> $NEWIP); the old one is gone from the servers" sh -c "[ -n '$OLDIP' ] && [ -n '$NEWIP' ] && [ '$OLDIP' != '$NEWIP' ] && ! $S1 wg show wglt allowed-ips | grep -qF '$OLDIP '"
 
 say "DNS tracker blocking"
 hy set dnsBlocking 1 >/dev/null; sleep 1; wait_state connected 60
@@ -422,6 +430,17 @@ check "VPN server logs contain no client IP address" sh -c "! grep -q '172.30.1.
 # must appear in no Halyard log: not on the servers, not on the control
 # plane, not in the client's own service log.
 check "no queried domain name in any server, control plane or client log" sh -c "! grep -qE 'leaktest-one|tracker\.test|example\.org' $W/lt-vno-001/log $W/de-fra-001/log $W/daemon.log $W/control.log"
+
+say "peer leases (node cut off from the control plane)"
+nopeers() { [ -z "$($S1 wg show wglt peers)" ]; }
+nopeers && bad "lease test needs peers on the node" "$($S1 wg show wglt)"
+kill $CTLPID; T0=$(date +%s)
+for i in $(seq 75); do nopeers && break; sleep 1; done
+check "a node cut off from the control plane removes every peer when its lease runs out ($(( $(date +%s) - T0 ))s; lease 40s)" nopeers
+check "the node says why it stopped serving" grep -q "peer lease expired" $W/lt-vno-001/log
+start_control
+for i in $(seq 40); do nopeers || break; sleep 1; done
+check "once the control plane is back, the node gets a new lease and serves again" sh -c "! { [ -z \"\$($S1 wg show wglt peers)\" ]; }"
 
 say "failures"
 kill $PID_lt_vno_001 $PID_de_fra_001; sleep 1

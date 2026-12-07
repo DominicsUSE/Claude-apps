@@ -15,6 +15,9 @@ package node
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -68,6 +71,10 @@ type Config struct {
 	// by removing and re-adding it. Default 300; WireGuard sessions expire
 	// after 180 s without traffic, so active clients are never touched.
 	ForgetAfterSeconds int `json:"forgetAfterSeconds,omitempty"`
+	// LeaseKeys are the control plane's list-signing public keys (base64
+	// Ed25519). Required: the node serves a peer set only while it holds a
+	// lease for it signed by one of these keys.
+	LeaseKeys []string `json:"leaseKeys"`
 }
 
 type Agent struct {
@@ -89,6 +96,12 @@ type Agent struct {
 	// onlink is the last applied set of directly attached networks.
 	onlink     string
 	onlinkWarn bool
+	// Peer lease: the applied peer set's hash and until when (monotonic
+	// clock) the node may serve it. Zero leaseUntil: no lease held.
+	leaseKeys  []ed25519.PublicKey
+	peersHash  string
+	leaseUntil time.Time
+	now        func() time.Time
 }
 
 func LoadOrCreateKey(path string) (wgtypes.Key, error) {
@@ -127,7 +140,18 @@ func New(cfg Config) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Agent{cfg: cfg, token: strings.TrimSpace(string(tok)), key: key, http: hc}, nil
+	if len(cfg.LeaseKeys) == 0 {
+		return nil, errors.New("leaseKeys: the control plane's list-signing public key is required")
+	}
+	var lk []ed25519.PublicKey
+	for _, s := range cfg.LeaseKeys {
+		b, err := base64.StdEncoding.DecodeString(s)
+		if err != nil || len(b) != ed25519.PublicKeySize {
+			return nil, fmt.Errorf("leaseKeys: %q is not a base64 Ed25519 public key", s)
+		}
+		lk = append(lk, b)
+	}
+	return &Agent{cfg: cfg, token: strings.TrimSpace(string(tok)), key: key, http: hc, leaseKeys: lk}, nil
 }
 
 func (a *Agent) PublicKey() wgtypes.Key { return a.key.PublicKey() }
@@ -279,17 +303,29 @@ func (a *Agent) startServices() error {
 
 // Run loops until ctx ends: peer sync every 10 s, heartbeat every 20 s.
 func (a *Agent) Run(ctx context.Context) {
-	a.Sync(ctx)
+	// Peers left on the interface from before a restart have no lease.
+	if err := a.dropAllPeers(); err != nil {
+		log.Printf("clear peers from before the restart: %v", err)
+	}
+	if err := a.Sync(ctx); err != nil {
+		log.Printf("sync: %v", err)
+	}
 	a.Heartbeat(ctx)
 	sync, hb := time.NewTicker(10*time.Second), time.NewTicker(20*time.Second)
 	forget := time.NewTicker(a.forgetAfter() / 4)
+	lease := time.NewTicker(time.Second)
 	defer sync.Stop()
 	defer hb.Stop()
 	defer forget.Stop()
+	defer lease.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-lease.C:
+			if err := a.checkLease(); err != nil {
+				log.Printf("lease: %v", err)
+			}
 		case <-sync.C:
 			if err := a.Sync(ctx); err != nil {
 				log.Printf("sync: %v", err)
@@ -395,21 +431,50 @@ func (a *Agent) request(ctx context.Context, method, path string, body any) (*ht
 }
 
 func (a *Agent) dropAllPeers() error {
-	a.revision = 0
+	a.revision, a.peersHash, a.leaseUntil = 0, "", time.Time{}
 	return a.wg.ConfigureDevice(a.cfg.Interface, wgtypes.Config{ReplacePeers: true, Peers: []wgtypes.PeerConfig{}})
 }
 
-// Sync applies the control plane's peer set as a diff, so existing sessions
-// are not interrupted when an unrelated device is added or removed.
-func (a *Agent) Sync(ctx context.Context) error {
-	res, err := a.request(ctx, "GET", fmt.Sprintf("/v1/node/peers?since=%d", a.revision), nil)
-	if err != nil {
-		return err
+func (a *Agent) clock() time.Time {
+	if a.now != nil {
+		return a.now()
 	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusNotModified {
+	return time.Now()
+}
+
+// checkLease removes every peer once the lease has run out. This is what
+// bounds revocation when the node cannot hear about it: a node that the
+// control plane cannot reach (outage, or someone blocking it to keep a
+// revoked device connected) stops serving within one lease length.
+func (a *Agent) checkLease() error {
+	if a.leaseUntil.IsZero() || !a.clock().After(a.leaseUntil) {
 		return nil
 	}
+	return errors.Join(errors.New("peer lease expired; all peers removed until the control plane renews it"), a.dropAllPeers())
+}
+
+// Sync fetches the peer set with a fresh signed lease and applies it as a
+// diff, so existing sessions are not interrupted when an unrelated device
+// is added or removed. A response without a valid lease changes nothing,
+// and the current lease keeps counting down.
+func (a *Agent) Sync(ctx context.Context) error {
+	nb := make([]byte, 32)
+	if _, err := rand.Read(nb); err != nil {
+		return err
+	}
+	nonce := base64.RawURLEncoding.EncodeToString(nb)
+	// Counted from before the request: the lease cannot outlast its
+	// length on this node's clock, however slow the answer.
+	sent := a.clock()
+	q := "nonce=" + nonce
+	if a.peersHash != "" {
+		q += fmt.Sprintf("&since=%d", a.revision)
+	}
+	res, err := a.request(ctx, "GET", "/v1/node/peers?"+q, nil)
+	if err != nil {
+		return errors.Join(err, a.checkLease())
+	}
+	defer res.Body.Close()
 	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
 		// Disabled by an operator or token revoked: serve nobody. Keeping
 		// the last peer set would let a cut-off node go on carrying
@@ -417,11 +482,32 @@ func (a *Agent) Sync(ctx context.Context) error {
 		return errors.Join(fmt.Errorf("peer feed: HTTP %d, all peers removed", res.StatusCode), a.dropAllPeers())
 	}
 	if res.StatusCode != 200 {
-		return fmt.Errorf("peer feed: HTTP %d", res.StatusCode)
+		return errors.Join(fmt.Errorf("peer feed: HTTP %d", res.StatusCode), a.checkLease())
 	}
-	var feed control.PeerFeed
-	if err := json.NewDecoder(res.Body).Decode(&feed); err != nil {
-		return err
+	var lr control.LeaseResponse
+	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<20)).Decode(&lr); err != nil {
+		return errors.Join(err, a.checkLease())
+	}
+	l, err := serverlist.OpenLease(&lr.Lease, a.leaseKeys)
+	if err != nil {
+		return errors.Join(fmt.Errorf("peer lease refused: %w", err), a.checkLease())
+	}
+	if l.Nonce != nonce {
+		return errors.Join(errors.New("peer lease refused: not issued for this request (replayed?)"), a.checkLease())
+	}
+	until := sent.Add(time.Duration(l.Seconds) * time.Second)
+	feed := lr.Feed
+	if feed == nil {
+		// Renewal of the set this node already applied.
+		if a.peersHash == "" || l.Revision != a.revision || l.PeersHash != a.peersHash {
+			a.peersHash = "" // ask for the full set next time
+			return errors.Join(errors.New("peer lease refused: it is for another peer set"), a.checkLease())
+		}
+		a.leaseUntil = until
+		return nil
+	}
+	if l.Revision != feed.Revision || l.PeersHash != control.FeedHash(feed) {
+		return errors.Join(errors.New("peer lease refused: it does not match the peer set sent with it"), a.checkLease())
 	}
 	dev, err := a.wg.Device(a.cfg.Interface)
 	if err != nil {
@@ -463,7 +549,7 @@ func (a *Agent) Sync(ctx context.Context) error {
 	if err := applyMultihop(feed.Multihop); err != nil {
 		log.Printf("multihop: %v", err)
 	}
-	a.revision = feed.Revision
+	a.revision, a.peersHash, a.leaseUntil = feed.Revision, l.PeersHash, until
 	a.refreshOnLink()
 	return nil
 }

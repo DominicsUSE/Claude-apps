@@ -16,12 +16,13 @@ func esc(k string) string { return strings.ReplaceAll(k, "/", "%2F") }
 func (e *env) feed() map[string]PeerEntry {
 	rec := httptest.NewRecorder()
 	e.st.mu.Lock()
-	e.s.nodePeers(rec, httptest.NewRequest("GET", "/v1/node/peers", nil), &Node{Enabled: true})
+	e.s.nodePeers(rec, httptest.NewRequest("GET", "/v1/node/peers?nonce=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", nil), &Node{Enabled: true})
 	e.st.mu.Unlock()
-	var f PeerFeed
-	if err := json.Unmarshal(rec.Body.Bytes(), &f); err != nil {
-		e.t.Fatal(err)
+	var lr LeaseResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &lr); err != nil || lr.Feed == nil {
+		e.t.Fatalf("feed: %v", err)
 	}
+	f := *lr.Feed
 	out := map[string]PeerEntry{}
 	for _, p := range f.Peers {
 		out[p.PublicKey] = p
