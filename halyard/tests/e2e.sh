@@ -128,12 +128,12 @@ printf "subjectAltName=IP:172.30.4.2,IP:127.0.0.1" > $W/san.ext
 openssl x509 -req -in $W/tls.csr -CA $W/ca.pem -CAkey $W/ca.key -CAcreateserial -days 2 -extfile $W/san.ext -out $W/tls.pem 2>/dev/null
 CTL=$W/control
 PUB=$($BIN/halyard-control init -dir $CTL | tail -1)
-ADMIN=$($BIN/halyard-control admin-add -dir $CTL -name ops -role operator)
+ADMIN=$($BIN/halyard-control admin-add -dir $CTL -name ops -role owner)
 ATOK=$(echo "$ADMIN" | sed -n 's/^Admin token (shown once): //p')
 ASEC=$(echo "$ADMIN" | sed -n 's/^TOTP secret.*: //p')
 # Peer leases of 40 s (default 10 min) so the expiry test below is quick.
 start_control() {
-  $WEB $BIN/halyard-control serve -dir $CTL -listen 172.30.4.2:8443 -admin-listen 127.0.0.1:8444 -cert $W/tls.pem -key $W/tls.key -open-registration -peer-lease 40s >>$W/control.log 2>&1 &
+  $WEB $BIN/halyard-control serve -dir $CTL -listen 172.30.4.2:8443 -admin-listen 127.0.0.1:8444 -cert $W/tls.pem -key $W/tls.key -open-registration -allow-private-node-addresses -peer-lease 40s >>$W/control.log 2>&1 &
   CTLPID=$!
   PIDS+=($CTLPID)
 }
@@ -145,7 +145,7 @@ ADM="http://127.0.0.1:8444"   # admin API: loopback of the control plane's host 
 # control plane and nodes never see). Only its public key reaches clients.
 ROOT=$W/offline-root
 ROOTPUB=$($BIN/halyard-root init -dir $ROOT 2>/dev/null)
-curlw() { $WEB curl -s --cacert $W/ca.pem "$@"; }
+curlw() { $WEB curl -s --cacert $W/ca.pem -H "Content-Type: application/json" "$@"; }
 TOTP=$(python3 -c "import hmac,hashlib,base64,struct,time,sys;k=base64.b32decode(sys.argv[1]+'='*(-len(sys.argv[1])%8));h=hmac.new(k,struct.pack('>Q',int(time.time())//30),hashlib.sha1).digest();o=h[-1]&15;print('%06d'%((struct.unpack('>I',h[o:o+4])[0]&0x7fffffff)%1000000))" "$ASEC")
 SESSION=$(curlw -X POST $ADM/v1/admin/session -d "{\"Name\":\"ops\",\"Token\":\"$ATOK\",\"TOTP\":\"$TOTP\"}" | python3 -c 'import json,sys;print(json.load(sys.stdin)["session"])')
 check "admin login needs token + TOTP and returns a session" test -n "$SESSION"

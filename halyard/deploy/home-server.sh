@@ -160,7 +160,7 @@ for _ in $(seq 20); do "${LOCAL[@]}" "$API/healthz" >/dev/null 2>&1 && break; sl
 "${LOCAL[@]}" "$API/healthz" >/dev/null || { journalctl -u halyard-control -n 20 --no-pager; exit 1; }
 # The admin API exists only on this machine's loopback address.
 ADM="http://127.0.0.1:8444"
-ADMC=(curl -sS --max-time 10 --noproxy '*')
+ADMC=(curl -sS --max-time 10 --noproxy '*' -H 'Content-Type: application/json')
 
 if [ -z "$NEWADMIN" ]; then
   echo "The control plane was already set up. Log in with your existing owner token:"

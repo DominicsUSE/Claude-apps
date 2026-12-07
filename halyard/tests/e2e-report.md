@@ -1,6 +1,6 @@
 # Halyard end-to-end test report
 
-Run: 2026-12-07 10:06 UTC on Linux 6.18.44-fc-v1300. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
+Run: 2026-12-07 18:50 UTC on Linux 6.18.44-fc-v1300. Real WireGuard (wireguard-go) tunnels between Linux network namespaces; the ISP router counts every packet.
 
 **83 passed, 0 failed, 2 skipped.**
 
@@ -79,7 +79,7 @@ IPv6 checks were skipped because the test machine's kernel has no IPv6 stack. Th
 | PASS | VPN servers forget an idle client's IP address (WireGuard endpoint wiped after 56s idle) |
 | PASS | VPN server logs contain no client IP address |
 | PASS | no queried domain name in any server, control plane or client log |
-| PASS | a node cut off from the control plane removes every peer when its lease runs out (40s; lease 40s) |
+| PASS | a node cut off from the control plane removes every peer when its lease runs out (41s; lease 40s) |
 | PASS | the node says why it stopped serving |
 | PASS | once the control plane is back, the node gets a new lease and serves again |
 | PASS | with every server down, connect reports an error (never a fake success) |
