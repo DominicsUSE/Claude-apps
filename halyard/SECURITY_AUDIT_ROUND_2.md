@@ -264,6 +264,24 @@ Each entry: root cause, what an attacker needs, exposure, the change, how it is 
 | Unbound on nodes | nothing (`verbosity: 0`, `log-queries: no`, `log-replies: no`, no logfile) | queries, replies | config in `deploy/provision-node.sh` |
 | journald on nodes | RAM only, capped | | `halyard-persistence-report` |
 
+## Recorded test results
+
+CI run 47721066367 (GitHub Actions, commit 4fc5ff4, 7 December 2026):
+
+- Linux: unit tests with the race detector, vet, staticcheck, gosec, govulncheck,
+  gitleaks, npm audit: pass. End-to-end: 76 passed, 0 failed, IPv6 included.
+  `tests/offline-tools.sh`: 21 passed (the check that `halyard-root` refuses to run on a
+  server needs root and is skipped there; it passes locally as root, 22 of 22).
+- Windows (GitHub-hosted runner): unit tests including the WFP guard; smoke test:
+  state folder ACL; "Always" blocks traffic with 24 persistent WFP filter entries; a
+  `pktmon` capture saw 14 packet lines to 1.1.1.1 while online and none while blocked;
+  the block holds after `Stop-Service` and after killing the process; `halyardd recover`
+  with the service running lifts the block and removes the filters; the block is
+  re-applied at service start; turning "Always" off removes the filters; uninstalling with
+  "Always" on removes the service, the block and the filters. Not tested: a reboot.
+
+Local end-to-end run (development VM, no IPv6 kernel): 74 passed, 0 failed.
+
 ## Status table
 
 | Area | implemented | automated-tested | manually-tested | independently-audited |
