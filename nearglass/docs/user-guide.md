@@ -35,7 +35,7 @@ To stop, choose **Disconnect** on the PC, or Stop Mirroring on the iPhone.
 | Appearance | Same as Windows, light, dark |
 | Privacy | Remembered iPhones, clear the log |
 
-**Connection modes.** In modes A, C and D you allow each connection on the PC. In mode B the PC shows a code to type on the iPhone, which is then remembered and can connect again without asking. Without a code an iPhone cannot prove who it is, so the other modes always ask.
+**Connection modes.** Mode A is the one an iPhone has worked with so far. In modes A, C and D you allow each connection on the PC. In mode B the PC shows a code to type on the iPhone, which is then remembered and can connect again without asking. Without a code an iPhone cannot prove who it is, so the other modes always ask.
 
 The iPhone chooses the resolution and frame rate.
 

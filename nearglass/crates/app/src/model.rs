@@ -473,7 +473,7 @@ pub fn settings_page(model: &Model, w: f32, h: f32) -> (Vec<Label>, Vec<Button>)
             }
         }
         Section::Privacy => {
-            p.note(58.0, "The picture travels directly from the iPhone to this computer. It is never recorded, saved or sent anywhere else, and Nearglass keeps no history of connections.");
+            p.note(58.0, "The picture travels directly from the iPhone to this computer. It is never recorded, saved or sent anywhere else, and Nearglass makes no internet connections.");
             p.label(24.0, "Remembered iPhones", TextStyle::Strong);
             if model.phones.is_empty() {
                 p.note(40.0, "None. An iPhone is remembered after its code was entered, in the connection mode that asks for one.");

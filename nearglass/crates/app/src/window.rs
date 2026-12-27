@@ -267,6 +267,11 @@ fn apply_theme(window: HWND, app: &App) {
         app.animate.store(animate.as_bool(), Relaxed);
         let dark = BOOL::from(dark);
         _ = DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), 4);
+        // Windows 10 repaints the title bar only when the window gains or loses focus.
+        let focused = GetForegroundWindow() == window;
+        for active in [!focused, focused] {
+            SendMessageW(window, WM_NCACTIVATE, Some(WPARAM(active.into())), Some(LPARAM(0)));
+        }
     }
     app.redraw();
 }

@@ -32,13 +32,13 @@ pub const FORBIDDEN: u64 = bits(&[2, 12, 14, 22, 26, 51]);
 pub const PROFILES: [Profile; 4] = [
     Profile {
         name: "A",
-        summary: "Approve on this computer",
+        summary: "Ask on this computer each time (recommended)",
         features: SCREEN | AUDIO | UNIFIED | HOMEKIT | TRANSIENT,
         code: false,
     },
     Profile {
         name: "B",
-        summary: "Enter a code on the iPhone",
+        summary: "Enter a code once, then remember the iPhone",
         features: SCREEN | AUDIO | UNIFIED | HOMEKIT | TRANSIENT,
         code: true,
     },

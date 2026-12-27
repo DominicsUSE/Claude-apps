@@ -16,6 +16,8 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr h, int n);
+  public static bool OnTop(IntPtr h) { return (GetWindowLongPtrW(h, -20).ToInt64() & 8) != 0; }
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowTextW(h, s, 200); return s.ToString(); }
 }
 '@
@@ -120,6 +122,7 @@ Start-Sleep 1
 (Shot '1-ready-dark').Dispose()
 Theme 1; $light = Shot '2-ready-light'
 Check 'follows the light theme' ($light.GetPixel(100, 100).GetBrightness() -gt 0.8)
+Check 'the title bar follows too' ($light.GetPixel(400, 12).GetBrightness() -gt 0.8) $light.GetPixel(400, 12)
 $light.Dispose(); Theme 0
 
 $before = (Get-Process -Id $app.Id).TotalProcessorTime; Start-Sleep 8
@@ -238,6 +241,33 @@ $marks | Format-Table | Out-String
 Check 'memory stays level over sessions 3 to 8' ($marks[7].MB - $marks[2].MB -lt 25)
 Check 'handles stay level over sessions 3 to 8' ($marks[7].Handles - $marks[2].Handles -lt 40)
 Check 'threads stay level over sessions 3 to 8' ($marks[7].Threads - $marks[2].Threads -lt 6)
+
+# The settings for a connected iPhone, and one long session.
+if ($env:CI) {
+  function Video-Switches { Open-Settings; Section video; 2..4 | ForEach-Object { Switch-Row $_ }; Key 0x1B; Start-Sleep -Milliseconds 300 }
+  Video-Switches
+  Check 'the video settings are saved' ((Saved) -match 'fullscreen_on_connect=true' -and (Saved) -match 'on_top=true' -and (Saved) -match 'stats=true')
+  [Win]::SetWindowPos($w, [IntPtr](-2), 0, 0, 0, 0, 3) | Out-Null
+  $p = Open-Session 240
+  $asked = [Win]::OnTop($w)
+  Key 0x09; Start-Sleep -Milliseconds 150; Key 0x0D
+  $null = Wait-For 'the long session shows its picture' { [Win]::Title($script:w) -like 'Test iPhone*' }
+  Start-Sleep 2
+  [Win]::GetWindowRect($w, [ref]$r) | Out-Null
+  Check 'goes full screen when an iPhone connects' (($r.Rt - $r.L) -eq $screen.Width -and ($r.B - $r.T) -eq $screen.Height)
+  Check 'stays above other windows only while an iPhone is shown' ([Win]::OnTop($w) -and -not $asked)
+  (Shot '7-connected-settings').Dispose()
+  Key 0x1B; Start-Sleep 28
+  $early = Usage; Start-Sleep 190; $late = Usage
+  Check 'a long session does not grow' ($late.MB - $early.MB -lt 15 -and $late.Handles - $early.Handles -lt 20 -and $late.Threads -le $early.Threads + 2) "$($early.MB) to $($late.MB) MB, $($early.Handles) to $($late.Handles) handles, $($early.Threads) to $($late.Threads) threads in 190 s"
+  $p.WaitForExit(60000) | Out-Null
+  Check 'the long session ends normally' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
+  $null = Wait-For 'returns to the ready screen' { [Win]::Title($script:w) -eq 'Nearglass' }
+  Start-Sleep -Milliseconds 400
+  Check 'and is an ordinary window again' (-not [Win]::OnTop($w))
+  Video-Switches
+  [Win]::SetWindowPos($w, [IntPtr](-1), 0, 0, 0, 0, 3) | Out-Null
+}
 
 # The code screen, reached the way iOS reaches it.
 Open-Settings; Section connection; Click 400 264

@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-        timeout-minutes: 6
+        timeout-minutes: 11
       # Runs even after a failed test, so one run shows every problem.
       - run: cargo build --locked --release -p nearglass -p nearglass-testsender
         if: ${{ !cancelled() }}
