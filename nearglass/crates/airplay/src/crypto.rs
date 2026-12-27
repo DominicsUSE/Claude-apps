@@ -30,9 +30,7 @@ pub fn seal_named(key: &[u8; 32], nonce: &[u8; 8], plain: &[u8]) -> Vec<u8> {
 }
 
 pub fn open_named(key: &[u8; 32], nonce: &[u8; 8], sealed: &[u8]) -> Option<Vec<u8>> {
-    ChaCha20Poly1305::new(Key::from_slice(key))
-        .decrypt(&nonce12(nonce), Payload { msg: sealed, aad: b"" })
-        .ok()
+    ChaCha20Poly1305::new(Key::from_slice(key)).decrypt(&nonce12(nonce), Payload { msg: sealed, aad: b"" }).ok()
 }
 
 fn nonce12(last8: &[u8; 8]) -> Nonce {
@@ -70,9 +68,6 @@ impl CounterCipher {
     /// Encrypts `data` in place and returns the tag.
     pub fn seal(&mut self, aad: &[u8], data: &mut [u8]) -> [u8; TAG_LEN] {
         let nonce = self.next_nonce();
-        self.cipher
-            .encrypt_in_place_detached(&nonce, aad, data)
-            .expect("in-memory encryption")
-            .into()
+        self.cipher.encrypt_in_place_detached(&nonce, aad, data).expect("in-memory encryption").into()
     }
 }

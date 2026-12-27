@@ -33,13 +33,8 @@ impl Request {
             .map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_string(), v.trim().to_string())))
             .collect::<Option<Vec<_>>>()
             .ok_or("bad header line")?;
-        let mut request = Self {
-            method: method.into(),
-            path: path.into(),
-            version: version.into(),
-            headers,
-            body: Vec::new(),
-        };
+        let mut request =
+            Self { method: method.into(), path: path.into(), version: version.into(), headers, body: Vec::new() };
         let length = match request.header("Content-Length") {
             Some(v) => v.parse::<usize>().map_err(|_| "bad content length")?,
             None => 0,

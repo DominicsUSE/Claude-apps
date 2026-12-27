@@ -87,8 +87,7 @@ impl Identity {
         d.insert("key".into(), Value::Data(self.signing.to_bytes().to_vec()));
         d.insert("deviceId".into(), self.device_id.clone().into());
         d.insert("pairingId".into(), self.pairing_id.clone().into());
-        let entries: Dictionary =
-            trusted.iter().map(|(k, v)| (k.clone(), Value::Data(v.to_vec()))).collect();
+        let entries: Dictionary = trusted.iter().map(|(k, v)| (k.clone(), Value::Data(v.to_vec()))).collect();
         d.insert("trusted".into(), entries.into());
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;

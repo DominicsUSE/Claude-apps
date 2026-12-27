@@ -84,7 +84,10 @@ pub enum Step {
     /// Pair-setup finished and the phone's key is stored. Pair-verify follows.
     Remembered,
     /// The control channel switches to encryption after this reply is sent.
-    Established { secret: Vec<u8>, trust: Trust },
+    Established {
+        secret: Vec<u8>,
+        trust: Trust,
+    },
     Failed(String),
 }
 
@@ -92,9 +95,19 @@ pub enum Step {
 enum State {
     #[default]
     Idle,
-    SetupSent { srp: Box<srp::Server>, transient: bool },
-    SetupProved { key: [u8; 64] },
-    VerifySent { ours: [u8; 32], theirs: [u8; 32], shared: [u8; 32], session: [u8; 32] },
+    SetupSent {
+        srp: Box<srp::Server>,
+        transient: bool,
+    },
+    SetupProved {
+        key: [u8; 64],
+    },
+    VerifySent {
+        ours: [u8; 32],
+        theirs: [u8; 32],
+        shared: [u8; 32],
+        session: [u8; 32],
+    },
 }
 
 #[derive(Default)]
@@ -126,7 +139,9 @@ impl Pairing {
             (Some(1), _) => self.setup_start(&request, shared, need_code),
             (Some(3), State::SetupSent { srp, transient }) => self.setup_prove(&request, *srp, transient, shared),
             (Some(5), State::SetupProved { key }) => setup_exchange(&request, &key, id),
-            (state, _) => error(state.unwrap_or(1).wrapping_add(1), tlv8::ERR_UNAVAILABLE, "pairing message out of order"),
+            (state, _) => {
+                error(state.unwrap_or(1).wrapping_add(1), tlv8::ERR_UNAVAILABLE, "pairing message out of order")
+            }
         }
     }
 
@@ -145,10 +160,8 @@ impl Pairing {
             (code.clone(), Step::ShowCode(code))
         };
         let srp = srp::Server::new(&code);
-        let reply = Tlv::new()
-            .with(tlv8::STATE, [2])
-            .with(tlv8::SALT, srp.salt)
-            .with(tlv8::PUBLIC_KEY, srp.public_key());
+        let reply =
+            Tlv::new().with(tlv8::STATE, [2]).with(tlv8::SALT, srp.salt).with(tlv8::PUBLIC_KEY, srp.public_key());
         self.state = State::SetupSent { srp: Box::new(srp), transient };
         (reply, step)
     }
@@ -203,7 +216,9 @@ impl Pairing {
                 let step = Step::Established { secret: shared.to_vec(), trust: Trust::Proven };
                 (Tlv::new().with(tlv8::STATE, [4]), step)
             }
-            (state, _) => error(state.unwrap_or(1).wrapping_add(1), tlv8::ERR_UNAVAILABLE, "pairing message out of order"),
+            (state, _) => {
+                error(state.unwrap_or(1).wrapping_add(1), tlv8::ERR_UNAVAILABLE, "pairing message out of order")
+            }
         }
     }
 
@@ -234,10 +249,8 @@ impl Pairing {
 fn setup_exchange(request: &Tlv, key: &[u8; 64], id: &Identity) -> (Tlv, Step) {
     let failed = |why: &str| error(6, tlv8::ERR_AUTHENTICATION, why);
     let session = hkdf(key, "Pair-Setup-Encrypt-Salt", "Pair-Setup-Encrypt-Info");
-    let inner = request
-        .get(tlv8::ENCRYPTED)
-        .and_then(|e| open_named(&session, b"PS-Msg05", e))
-        .and_then(|p| Tlv::parse(&p));
+    let inner =
+        request.get(tlv8::ENCRYPTED).and_then(|e| open_named(&session, b"PS-Msg05", e)).and_then(|p| Tlv::parse(&p));
     let Some(inner) = inner else { return failed("key exchange did not decrypt") };
     let (Some(name), Some(phone_key), Some(sig)) = (
         inner.get(tlv8::IDENTIFIER),
@@ -264,9 +277,7 @@ fn setup_exchange(request: &Tlv, key: &[u8; 64], id: &Identity) -> (Tlv, Step) {
         .with(tlv8::PUBLIC_KEY, our_key)
         .with(tlv8::SIGNATURE, sig.to_bytes())
         .encode();
-    let reply = Tlv::new()
-        .with(tlv8::STATE, [6])
-        .with(tlv8::ENCRYPTED, seal_named(&session, b"PS-Msg06", &inner));
+    let reply = Tlv::new().with(tlv8::STATE, [6]).with(tlv8::ENCRYPTED, seal_named(&session, b"PS-Msg06", &inner));
     (reply, Step::Remembered)
 }
 

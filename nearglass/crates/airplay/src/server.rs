@@ -457,7 +457,10 @@ impl Connection {
         let started = (|| -> io::Result<()> {
             let events = listen(0)?;
             reply.insert("eventPort".into(), u64::from(events.local_addr()?.port()).into());
-            threads.push(spawn("events", { let stop = stop.clone(); move || hold_events(events, peer, &stop) })?);
+            threads.push(spawn("events", {
+                let stop = stop.clone();
+                move || hold_events(events, peer, &stop)
+            })?);
 
             let mut local_timing = 0;
             let phone_port = body.get("timingPort").and_then(integer).and_then(|p| u16::try_from(p).ok());
@@ -476,7 +479,8 @@ impl Connection {
                         let socket = udp()?;
                         local_timing = socket.local_addr()?.port();
                         let v6 = socket.local_addr()?.is_ipv6();
-                        let phone = SocketAddr::new(if v6 { mapped(self.stream.peer_addr()?.ip()) } else { peer }, port);
+                        let phone =
+                            SocketAddr::new(if v6 { mapped(self.stream.peer_addr()?.ip()) } else { peer }, port);
                         let (clock, stop) = (stats.clock.clone(), stop.clone());
                         threads.push(spawn("clock", move || ntp::run(socket, phone, clock, stop))?);
                     }
@@ -531,7 +535,8 @@ impl Connection {
         match kind {
             STREAM_SCREEN if session.has_video => return Err(io::Error::other("second video stream")),
             STREAM_SCREEN => {
-                let id = s.get("streamConnectionID").and_then(integer).ok_or_else(|| io::Error::other("no stream id"))?;
+                let id =
+                    s.get("streamConnectionID").and_then(integer).ok_or_else(|| io::Error::other("no stream id"))?;
                 let key = mirror::video_key(&self.secret, id);
                 let listener = listen(0)?;
                 reply.insert("dataPort".into(), u64::from(listener.local_addr()?.port()).into());
@@ -643,14 +648,31 @@ fn integer(v: &Value) -> Option<u64> {
 
 fn short_path(path: &str) -> &str {
     // Session URLs contain addresses and identifiers.
-    if path.starts_with('/') { path } else { "(session)" }
+    if path.starts_with('/') {
+        path
+    } else {
+        "(session)"
+    }
 }
 
 /// Request contents for the log: every key, but only values that identify nobody.
 fn describe(d: &Dictionary) -> String {
     const SAFE: [&str; 16] = [
-        "type", "timingProtocol", "model", "osVersion", "osBuildVersion", "osName", "sourceVersion",
-        "isScreenMirroringSession", "et", "ct", "sr", "spf", "audioFormat", "latencyMs", "isMultiSelectAirPlay",
+        "type",
+        "timingProtocol",
+        "model",
+        "osVersion",
+        "osBuildVersion",
+        "osName",
+        "sourceVersion",
+        "isScreenMirroringSession",
+        "et",
+        "ct",
+        "sr",
+        "spf",
+        "audioFormat",
+        "latencyMs",
+        "isMultiSelectAirPlay",
         "statsCollectionEnabled",
     ];
     let mut parts = Vec::new();

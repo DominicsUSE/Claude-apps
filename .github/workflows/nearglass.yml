@@ -1,0 +1,63 @@
+# Builds Nearglass and tests it on real Windows machines. Linux also checks the protocol against
+# pyatv, an unrelated AirPlay client. No iPhone is involved in any of this.
+name: Nearglass
+
+on:
+  push:
+    paths:
+      - "nearglass/**"
+      - ".github/workflows/nearglass.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nearglass-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: nearglass
+
+jobs:
+  protocol:
+    name: Protocol
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked -p nearglass-airplay -p nearglass
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Check against pyatv
+        run: |
+          cargo build --locked -p nearglass-airplay --example headless
+          python3 -m venv /tmp/v && /tmp/v/bin/pip -q install pyatv==0.18.0 srptools==1.0.1
+          /tmp/v/bin/python tools/interop_pyatv.py target/debug/examples/headless
+
+  windows:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release -p nearglass -p nearglass-testsender
+      - name: Drive the app
+        shell: pwsh
+        run: tools/windows-test.ps1 -Bin target/release -Shots shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-${{ matrix.os }}
+          path: nearglass/shots
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-2022'
+        with:
+          name: nearglass-exe
+          path: nearglass/target/release/nearglass.exe

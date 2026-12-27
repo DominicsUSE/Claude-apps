@@ -26,19 +26,37 @@ pub use server::{Receiver, ReceiverConfig};
 /// Something the app may want to show or log.
 #[derive(Debug, Clone)]
 pub enum Event {
-    PeerConnected { peer: IpAddr },
+    PeerConnected {
+        peer: IpAddr,
+    },
     /// A pairing code must be shown until [`Event::HideCode`].
-    ShowCode { code: String },
+    ShowCode {
+        code: String,
+    },
     HideCode,
-    Paired { peer: IpAddr, remembered: bool },
-    PairingFailed { peer: IpAddr, reason: String },
+    Paired {
+        peer: IpAddr,
+        remembered: bool,
+    },
+    PairingFailed {
+        peer: IpAddr,
+        reason: String,
+    },
     /// The control channel is encrypted and the sender told us its name.
-    SessionStarting { peer: IpAddr, name: String },
+    SessionStarting {
+        peer: IpAddr,
+        name: String,
+    },
     /// The first video frame decrypted correctly.
     VideoStarted,
-    SessionEnded { reason: String },
+    SessionEnded {
+        reason: String,
+    },
     /// The sender asked for an Apple-proprietary handshake this receiver does not implement.
-    ProprietaryAuthRequested { peer: IpAddr, what: &'static str },
+    ProprietaryAuthRequested {
+        peer: IpAddr,
+        what: &'static str,
+    },
     Log(String),
 }
 

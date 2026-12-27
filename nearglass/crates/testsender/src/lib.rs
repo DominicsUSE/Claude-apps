@@ -66,12 +66,9 @@ impl Control {
 
     pub fn send(&mut self, method: &str, path: &str, body: &[u8]) -> io::Result<Reply> {
         self.sequence += 1;
-        let mut wire = format!(
-            "{method} {path} RTSP/1.0\r\nCSeq: {}\r\nContent-Length: {}\r\n\r\n",
-            self.sequence,
-            body.len()
-        )
-        .into_bytes();
+        let mut wire =
+            format!("{method} {path} RTSP/1.0\r\nCSeq: {}\r\nContent-Length: {}\r\n\r\n", self.sequence, body.len())
+                .into_bytes();
         wire.extend_from_slice(body);
         match &mut self.channel {
             Some(c) => c.write_all(&mut self.stream, &wire)?,
@@ -82,10 +79,8 @@ impl Control {
             if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                 let head = String::from_utf8_lossy(&buf[..end]).to_string();
                 let status = head.split(' ').nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| other("bad reply"))?;
-                let len = head
-                    .lines()
-                    .find_map(|l| l.strip_prefix("Content-Length: ")?.parse::<usize>().ok())
-                    .unwrap_or(0);
+                let len =
+                    head.lines().find_map(|l| l.strip_prefix("Content-Length: ")?.parse::<usize>().ok()).unwrap_or(0);
                 if buf.len() >= end + 4 + len {
                     return Ok(Reply { status, body: buf[end + 4..end + 4 + len].to_vec() });
                 }
@@ -213,7 +208,8 @@ impl Control {
         let mut d = Dictionary::new();
         d.insert("streams".into(), Value::Array(vec![s.into()]));
         let (status, reply) = self.send_plist("SETUP", "rtsp://test/1", d)?;
-        let port = (|| reply.get("streams")?.as_array()?.first()?.as_dictionary()?.get("dataPort")?.as_unsigned_integer())();
+        let port =
+            (|| reply.get("streams")?.as_array()?.first()?.as_dictionary()?.get("dataPort")?.as_unsigned_integer())();
         let Some(port) = port else { return Err(other(format!("video SETUP answered {status}"))) };
         let stream = TcpStream::connect((self.peer()?, port as u16))?;
         stream.set_nodelay(true)?;
@@ -259,7 +255,8 @@ pub struct Clip {
 
 impl Clip {
     pub fn parse(annex_b: &[u8]) -> Self {
-        let starts: Vec<usize> = annex_b.windows(3).enumerate().filter(|(_, w)| *w == [0, 0, 1]).map(|(i, _)| i + 3).collect();
+        let starts: Vec<usize> =
+            annex_b.windows(3).enumerate().filter(|(_, w)| *w == [0, 0, 1]).map(|(i, _)| i + 3).collect();
         let (mut sps, mut pps) = (Vec::new(), Vec::new());
         let mut frames: Vec<Vec<u8>> = Vec::new();
         for (i, &s) in starts.iter().enumerate() {

@@ -1,0 +1,143 @@
+# Drives the real app on a real Windows desktop with the test sender, takes screenshots and
+# checks the app's own log. The sender stands in for an iPhone; it is not one.
+param([Parameter(Mandatory)] [string]$Bin, [Parameter(Mandatory)] [string]$Shots)
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory -Force $Shots | Out-Null
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Win {
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
+  public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowTextW(h, s, 200); return s.ToString(); }
+}
+'@
+$log = "$env:LOCALAPPDATA\Nearglass\log.txt"
+$failures = @()
+function Check($name, $ok, $detail = '') {
+  "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $name $detail"
+  if (-not $ok) { $script:failures += $name }
+}
+function Read-Log {
+  if (-not (Test-Path $log)) { return '' }
+  $f = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite,Delete')
+  try { (New-Object IO.StreamReader $f).ReadToEnd() } finally { $f.Dispose() }
+}
+function Wait-For($what, [scriptblock]$test, $seconds = 15) {
+  $until = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $until) { if (& $test) { return $true }; Start-Sleep -Milliseconds 50 }
+  Check $what $false 'timed out'; $false
+}
+function Shot($name) {
+  $r = New-Object Win+R; [Win]::GetWindowRect($script:w, [ref]$r) | Out-Null
+  $b = New-Object Drawing.Bitmap ($r.Rt - $r.L), ($r.B - $r.T)
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size)
+  $b.Save("$Shots\$name.png"); $g.Dispose(); $b
+}
+# WM_KEYDOWN straight to the window, so another window with focus cannot swallow it.
+function Key([int]$code) { [Win]::PostMessageW($script:w, 0x100, [IntPtr]$code, [IntPtr]0) | Out-Null }
+function Theme([int]$light) {
+  $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+  New-Item $k -Force -ErrorAction SilentlyContinue | Out-Null
+  Set-ItemProperty $k AppsUseLightTheme $light -Type DWord
+  if ($script:w) { [Win]::PostMessageW($script:w, 0x1A, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 400 }
+}
+function Port { [int]([regex]::Matches((Read-Log), 'on port (\d+)') | Select-Object -Last 1).Groups[1].Value }
+function Open-Session($seconds) {
+  $p = Start-Process "$Bin\nearglass-testsender.exe" "127.0.0.1:$(Port) $seconds" -PassThru -NoNewWindow
+  $null = $p.Handle
+  if (Wait-For 'the app asks before showing a phone' { [Win]::Title($script:w) -like '*wants to show*' }) {
+    Start-Sleep -Milliseconds 150
+  }
+  $p
+}
+
+Theme 0
+Remove-Item $log -ErrorAction SilentlyContinue
+$started = Get-Date
+$app = Start-Process "$Bin\nearglass.exe" -PassThru
+$null = Wait-For 'window opens' { $script:w = [Win]::FindWindowW('NearglassWindow', $null); $script:w -ne [IntPtr]::Zero }
+$null = Wait-For 'receiver starts' { (Read-Log) -match 'on port \d+' }
+"started in $([int]((Get-Date) - $started).TotalMilliseconds) ms"
+[Win]::SetWindowPos($w, [IntPtr](-1), 20, 20, 0, 0, 1) | Out-Null   # keep in front for screenshots
+Start-Sleep 1
+(Shot '1-ready-dark').Dispose()
+Theme 1; (Shot '2-ready-light').Dispose(); Theme 0
+
+$before = (Get-Process -Id $app.Id).TotalProcessorTime; Start-Sleep 8
+$idle = ((Get-Process -Id $app.Id).TotalProcessorTime - $before).TotalMilliseconds / 80
+Check 'almost no processor use while waiting' ($idle -lt 1) ("{0:n2} % of one core" -f $idle)
+
+# Declining keeps the picture away.
+$p = Open-Session 5
+(Shot '3-ask').Dispose()
+Key 0x1B; $p.WaitForExit(15000) | Out-Null
+Check 'declined phone is turned away' ($p.ExitCode -ne 0 -and (Read-Log) -notmatch 'first picture')
+
+# A full session: picture, rotation, statistics, full screen.
+$p = Open-Session 14
+Key 0x09; Start-Sleep -Milliseconds 200; Key 0x0D
+$null = Wait-For 'picture appears' { [Win]::Title($script:w) -like 'Test iPhone*' }
+Start-Sleep -Milliseconds 700
+$shot = Shot '4-portrait'
+$colours = @{}
+for ($x = 0; $x -lt $shot.Width; $x += 6) { for ($y = 90; $y -lt $shot.Height; $y += 6) { $colours[$shot.GetPixel($x, $y).ToArgb()] = 1 } }
+Check 'the window shows a picture' ($colours.Count -gt 200) "$($colours.Count) colours"
+$shot.Dispose()
+Start-Sleep -Milliseconds 1700
+(Shot '5-landscape').Dispose()
+Key 0x72; Start-Sleep -Milliseconds 1200; (Shot '6-statistics').Dispose(); Key 0x72
+Key 0x7A; Start-Sleep -Milliseconds 900
+$r = New-Object Win+R; [Win]::GetWindowRect($w, [ref]$r) | Out-Null
+$screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+Check 'full screen covers the monitor' (($r.Rt - $r.L) -eq $screen.Width -and ($r.B - $r.T) -eq $screen.Height)
+(Shot '7-fullscreen').Dispose()
+Key 0x1B; Start-Sleep -Milliseconds 500
+[Win]::GetWindowRect($w, [ref]$r) | Out-Null
+Check 'Esc restores the window' (($r.Rt - $r.L) -lt $screen.Width)
+$p.WaitForExit(30000) | Out-Null
+Check 'sender finished normally' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
+$null = Wait-For 'returns to the ready screen' { [Win]::Title($script:w) -eq 'Nearglass' }
+
+# Repeated sessions must not pile up memory or handles.
+function Usage { $q = Get-Process -Id $app.Id; [pscustomobject]@{ MB = [int]($q.PrivateMemorySize64 / 1MB); Handles = $q.HandleCount; Threads = $q.Threads.Count } }
+$marks = @()
+foreach ($i in 1..8) {
+  $p = Open-Session 2
+  Key 0x09; Start-Sleep -Milliseconds 150; Key 0x0D
+  $p.WaitForExit(20000) | Out-Null
+  $null = Wait-For "session $i ends" { [Win]::Title($script:w) -eq 'Nearglass' }
+  Start-Sleep -Milliseconds 400; $marks += Usage
+}
+$marks | Format-Table | Out-String
+Check 'memory stays level over sessions 3 to 8' ($marks[7].MB - $marks[2].MB -lt 25)
+Check 'handles stay level over sessions 3 to 8' ($marks[7].Handles - $marks[2].Handles -lt 40)
+Check 'threads stay level over sessions 3 to 8' ($marks[7].Threads - $marks[2].Threads -lt 6)
+
+# The code screen, reached the way iOS reaches it.
+Key 0x09; Start-Sleep -Milliseconds 100; Key 0x09; Start-Sleep -Milliseconds 100; Key 0x0D
+$null = Wait-For 'mode B starts' { (Read-Log) -match 'mode B on port' }
+$t = New-Object Net.Sockets.TcpClient '127.0.0.1', (Port)
+$q = [Text.Encoding]::ASCII.GetBytes("POST /pair-pin-start RTSP/1.0`r`nCSeq: 1`r`n`r`n"); $t.GetStream().Write($q, 0, $q.Length)
+$null = Wait-For 'code screen' { (Read-Log) -match 'showing a pairing code' }
+Start-Sleep -Milliseconds 400; (Shot '8-code').Dispose(); $t.Dispose()
+
+[Win]::SetWindowPos($w, [IntPtr](-1), 20, 20, 300, 300, 0) | Out-Null; Start-Sleep -Milliseconds 400
+(Shot '9-smallest').Dispose()
+
+# Closing the window ends the process.
+[Win]::PostMessageW($w, 0x10, [IntPtr]0, [IntPtr]0) | Out-Null
+Check 'closes cleanly' ($app.WaitForExit(8000) -and $app.ExitCode -eq 0) "exit $($app.ExitCode)"
+$text = Read-Log
+$decoded = [regex]::Matches($text, 'Skipped for a newer frame: (\d+) of (\d+)')
+Check 'every session decoded frames' ($decoded.Count -eq 9 -and -not ($decoded | Where-Object { [int]$_.Groups[2].Value -lt 100 }))
+Check 'decoder holds no frames back' ($text -notmatch 'Held inside decoder: [1-9]')
+Check 'nothing failed while drawing or decoding' ($text -notmatch 'drawing failed|decoder stopped|unavailable')
+Copy-Item $log "$Shots\log.txt"
+"`n--- log ---`n$($text.Substring(0, [Math]::Min(6000, $text.Length)))"
+if ($failures) { throw "$($failures.Count) checks failed: $($failures -join '; ')" }
