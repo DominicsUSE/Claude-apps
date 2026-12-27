@@ -1,6 +1,7 @@
 //! Looks for the usual reasons why iPhones cannot find this computer. Only reads settings.
 
 use crate::app::App;
+use crate::model::Obstacle;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,6 +13,8 @@ use windows::Win32::System::Variant::VARIANT;
 
 const CHECK_EVERY: Duration = Duration::from_secs(5);
 const MDNS_PORT: u16 = 5353;
+/// Checked while nothing is running. The firewall rule is for the program, not for a port.
+const ANY_PORT: u16 = 7000;
 
 #[derive(Debug, Clone, PartialEq)]
 struct State {
@@ -61,15 +64,15 @@ impl State {
         }
     }
 
-    fn obstacle(&self) -> Option<&'static str> {
+    fn obstacle(&self) -> Option<Obstacle> {
         if self.private + self.public == 0 {
-            Some("This computer is not connected to a network.")
+            Some(Obstacle::NoNetwork)
         } else if self.find && self.connect {
             None
         } else if self.private == 0 {
-            Some("Windows treats this network as public, so iPhones cannot find this computer. If it is your own network, open Settings, Network & internet, then its properties, and choose Private network.")
+            Some(Obstacle::PublicNetwork)
         } else {
-            Some("Windows Firewall is hiding this computer from iPhones. Open Windows Security, Firewall & network protection, Allow an app through firewall, and tick Private for Nearglass.")
+            Some(Obstacle::Firewall)
         }
     }
 }
@@ -80,21 +83,19 @@ pub fn watch(app: Arc<App>) {
     let mut last = None;
     loop {
         let port = app.port.load(Relaxed);
-        if port != 0 {
-            let now = State::read(port).map_err(|e| e.to_string());
-            if last.as_ref() != Some(&now) {
-                match &now {
-                    Ok(s) => app.log(&format!(
-                        "firewall lets iPhones find: {}, connect: {}; networks: {} private, {} public",
-                        s.find, s.connect, s.private, s.public
-                    )),
-                    Err(e) => app.log(&format!("firewall and network settings unreadable: {e}")),
-                }
-                let obstacle = now.as_ref().ok().and_then(State::obstacle);
-                app.edit(|m| m.obstacle = obstacle.map(Into::into));
-                last = Some(now);
+        let now = State::read(if port == 0 { ANY_PORT } else { port }).map_err(|e| e.to_string());
+        if last.as_ref() != Some(&now) {
+            match &now {
+                Ok(s) => app.log(&format!(
+                    "firewall lets iPhones find: {}, connect: {}; networks: {} private, {} public",
+                    s.find, s.connect, s.private, s.public
+                )),
+                Err(e) => app.log(&format!("firewall and network settings unreadable: {e}")),
             }
+            let network = now.as_ref().ok().map(|s| s.obstacle().map_or(Ok(()), Err));
+            app.edit(|m| m.network = network);
+            last = Some(now);
         }
-        std::thread::sleep(if port == 0 { Duration::from_millis(200) } else { CHECK_EVERY });
+        std::thread::sleep(CHECK_EVERY);
     }
 }

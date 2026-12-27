@@ -113,6 +113,8 @@ enum State {
 #[derive(Default)]
 pub struct Pairing {
     state: State,
+    /// Identifier of the remembered phone that proved itself on this connection.
+    pub phone: Option<String>,
 }
 
 fn error(state: u8, code: u8, why: impl Into<String>) -> (Tlv, Step) {
@@ -213,6 +215,7 @@ impl Pairing {
                 if !signature_ok(&key, &message([&theirs, name, &ours]), sig) {
                     return failed("the phone's signature is wrong");
                 }
+                self.phone = Some(String::from_utf8_lossy(name).into());
                 let step = Step::Established { secret: shared.to_vec(), trust: Trust::Proven };
                 (Tlv::new().with(tlv8::STATE, [4]), step)
             }

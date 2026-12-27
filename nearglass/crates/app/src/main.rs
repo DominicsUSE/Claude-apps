@@ -3,6 +3,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod model;
+mod settings;
 mod stats;
 
 #[cfg(windows)]
@@ -18,11 +19,22 @@ mod paint;
 #[cfg(windows)]
 mod render;
 #[cfg(windows)]
+mod shell;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]
 fn main() {
-    window::run();
+    let rule = |allow| std::process::exit(shell::set_firewall_rule(allow).is_err().into());
+    match std::env::args().nth(1).as_deref() {
+        // Run by the installer, the uninstaller, and the button in the app.
+        Some("--allow-firewall") => rule(true),
+        Some("--remove-firewall") => rule(false),
+        Some("--quit") => window::quit_other(),
+        // Used when Windows starts.
+        Some("--background") => window::run(true),
+        _ => window::run(false),
+    }
 }
 
 #[cfg(not(windows))]

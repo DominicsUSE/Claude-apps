@@ -1,7 +1,7 @@
 //! Direct2D drawing of everything except the video picture.
 
 use crate::gpu::{Device, Swapchain};
-use crate::model::{self, Model, Rect, Screen, Style, Tone};
+use crate::model::{self, Icon, Model, Rect, Screen, Style, TextStyle, Tone};
 use crate::stats::VideoStats;
 use std::collections::HashMap;
 use windows::core::{w, Interface, Result};
@@ -63,16 +63,20 @@ pub const LIGHT: Theme = Theme {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Font {
     Title,
+    Heading,
     Body,
     Strong,
     Small,
     Code,
+    Icon,
 }
 
 impl Font {
     fn spec(self) -> (f32, DWRITE_FONT_WEIGHT) {
         match self {
             Font::Title => (26.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+            Font::Heading => (18.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+            Font::Icon => (16.0, DWRITE_FONT_WEIGHT_NORMAL),
             Font::Body => (14.0, DWRITE_FONT_WEIGHT_NORMAL),
             Font::Strong => (14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
             Font::Small => (12.0, DWRITE_FONT_WEIGHT_NORMAL),
@@ -84,6 +88,8 @@ impl Font {
 pub struct Look<'a> {
     /// Show how to leave full screen.
     pub hint: bool,
+    /// How much of the window colour still covers a new screen, from 1 to 0.
+    pub fade: f32,
     /// Client size in units of 1/96 inch.
     pub size: (f32, f32),
     pub dpi: f32,
@@ -134,7 +140,8 @@ impl Painter {
         let (size, weight) = font.spec();
         let f = unsafe {
             self.write.CreateTextFormat(
-                w!("Segoe UI"),
+                // The icon font is part of Windows 10 and 11.
+                if font == Font::Icon { w!("Segoe MDL2 Assets") } else { w!("Segoe UI") },
                 None,
                 weight,
                 DWRITE_FONT_STYLE_NORMAL,
@@ -217,6 +224,53 @@ impl Painter {
                 self.outline(r, 4.0, 1.0, t.line);
                 (Font::Body, t.text)
             }
+            Style::Icon(icon) => {
+                if hover {
+                    self.fill(r, 4.0, t.hover);
+                }
+                let glyph = match icon {
+                    Icon::Back => "\u{e72b}",
+                    Icon::Settings => "\u{e713}",
+                    Icon::Statistics => "\u{e9d9}",
+                    Icon::FullScreen => "\u{e740}",
+                };
+                self.line(glyph, r, Font::Icon, t.text, true)?;
+                return self.focus_ring(b, model, t);
+            }
+            Style::Tab { selected } => {
+                if hover || selected {
+                    self.fill(r, 4.0, if hover { t.hover } else { t.surface });
+                }
+                if selected {
+                    // Beside the name in a list, below it in a row.
+                    let mark = if r.w > 150.0 {
+                        Rect { y: r.y + 9.0, w: 3.0, h: r.h - 18.0, ..r }
+                    } else {
+                        Rect { x: r.x + r.w / 2.0 - 10.0, y: r.y + r.h - 3.0, w: 20.0, h: 3.0 }
+                    };
+                    self.fill(mark, 1.5, t.accent);
+                }
+                (if selected { Font::Strong } else { Font::Body }, t.text)
+            }
+            Style::Switch { on } => {
+                if hover {
+                    self.fill(r, 4.0, t.hover);
+                }
+                let track = Rect { x: r.x + r.w - 52.0, y: r.y + 15.0, w: 40.0, h: 20.0 };
+                if on {
+                    self.fill(track, 10.0, t.accent);
+                } else {
+                    self.outline(track, 10.0, 1.5, t.quiet);
+                }
+                let knob = Rect { x: track.x + if on { 24.0 } else { 4.0 }, y: track.y + 4.0, w: 12.0, h: 12.0 };
+                self.fill(knob, 6.0, if on { t.on_accent } else { t.quiet });
+                let state = Rect { x: track.x - 34.0, w: 30.0, ..track };
+                self.line(if on { "On" } else { "Off" }, state, Font::Small, t.quiet, false)?;
+                let text = Rect { x: r.x + 8.0, y: r.y + 5.0, w: r.w - 100.0, h: 20.0 };
+                self.line(&b.label, text, Font::Body, t.text, false)?;
+                self.line(&b.detail, Rect { y: r.y + 25.0, h: 18.0, ..text }, Font::Small, t.quiet, false)?;
+                return self.focus_ring(b, model, t);
+            }
             Style::Choice { selected } => {
                 if hover || selected {
                     self.fill(r, 4.0, if hover { t.hover } else { t.surface });
@@ -230,24 +284,136 @@ impl Painter {
             Style::Choice { .. } => {
                 self.line(&b.label, Rect { x: r.x + 38.0, w: r.w - 46.0, ..r }, font, color, false)?
             }
+            Style::Tab { .. } if r.w > 150.0 => {
+                self.line(&b.label, Rect { x: r.x + 14.0, w: r.w - 20.0, ..r }, font, color, false)?
+            }
             _ => self.line(&b.label, r, font, color, true)?,
         }
+        self.focus_ring(b, model, t)
+    }
+
+    fn focus_ring(&self, b: &model::Button, model: &Model, t: &Theme) -> Result<()> {
+        let r = b.rect;
         if model.focus == Some(b.action) {
             self.outline(Rect { x: r.x - 3.0, y: r.y - 3.0, w: r.w + 6.0, h: r.h + 6.0 }, 6.0, 2.0, t.text);
         }
         Ok(())
     }
 
-    /// The Screen Mirroring symbol from Control Center: two overlapping screens.
-    fn mirroring_symbol(&self, x: f32, y: f32, t: &Theme) {
-        self.outline(Rect { x: x + 5.0, y, w: 17.0, h: 12.0 }, 2.5, 1.5, t.text);
-        self.fill(Rect { x, y: y + 5.0, w: 17.0, h: 12.0 }, 2.5, t.window);
-        self.outline(Rect { x, y: y + 5.0, w: 17.0, h: 12.0 }, 2.5, 1.5, t.text);
+    /// Names the icon button under the pointer or the keyboard focus.
+    fn tooltip(&mut self, all: &[model::Button], model: &Model, w: f32, t: &Theme) -> Result<()> {
+        let at = model.hover.or(model.focus);
+        let Some(b) = all.iter().find(|b| matches!(b.style, Style::Icon(_)) && Some(b.action) == at) else {
+            return Ok(());
+        };
+        let width = b.label.len() as f32 * 7.0 + 20.0;
+        let x = (b.rect.x + (b.rect.w - width) / 2.0).clamp(4.0, (w - width - 4.0).max(4.0));
+        let r = Rect { x, y: b.rect.y + b.rect.h + 8.0, w: width, h: 26.0 };
+        self.fill(r, 4.0, t.surface);
+        self.outline(r, 4.0, 1.0, t.line);
+        self.line(&b.label, r, Font::Small, t.text, true)
+    }
+
+    /// Two overlapping screens, the shape to look for in Control Center.
+    fn mirroring_symbol(&self, x: f32, y: f32, scale: f32, color: Color, behind: Color) {
+        let r = |dx: f32, dy: f32| Rect { x: x + dx * scale, y: y + dy * scale, w: 17.0 * scale, h: 12.0 * scale };
+        let (radius, pen) = (2.5 * scale, 1.5 * scale);
+        self.outline(r(5.0, 0.0), radius, pen, color);
+        self.fill(r(0.0, 5.0), radius, behind);
+        self.outline(r(0.0, 5.0), radius, pen, color);
+    }
+
+    /// The app icon.
+    fn logo(&self, x: f32, y: f32, size: f32) {
+        let r =
+            |x0: f32, y0: f32, w: f32, h: f32| Rect { x: x + x0 * size, y: y + y0 * size, w: w * size, h: h * size };
+        let (dark, screen, phone) = (rgb(0x20262d), rgb(0x3d4650), rgb(0xebeff3));
+        self.fill(r(0.0, 0.13, 1.0, 0.66), 0.12 * size, dark);
+        self.fill(r(0.06, 0.19, 0.88, 0.54), 0.06 * size, screen);
+        self.fill(r(0.33, 0.0, 0.34, 0.68), 0.09 * size, dark);
+        self.fill(r(0.37, 0.05, 0.26, 0.58), 0.05 * size, phone);
+        self.fill(r(0.3, 0.87, 0.4, 0.08), 0.04 * size, rgb(0x6c7681));
+    }
+
+    /// An iPhone with Control Center open, so the right button is easy to recognise.
+    fn control_center(&self, at: Rect, t: &Theme) {
+        self.fill(at, 26.0, t.surface);
+        self.outline(at, 26.0, 2.0, t.quiet);
+        self.fill(Rect { x: at.x + at.w / 2.0 - 22.0, y: at.y + 12.0, w: 44.0, h: 11.0 }, 5.5, t.line);
+        // Four columns. Large tiles take two by two, the marked one is Screen Mirroring.
+        let (left, top, step, tile) = (at.x + 15.0, at.y + 52.0, 32.5, 28.0);
+        let cell = |c: f32, r: f32, w: f32, h: f32| Rect {
+            x: left + c * step,
+            y: top + r * step,
+            w: tile + (w - 1.0) * step,
+            h: tile + (h - 1.0) * step,
+        };
+        for r in [
+            cell(0.0, 0.0, 2.0, 2.0),
+            cell(2.0, 0.0, 2.0, 2.0),
+            cell(0.0, 2.0, 1.0, 1.0),
+            cell(2.0, 2.0, 1.0, 2.0),
+            cell(3.0, 2.0, 1.0, 2.0),
+            cell(0.0, 3.0, 2.0, 1.0),
+            cell(0.0, 4.0, 1.0, 1.0),
+            cell(1.0, 4.0, 1.0, 1.0),
+            cell(2.0, 4.0, 1.0, 1.0),
+            cell(3.0, 4.0, 1.0, 1.0),
+        ] {
+            self.fill(r, 8.0, t.hover);
+        }
+        let marked = cell(1.0, 2.0, 1.0, 1.0);
+        self.fill(marked, 8.0, t.accent);
+        self.mirroring_symbol(marked.x + 5.2, marked.y + 7.2, 0.8, t.on_accent, t.accent);
+        let ring = Rect { x: marked.x - 4.0, y: marked.y - 4.0, w: marked.w + 8.0, h: marked.h + 8.0 };
+        self.outline(ring, 11.0, 2.0, t.accent);
+    }
+
+    fn welcome(&mut self, model: &Model, w: f32, h: f32, t: &Theme) -> Result<()> {
+        let (x, top, width) = (model::left(w), model::welcome_top(h), model::column_width(w));
+        let at = |y: f32, h: f32| Rect { x, y: top + y, w: width, h };
+        self.logo(x, top, 64.0);
+        self.text("Nearglass", at(84.0, 36.0), Font::Title, t.text)?;
+        self.text(
+            "Shows your iPhone\u{2019}s screen on this computer, over your own Wi-Fi. Nothing to install on the iPhone.",
+            at(124.0, 40.0),
+            Font::Body,
+            t.text,
+        )?;
+        self.text(
+            "After you start, open Control Center on the iPhone, tap Screen Mirroring and choose this computer. \
+             You decide here whether the picture is shown.",
+            at(176.0, 60.0),
+            Font::Body,
+            t.quiet,
+        )?;
+        if let Some(network) = model.network {
+            let bad = network == Err(model::Obstacle::NoNetwork);
+            self.dot(x + 4.0, top + 260.0, if bad { t.warning } else { t.good });
+            let text = if bad { "Not connected to a network" } else { "Connected to a network" };
+            self.line(text, Rect { x: x + 16.0, ..at(250.0, 20.0) }, Font::Small, t.quiet, false)?;
+        }
+        if let Some(o) = model.obstacle() {
+            self.text(o.text(), at(model::WELCOME_NOTE, 52.0), Font::Small, t.warning)?;
+        }
+        Ok(())
+    }
+
+    fn settings(&mut self, labels: &[model::Label], t: &Theme) -> Result<()> {
+        for l in labels {
+            match l.style {
+                TextStyle::Heading => self.line(&l.text, l.rect, Font::Heading, t.text, false)?,
+                TextStyle::Strong => self.line(&l.text, l.rect, Font::Strong, t.text, false)?,
+                TextStyle::Quiet => _ = self.text(&l.text, l.rect, Font::Small, t.quiet)?,
+                TextStyle::Warning => _ = self.text(&l.text, l.rect, Font::Small, t.warning)?,
+            }
+        }
+        Ok(())
     }
 
     fn ready(&mut self, model: &Model, w: f32, h: f32, t: &Theme) -> Result<()> {
-        let (x, top) = model::column(w, h);
-        let width = model::COLUMN.min(w - 48.0);
+        let (x, top, drawing) = model::ready_layout(w, h);
+        let width = model::column_width(w);
         let at = |y: f32| Rect { x, y: top + y, w: width, h: 60.0 };
         self.text("Ready to mirror", at(0.0), Font::Title, t.text)?;
         self.text("Keep the iPhone and this computer on the same Wi-Fi network.", at(42.0), Font::Body, t.quiet)?;
@@ -257,23 +423,24 @@ impl Painter {
             format!("Choose \u{201c}{}\u{201d}.", model.computer),
         ];
         for (i, step) in steps.iter().enumerate() {
-            let y = 88.0 + i as f32 * 34.0;
-            let row = Rect { h: 24.0, ..at(y) };
+            let row = Rect { h: 24.0, ..at(94.0 + i as f32 * 36.0) };
             self.line(&format!("{}", i + 1), Rect { w: 20.0, ..row }, Font::Strong, t.accent, false)?;
-            let indent = if i == 1 {
-                self.mirroring_symbol(x + 28.0, top + y + 3.0, t);
+            let indent = if i == 1 && drawing.is_none() {
+                self.mirroring_symbol(x + 28.0, row.y + 3.0, 1.0, t.text, t.window);
                 60.0
             } else {
                 28.0
             };
             self.line(step, Rect { x: x + indent, w: width - indent, ..row }, Font::Body, t.text, false)?;
         }
-        let obstacle = model.obstacle.clone().map(|o| (Tone::Warning, o));
+        if let Some(r) = drawing {
+            self.control_center(r, t);
+        }
+        let obstacle = model.obstacle().map(|o| (Tone::Warning, o.text().to_string()));
         if let Some((tone, note)) = model.note.as_ref().or(obstacle.as_ref()) {
             let color = self.tone(*tone, t);
-            self.text(note, Rect { h: 80.0, ..at(200.0) }, Font::Body, color)?;
+            self.text(note, Rect { h: 80.0, ..at(model::READY_NOTE) }, Font::Body, color)?;
         }
-        self.text("Connection mode", Rect { h: 20.0, ..at(296.0) }, Font::Small, t.quiet)?;
         Ok(())
     }
 
@@ -286,9 +453,7 @@ impl Painter {
     }
 
     fn message(&mut self, title: &str, body: &str, w: f32, h: f32, t: &Theme) -> Result<()> {
-        let (x, _) = model::column(w, h);
-        let y = model::message_top(h);
-        let width = model::COLUMN.min(w - 48.0);
+        let (x, y, width) = (model::left(w), model::message_top(h), model::column_width(w));
         let used = self.text(title, Rect { x, y, w: width, h: 72.0 }, Font::Title, t.text)?;
         self.text(body, Rect { x, y: y + used + 8.0, w: width, h: 60.0 }, Font::Body, t.quiet)?;
         Ok(())
@@ -309,14 +474,12 @@ impl Painter {
     fn footer(&mut self, model: &Model, w: f32, h: f32, t: &Theme) -> Result<()> {
         let y = h - model::FOOTER;
         self.fill(Rect { x: 0.0, y, w, h: 1.0 }, 0.0, t.line);
-        let (color, text) = match &model.screen {
-            Screen::Offline => (t.quiet, "Not available to iPhones"),
-            Screen::Ready if model.search_heard => (t.good, "A device nearby is looking for screens"),
-            Screen::Ready => (t.good, "Waiting for an iPhone"),
-            Screen::Code(_) => (t.accent, "Pairing"),
-            Screen::Ask(_) => (t.accent, "Waiting for your answer"),
-            Screen::Connecting(_) => (t.accent, "Connecting"),
-            Screen::Mirroring(_) => (t.good, "Connected"),
+        let (tone, text) = status(model);
+        let color = match tone {
+            Status::Off => t.quiet,
+            Status::Good => t.good,
+            Status::Busy => t.accent,
+            Status::Warning => t.warning,
         };
         self.dot(20.0, y + model::FOOTER / 2.0, color);
         self.line(text, Rect { x: 32.0, y, w: w - 170.0, h: model::FOOTER }, Font::Small, t.text, false)
@@ -324,7 +487,7 @@ impl Painter {
 
     /// Draws over whatever is already in the back buffer.
     pub fn draw(&mut self, chain: &Swapchain, model: &Model, stats: &mut VideoStats, look: &Look) -> Result<()> {
-        let Look { hint, size, dpi, theme: t } = *look;
+        let Look { dpi, .. } = *look;
         let target = match &self.target {
             Some(t) => t.clone(),
             None => {
@@ -347,14 +510,32 @@ impl Painter {
             self.context.SetDpi(dpi, dpi);
             self.context.BeginDraw();
         }
-        let content = self.content(model, stats, hint, size, t);
+        let content = self.content(model, stats, look);
         let ended = unsafe { self.context.EndDraw(None, None) };
         // The video drawing binds this same buffer next time.
         unsafe { self.context.SetTarget(None) };
         content.and(ended)
     }
 
-    fn content(
+    fn content(&mut self, model: &Model, stats: &mut VideoStats, look: &Look) -> Result<()> {
+        let Look { hint, fade, size: (w, h), theme: t, .. } = *look;
+        let buttons = model::buttons(model, w, h);
+        if model.section.is_some() {
+            self.settings(&model::settings_page(model, w, h).0, t)?;
+        } else {
+            self.screen(model, stats, hint, (w, h), t)?;
+        }
+        for b in &buttons {
+            self.button(b, model, t)?;
+        }
+        self.tooltip(&buttons, model, w, t)?;
+        if fade > 0.0 {
+            self.fill(Rect { x: 0.0, y: 0.0, w, h }, 0.0, Color { a: fade, ..t.window });
+        }
+        Ok(())
+    }
+
+    fn screen(
         &mut self,
         model: &Model,
         stats: &mut VideoStats,
@@ -363,7 +544,12 @@ impl Painter {
         t: &Theme,
     ) -> Result<()> {
         match &model.screen {
-            Screen::Offline => self.message("Starting", "Making this computer available to your iPhone.", w, h, t)?,
+            Screen::Welcome => self.welcome(model, w, h, t)?,
+            Screen::Off => {
+                let why = model.note.as_ref().map_or("iPhones cannot see this computer now.", |n| n.1.as_str());
+                self.message("Not receiving", why, w, h, t)?
+            }
+            Screen::Starting => self.message("Starting", "Making this computer visible to your iPhone.", w, h, t)?,
             Screen::Ready => self.ready(model, w, h, t)?,
             Screen::Code(code) => {
                 self.message(
@@ -374,8 +560,7 @@ impl Painter {
                     t,
                 )?;
                 let spaced: Vec<String> = code.chars().map(String::from).collect();
-                let (x, _) = model::column(w, h);
-                let y = model::message_top(h) + 100.0;
+                let (x, y) = (model::left(w), model::message_top(h) + 100.0);
                 self.text(&spaced.join("\u{2002}"), Rect { x, y, w: model::COLUMN, h: 90.0 }, Font::Code, t.accent)?;
             }
             Screen::Ask(name) => {
@@ -390,14 +575,14 @@ impl Painter {
                 if !model.fullscreen {
                     self.fill(Rect { x: 0.0, y: 0.0, w, h: model::TOOLBAR }, 0.0, t.surface);
                     self.dot(20.0, model::TOOLBAR / 2.0, t.good);
-                    let room = Rect { x: 32.0, y: 0.0, w: (w - 372.0).max(1.0), h: model::TOOLBAR };
+                    let room = Rect { x: 32.0, y: 0.0, w: (w - 296.0).max(1.0), h: model::TOOLBAR };
                     self.line(name, room, Font::Strong, t.text, false)?;
                 } else if hint {
                     let r = Rect { x: w / 2.0 - 120.0, y: 24.0, w: 240.0, h: 36.0 };
                     self.fill(r, 4.0, Color { a: 0.94, ..t.surface });
                     self.line("Press Esc to leave full screen", r, Font::Body, t.text, true)?;
                 }
-                if model.stats {
+                if model.settings.stats {
                     let top = if model.fullscreen { 0.0 } else { model::TOOLBAR };
                     self.statistics(stats, top, t)?;
                 }
@@ -406,10 +591,29 @@ impl Painter {
         if !matches!(model.screen, Screen::Mirroring(_)) {
             self.footer(model, w, h, t)?;
         }
-        for b in model::buttons(model, w, h) {
-            self.button(&b, model, t)?;
-        }
         Ok(())
+    }
+}
+
+pub enum Status {
+    Off,
+    Good,
+    Busy,
+    Warning,
+}
+
+/// The connection state in a few words, for the footer and the notification icon.
+pub fn status(model: &Model) -> (Status, &'static str) {
+    match &model.screen {
+        Screen::Welcome | Screen::Off => (Status::Off, "Not receiving"),
+        Screen::Starting => (Status::Off, "Starting"),
+        Screen::Ready if model.obstacle().is_some() => (Status::Warning, "iPhones may not see this computer"),
+        Screen::Ready if model.search_heard => (Status::Good, "A device nearby is looking for screens"),
+        Screen::Ready => (Status::Good, "Waiting for an iPhone"),
+        Screen::Code(_) => (Status::Busy, "Pairing"),
+        Screen::Ask(_) => (Status::Busy, "Waiting for your answer"),
+        Screen::Connecting(_) => (Status::Busy, "Connecting"),
+        Screen::Mirroring(_) => (Status::Good, "Connected"),
     }
 }
 

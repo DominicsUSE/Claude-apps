@@ -9,6 +9,7 @@ using System; using System.Runtime.InteropServices; using System.Text;
 public static class Win {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, IntPtr t);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
@@ -18,7 +19,8 @@ public static class Win {
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowTextW(h, s, 200); return s.ToString(); }
 }
 '@
-$log = "$env:LOCALAPPDATA\Nearglass\log.txt"
+$data = "$env:LOCALAPPDATA\Nearglass"
+$log = "$data\log.txt"
 $failures = @()
 function Check($name, $ok, $detail = '') {
   # Write-Host, because plain output would become part of the calling function's result.
@@ -51,6 +53,19 @@ trap {
 }
 # WM_KEYDOWN straight to the window, so another window with focus cannot swallow it.
 function Key([int]$code) { [Win]::PostMessageW($script:w, 0x100, [IntPtr]$code, [IntPtr]0) | Out-Null }
+# A click at a place in the window. The runner's desktop has no scaling, so these are pixels.
+function Click([int]$x, [int]$y) {
+  $at = [IntPtr](($y -shl 16) -bor $x)
+  [Win]::PostMessageW($script:w, 0x201, [IntPtr]1, $at) | Out-Null
+  [Win]::PostMessageW($script:w, 0x202, [IntPtr]0, $at) | Out-Null
+  Start-Sleep -Milliseconds 350
+}
+# The settings page of the default 900 x 680 window. Sections are listed at the left.
+$sections = [ordered]@{ general = 82; connection = 122; video = 162; appearance = 202; privacy = 242 }
+function Open-Settings { Click 850 658 }
+function Section($name) { Click 98 $sections[$name] }
+function Switch-Row([int]$row) { Click 400 (89 + 54 * $row) }
+function Saved { [IO.File]::ReadAllText("$data\settings.txt") }
 function Theme([int]$light) {
   $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
   New-Item $k -Force -ErrorAction SilentlyContinue | Out-Null
@@ -80,13 +95,27 @@ function Open-Session($seconds) {
 }
 
 Theme 0
-Remove-Item $log -ErrorAction SilentlyContinue
+if ($env:CI) {
+  # A first run, except that two iPhones are already remembered.
+  Remove-Item $data -Recurse -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force $data | Out-Null
+  $key = [Convert]::ToBase64String([byte[]](1..32))
+  $phone = { param($id, $name, $days) "<key>$id</key><dict><key>key</key><data>$key</data><key>name</key><string>$name</string><key>lastUsed</key><date>$((Get-Date).ToUniversalTime().AddDays(-$days).ToString('yyyy-MM-ddTHH:mm:ssZ'))</date></dict>" }
+  Set-Content "$data\identity.plist" "<?xml version=`"1.0`" encoding=`"UTF-8`"?><plist version=`"1.0`"><dict><key>key</key><data>$key</data><key>deviceId</key><string>02:00:00:00:00:01</string><key>pairingId</key><string>00000000-0000-0000-0000-000000000001</string><key>trusted</key><dict>$(& $phone 'a' 'Kitchen iPhone' 0)$(& $phone 'b' 'Old iPhone' 12)</dict></dict></plist>"
+  Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Private
+}
 $started = Get-Date
 $app = Start-Process "$Bin\nearglass.exe" -PassThru
 $null = Wait-For 'window opens' { $script:w = [Win]::FindWindowW('NearglassWindow', [IntPtr]::Zero); $script:w -ne [IntPtr]::Zero }
-$null = Wait-For 'receiver starts' { (Read-Log) -match 'on port \d+' }
-"started in $([int]((Get-Date) - $started).TotalMilliseconds) ms"
+"window after $([int]((Get-Date) - $started).TotalMilliseconds) ms"
 [Win]::SetWindowPos($w, [IntPtr](-1), 20, 20, 0, 0, 1) | Out-Null   # keep in front for screenshots
+Start-Sleep 1
+if ($env:CI) {
+  (Shot '0-welcome').Dispose()
+  Check 'nothing listens before the first start' ((Read-Log) -notmatch 'on port')
+  Key 0x09; Start-Sleep -Milliseconds 150; Key 0x0D
+}
+$null = Wait-For 'receiver starts' { (Read-Log) -match 'on port \d+' }
 Start-Sleep 1
 (Shot '1-ready-dark').Dispose()
 Theme 1; $light = Shot '2-ready-light'
@@ -97,20 +126,59 @@ $before = (Get-Process -Id $app.Id).TotalProcessorTime; Start-Sleep 8
 $idle = ((Get-Process -Id $app.Id).TotalProcessorTime - $before).TotalMilliseconds / 80
 Check 'almost no processor use while waiting' ($idle -lt 1) ("{0:n2} % of one core" -f $idle)
 
-# The app explains when the firewall hides it. Changes firewall rules, so only on test machines.
+# The app explains when the firewall hides it, and its own command opens it again. Changes
+# firewall rules, so only on test machines.
 if ($env:CI) {
   $exe = (Resolve-Path "$Bin\nearglass.exe").Path
-  Write-Host "firewall before: $(Get-NetFirewallProfile | ForEach-Object { "$($_.Name) $($_.Enabled)" })"
+  function Rules { @(Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule) }
   Set-NetFirewallProfile -All -Enabled True
-  Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule | Remove-NetFirewallRule
+  Rules | Remove-NetFirewallRule
   New-NetFirewallRule -DisplayName NearglassTest -Direction Inbound -Program $exe -Action Block | Out-Null
   if (Wait-For 'app notices a blocking firewall' { (Read-Log) -match 'find: false, connect: false' }) {
-    Start-Sleep -Milliseconds 300; (Shot '2-firewall').Dispose(); Check 'app notices a blocking firewall' $true
+    Start-Sleep -Milliseconds 400; (Shot '2-firewall').Dispose(); Check 'app notices a blocking firewall' $true
   }
-  Set-NetFirewallRule -DisplayName NearglassTest -Action Allow
+  $fix = Start-Process $exe '--allow-firewall' -PassThru; $null = $fix.Handle; $fix.WaitForExit(20000) | Out-Null
+  $rules = Rules
+  $where = $rules | Get-NetFirewallAddressFilter
+  Check 'one narrow rule replaces the blocking one' ($fix.ExitCode -eq 0 -and $rules.Count -eq 1 -and "$($rules[0].Action) $($rules[0].Profile) $($where.RemoteAddress)" -eq 'Allow Private LocalSubnet') "$($rules.Count) rules, $($rules.Action) $($rules.Profile) $($where.RemoteAddress)"
   if (Wait-For 'app notices the firewall opening' { ((Read-Log) -split "`n" -match 'firewall lets')[-1] -match 'find: true, connect: true' }) {
     Check 'app notices the firewall opening' $true
   }
+
+  # Every settings page in both themes.
+  Open-Settings
+  foreach ($name in $sections.Keys) { Section $name; (Shot "s-$name-dark").Dispose() }
+  Section appearance; Click 400 120   # Light
+  Check 'the chosen theme is saved' ((Saved) -match 'appearance=light')
+  foreach ($name in $sections.Keys) { Section $name; (Shot "s-$name-light").Dispose() }
+  Section appearance; Click 400 82    # Same as Windows
+
+  Section privacy; Click 744 172
+  $left = [IO.File]::ReadAllText("$data\identity.plist")
+  Check 'forgetting removes exactly that iPhone' ($left -notmatch 'Kitchen' -and $left -match 'Old iPhone')
+
+  $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  Section general; Switch-Row 0
+  Check 'opens with Windows when asked' ((Get-ItemProperty $run).Nearglass -eq "`"$exe`" --background")
+  Switch-Row 0
+  Check 'and stops doing so' ($null -eq (Get-ItemProperty $run).Nearglass)
+
+  Section connection; Switch-Row 0
+  $null = Wait-For 'receiving stops' { (Read-Log) -match 'stopped receiving' }
+  $refused = try { (New-Object Net.Sockets.TcpClient '127.0.0.1', (Port)).Dispose(); $false } catch { $true }
+  Check 'nothing listens while receiving is off' $refused
+  $count = [regex]::Matches((Read-Log), 'on port').Count
+  Switch-Row 0
+  $null = Wait-For 'receiving starts again' { [regex]::Matches((Read-Log), 'on port').Count -gt $count }
+
+  # In the notification area: closing hides, opening again shows the same copy.
+  Section general; Switch-Row 2
+  [Win]::PostMessageW($w, 0x10, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 600
+  Check 'closing hides the window and keeps running' (-not $app.HasExited -and -not [Win]::IsWindowVisible($w))
+  Start-Process "$Bin\nearglass.exe" -Wait
+  Check 'opening again shows it' ([Win]::IsWindowVisible($w) -and @(Get-Process nearglass).Count -eq 1)
+  Switch-Row 2; Key 0x1B; Start-Sleep -Milliseconds 300
+  Check 'the notification setting is saved' ((Saved) -match 'tray=false')
 }
 
 # Declining keeps the picture away.
@@ -172,8 +240,9 @@ Check 'handles stay level over sessions 3 to 8' ($marks[7].Handles - $marks[2].H
 Check 'threads stay level over sessions 3 to 8' ($marks[7].Threads - $marks[2].Threads -lt 6)
 
 # The code screen, reached the way iOS reaches it.
-Key 0x09; Start-Sleep -Milliseconds 100; Key 0x09; Start-Sleep -Milliseconds 100; Key 0x0D
+Open-Settings; Section connection; Click 400 264
 $null = Wait-For 'mode B starts' { (Read-Log) -match 'mode B on port' }
+Key 0x1B
 $t = New-Object Net.Sockets.TcpClient '127.0.0.1', (Port)
 $q = [Text.Encoding]::ASCII.GetBytes("POST /pair-pin-start RTSP/1.0`r`nCSeq: 1`r`n`r`n"); $t.GetStream().Write($q, 0, $q.Length)
 $null = Wait-For 'code screen' { (Read-Log) -match 'showing a pairing code' }
@@ -181,6 +250,7 @@ Start-Sleep -Milliseconds 400; (Shot '8-code').Dispose(); $t.Dispose()
 
 [Win]::SetWindowPos($w, [IntPtr](-1), 20, 20, 300, 300, 0) | Out-Null; Start-Sleep -Milliseconds 400
 (Shot '9-smallest').Dispose()
+Click 402 578; (Shot '9-smallest-settings').Dispose(); Key 0x1B
 
 # Closing the window ends the process.
 [Win]::PostMessageW($w, 0x10, [IntPtr]0, [IntPtr]0) | Out-Null
@@ -190,6 +260,7 @@ $decoded = [regex]::Matches($text, 'Skipped for a newer frame: (\d+) of (\d+)')
 Check 'every session decoded frames' ($decoded.Count -eq 9 -and -not ($decoded | Where-Object { [int]$_.Groups[2].Value -lt 100 }))
 Check 'decoder holds no frames back' ($text -notmatch 'Held inside decoder: [1-9]')
 Check 'nothing failed while drawing or decoding' ($text -notmatch 'drawing failed|decoder stopped|unavailable')
+Check 'remembers its place and mode' ((Saved) -match 'window=20,20,' -and (Saved) -match 'profile=1')
 Copy-Item $log "$Shots\log.txt"
 "`n--- log ---`n$($text.Substring(0, [Math]::Min(6000, $text.Length)))"
 if ($failures) { throw "$($failures.Count) checks failed: $($failures -join '; ')" }

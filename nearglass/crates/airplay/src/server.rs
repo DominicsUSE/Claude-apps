@@ -125,20 +125,8 @@ impl Receiver {
         });
         if core.config.advertise {
             // Only helps to explain problems, so the receiver works without it.
-            match Searches::listen() {
-                Ok(s) => {
-                    core.host.event(Event::Log(format!("listening for searches on {} networks", s.adapters)));
-                    let core = core.clone();
-                    thread::Builder::new().name("searches".into()).spawn(move || {
-                        while !core.stopping.load(Relaxed) {
-                            if s.heard() {
-                                core.host.event(Event::SearchHeard);
-                            }
-                        }
-                    })?;
-                }
-                Err(e) => core.host.event(Event::Log(format!("cannot listen for searches: {e}"))),
-            }
+            let core = core.clone();
+            thread::Builder::new().name("searches".into()).spawn(move || hear_searches(&core))?;
         }
         let accept = thread::Builder::new().name("accept".into()).spawn({
             let core = core.clone();
@@ -175,6 +163,29 @@ impl Drop for Receiver {
         let deadline = Instant::now() + Duration::from_secs(3);
         while self.core.connections.load(Relaxed) > 0 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn hear_searches(core: &Core) {
+    while !core.stopping.load(Relaxed) {
+        let searches = match Searches::listen() {
+            Ok(s) => s,
+            Err(e) => return core.host.event(Event::Log(format!("cannot listen for searches: {e}"))),
+        };
+        core.host.event(Event::Log(format!("listening for searches on {} networks", searches.adapters)));
+        let mut checked = Instant::now();
+        // Start over when a network appears or goes away.
+        while !core.stopping.load(Relaxed) {
+            if searches.heard() {
+                core.host.event(Event::SearchHeard);
+            }
+            if checked.elapsed() > Duration::from_secs(10) {
+                if searches.outdated() {
+                    break;
+                }
+                checked = Instant::now();
+            }
         }
     }
 }
@@ -480,6 +491,9 @@ impl Connection {
             self.log("declined on this computer");
             return Err(403);
         }
+        if let Some(Err(e)) = self.pairing.phone.as_ref().map(|id| self.core.config.identity.used(id, &name)) {
+            self.log(format!("could not note the phone's name: {e}"));
+        }
 
         let stop = Arc::new(Closer::default());
         let stats = Arc::new(StreamStats::default());
@@ -607,28 +621,29 @@ impl Connection {
             .unwrap_or_default();
         // Dropping only the sound keeps the picture. Anything else ends the session.
         if kinds.is_empty() || kinds.contains(&STREAM_SCREEN) {
-            self.end_session("the phone stopped mirroring");
+            self.end_session("the phone stopped mirroring", false);
         }
         Response::status(200)
     }
 
-    fn end_session(&mut self, reason: &str) {
+    fn end_session(&mut self, reason: &str, broken: bool) {
         let Some(s) = self.session.take() else { return };
         s.stop.close(reason);
         for t in s.threads {
             let _ = t.join();
         }
-        self.event(Event::SessionEnded { reason: reason.into() });
+        self.event(Event::SessionEnded { reason: reason.into(), broken });
     }
 
     fn finish(&mut self, result: io::Result<&'static str>) {
         let _ = self.stream.shutdown(Shutdown::Both);
-        let reason = match result {
-            Ok(r) => r.to_string(),
-            Err(e) => e.to_string(),
+        let (reason, broken) = match result {
+            Ok(r) => (r.to_string(), false),
+            // Deliberate endings on this side arrive as "aborted".
+            Err(e) => (e.to_string(), e.kind() != io::ErrorKind::ConnectionAborted),
         };
         self.log(format!("connection closed: {reason}"));
-        self.end_session(&reason);
+        self.end_session(&reason, broken);
         let mut active = self.core.active.lock().unwrap();
         if active.as_ref().is_some_and(|a| a.id == self.id) {
             *active = None;

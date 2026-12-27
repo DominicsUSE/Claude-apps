@@ -54,6 +54,8 @@ pub enum Event {
     VideoStarted,
     SessionEnded {
         reason: String,
+        /// The connection broke, rather than someone ending it.
+        broken: bool,
     },
     /// The sender asked for an Apple-proprietary handshake this receiver does not implement.
     ProprietaryAuthRequested {

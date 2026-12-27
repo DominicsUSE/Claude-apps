@@ -1,7 +1,9 @@
 //! The window: input, full screen, theme and startup. Drawing happens on another thread.
 
 use crate::app::{self, App, Command};
-use crate::model::{self, Action, Screen};
+use crate::model::{self, Action, Screen, Switch, Tone};
+use crate::settings::Appearance;
+use crate::shell::{self, Choice};
 use crate::{paint, render};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, OnceLock};
@@ -27,6 +29,8 @@ const DEFAULT_SIZE: (i32, i32) = (900, 680);
 /// Sent by other threads when the window title or full-screen state may need to change.
 const WM_SYNC: u32 = WM_APP + 1;
 const WM_ATTENTION: u32 = WM_APP + 2;
+// WM_APP + 3 is the notification icon.
+const WM_QUIT_APP: u32 = WM_APP + 4;
 const HINT_TIME: Duration = Duration::from_secs(3);
 const CURSOR_TIMER: usize = 1;
 
@@ -39,25 +43,40 @@ struct View {
     tracking_mouse: bool,
     cursor_hidden: bool,
     title: String,
+    /// Broadcast when Explorer restarts and has lost every notification icon.
+    taskbar_created: u32,
+    mirroring: bool,
+    on_top: bool,
 }
 
-pub fn run() {
-    if let Err(e) = start() {
+/// Asks a running copy to close, and waits for it. The uninstaller needs its files free.
+pub fn quit_other() {
+    let other = || unsafe { FindWindowW(CLASS, None) };
+    if let Ok(w) = other() {
+        _ = unsafe { PostMessageW(Some(w), WM_QUIT_APP, WPARAM(0), LPARAM(0)) };
+    }
+    let until = Instant::now() + Duration::from_secs(8);
+    while other().is_ok() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+pub fn run(background: bool) {
+    if let Err(e) = start(background) {
         let text = HSTRING::from(format!("Nearglass could not start.\n\n{}", e.message()));
         unsafe { MessageBoxW(None, &text, w!("Nearglass"), MB_ICONERROR) };
     }
 }
 
-fn start() -> Result<()> {
+fn start(background: bool) -> Result<()> {
     unsafe {
         // Kept for the life of the process: a second copy would compete for the same port.
         let _only = CreateMutexW(None, false, w!("Local\\NearglassRunning"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(other) = FindWindowW(CLASS, None) {
-                if IsIconic(other).as_bool() {
-                    _ = ShowWindow(other, SW_RESTORE);
+                if !background {
+                    bring_forward(other);
                 }
-                _ = SetForegroundWindow(other);
             }
             return Ok(());
         }
@@ -95,18 +114,27 @@ fn start() -> Result<()> {
         let handle = window.0 as isize;
         let attention = move || _ = PostMessageW(Some(HWND(handle as *mut _)), WM_ATTENTION, WPARAM(0), LPARAM(0));
         let sync = move || _ = PostMessageW(Some(HWND(handle as *mut _)), WM_SYNC, WPARAM(0), LPARAM(0));
-        let (app, queue) = App::new(computer_name(), Box::new(attention), Box::new(sync));
+        let (app, queue) = App::new(computer_name(), app::load_settings(), Box::new(attention), Box::new(sync));
         let view = Box::new(View {
             before_fullscreen: None,
             pressed: None,
             tracking_mouse: false,
             cursor_hidden: false,
             title: String::new(),
+            taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
+            mirroring: false,
+            on_top: false,
         });
         SetWindowLongPtrW(window, GWLP_USERDATA, Box::into_raw(view) as isize);
         _ = APP.set(app.clone());
+        let settings = app.model.lock().unwrap().settings.clone();
+        restore_position(window, &settings);
         store_size(window, &app);
         apply_theme(window, &app);
+        app.edit(|m| m.open_with_windows = shell::opens_with_windows());
+        if settings.tray {
+            shell::show_icon(window, "Nearglass");
+        }
 
         let renderer = std::thread::Builder::new().name("render".into()).spawn({
             let app = app.clone();
@@ -121,9 +149,17 @@ fn start() -> Result<()> {
             move || app::control(app, queue)
         });
         let (Ok(renderer), Ok(controller)) = (renderer, controller) else { return Err(E_OUTOFMEMORY.into()) };
-        app.command(Command::Start(0));
+        if settings.welcomed && settings.receive_on_open {
+            app.command(Command::Start);
+        }
         app.redraw();
-        _ = ShowWindow(window, SW_SHOWDEFAULT);
+        let show = match (background, settings.tray, settings.maximized) {
+            (true, true, _) => SW_HIDE,
+            (true, false, _) => SW_SHOWMINNOACTIVE,
+            (false, _, true) => SW_SHOWMAXIMIZED,
+            (false, _, false) => SW_SHOWDEFAULT,
+        };
+        _ = ShowWindow(window, show);
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
@@ -143,6 +179,44 @@ fn outer_size((w, h): (i32, i32), dpi: u32) -> Result<(i32, i32)> {
     let mut r = RECT { left: 0, top: 0, right: scale(w), bottom: scale(h) };
     unsafe { AdjustWindowRectExForDpi(&mut r, WS_OVERLAPPEDWINDOW, false, WINDOW_EX_STYLE::default(), dpi)? };
     Ok((r.right - r.left, r.bottom - r.top))
+}
+
+fn restore_position(window: HWND, settings: &crate::settings::Settings) {
+    let Some([left, top, right, bottom]) = settings.window else { return };
+    let place = RECT { left, top, right, bottom };
+    unsafe {
+        // The monitor it was on may be gone.
+        if MonitorFromRect(&place, MONITOR_DEFAULTTONULL).is_invalid() {
+            return;
+        }
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if GetWindowPlacement(window, &mut p).is_ok() {
+            p.showCmd = SW_HIDE.0 as u32;
+            p.rcNormalPosition = place;
+            _ = SetWindowPlacement(window, &p);
+        }
+    }
+}
+
+fn save_position(window: HWND, app: &App, v: &View) {
+    let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    match &v.before_fullscreen {
+        Some((before, _)) => p = *before,
+        None if unsafe { GetWindowPlacement(window, &mut p) }.is_err() => return,
+        None => {}
+    }
+    let r = p.rcNormalPosition;
+    app.change(|s| {
+        s.window = Some([r.left, r.top, r.right, r.bottom]);
+        s.maximized = p.showCmd == SW_SHOWMAXIMIZED.0 as u32 || p.flags.contains(WPF_RESTORETOMAXIMIZED);
+    });
+}
+
+fn bring_forward(window: HWND) {
+    unsafe {
+        _ = ShowWindow(window, if IsIconic(window).as_bool() { SW_RESTORE } else { SW_SHOW });
+        _ = SetForegroundWindow(window);
+    }
 }
 
 fn computer_name() -> String {
@@ -181,8 +255,17 @@ fn apply_theme(window: HWND, app: &App) {
             Some((&raw mut light).cast()),
             Some(&mut size),
         );
-        let dark = BOOL::from(light == 0);
-        app.dark.store(light == 0, Relaxed);
+        let dark = match app.model.lock().unwrap().settings.appearance {
+            Appearance::System => light == 0,
+            Appearance::Light => false,
+            Appearance::Dark => true,
+        };
+        app.dark.store(dark, Relaxed);
+        let mut animate = BOOL::from(true);
+        let into = Some((&raw mut animate).cast());
+        _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, into, Default::default());
+        app.animate.store(animate.as_bool(), Relaxed);
+        let dark = BOOL::from(dark);
         _ = DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), 4);
     }
     app.redraw();
@@ -204,14 +287,60 @@ fn hit(app: &App, at: LPARAM) -> Option<Action> {
 
 fn perform(window: HWND, app: &App, action: Action) {
     match action {
+        Action::Start => {
+            app.change(|s| s.welcomed = true);
+            app.command(Command::Start);
+        }
         Action::Profile(i) => {
-            app.edit(|m| m.note = None);
-            app.command(Command::Start(i));
+            app.change(|s| s.profile = i);
+            if app.model.lock().unwrap().receiving() {
+                app.edit(|m| m.note = None);
+                app.command(Command::Start);
+            }
+        }
+        Action::Fix => {
+            let obstacle = app.model.lock().unwrap().obstacle();
+            // Windows waits for the permission dialog, and this window has to stay alive meanwhile.
+            std::thread::spawn(move || obstacle.map(shell::fix));
+        }
+        Action::OpenSettings => app.edit(|m| {
+            m.section = Some(model::Section::General);
+            m.note = None;
+        }),
+        Action::CloseSettings => app.edit(|m| {
+            m.section = None;
+            m.note = m.note.take().filter(|n| n.0 != Tone::Neutral);
+        }),
+        Action::Show(s) => app.edit(|m| m.section = Some(s)),
+        Action::Look(a) => {
+            app.change(|s| s.appearance = a);
+            apply_theme(window, app);
+        }
+        Action::Toggle(s) => toggle(window, app, s),
+        Action::Forget(i) => {
+            let id = app.model.lock().unwrap().phones.get(i).map(|p| p.id.clone());
+            if let Some(id) = id {
+                app.forget(Some(&id));
+            }
+        }
+        Action::ForgetAll => app.forget(None),
+        Action::ClearLog => {
+            app.clear_log();
+            app.edit(|m| m.note = Some((Tone::Neutral, "Log cleared.".into())));
+        }
+        Action::Licences => {
+            let file = app::data_folder().map(|d| d.join("licences.txt"));
+            let opened = file.is_some_and(|f| {
+                std::fs::write(&f, include_str!("../../../THIRD-PARTY.txt")).is_ok()
+                    && shell::open(&f.to_string_lossy())
+            });
+            if !opened {
+                app.edit(|m| m.note = Some((Tone::Error, "The licences could not be opened.".into())));
+            }
         }
         Action::Allow => app.answer(true),
         Action::Decline => app.answer(false),
         Action::Disconnect => app.command(Command::Disconnect),
-        Action::ToggleStats => app.edit(|m| m.stats = !m.stats),
         Action::ToggleFullscreen => {
             let on = app.model.lock().unwrap().fullscreen;
             set_fullscreen(window, app, !on);
@@ -222,6 +351,98 @@ fn perform(window: HWND, app: &App, action: Action) {
                 if copied { "Report copied. Paste it into a message." } else { "The clipboard is in use. Try again." };
             app.edit(|m| m.note = Some((model::Tone::Neutral, text.into())));
         }
+    }
+}
+
+fn toggle(window: HWND, app: &App, s: Switch) {
+    match s {
+        Switch::Receiving => {
+            let on = app.model.lock().unwrap().receiving();
+            app.command(if on { Command::Stop } else { Command::Start });
+            app.change(|s| s.welcomed = true);
+        }
+        Switch::OpenWithWindows => {
+            let wanted = !app.model.lock().unwrap().open_with_windows;
+            if let Err(e) = shell::set_open_with_windows(wanted) {
+                app.log(&format!("start with Windows not changed: {e}"));
+            }
+            app.edit(|m| m.open_with_windows = shell::opens_with_windows());
+        }
+        Switch::Tray => {
+            app.change(|s| s.tray = !s.tray);
+            if app.model.lock().unwrap().settings.tray {
+                shell::show_icon(window, "Nearglass");
+            } else {
+                shell::hide_icon(window);
+            }
+        }
+        Switch::ReceiveOnOpen => app.change(|s| s.receive_on_open = !s.receive_on_open),
+        Switch::GraphicsCard => app.change(|s| s.graphics_card = !s.graphics_card),
+        Switch::Enlarge => app.change(|s| s.enlarge = !s.enlarge),
+        Switch::FullscreenOnConnect => app.change(|s| s.fullscreen_on_connect = !s.fullscreen_on_connect),
+        Switch::Stats => app.change(|s| s.stats = !s.stats),
+        Switch::OnTop => {
+            app.change(|s| s.on_top = !s.on_top);
+            keep_on_top(window, app);
+        }
+    }
+}
+
+fn keep_on_top(window: HWND, app: &App) {
+    let wanted = {
+        let m = app.model.lock().unwrap();
+        m.settings.on_top && matches!(m.screen, Screen::Mirroring(_))
+    };
+    if let Some(v) = view(window).filter(|v| v.on_top != wanted) {
+        v.on_top = wanted;
+        let place = if wanted { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        _ = unsafe { SetWindowPos(window, Some(place), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    }
+}
+
+/// Follows a change of screen: title, notification icon, full screen, visibility.
+fn follow(window: HWND, app: &App) {
+    let (title, screen, settings) = {
+        let m = app.model.lock().unwrap();
+        (paint::title(&m), m.screen.clone(), m.settings.clone())
+    };
+    let mirroring = matches!(screen, Screen::Mirroring(_));
+    let Some(v) = view(window) else { return };
+    let began = mirroring && !v.mirroring;
+    v.mirroring = mirroring;
+    if v.title != title {
+        _ = unsafe { SetWindowTextW(window, &HSTRING::from(&title)) };
+        v.title = title;
+    }
+    if settings.tray {
+        // The lock must be free again before Windows is called.
+        let status = paint::status(&app.model.lock().unwrap()).1;
+        shell::show_icon(window, &format!("Nearglass - {status}"));
+    }
+    keep_on_top(window, app);
+    if !mirroring {
+        set_fullscreen(window, app, false);
+    } else if began {
+        if !unsafe { IsWindowVisible(window) }.as_bool() {
+            bring_forward(window);
+        }
+        if settings.fullscreen_on_connect {
+            set_fullscreen(window, app, true);
+        }
+    }
+}
+
+fn tray_menu(window: HWND, app: &App) {
+    let (receiving, mirroring) = {
+        let m = app.model.lock().unwrap();
+        (m.receiving(), matches!(m.screen, Screen::Mirroring(_)))
+    };
+    match shell::menu(window, receiving, mirroring) {
+        Some(Choice::Open) => bring_forward(window),
+        Some(Choice::Receiving) => toggle(window, app, Switch::Receiving),
+        Some(Choice::Disconnect) => app.command(Command::Disconnect),
+        Some(Choice::Quit) => _ = unsafe { DestroyWindow(window) },
+        None => {}
     }
 }
 
@@ -300,11 +521,10 @@ fn show_cursor(v: &mut View) {
 
 fn key(window: HWND, app: &App, code: VIRTUAL_KEY) -> bool {
     let (w, h) = logical(app);
-    let (screen, focus, fullscreen) = {
+    let (screen, focus, fullscreen, settings, mirroring) = {
         let m = app.model.lock().unwrap();
-        (m.screen.clone(), m.focus, m.fullscreen)
+        (m.screen.clone(), m.focus, m.fullscreen, m.section.is_some(), m.showing_video())
     };
-    let mirroring = matches!(screen, Screen::Mirroring(_));
     match code {
         VK_TAB => {
             let back = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
@@ -318,9 +538,10 @@ fn key(window: HWND, app: &App, code: VIRTUAL_KEY) -> bool {
         }
         VK_ESCAPE if fullscreen => set_fullscreen(window, app, false),
         VK_ESCAPE if matches!(screen, Screen::Ask(_)) => app.answer(false),
+        VK_ESCAPE if settings => perform(window, app, Action::CloseSettings),
         VK_ESCAPE => app.edit(|m| m.focus = None),
         VK_F11 if mirroring => set_fullscreen(window, app, !fullscreen),
-        VK_F3 if mirroring => perform(window, app, Action::ToggleStats),
+        VK_F3 if mirroring => toggle(window, app, Switch::Stats),
         _ => return false,
     }
     true
@@ -427,20 +648,40 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
             WM_LBUTTONDBLCLK => handled,
             WM_KEYDOWN if key(window, app, VIRTUAL_KEY(wparam.0 as u16)) => handled,
             WM_SYNC => {
-                let (title, mirroring) = {
-                    let m = app.model.lock().unwrap();
-                    (paint::title(&m), matches!(m.screen, Screen::Mirroring(_)))
-                };
-                if !mirroring {
-                    set_fullscreen(window, app, false);
-                }
-                if let Some(v) = view(window).filter(|v| v.title != title) {
-                    _ = SetWindowTextW(window, &HSTRING::from(&title));
-                    v.title = title;
+                follow(window, app);
+                handled
+            }
+            shell::WM_TRAY => {
+                match lparam.0 as u32 {
+                    WM_LBUTTONUP => bring_forward(window),
+                    WM_RBUTTONUP => tray_menu(window, app),
+                    _ => {}
                 }
                 handled
             }
+            WM_CLOSE => {
+                if !app.model.lock().unwrap().settings.tray {
+                    return default();
+                }
+                // Nobody would see the picture, and nobody could answer a question.
+                app.answer(false);
+                app.command(Command::Disconnect);
+                _ = ShowWindow(window, SW_HIDE);
+                handled
+            }
+            WM_QUIT_APP => {
+                _ = DestroyWindow(window);
+                handled
+            }
+            // Windows is shutting down, or an installer needs the files.
+            WM_ENDSESSION if wparam.0 != 0 => {
+                _ = DestroyWindow(window);
+                handled
+            }
             WM_ATTENTION => {
+                if !IsWindowVisible(window).as_bool() {
+                    bring_forward(window);
+                }
                 let info = FLASHWINFO {
                     cbSize: size_of::<FLASHWINFO>() as u32,
                     hwnd: window,
@@ -452,11 +693,21 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
                 handled
             }
             WM_DESTROY => {
+                if let Some(v) = view(window) {
+                    save_position(window, app, v);
+                }
+                shell::hide_icon(window);
                 let v = SetWindowLongPtrW(window, GWLP_USERDATA, 0) as *mut View;
                 if !v.is_null() {
                     drop(Box::from_raw(v));
                 }
                 PostQuitMessage(0);
+                handled
+            }
+            m if view(window).is_some_and(|v| v.taskbar_created == m) => {
+                if app.model.lock().unwrap().settings.tray {
+                    shell::show_icon(window, "Nearglass");
+                }
                 handled
             }
             _ => default(),

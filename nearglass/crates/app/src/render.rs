@@ -16,6 +16,8 @@ struct Stage {
     video: VideoLayer,
     painter: Painter,
     dpi: u64,
+    /// The last frame was still partly covered, so another one has to follow.
+    fading: bool,
 }
 
 impl Stage {
@@ -27,6 +29,7 @@ impl Stage {
             video: VideoLayer::new(&device)?,
             painter: Painter::new(&device)?,
             dpi: app.dpi.load(Relaxed),
+            fading: false,
             device: device.clone(),
         };
         *app.device.lock().unwrap() = Some(device);
@@ -49,8 +52,8 @@ impl Stage {
         }
 
         let model = app.model.lock().unwrap();
-        let mirroring = matches!(model.screen, Screen::Mirroring(_));
-        if !mirroring && picture.is_none() {
+        let mirroring = model.showing_video();
+        if !matches!(model.screen, Screen::Mirroring(_)) && picture.is_none() {
             self.video.clear();
         }
         let theme = if app.dark.load(Relaxed) { &DARK } else { &LIGHT };
@@ -63,12 +66,14 @@ impl Stage {
         if let Some(shape) = self.video.picture_size.filter(|_| mirroring) {
             let a = model::video_area(&model, logical.0, logical.1);
             let pixels = Rect { x: a.x * scale, y: (a.y * scale).round(), w: a.w * scale, h: a.h * scale };
-            self.video.draw(&self.device, model::fit(pixels, shape));
+            self.video.draw(&self.device, model::fit(pixels, shape, model.settings.enlarge));
         }
         let hint = app.hint_until.lock().unwrap().is_some_and(|t| Instant::now() < t);
         {
             let mut stats = app.stats.lock().unwrap();
-            let look = Look { hint, size: logical, dpi: dpi as f32, theme };
+            let fade = app.fade();
+            self.fading = fade > 0.0;
+            let look = Look { hint, fade, size: logical, dpi: dpi as f32, theme };
             self.painter.draw(&self.chain, &model, &mut stats, &look)?;
         }
         drop(model);
@@ -101,10 +106,14 @@ pub fn run(app: Arc<App>, window: isize) {
     loop {
         let live = {
             let m = app.model.lock().unwrap();
-            m.stats && matches!(m.screen, Screen::Mirroring(_))
+            m.settings.stats && m.showing_video()
         };
         let hint = app.hint_until.lock().unwrap().is_some_and(|t| Instant::now() < t);
-        let refresh = (live || hint).then_some(Duration::from_millis(500));
+        let refresh = if stage.as_ref().is_some_and(|s| s.fading) {
+            Some(Duration::from_millis(15))
+        } else {
+            (live || hint).then_some(Duration::from_millis(500))
+        };
         if let Work::Quit = app.wait_for_work(refresh) {
             return;
         }

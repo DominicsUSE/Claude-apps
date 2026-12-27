@@ -81,13 +81,17 @@ impl Searches {
         socket.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, MDNS_PORT)).into())?;
         let socket: UdpSocket = socket.into();
         socket.set_read_timeout(Some(Duration::from_millis(250)))?;
-        let own: Vec<IpAddr> = if_addrs::get_if_addrs()?.iter().map(|i| i.ip()).collect();
+        let own = own_addresses()?;
         let joined = own.iter().filter(|ip| match ip {
             IpAddr::V4(a) if !a.is_loopback() => socket.join_multicast_v4(&MDNS_GROUP, a).is_ok(),
             _ => false,
         });
         let adapters = joined.count();
         Ok(Self { socket, own, adapters })
+    }
+
+    pub fn outdated(&self) -> bool {
+        own_addresses().is_ok_and(|now| now != self.own)
     }
 
     /// True when a search from another device arrived. Waits a quarter of a second at most.
@@ -98,6 +102,12 @@ impl Searches {
             Err(_) => false,
         }
     }
+}
+
+fn own_addresses() -> std::io::Result<Vec<IpAddr>> {
+    let mut all: Vec<_> = if_addrs::get_if_addrs()?.iter().map(|i| i.ip()).collect();
+    all.sort();
+    Ok(all)
 }
 
 fn is_airplay_search(packet: &[u8]) -> bool {

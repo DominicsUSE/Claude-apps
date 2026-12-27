@@ -29,6 +29,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --locked -p nearglass-airplay -p nearglass
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: python3 tools/licences.py --check
       - name: Check against pyatv
         run: |
           cargo build --locked -p nearglass-airplay --example headless
@@ -48,12 +49,6 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
         timeout-minutes: 6
-      - name: Check against pyatv
-        if: ${{ !cancelled() }}
-        timeout-minutes: 3
-        run: |
-          python -m pip -q install pyatv==0.18.0 srptools==1.0.1
-          python tools/interop_pyatv.py target/debug/examples/headless.exe
       # Runs even after a failed test, so one run shows every problem.
       - run: cargo build --locked --release -p nearglass -p nearglass-testsender
         if: ${{ !cancelled() }}
@@ -61,6 +56,17 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: tools/windows-test.ps1 -Bin target/release -Shots shots
+      - name: Build and test the installer
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.4.3 -y --no-progress | Select-Object -Last 3 }
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Where({ $_.name -eq 'nearglass' })[0].version
+          & $iscc /Q "/DVersion=$version" installer\nearglass.iss
+          if ($LASTEXITCODE) { throw 'installer build failed' }
+          tools/installer-test.ps1 -Setup "target/installer/Nearglass-Setup-$version.exe" -Version $version
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -71,3 +77,8 @@ jobs:
         with:
           name: nearglass-exe
           path: nearglass/target/release/nearglass.exe
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-2022'
+        with:
+          name: nearglass-installer
+          path: nearglass/target/installer/*.exe
