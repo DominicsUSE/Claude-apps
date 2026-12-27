@@ -112,6 +112,10 @@ fn start() -> Result<()> {
             let app = app.clone();
             move || render::run(app, handle)
         });
+        std::thread::Builder::new().name("network".into()).spawn({
+            let app = app.clone();
+            move || crate::network::watch(app)
+        })?;
         let controller = std::thread::Builder::new().name("controller".into()).spawn({
             let app = app.clone();
             move || app::control(app, queue)

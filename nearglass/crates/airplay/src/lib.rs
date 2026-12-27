@@ -27,6 +27,8 @@ pub use server::{Receiver, ReceiverConfig};
 /// Something the app may want to show or log.
 #[derive(Debug, Clone)]
 pub enum Event {
+    /// Another device on the network is looking for AirPlay receivers. It may not be an iPhone.
+    SearchHeard,
     PeerConnected {
         peer: IpAddr,
     },

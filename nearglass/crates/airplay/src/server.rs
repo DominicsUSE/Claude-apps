@@ -1,6 +1,6 @@
 //! Accepts control connections and runs one mirroring session at a time.
 
-use crate::advertise::{self, Advertisement};
+use crate::advertise::{self, Advertisement, Searches};
 use crate::hap::Channel;
 use crate::identity::Identity;
 use crate::mirror::{self, StreamStats};
@@ -123,6 +123,23 @@ impl Receiver {
             next_id: AtomicU64::new(1),
             stopping: AtomicBool::new(false),
         });
+        if core.config.advertise {
+            // Only helps to explain problems, so the receiver works without it.
+            match Searches::listen() {
+                Ok(s) => {
+                    core.host.event(Event::Log(format!("listening for searches on {} networks", s.adapters)));
+                    let core = core.clone();
+                    thread::Builder::new().name("searches".into()).spawn(move || {
+                        while !core.stopping.load(Relaxed) {
+                            if s.heard() {
+                                core.host.event(Event::SearchHeard);
+                            }
+                        }
+                    })?;
+                }
+                Err(e) => core.host.event(Event::Log(format!("cannot listen for searches: {e}"))),
+            }
+        }
         let accept = thread::Builder::new().name("accept".into()).spawn({
             let core = core.clone();
             move || accept_loop(listener, core)

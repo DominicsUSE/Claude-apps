@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::net::IpAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_D
 
 const ANSWER_TIME: Duration = Duration::from_secs(30);
 const CODE_TIME: Duration = Duration::from_secs(120);
+const SEARCH_SHOWN: Duration = Duration::from_secs(15);
 const LOG_LINES: usize = 2000;
 
 pub enum Command {
@@ -53,6 +54,10 @@ pub struct App {
     avoid_graphics_card: AtomicBool,
     pub hint_until: Mutex<Option<Instant>>,
     network: Mutex<Option<Arc<StreamStats>>>,
+    /// Port of the running receiver, 0 without one.
+    pub port: AtomicU16,
+    /// Searches heard from other devices, and when the last one came.
+    searches: Mutex<(u32, Option<Instant>)>,
     wake: Mutex<Wake>,
     wake_signal: Condvar,
     log: Mutex<Log>,
@@ -100,6 +105,8 @@ impl App {
             avoid_graphics_card: AtomicBool::new(false),
             hint_until: Mutex::default(),
             network: Mutex::default(),
+            port: AtomicU16::new(0),
+            searches: Mutex::default(),
             wake: Mutex::default(),
             wake_signal: Condvar::new(),
             log: Mutex::new(Log { started: Instant::now(), lines: Default::default(), file }),
@@ -136,6 +143,9 @@ impl App {
             let _ = write!(out, "Graphics: {}, H.264 decoding: {}\r\n", d.adapter, d.decodes_h264);
         }
         let _ = write!(out, "Mode: {}\r\n", PROFILES[lock(&self.model).profile].name);
+        let (searches, last) = *lock(&self.searches);
+        let ago = last.map_or("never".into(), |t| format!("{} s ago", t.elapsed().as_secs()));
+        let _ = write!(out, "Searches heard from other devices: {searches}, last {ago}\r\n");
         for (k, v) in lock(&self.stats).lines() {
             let _ = write!(out, "{k}: {v}\r\n");
         }
@@ -221,6 +231,20 @@ impl App {
         self.edit(|m| m.note = Some((tone, text)));
     }
 
+    fn search_heard(&self) {
+        let first = {
+            let mut s = lock(&self.searches);
+            *s = (s.0 + 1, Some(Instant::now()));
+            s.0 == 1
+        };
+        if first {
+            self.log("another device is looking for AirPlay receivers");
+        }
+        if !lock(&self.model).search_heard {
+            self.edit(|m| m.search_heard = true);
+        }
+    }
+
     fn hide_code(&self) {
         *lock(&self.code_since) = None;
         self.edit(|m| {
@@ -271,6 +295,7 @@ pub fn control(app: Arc<App>, queue: mpsc::Receiver<Command>) {
                 app.edit(|m| m.screen = Screen::Offline);
                 app.answer(false);
                 receiver = None;
+                app.port.store(0, Relaxed);
                 let config = ReceiverConfig {
                     name: lock(&app.model).computer.clone(),
                     profile: PROFILES[i],
@@ -281,6 +306,7 @@ pub fn control(app: Arc<App>, queue: mpsc::Receiver<Command>) {
                 match Receiver::start(config, Arc::new(Link(app.clone()))) {
                     Ok(r) => {
                         app.log(&format!("mode {} on port {}", PROFILES[i].name, r.port()));
+                        app.port.store(r.port(), Relaxed);
                         receiver = Some(r);
                         app.edit(|m| {
                             m.profile = i;
@@ -309,6 +335,10 @@ pub fn control(app: Arc<App>, queue: mpsc::Receiver<Command>) {
                 if expired {
                     app.hide_code();
                 }
+                let quiet = lock(&app.searches).1.is_none_or(|t| t.elapsed() > SEARCH_SHOWN);
+                if quiet && lock(&app.model).search_heard {
+                    app.edit(|m| m.search_heard = false);
+                }
             }
         }
     }
@@ -329,6 +359,7 @@ impl Host for Link {
         let app = &self.0;
         match event {
             Event::Log(t) => app.log(&t),
+            Event::SearchHeard => app.search_heard(),
             Event::PeerConnected { peer } => app.log(&format!("connection over {}", describe(peer))),
             Event::ShowCode { code } => {
                 app.log("showing a pairing code");

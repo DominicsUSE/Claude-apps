@@ -3,8 +3,12 @@
 use crate::identity::Identity;
 use crate::profile::Profile;
 use mdns_sd::{ServiceDaemon, ServiceInfo};
+use socket2::{Domain, Protocol, Socket, Type};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
+const MDNS_PORT: u16 = 5353;
+const MDNS_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 251);
 const SERVICE: &str = "_airplay._tcp.local.";
 pub const SOURCE_VERSION: &str = "366.0";
 pub const MODEL: &str = "Nearglass1,1";
@@ -56,5 +60,65 @@ impl Drop for Advertisement {
             let _ = done.recv_timeout(Duration::from_millis(500));
         }
         let _ = self.daemon.shutdown();
+    }
+}
+
+/// Hears other devices look for AirPlay receivers. When an iPhone does not list this computer,
+/// that tells a blocked network apart from an iPhone that chose to leave it out.
+pub struct Searches {
+    socket: UdpSocket,
+    own: Vec<IpAddr>,
+    pub adapters: usize,
+}
+
+impl Searches {
+    pub fn listen() -> std::io::Result<Self> {
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        // Windows and other programs listen on this port too.
+        socket.set_reuse_address(true)?;
+        #[cfg(unix)]
+        socket.set_reuse_port(true)?;
+        socket.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, MDNS_PORT)).into())?;
+        let socket: UdpSocket = socket.into();
+        socket.set_read_timeout(Some(Duration::from_millis(250)))?;
+        let own: Vec<IpAddr> = if_addrs::get_if_addrs()?.iter().map(|i| i.ip()).collect();
+        let joined = own.iter().filter(|ip| match ip {
+            IpAddr::V4(a) if !a.is_loopback() => socket.join_multicast_v4(&MDNS_GROUP, a).is_ok(),
+            _ => false,
+        });
+        let adapters = joined.count();
+        Ok(Self { socket, own, adapters })
+    }
+
+    /// True when a search from another device arrived. Waits a quarter of a second at most.
+    pub fn heard(&self) -> bool {
+        let mut buf = [0; 9000];
+        match self.socket.recv_from(&mut buf) {
+            Ok((n, from)) => !self.own.contains(&from.ip()) && is_airplay_search(&buf[..n]),
+            Err(_) => false,
+        }
+    }
+}
+
+fn is_airplay_search(packet: &[u8]) -> bool {
+    // The top bit of the flags is clear in a question. The rest of the name may be compressed.
+    packet.len() > 12 && packet[2] & 0x80 == 0 && packet[12..].windows(9).any(|w| w == b"\x08_airplay")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_questions_about_airplay_count() {
+        let mut p = vec![0; 12];
+        p.extend_from_slice(b"\x08_airplay\x04_tcp\x05local\0\0\x0c\0\x01");
+        assert!(is_airplay_search(&p));
+        p[2] = 0x84;
+        assert!(!is_airplay_search(&p), "an answer is not a search");
+        assert!(!is_airplay_search(b"\x08_airplay"), "too short");
+        let mut other = vec![0; 12];
+        other.extend_from_slice(b"\x04_ipp\x04_tcp\x05local\0\0\x0c\0\x01");
+        assert!(!is_airplay_search(&other));
     }
 }

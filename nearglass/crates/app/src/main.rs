@@ -12,6 +12,8 @@ mod decoder;
 #[cfg(windows)]
 mod gpu;
 #[cfg(windows)]
+mod network;
+#[cfg(windows)]
 mod paint;
 #[cfg(windows)]
 mod render;

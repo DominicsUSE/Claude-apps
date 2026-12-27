@@ -97,6 +97,22 @@ $before = (Get-Process -Id $app.Id).TotalProcessorTime; Start-Sleep 8
 $idle = ((Get-Process -Id $app.Id).TotalProcessorTime - $before).TotalMilliseconds / 80
 Check 'almost no processor use while waiting' ($idle -lt 1) ("{0:n2} % of one core" -f $idle)
 
+# The app explains when the firewall hides it. Changes firewall rules, so only on test machines.
+if ($env:CI) {
+  $exe = (Resolve-Path "$Bin\nearglass.exe").Path
+  Write-Host "firewall before: $(Get-NetFirewallProfile | ForEach-Object { "$($_.Name) $($_.Enabled)" })"
+  Set-NetFirewallProfile -All -Enabled True
+  Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule | Remove-NetFirewallRule
+  New-NetFirewallRule -DisplayName NearglassTest -Direction Inbound -Program $exe -Action Block | Out-Null
+  if (Wait-For 'app notices a blocking firewall' { (Read-Log) -match 'find: false, connect: false' }) {
+    Start-Sleep -Milliseconds 300; (Shot '2-firewall').Dispose(); Check 'app notices a blocking firewall' $true
+  }
+  Set-NetFirewallRule -DisplayName NearglassTest -Action Allow
+  if (Wait-For 'app notices the firewall opening' { ((Read-Log) -split "`n" -match 'firewall lets')[-1] -match 'find: true, connect: true' }) {
+    Check 'app notices the firewall opening' $true
+  }
+}
+
 # Declining keeps the picture away.
 $p = Open-Session 5
 (Shot '3-ask').Dispose()

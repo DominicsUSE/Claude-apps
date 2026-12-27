@@ -48,6 +48,12 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
         timeout-minutes: 6
+      - name: Check against pyatv
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: |
+          python -m pip -q install pyatv==0.18.0 srptools==1.0.1
+          python tools/interop_pyatv.py target/debug/examples/headless.exe
       # Runs even after a failed test, so one run shows every problem.
       - run: cargo build --locked --release -p nearglass -p nearglass-testsender
         if: ${{ !cancelled() }}

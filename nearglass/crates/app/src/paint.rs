@@ -268,7 +268,8 @@ impl Painter {
             };
             self.line(step, Rect { x: x + indent, w: width - indent, ..row }, Font::Body, t.text, false)?;
         }
-        if let Some((tone, note)) = &model.note {
+        let obstacle = model.obstacle.clone().map(|o| (Tone::Warning, o));
+        if let Some((tone, note)) = model.note.as_ref().or(obstacle.as_ref()) {
             let color = self.tone(*tone, t);
             self.text(note, Rect { h: 80.0, ..at(200.0) }, Font::Body, color)?;
         }
@@ -310,6 +311,7 @@ impl Painter {
         self.fill(Rect { x: 0.0, y, w, h: 1.0 }, 0.0, t.line);
         let (color, text) = match &model.screen {
             Screen::Offline => (t.quiet, "Not available to iPhones"),
+            Screen::Ready if model.search_heard => (t.good, "A device nearby is looking for screens"),
             Screen::Ready => (t.good, "Waiting for an iPhone"),
             Screen::Code(_) => (t.accent, "Pairing"),
             Screen::Ask(_) => (t.accent, "Waiting for your answer"),

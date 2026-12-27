@@ -370,6 +370,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom",
  "hkdf",
+ "if-addrs",
  "mdns-sd",
  "nearglass-testsender",
  "num-bigint",

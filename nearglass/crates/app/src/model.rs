@@ -36,6 +36,10 @@ pub struct Model {
     pub screen: Screen,
     pub computer: String,
     pub note: Option<(Tone, String)>,
+    /// Why iPhones may not find this computer, as far as Windows can tell.
+    pub obstacle: Option<String>,
+    /// Another device looked for AirPlay receivers a moment ago.
+    pub search_heard: bool,
     pub profile: usize,
     pub stats: bool,
     pub fullscreen: bool,
@@ -49,6 +53,8 @@ impl Model {
             screen: Screen::Offline,
             computer,
             note: None,
+            obstacle: None,
+            search_heard: false,
             profile: 0,
             stats: false,
             fullscreen: false,
