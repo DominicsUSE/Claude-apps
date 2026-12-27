@@ -8,7 +8,7 @@ Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class Win {
   [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, IntPtr t);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
@@ -20,7 +20,8 @@ public static class Win {
 $log = "$env:LOCALAPPDATA\Nearglass\log.txt"
 $failures = @()
 function Check($name, $ok, $detail = '') {
-  "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $name $detail"
+  # Write-Host, because plain output would become part of the calling function's result.
+  Write-Host "$(if ($ok) { 'ok  ' } else { 'FAIL' }) $name $detail"
   if (-not $ok) { $script:failures += $name }
 }
 function Read-Log {
@@ -38,6 +39,14 @@ function Shot($name) {
   $b = New-Object Drawing.Bitmap ($r.Rt - $r.L), ($r.B - $r.T)
   $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.L, $r.T, 0, 0, $b.Size)
   $b.Save("$Shots\$name.png"); $g.Dispose(); $b
+}
+# If the script itself stops early, leave enough behind to see why.
+trap {
+  $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $b = New-Object Drawing.Bitmap $s.Width, $s.Height
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0, 0, 0, 0, $b.Size); $b.Save("$Shots\stopped-here.png")
+  Write-Host "--- log so far ---`n$(Read-Log)"
+  break
 }
 # WM_KEYDOWN straight to the window, so another window with focus cannot swallow it.
 function Key([int]$code) { [Win]::PostMessageW($script:w, 0x100, [IntPtr]$code, [IntPtr]0) | Out-Null }
@@ -61,7 +70,7 @@ Theme 0
 Remove-Item $log -ErrorAction SilentlyContinue
 $started = Get-Date
 $app = Start-Process "$Bin\nearglass.exe" -PassThru
-$null = Wait-For 'window opens' { $script:w = [Win]::FindWindowW('NearglassWindow', $null); $script:w -ne [IntPtr]::Zero }
+$null = Wait-For 'window opens' { $script:w = [Win]::FindWindowW('NearglassWindow', [IntPtr]::Zero); $script:w -ne [IntPtr]::Zero }
 $null = Wait-For 'receiver starts' { (Read-Log) -match 'on port \d+' }
 "started in $([int]((Get-Date) - $started).TotalMilliseconds) ms"
 [Win]::SetWindowPos($w, [IntPtr](-1), 20, 20, 0, 0, 1) | Out-Null   # keep in front for screenshots
