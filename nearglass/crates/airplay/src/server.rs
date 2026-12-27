@@ -70,17 +70,26 @@ fn any(port: u16) -> SocketAddr {
 }
 
 /// One socket for IPv4 and IPv6, falling back to IPv4 where IPv6 is switched off.
+///
+/// A taken port is an error and never a reason to fall back: Windows lets an IPv4 socket share
+/// the port of a dual one, and phones would then reach whichever program it prefers.
 fn bind(kind: Type, protocol: Protocol, port: u16) -> io::Result<Socket> {
-    let v6 = Socket::new(Domain::IPV6, kind, Some(protocol)).and_then(|s| {
-        s.set_only_v6(false)?;
-        s.bind(&any(port).into())?;
-        Ok(s)
-    });
-    v6.or_else(|_| {
-        let s = Socket::new(Domain::IPV4, kind, Some(protocol))?;
-        s.bind(&SocketAddr::from(([0, 0, 0, 0], port)).into())?;
-        Ok(s)
-    })
+    let v4 = Socket::new(Domain::IPV4, kind, Some(protocol))?;
+    v4.bind(&SocketAddr::from(([0, 0, 0, 0], port)).into())?;
+    let Ok(v6) = Socket::new(Domain::IPV6, kind, Some(protocol)) else { return Ok(v4) };
+    if v6.set_only_v6(false).is_err() {
+        return Ok(v4);
+    }
+    drop(v4);
+    match v6.bind(&any(port).into()) {
+        Ok(()) => Ok(v6),
+        Err(e) if e.kind() == io::ErrorKind::AddrNotAvailable => {
+            let v4 = Socket::new(Domain::IPV4, kind, Some(protocol))?;
+            v4.bind(&SocketAddr::from(([0, 0, 0, 0], port)).into())?;
+            Ok(v4)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 fn listen(port: u16) -> io::Result<TcpListener> {
@@ -141,8 +150,9 @@ impl Drop for Receiver {
             c.close("the receiver stopped");
         }
         // Wakes the blocking accept call.
-        let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], self.port).into(), Duration::from_secs(1));
-        if let Some(t) = self.accept.take() {
+        let woken = TcpStream::connect_timeout(&([127, 0, 0, 1], self.port).into(), Duration::from_secs(1));
+        // Security software can block even this. Leaving the thread behind beats never quitting.
+        if let (Ok(_), Some(t)) = (woken, self.accept.take()) {
             let _ = t.join();
         }
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -693,4 +703,17 @@ fn describe(d: &Dictionary) -> String {
         });
     }
     format!("{{{}}}", parts.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_taken_port_is_never_shared() {
+        let ours = listen(0).unwrap();
+        assert!(listen(ours.local_addr().unwrap().port()).is_err(), "shared with another receiver");
+        let theirs = TcpListener::bind("0.0.0.0:0").unwrap();
+        assert!(listen(theirs.local_addr().unwrap().port()).is_err(), "shared with an IPv4 program");
+    }
 }

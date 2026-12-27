@@ -48,8 +48,11 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
         timeout-minutes: 6
+      # Runs even after a failed test, so one run shows every problem.
       - run: cargo build --locked --release -p nearglass -p nearglass-testsender
+        if: ${{ !cancelled() }}
       - name: Drive the app
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: tools/windows-test.ps1 -Bin target/release -Shots shots
       - uses: actions/upload-artifact@v4
