@@ -8,12 +8,12 @@ iPhones can protect a mirroring stream in two ways.
 | --- | --- | --- |
 | Video key | Wrapped with Apple's FairPlay | Derived from the pairing secret with HKDF |
 | What a receiver needs | Keys recovered by reverse engineering Apple's code | Standard cryptography |
-| Known to work with iPhones on a PC | Yes (UxPlay and others) | **Not shown by anyone we found** |
+| Known to work with iPhones on a PC | Yes (UxPlay and others) | Yes, with one iPhone in our own trial. We found nobody else showing it |
 | Licence effect | The available library is GPL, and its authors call its legal status unclear | None |
 
 The project brief forbids bypassing Apple's authentication, so Nearglass uses the second route only. It never claims FairPlay or MFi support in what it advertises, and it refuses both if asked. We found no Apple SDK or licence for a software receiver on Windows. Apple's own pages could not be opened to confirm that.
 
-Evidence that the route is real: [airplaydroid](https://github.com/AvianJay/airplaydroid) reports mirroring from Android to an Apple TV this way without touching FairPlay, and its capture of an iPhone shows the same pairing. The open question is whether an iPhone will do this with a receiver that has no Apple certification. The four connection modes advertise different abilities so that one build can test several answers.
+Evidence that the route is real: [airplaydroid](https://github.com/AvianJay/airplaydroid) reports mirroring from Android to an Apple TV this way without touching FairPlay, and its capture of an iPhone shows the same pairing. The open question was whether an iPhone does this with a receiver that has no Apple certification. In the first trial, on 27 December 2026, an iPhone listed the PC and showed its live screen. The four connection modes advertise different abilities, because iPhones may differ in what they accept.
 
 ## Parts
 
@@ -54,9 +54,21 @@ TCP -> decrypt in place -> Media Foundation (GPU) -> newest-picture slot -> Dire
 - Codes are random and change after each wrong guess. Five wrong guesses block pairing for a minute.
 - One session at a time. Another phone cannot take over a running one.
 - Header, body, frame and connection counts are all limited. Damaged input ends that session, not the app.
-- No administrator rights. The advertised hardware address is random, not the PC's own.
+- Only iPhones that entered a code can be remembered, because only they can prove who they are. The settings list them, and forgetting one deletes its key.
+- The app has no administrator rights. The installer, the uninstaller and the button **Allow through firewall** ask for them, for one firewall rule: incoming, this program only, private networks only, local subnet only.
+- Nothing listens until the person starts receiving, and switching it off closes every port.
+- The advertised hardware address is random, not the PC's own.
+
+## The app around the picture
+
+- `model.rs` decides what is on screen and where, without calling Windows, so tests on any system can check every page at every size. `paint.rs` only draws it.
+- Settings are a plain text file. Anything damaged falls back to its default.
+- `network.rs` asks Windows every five seconds whether the firewall and network type let iPhones in, and the window says what is in the way.
+- The installer is made with Inno Setup and is not signed, because there is no certificate.
 
 ## Not handled yet
+
+- The interface is drawn directly, so screen readers get the window title but not the controls. Everything can be reached with the keyboard.
 
 - Sound is accepted and discarded.
 - HEVC is not offered.
