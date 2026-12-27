@@ -1,0 +1,13 @@
+[workspace]
+members = ["crates/airplay", "crates/app", "crates/testsender"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = "line-tables-only"

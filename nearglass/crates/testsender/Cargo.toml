@@ -1,0 +1,12 @@
+[package]
+name = "nearglass-testsender"
+description = "Plays the phone's side of the protocol. For tests only, never shipped."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ed25519-dalek = "2"
+nearglass-airplay = { path = "../airplay" }
+plist = "1"
+x25519-dalek = { version = "2", features = ["static_secrets"] }

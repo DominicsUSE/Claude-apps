@@ -1,0 +1,22 @@
+[package]
+name = "nearglass-airplay"
+description = "FairPlay-free AirPlay 2 screen receiver protocol"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+chacha20poly1305 = "0.10"
+ed25519-dalek = "2"
+getrandom = "0.2"
+hkdf = "0.12"
+mdns-sd = "0.13"
+num-bigint = "0.4"
+plist = "1"
+sha2 = "0.10"
+socket2 = "0.5"
+subtle = "2"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[dev-dependencies]
+nearglass-testsender = { path = "../testsender" }
