@@ -2,7 +2,7 @@
 
 Shows an iPhone's screen in a window on a Windows PC, over the local network, using the iPhone's own Screen Mirroring menu. No iPhone app, no account, no internet connection.
 
-**Status: test build.** The protocol works end to end with a test sender on Linux. The Windows app has not passed its own tests yet. Whether a real iPhone accepts it is not known, and this build exists to find out. See [docs/compatibility.md](docs/compatibility.md).
+**Status: test build.** The Windows app works end to end with a test sender. Whether a real iPhone accepts it is not known, and this build exists to find out. See [docs/compatibility.md](docs/compatibility.md).
 
 ## Try it with your iPhone
 
