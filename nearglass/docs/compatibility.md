@@ -4,7 +4,7 @@
 
 | What | How |
 | --- | --- |
-| **An iPhone finds the PC and shows its live screen** | One trial, on 27 December 2026, with the build of commit 4bfdeb0, in connection mode A. At first the PC was missing from the list. It appeared after the network and firewall steps now in the user guide |
+| **An iPhone finds the PC and shows its live screen** | One trial, on 27 December 2026, with the build of commit 4bfdeb0, in connection mode A, and again the same day with 0.9.0. At first the PC was missing from the list. It appeared after the network and firewall steps now in the user guide |
 | Discovery over mDNS | Also found by pyatv, an unrelated AirPlay client, on Linux |
 | Pairing with a code, without one, and as a remembered device | pyatv on Linux |
 | Encrypted control channel | pyatv on Linux |

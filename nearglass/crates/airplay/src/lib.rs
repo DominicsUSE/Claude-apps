@@ -69,7 +69,8 @@ pub trait Host: Send + Sync + 'static {
     fn event(&self, event: Event);
     /// Ask the person at the computer whether `peer` may show its screen. May block.
     /// Only used when the sender did not prove knowledge of a code.
-    fn approve(&self, peer: IpAddr, name: &str) -> bool;
+    /// Give up soon after `waiting` turns false: the phone has left or is trying again.
+    fn approve(&self, peer: IpAddr, name: &str, waiting: &dyn Fn() -> bool) -> bool;
     /// Create the consumer for one video stream.
     fn open_video(&self, stats: Arc<StreamStats>) -> Box<dyn VideoSink>;
 }

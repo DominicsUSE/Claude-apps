@@ -12,7 +12,7 @@ impl Host for Printer {
     fn event(&self, e: Event) {
         println!("{e:?}");
     }
-    fn approve(&self, _: IpAddr, _: &str) -> bool {
+    fn approve(&self, _: IpAddr, _: &str, _: &dyn Fn() -> bool) -> bool {
         true
     }
     fn open_video(&self, _: Arc<StreamStats>) -> Box<dyn VideoSink> {

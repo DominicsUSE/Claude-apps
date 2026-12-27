@@ -190,6 +190,27 @@ $p = Open-Session 5
 Key 0x1B; $p.WaitForExit(15000) | Out-Null
 Check 'declined phone is turned away' ($p.ExitCode -ne 0 -and (Read-Log) -notmatch 'first picture')
 
+# Choosing the computer again while the first question is still open.
+$first = Open-Session 3
+Start-Sleep 1
+$again = Start-Process "$Bin\nearglass-testsender.exe" "127.0.0.1:$(Port) 3" -PassThru -NoNewWindow; $null = $again.Handle
+if (Wait-For 'the old question is withdrawn' { (Read-Log) -match 'the phone stopped waiting' }) {
+  $null = Wait-For 'the app asks again' { [Win]::Title($script:w) -like '*wants to show*' }
+  Start-Sleep -Milliseconds 300
+  Key 0x09; Start-Sleep -Milliseconds 200; Key 0x0D
+}
+$first.WaitForExit(20000) | Out-Null; $again.WaitForExit(20000) | Out-Null
+Check 'a second try works while the first question is open' ($first.ExitCode -ne 0 -and $again.ExitCode -eq 0) "exits $($first.ExitCode) and $($again.ExitCode)"
+$null = Wait-For 'returns to the ready screen' { [Win]::Title($script:w) -eq 'Nearglass' }
+
+# A question whose phone has left.
+$p = Open-Session 3
+$p.Kill(); $gone = Get-Date
+if (Wait-For 'the question leaves with the phone' { [Win]::Title($script:w) -eq 'Nearglass' } 5) {
+  Check 'the question leaves with the phone' $true "$([int]((Get-Date) - $gone).TotalMilliseconds) ms"
+}
+(Shot '3-stopped-waiting').Dispose()
+
 # A full session: picture, rotation, statistics, full screen.
 $p = Open-Session 32
 Key 0x09; Start-Sleep -Milliseconds 200; Key 0x0D
@@ -287,7 +308,7 @@ Click 402 578; (Shot '9-smallest-settings').Dispose(); Key 0x1B
 Check 'closes cleanly' ($app.WaitForExit(8000) -and $app.ExitCode -eq 0) "exit $($app.ExitCode)"
 $text = Read-Log
 $decoded = [regex]::Matches($text, 'Skipped for a newer frame: (\d+) of (\d+)')
-Check 'every session decoded frames' ($decoded.Count -eq $(if ($env:CI) { 10 } else { 9 }) -and -not ($decoded | Where-Object { [int]$_.Groups[2].Value -lt 100 })) "$($decoded.Count) sessions"
+Check 'every session decoded frames' ($decoded.Count -eq $(if ($env:CI) { 11 } else { 10 }) -and -not ($decoded | Where-Object { [int]$_.Groups[2].Value -lt 100 })) "$($decoded.Count) sessions"
 Check 'decoder holds no frames back' ($text -notmatch 'Held inside decoder: [1-9]')
 Check 'nothing failed while drawing or decoding' ($text -notmatch 'drawing failed|decoder stopped|unavailable')
 Check 'remembers its place and mode' ((Saved) -match 'window=20,20,' -and (Saved) -match 'profile=1')

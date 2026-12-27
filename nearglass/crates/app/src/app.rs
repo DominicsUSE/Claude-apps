@@ -524,7 +524,7 @@ impl Host for Link {
         }
     }
 
-    fn approve(&self, _peer: IpAddr, name: &str) -> bool {
+    fn approve(&self, _peer: IpAddr, name: &str, waiting: &dyn Fn() -> bool) -> bool {
         let app = &self.0;
         let (tx, rx) = mpsc::channel();
         *lock(&app.answer) = Some(tx);
@@ -534,7 +534,23 @@ impl Host for Link {
             m.focus = None;
         });
         (app.attention)();
-        let allowed = rx.recv_timeout(ANSWER_TIME).unwrap_or(false);
+        let until = Instant::now() + ANSWER_TIME;
+        let mut missed = None;
+        let allowed = loop {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(allowed) => break allowed,
+                Err(RecvTimeoutError::Disconnected) => break false,
+                Err(RecvTimeoutError::Timeout) if !waiting() => {
+                    missed = Some("The iPhone stopped waiting. Choose this computer in Screen Mirroring again, then Allow here.");
+                    break false;
+                }
+                Err(RecvTimeoutError::Timeout) if Instant::now() >= until => {
+                    missed = Some("Nobody chose Allow in time, so the iPhone was turned away. It can try again right away.");
+                    break false;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        };
         *lock(&app.answer) = None;
         app.log(&format!("allowed on this computer: {allowed}"));
         if !allowed {
@@ -543,6 +559,9 @@ impl Host for Link {
                     m.screen = Screen::Ready;
                 }
             });
+            if let Some(text) = missed {
+                app.note(Tone::Warning, text);
+            }
         }
         allowed
     }

@@ -487,9 +487,14 @@ impl Connection {
             self.event(Event::ProprietaryAuthRequested { peer, what: "FairPlay" });
         }
         self.claim(peer)?;
-        if self.trust == Trust::Unproven && !self.core.host.approve(peer, &name) {
-            self.log("declined on this computer");
-            return Err(403);
+        if self.trust == Trust::Unproven {
+            let asked = Instant::now();
+            let waiting = || !self.closer.is_closed() && net::connected(&self.stream);
+            if !self.core.host.approve(peer, &name, &waiting) {
+                let who = if waiting() { "declined on this computer" } else { "the phone stopped waiting" };
+                self.log(format!("{who} after {:.1} s", asked.elapsed().as_secs_f32()));
+                return Err(403);
+            }
         }
         if let Some(Err(e)) = self.pairing.phone.as_ref().map(|id| self.core.config.identity.used(id, &name)) {
             self.log(format!("could not note the phone's name: {e}"));

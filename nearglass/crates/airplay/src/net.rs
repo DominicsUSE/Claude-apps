@@ -44,6 +44,14 @@ pub fn prepare(stream: &TcpStream) -> io::Result<()> {
     stream.set_read_timeout(Some(CHECK))
 }
 
+/// Whether the other side still holds the connection open. May take as long as [`CHECK`].
+pub fn connected(stream: &TcpStream) -> bool {
+    match stream.peek(&mut [0]) {
+        Ok(n) => n > 0,
+        Err(e) => matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted),
+    }
+}
+
 impl Read for Patient<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {

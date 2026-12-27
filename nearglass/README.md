@@ -18,5 +18,5 @@ tools/windows-test.ps1          # drives the real app on a Windows desktop
 tools/installer-test.ps1        # installs, upgrades and removes it; test machines only
 tools/interop_pyatv.py          # checks pairing against an unrelated AirPlay client
 tools/licences.py               # rewrites THIRD-PARTY.txt after a dependency change
-ISCC /DVersion=0.9.0 installer/nearglass.iss    # builds the installer with Inno Setup 6
+ISCC /DVersion=0.9.1 installer/nearglass.iss    # builds the installer with Inno Setup 6
 ```

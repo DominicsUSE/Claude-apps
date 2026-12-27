@@ -4,7 +4,7 @@
 
 You need a 64-bit PC with Windows 11, or Windows 10 version 1809 or later, and an iPhone on the same Wi-Fi network.
 
-1. Open `Nearglass-Setup-0.9.0.exe`.
+1. Open `Nearglass-Setup-0.9.1.exe`.
 2. The file has no digital signature, so Windows may say it protected your PC. Choose **More info**, then **Run anyway**, only if you got the file from the person who builds Nearglass.
 3. Windows asks for an administrator's permission. It is needed to install into Program Files and to let iPhones on private networks through Windows Firewall. Nearglass itself runs without it.
 4. Open Nearglass from the Start menu or the desktop.
@@ -14,7 +14,7 @@ You need a 64-bit PC with Windows 11, or Windows 10 version 1809 or later, and a
 1. In Nearglass choose **Start mirroring** the first time. After that it is ready whenever it is open.
 2. On the iPhone, open Control Center and tap **Screen Mirroring**.
 3. Choose the name of your PC.
-4. On the PC, choose **Allow**. You have 30 seconds.
+4. On the PC, choose **Allow** while the iPhone says Connecting. It waits only a short time. If it gives up, choose the PC on the iPhone again.
 
 To stop, choose **Disconnect** on the PC, or Stop Mirroring on the iPhone.
 
@@ -50,6 +50,8 @@ The iPhone chooses the resolution and frame rate.
 **The iPhone lists the PC, but no picture comes.** Try another mode in Settings, Connection.
 
 **A film or streaming app shows black.** The iPhone or the app does not allow that content to be mirrored. Nearglass does not work around this.
+
+**The iPhone says it could not connect.** Look at the PC while the iPhone says Connecting, and choose **Allow** when Nearglass asks.
 
 **There is no sound on the PC.** Nearglass does not play sound.
 

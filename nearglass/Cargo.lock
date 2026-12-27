@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "nearglass"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "nearglass-airplay",
  "windows",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "nearglass-airplay"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "nearglass-testsender"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "ed25519-dalek",
  "nearglass-airplay",

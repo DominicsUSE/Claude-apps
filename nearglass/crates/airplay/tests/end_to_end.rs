@@ -4,8 +4,8 @@ use nearglass_airplay::*;
 use nearglass_testsender::{Clip, Control, Phone, Video};
 use plist::Dictionary;
 use std::io::Write;
-use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,10 @@ struct Seen {
     frames: Mutex<Vec<(usize, bool, Option<Duration>)>>,
     decline: AtomicBool,
     asked: AtomicBool,
+    /// Nobody answers the question while this is set.
+    hold: AtomicBool,
+    questions: AtomicUsize,
+    withdrawn: AtomicUsize,
 }
 
 struct TestHost(Arc<Seen>);
@@ -25,8 +29,15 @@ impl Host for TestHost {
     fn event(&self, e: Event) {
         self.0.events.lock().unwrap().push(e);
     }
-    fn approve(&self, _: IpAddr, _: &str) -> bool {
+    fn approve(&self, _: IpAddr, _: &str, waiting: &dyn Fn() -> bool) -> bool {
         self.0.asked.store(true, Relaxed);
+        self.0.questions.fetch_add(1, Relaxed);
+        while self.0.hold.load(Relaxed) {
+            if !waiting() {
+                self.0.withdrawn.fetch_add(1, Relaxed);
+                return false;
+            }
+        }
         !self.0.decline.load(Relaxed)
     }
     fn open_video(&self, stats: Arc<StreamStats>) -> Box<dyn VideoSink> {
@@ -132,6 +143,38 @@ fn nothing_starts_without_pairing_or_approval() {
     c.pair_transient().unwrap();
     assert!(c.start_video("Phone").is_err());
     assert!(!has(&seen, |e| matches!(e, Event::SessionStarting { .. })));
+}
+
+#[test]
+fn an_unanswered_question_does_not_block_the_next_try() {
+    let (_r, seen, to) = receiver(0);
+    seen.hold.store(true, Relaxed);
+    let mut first = Control::connect(to).unwrap();
+    first.pair_transient().unwrap();
+    let first = std::thread::spawn(move || first.start_video("Phone").is_err());
+    wait("the first question", || seen.questions.load(Relaxed) == 1);
+    let mut again = Control::connect(to).unwrap();
+    again.pair_transient().unwrap();
+    let again = std::thread::spawn(move || again.start_video("Phone").map(|_| ()).map_err(|e| e.to_string()));
+    wait("the second question", || seen.questions.load(Relaxed) == 2 || again.is_finished());
+    seen.hold.store(false, Relaxed);
+    assert_eq!(again.join().unwrap(), Ok(()));
+    assert!(first.join().unwrap());
+}
+
+#[test]
+fn the_question_goes_away_with_the_phone() {
+    let (_r, seen, to) = receiver(0);
+    seen.hold.store(true, Relaxed);
+    let socket = TcpStream::connect(to).unwrap();
+    let line = socket.try_clone().unwrap();
+    let mut phone = Control::from_stream(socket);
+    phone.pair_transient().unwrap();
+    let phone = std::thread::spawn(move || phone.start_video("Phone").is_err());
+    wait("the question", || seen.questions.load(Relaxed) == 1);
+    line.shutdown(std::net::Shutdown::Both).unwrap();
+    wait("the question to be withdrawn", || seen.withdrawn.load(Relaxed) == 1);
+    assert!(phone.join().unwrap());
 }
 
 #[test]
