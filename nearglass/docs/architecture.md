@@ -1,0 +1,53 @@
+# Architecture
+
+## The decision that shapes everything
+
+iPhones can protect a mirroring stream in two ways.
+
+| | FairPlay route | Pairing-key route (used here) |
+| --- | --- | --- |
+| Video key | Wrapped with Apple's FairPlay | Derived from the pairing secret with HKDF |
+| What a receiver needs | Keys recovered by reverse engineering Apple's code | Standard cryptography |
+| Known to work with iPhones on a PC | Yes (UxPlay and others) | **Not shown by anyone we found** |
+| Licence effect | The available library is GPL, and its authors call its legal status unclear | None |
+
+The project brief forbids bypassing Apple's authentication, so Nearglass uses the second route only. It never claims FairPlay or MFi support in what it advertises, and it refuses both if asked. We found no Apple SDK or licence for a software receiver on Windows. Apple's own pages could not be opened to confirm that.
+
+Evidence that the route is real: [airplaydroid](https://github.com/AvianJay/airplaydroid) reports mirroring from Android to an Apple TV this way without touching FairPlay, and its capture of an iPhone shows the same pairing. The open question is whether an iPhone will do this with a receiver that has no Apple certification. The four connection modes advertise different abilities so that one build can test several answers.
+
+## Parts
+
+| Crate | Job |
+| --- | --- |
+| `crates/airplay` | Discovery, pairing, encryption, sessions, stream parsing. No Windows code. |
+| `crates/app` | Window, decoding, drawing. |
+| `crates/testsender` | Plays the phone's part in tests. Never shipped. |
+
+**Rust** was chosen because this program parses untrusted network data while showing someone's private screen: memory safety matters, and there is no garbage collector to pause the picture. The interface is drawn with **Direct2D** into the same swap chain as the video, so no UI framework sits between a frame and the display.
+
+## Path of a frame
+
+```
+TCP -> decrypt in place -> Media Foundation (GPU) -> newest-picture slot -> Direct3D -> Present
+      |------------- one thread -------------|                 |------- one thread -------|
+```
+
+- **No queue before the decoder.** Each H.264 frame depends on the last, so none can be dropped there. If the PC falls behind, the TCP window closes and the phone slows down.
+- **One slot after the decoder.** A newer picture replaces an unseen older one, and the replacement is counted.
+- **The picture is chosen after Windows is ready for it**, using the swap chain's waitable object with a latency of one frame.
+- The decoder runs in low-latency mode. The processor takes over when the graphics card cannot decode H.264.
+
+## Security
+
+- Before pairing, a connection can only read public receiver information and pair.
+- Pairing without a code proves nothing about the phone, so a person must click Allow. No answer in 30 seconds means no.
+- Codes are random and change after each wrong guess. Five wrong guesses block pairing for a minute.
+- One session at a time. Another phone cannot take over a running one.
+- Header, body, frame and connection counts are all limited. Damaged input ends that session, not the app.
+- No administrator rights. The advertised hardware address is random, not the PC's own.
+
+## Not handled yet
+
+- Sound is accepted and discarded.
+- HEVC is not offered.
+- The private pairing key relies on the Windows account's file permissions and has no further encryption.
