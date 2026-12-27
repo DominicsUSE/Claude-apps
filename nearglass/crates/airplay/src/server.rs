@@ -4,6 +4,7 @@ use crate::advertise::{self, Advertisement};
 use crate::hap::Channel;
 use crate::identity::Identity;
 use crate::mirror::{self, StreamStats};
+use crate::net::{self, Closer, Patient};
 use crate::ntp;
 use crate::pairing::{Pairing, Shared, Step, Trust};
 use crate::profile::Profile;
@@ -42,7 +43,7 @@ pub struct ReceiverConfig {
 struct Active {
     id: u64,
     peer: IpAddr,
-    control: TcpStream,
+    control: Arc<Closer>,
 }
 
 struct Core {
@@ -50,7 +51,7 @@ struct Core {
     host: Arc<dyn Host>,
     pairing: Shared,
     active: Mutex<Option<Active>>,
-    controls: Mutex<Vec<(u64, TcpStream)>>,
+    controls: Mutex<Vec<(u64, Arc<Closer>)>>,
     connections: AtomicUsize,
     next_id: AtomicU64,
     stopping: AtomicBool,
@@ -127,7 +128,7 @@ impl Receiver {
     /// Ends the current session. The receiver stays available.
     pub fn disconnect(&self) {
         if let Some(a) = self.core.active.lock().unwrap().as_ref() {
-            let _ = a.control.shutdown(Shutdown::Both);
+            a.control.close("disconnected on this computer");
         }
     }
 }
@@ -137,7 +138,7 @@ impl Drop for Receiver {
         self.advertisement = None;
         self.core.stopping.store(true, Relaxed);
         for (_, c) in self.core.controls.lock().unwrap().iter() {
-            let _ = c.shutdown(Shutdown::Both);
+            c.close("the receiver stopped");
         }
         // Wakes the blocking accept call.
         let _ = TcpStream::connect_timeout(&([127, 0, 0, 1], self.port).into(), Duration::from_secs(1));
@@ -178,15 +179,22 @@ fn accept_loop(listener: TcpListener, core: Arc<Core>) {
 
 fn serve(stream: TcpStream, core: &Arc<Core>) {
     let Ok(peer) = stream.peer_addr().map(|a| SocketAddr::new(a.ip().to_canonical(), a.port())) else { return };
-    let Ok(copy) = stream.try_clone() else { return };
+    if net::prepare(&stream).is_err() {
+        return;
+    }
+    let closer = Arc::new(Closer::default());
     let id = core.next_id.fetch_add(1, Relaxed);
-    core.controls.lock().unwrap().push((id, copy));
-    let _ = stream.set_nodelay(true);
+    core.controls.lock().unwrap().push((id, closer.clone()));
+    // Dropping the receiver may have closed every connection just before this one was listed.
+    if core.stopping.load(Relaxed) {
+        closer.close("the receiver stopped");
+    }
     let mut connection = Connection {
         core: core.clone(),
         id,
         peer,
         stream,
+        closer,
         channel: None,
         trust: Trust::Unproven,
         pairing: Pairing::default(),
@@ -200,7 +208,7 @@ fn serve(stream: TcpStream, core: &Arc<Core>) {
 }
 
 struct Session {
-    stop: Arc<AtomicBool>,
+    stop: Arc<Closer>,
     stats: Arc<StreamStats>,
     threads: Vec<thread::JoinHandle<()>>,
     has_video: bool,
@@ -211,6 +219,7 @@ struct Connection {
     id: u64,
     peer: SocketAddr,
     stream: TcpStream,
+    closer: Arc<Closer>,
     channel: Option<Channel>,
     trust: Trust,
     pairing: Pairing,
@@ -266,17 +275,14 @@ impl Connection {
 
     /// Reads more input. Returns false at a clean end of the connection.
     fn fill(&mut self, buf: &mut Vec<u8>) -> io::Result<bool> {
-        let limit = if self.session.is_some() {
-            SILENCE_LIMIT
-        } else {
-            PAIRING_TIME.saturating_sub(self.opened.elapsed()).max(Duration::from_millis(1))
-        };
-        self.stream.set_read_timeout(Some(limit))?;
+        let limit =
+            if self.session.is_some() { SILENCE_LIMIT } else { PAIRING_TIME.saturating_sub(self.opened.elapsed()) };
+        let mut from = Patient { stream: &self.stream, closer: &self.closer, deadline: Some(Instant::now() + limit) };
         let result = match &mut self.channel {
-            Some(c) => c.read_frame(&mut self.stream, buf).map(|()| true),
+            Some(c) => c.read_frame(&mut from, buf).map(|()| true),
             None => {
                 let mut chunk = [0; 4096];
-                self.stream.read(&mut chunk).map(|n| {
+                from.read(&mut chunk).map(|n| {
                     buf.extend_from_slice(&chunk[..n]);
                     n > 0
                 })
@@ -284,9 +290,6 @@ impl Connection {
         };
         match result {
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                Err(io::Error::new(io::ErrorKind::TimedOut, "the phone went silent"))
-            }
             other => other,
         }
     }
@@ -451,7 +454,7 @@ impl Connection {
             return Err(403);
         }
 
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(Closer::default());
         let stats = Arc::new(StreamStats::default());
         let mut threads = Vec::new();
         let started = (|| -> io::Result<()> {
@@ -507,12 +510,11 @@ impl Connection {
                 match active.as_ref() {
                     Some(a) if a.id == self.id => return Ok(()),
                     Some(a) if a.peer == peer => {
-                        let _ = a.control.shutdown(Shutdown::Both);
+                        a.control.close("the phone started a new session");
                     }
                     Some(_) => return Err(453),
                     None => {
-                        let control = self.stream.try_clone().map_err(|_| 500u16)?;
-                        *active = Some(Active { id: self.id, peer, control });
+                        *active = Some(Active { id: self.id, peer, control: self.closer.clone() });
                         return Ok(());
                     }
                 }
@@ -541,12 +543,11 @@ impl Connection {
                 let listener = listen(0)?;
                 reply.insert("dataPort".into(), u64::from(listener.local_addr()?.port()).into());
                 let (stats, stop) = (session.stats.clone(), session.stop.clone());
-                let control = self.stream.try_clone()?;
+                let control = self.closer.clone();
                 session.threads.push(spawn("video", move || {
                     let why = mirror::run(listener, peer, key, stats, core.host.clone(), stop.clone());
-                    if !stop.load(Relaxed) {
-                        core.host.event(Event::Log(format!("video ended: {why}")));
-                        let _ = control.shutdown(Shutdown::Both);
+                    if !stop.is_closed() {
+                        control.close(why);
                     }
                 })?);
                 session.has_video = true;
@@ -559,7 +560,7 @@ impl Connection {
                     let stop = session.stop.clone();
                     session.threads.push(spawn("audio", move || {
                         let mut buf = [0; 2048];
-                        while !stop.load(Relaxed) {
+                        while !stop.is_closed() {
                             let _ = socket.recv_from(&mut buf);
                         }
                     })?);
@@ -586,7 +587,7 @@ impl Connection {
 
     fn end_session(&mut self, reason: &str) {
         let Some(s) = self.session.take() else { return };
-        s.stop.store(true, Relaxed);
+        s.stop.close(reason);
         for t in s.threads {
             let _ = t.join();
         }
@@ -620,12 +621,12 @@ fn mapped(ip: IpAddr) -> IpAddr {
 }
 
 /// The phone opens an event connection and expects it to stay open. Nothing is sent on it.
-fn hold_events(listener: TcpListener, peer: IpAddr, stop: &AtomicBool) {
+fn hold_events(listener: TcpListener, peer: IpAddr, stop: &Closer) {
     if listener.set_nonblocking(true).is_err() {
         return;
     }
     let mut held: Option<TcpStream> = None;
-    while !stop.load(Relaxed) {
+    while !stop.is_closed() {
         if held.is_none() {
             held = listener.accept().ok().filter(|(_, a)| a.ip().to_canonical() == peer).map(|(s, _)| s);
         }

@@ -8,6 +8,7 @@ pub mod crypto;
 pub mod hap;
 pub mod identity;
 pub mod mirror;
+pub mod net;
 pub mod ntp;
 pub mod pairing;
 pub mod profile;

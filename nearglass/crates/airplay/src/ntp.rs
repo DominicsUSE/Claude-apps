@@ -1,7 +1,7 @@
 //! Asks the phone for its clock, so frame timestamps can be compared with ours.
 
+use crate::net::Closer;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -67,10 +67,10 @@ pub fn answer(request: &[u8], phone_now: u64) -> Option<[u8; 32]> {
     Some(p)
 }
 
-/// Runs until `stop` is set. The socket needs a read timeout.
-pub fn run(socket: UdpSocket, phone: SocketAddr, clock: Arc<Clock>, stop: Arc<AtomicBool>) {
+/// Runs until `stop` closes. The socket needs a read timeout.
+pub fn run(socket: UdpSocket, phone: SocketAddr, clock: Arc<Clock>, stop: Arc<Closer>) {
     let mut sequence = 0u16;
-    while !stop.load(Ordering::Relaxed) {
+    while !stop.is_closed() {
         sequence = sequence.wrapping_add(1);
         let sent = now();
         if socket.send_to(&query(sequence, sent), phone).is_ok() {
@@ -90,7 +90,7 @@ pub fn run(socket: UdpSocket, phone: SocketAddr, clock: Arc<Clock>, stop: Arc<At
         }
         let pause = if sequence < 8 { 200 } else { 3000 };
         for _ in 0..pause / 100 {
-            if stop.load(Ordering::Relaxed) {
+            if stop.is_closed() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));

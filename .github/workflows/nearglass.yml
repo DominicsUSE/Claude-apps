@@ -47,6 +47,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+        timeout-minutes: 6
       - run: cargo build --locked --release -p nearglass -p nearglass-testsender
       - name: Drive the app
         shell: pwsh

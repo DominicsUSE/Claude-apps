@@ -4,11 +4,12 @@
 //! the consumer is slow the TCP window closes, which tells the phone to send less.
 
 use crate::crypto::{hkdf, CounterCipher, TAG_LEN};
+use crate::net::{self, Closer, Patient};
 use crate::ntp::Clock;
 use crate::{Event, Host};
 use std::io::{self, Read};
 use std::net::{IpAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -97,13 +98,13 @@ pub fn video_key(secret: &[u8], connection_id: u64) -> [u8; 32] {
     hkdf(secret, &format!("DataStream-Salt{connection_id}"), "DataStream-Output-Encryption-Key")
 }
 
-fn accept_from(listener: TcpListener, peer: IpAddr, stop: &AtomicBool) -> io::Result<TcpStream> {
+fn accept_from(listener: TcpListener, peer: IpAddr, stop: &Closer) -> io::Result<TcpStream> {
     listener.set_nonblocking(true)?;
     let deadline = Instant::now() + ACCEPT_TIMEOUT;
-    while !stop.load(Relaxed) && Instant::now() < deadline {
+    while !stop.is_closed() && Instant::now() < deadline {
         match listener.accept() {
             Ok((s, from)) if from.ip().to_canonical() == peer => {
-                s.set_nonblocking(false)?;
+                net::prepare(&s)?;
                 return Ok(s);
             }
             Ok(_) => {}
@@ -121,38 +122,18 @@ pub fn run(
     key: [u8; 32],
     stats: Arc<StreamStats>,
     host: Arc<dyn Host>,
-    stop: Arc<AtomicBool>,
+    stop: Arc<Closer>,
 ) -> String {
     let stream = match accept_from(listener, peer, &stop) {
         Ok(s) => s,
         Err(e) => return e.to_string(),
     };
-    // A short timeout only so that `stop` is noticed; a still screen sends nothing for a while.
-    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
     let mut sink = host.open_video(stats.clone());
-    match receive(StopRead { stream, stop: &stop }, key, &stats, host.as_ref(), sink.as_mut()) {
+    let from = Patient { stream: &stream, closer: &stop, deadline: None };
+    match receive(from, key, &stats, host.as_ref(), sink.as_mut()) {
         Ok(never) => match never {},
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => "the phone stopped the stream".into(),
         Err(e) => e.to_string(),
-    }
-}
-
-struct StopRead<'a> {
-    stream: TcpStream,
-    stop: &'a AtomicBool,
-}
-
-impl Read for StopRead<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            if self.stop.load(Relaxed) {
-                return Err(io::Error::other("stopped"));
-            }
-            match self.stream.read(buf) {
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
-                other => return other,
-            }
-        }
     }
 }
 
