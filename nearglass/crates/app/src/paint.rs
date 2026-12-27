@@ -393,8 +393,8 @@ impl Painter {
             let text = if bad { "Not connected to a network" } else { "Connected to a network" };
             self.line(text, Rect { x: x + 16.0, ..at(250.0, 20.0) }, Font::Small, t.quiet, false)?;
         }
-        if let Some(o) = model.obstacle() {
-            self.text(o.text(), at(model::WELCOME_NOTE, 52.0), Font::Small, t.warning)?;
+        if let Some(text) = model.obstacle_text() {
+            self.text(&text, at(model::WELCOME_NOTE, 52.0), Font::Small, t.warning)?;
         }
         Ok(())
     }
@@ -415,7 +415,8 @@ impl Painter {
         let (x, top, drawing) = model::ready_layout(w, h);
         let width = model::column_width(w);
         let at = |y: f32| Rect { x, y: top + y, w: width, h: 60.0 };
-        self.text("Ready to mirror", at(0.0), Font::Title, t.text)?;
+        let title = if model.obstacle().is_some() { "One thing left to do" } else { "Ready to mirror" };
+        self.text(title, at(0.0), Font::Title, t.text)?;
         self.text("Keep the iPhone and this computer on the same Wi-Fi network.", at(42.0), Font::Body, t.quiet)?;
         let steps = [
             "Open Control Center on the iPhone.".to_string(),
@@ -436,7 +437,7 @@ impl Painter {
         if let Some(r) = drawing {
             self.control_center(r, t);
         }
-        let obstacle = model.obstacle().map(|o| (Tone::Warning, o.text().to_string()));
+        let obstacle = model.obstacle_text().map(|text| (Tone::Warning, text));
         if let Some((tone, note)) = model.note.as_ref().or(obstacle.as_ref()) {
             let color = self.tone(*tone, t);
             self.text(note, Rect { h: 80.0, ..at(model::READY_NOTE) }, Font::Body, color)?;
@@ -607,6 +608,7 @@ pub fn status(model: &Model) -> (Status, &'static str) {
     match &model.screen {
         Screen::Welcome | Screen::Off => (Status::Off, "Not receiving"),
         Screen::Starting => (Status::Off, "Starting"),
+        Screen::Ready if model.reached => (Status::Busy, "An iPhone has reached this computer"),
         Screen::Ready if model.obstacle().is_some() => (Status::Warning, "iPhones may not see this computer"),
         Screen::Ready if model.search_heard => (Status::Good, "A device nearby is looking for screens"),
         Screen::Ready => (Status::Good, "Waiting for an iPhone"),

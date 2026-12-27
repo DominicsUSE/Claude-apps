@@ -4,7 +4,7 @@
 
 You need a 64-bit PC with Windows 11, or Windows 10 version 1809 or later, and an iPhone on the same Wi-Fi network.
 
-1. Open `Nearglass-Setup-0.9.1.exe`.
+1. Open `Nearglass-Setup-0.9.2.exe`.
 2. The file has no digital signature, so Windows may say it protected your PC. Choose **More info**, then **Run anyway**, only if you got the file from the person who builds Nearglass.
 3. Windows asks for an administrator's permission. It is needed to install into Program Files and to let iPhones on private networks through Windows Firewall. Nearglass itself runs without it.
 4. Open Nearglass from the Start menu or the desktop.
@@ -30,12 +30,10 @@ To stop, choose **Disconnect** on the PC, or Stop Mirroring on the iPhone.
 | Section | What is there |
 | --- | --- |
 | General | Open with Windows, be ready on opening, keep running next to the clock, copy a report |
-| Connection | Receiving on or off, whether the firewall is open, connection mode |
+| Connection | Receiving on or off, whether iPhones can get through |
 | Video | Graphics card, fill the window, full screen on connect, stay above other windows, statistics |
 | Appearance | Same as Windows, light, dark |
 | Privacy | Remembered iPhones, clear the log |
-
-**Connection modes.** Mode A is the one an iPhone has worked with so far. In modes A, C and D you allow each connection on the PC. In mode B the PC shows a code to type on the iPhone, which is then remembered and can connect again without asking. Without a code an iPhone cannot prove who it is, so the other modes always ask.
 
 The iPhone chooses the resolution and frame rate.
 
@@ -44,10 +42,10 @@ The iPhone chooses the resolution and frame rate.
 **The PC is not in the iPhone's list.** Nearglass checks the usual reasons and shows what it finds.
 
 - Both devices have to be on the same network. Guest networks usually keep devices apart. Turn off VPNs on both.
-- Windows has to treat the network as private: Settings, Network & internet, the properties of your connection, **Private network**.
+- Windows has to treat the network as private. A phone's hotspot starts as public. Nearglass then shows the button **Make it private**. Use it only for your own network or hotspot.
 - The firewall has to let Nearglass through. If it does not, the button **Allow through firewall** appears.
 
-**The iPhone lists the PC, but no picture comes.** Try another mode in Settings, Connection.
+**The iPhone lists the PC, but only loads.** Nearglass says at the bottom left when an iPhone has reached it. If it never does, something else keeps the devices apart, such as a VPN or an antivirus program with its own firewall. The button for sound on the iPhone's music tile does not mirror; use Screen Mirroring, the two overlapping rectangles.
 
 **A film or streaming app shows black.** The iPhone or the app does not allow that content to be mirrored. Nearglass does not work around this.
 

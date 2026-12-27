@@ -8,6 +8,7 @@ use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IDispatch, C
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::IEnumVARIANT;
 use windows::Win32::System::Registry::*;
+use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -100,15 +101,54 @@ pub fn open(target: &str) -> bool {
     started.0 as usize > 32
 }
 
-/// Starts whatever removes the obstacle. Changing the firewall needs an administrator, so only
-/// that one step runs with more rights, in a short-lived second copy of this program.
-pub fn fix(obstacle: Obstacle) -> bool {
-    if obstacle != Obstacle::Firewall {
-        return open("ms-settings:network-status");
-    }
+/// Starts whatever removes the obstacle. Changing the firewall or the kind of a network needs an
+/// administrator, so only that one step runs with more rights, in a short-lived second copy of
+/// this program. `network` is the id of the public network in the way.
+/// False when Windows or the person did not let it happen.
+pub fn fix(obstacle: Obstacle, network: Option<String>) -> bool {
+    let task = match (obstacle, network) {
+        (Obstacle::Firewall, _) => "--allow-firewall".to_string(),
+        (Obstacle::PublicNetwork, Some(id)) => format!("--make-private {id}"),
+        _ => return open("ms-settings:network-status"),
+    };
     let exe = HSTRING::from(std::env::current_exe().unwrap_or_default().as_os_str());
-    let started = unsafe { ShellExecuteW(None, w!("runas"), &exe, w!("--allow-firewall"), None, SW_HIDE) };
-    started.0 as usize > 32
+    let task = HSTRING::from(task);
+    let mut run = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(task.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    let mut code = 1;
+    unsafe {
+        if ShellExecuteExW(&mut run).is_err() {
+            return false;
+        }
+        WaitForSingleObject(run.hProcess, 30_000);
+        _ = GetExitCodeProcess(run.hProcess, &mut code);
+        _ = CloseHandle(run.hProcess);
+    }
+    code == 0
+}
+
+/// Every incoming rule for this program.
+unsafe fn own_rules(rules: &INetFwRules, exe: &str) -> Result<Vec<INetFwRule>> {
+    let all: IEnumVARIANT = rules._NewEnum()?.cast()?;
+    let mut ours = Vec::new();
+    loop {
+        let (mut next, mut got) = ([VARIANT::default()], 0);
+        if all.Next(&mut next, &mut got).is_err() || got == 0 {
+            return Ok(ours);
+        }
+        let Ok(rule) = IDispatch::try_from(&next[0]).and_then(|d| d.cast::<INetFwRule>()) else { continue };
+        let program = rule.ApplicationName().unwrap_or_default().to_string();
+        if program.to_lowercase() == exe.to_lowercase() && rule.Direction()? == NET_FW_RULE_DIR_IN {
+            ours.push(rule);
+        }
+    }
 }
 
 /// Replaces every incoming rule for this program. With `allow`, one new rule lets devices of the
@@ -120,20 +160,7 @@ pub fn set_firewall_rule(allow: bool) -> Result<()> {
         _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let policy: INetFwPolicy2 = CoCreateInstance(&NetFwPolicy2, None, CLSCTX_ALL)?;
         let rules = policy.Rules()?;
-        let all: IEnumVARIANT = rules._NewEnum()?.cast()?;
-        let mut ours = Vec::new();
-        loop {
-            let (mut next, mut got) = ([VARIANT::default()], 0);
-            if all.Next(&mut next, &mut got).is_err() || got == 0 {
-                break;
-            }
-            let Ok(rule) = IDispatch::try_from(&next[0]).and_then(|d| d.cast::<INetFwRule>()) else { continue };
-            let program = rule.ApplicationName().unwrap_or_default().to_string();
-            if program.to_lowercase() == exe.to_lowercase() && rule.Direction()? == NET_FW_RULE_DIR_IN {
-                ours.push(rule);
-            }
-        }
-        for (i, rule) in ours.iter().enumerate() {
+        for (i, rule) in own_rules(&rules, &exe)?.iter().enumerate() {
             // Rules are removed by name, and another program's rule could have the same one.
             let name = BSTR::from(format!("Nearglass, replaced {} {i}", std::process::id()));
             rule.SetName(&name)?;

@@ -30,6 +30,13 @@ fn main() {
         // Run by the installer, the uninstaller, and the button in the app.
         Some("--allow-firewall") => rule(true),
         Some("--remove-firewall") => rule(false),
+        Some("--make-private") => {
+            let id = std::env::args().nth(2).unwrap_or_default();
+            if network::make_private(&id).is_err() {
+                std::process::exit(1);
+            }
+            rule(true)
+        }
         Some("--quit") => window::quit_other(),
         // Used when Windows starts.
         Some("--background") => window::run(true),

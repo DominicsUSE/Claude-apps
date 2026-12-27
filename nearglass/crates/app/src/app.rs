@@ -66,6 +66,8 @@ pub struct App {
     pub port: AtomicU16,
     /// Searches heard from other devices, and when the last one came.
     searches: Mutex<(u32, Option<Instant>)>,
+    /// When an iPhone last opened a connection.
+    reached: Mutex<Option<Instant>>,
     wake: Mutex<Wake>,
     wake_signal: Condvar,
     log: Mutex<Log>,
@@ -119,6 +121,7 @@ impl App {
             network: Mutex::default(),
             port: AtomicU16::new(0),
             searches: Mutex::default(),
+            reached: Mutex::default(),
             wake: Mutex::default(),
             wake_signal: Condvar::new(),
             log: Mutex::new(Log { started: Instant::now(), lines: Default::default(), file }),
@@ -206,7 +209,6 @@ impl App {
         if let Some(d) = lock(&self.device).as_ref() {
             let _ = write!(out, "Graphics: {}, H.264 decoding: {}\r\n", d.adapter, d.decodes_h264);
         }
-        let _ = write!(out, "Mode: {}\r\n", PROFILES[lock(&self.model).settings.profile].name);
         let (searches, last) = *lock(&self.searches);
         let ago = last.map_or("never".into(), |t| format!("{} s ago", t.elapsed().as_secs()));
         let _ = write!(out, "Searches heard from other devices: {searches}, last {ago}\r\n");
@@ -297,10 +299,15 @@ impl App {
         }
     }
 
-    fn note(&self, tone: Tone, text: impl Into<String>) {
+    pub fn note(&self, tone: Tone, text: impl Into<String>) {
         let text = text.into();
         self.log(&format!("shown to the user: {text}"));
         self.edit(|m| m.note = Some((tone, text)));
+    }
+
+    /// When an iPhone last looked for this computer or connected to it.
+    pub fn last_contact(&self) -> Option<Instant> {
+        lock(&self.searches).1.max(*lock(&self.reached))
     }
 
     fn search_heard(&self) {
@@ -403,21 +410,20 @@ pub fn control(app: Arc<App>, queue: mpsc::Receiver<Command>) {
                 app.log("stopped receiving");
             }
             Ok(Command::Start) => {
-                let i = lock(&app.model).settings.profile;
                 app.edit(|m| m.screen = Screen::Starting);
                 app.answer(false);
                 receiver = None;
                 app.port.store(0, Relaxed);
                 let config = ReceiverConfig {
                     name: lock(&app.model).computer.clone(),
-                    profile: PROFILES[i],
+                    profile: PROFILES[0],
                     identity: identity.clone(),
                     display: (1920, 1080),
                     advertise: true,
                 };
                 match Receiver::start(config, Arc::new(Link(app.clone()))) {
                     Ok(r) => {
-                        app.log(&format!("mode {} on port {}", PROFILES[i].name, r.port()));
+                        app.log(&format!("receiving on port {}", r.port()));
                         app.port.store(r.port(), Relaxed);
                         receiver = Some(r);
                         app.edit(|m| m.screen = Screen::Ready);
@@ -448,6 +454,10 @@ pub fn control(app: Arc<App>, queue: mpsc::Receiver<Command>) {
                 if quiet && lock(&app.model).search_heard {
                     app.edit(|m| m.search_heard = false);
                 }
+                let left = lock(&app.reached).is_none_or(|t| t.elapsed() > SEARCH_SHOWN);
+                if left && lock(&app.model).reached {
+                    app.edit(|m| m.reached = false);
+                }
             }
         }
     }
@@ -469,7 +479,11 @@ impl Host for Link {
         match event {
             Event::Log(t) => app.log(&t),
             Event::SearchHeard => app.search_heard(),
-            Event::PeerConnected { peer } => app.log(&format!("connection over {}", describe(peer))),
+            Event::PeerConnected { peer } => {
+                app.log(&format!("connection over {}", describe(peer)));
+                *lock(&app.reached) = Some(Instant::now());
+                app.edit(|m| m.reached = true);
+            }
             Event::ShowCode { code } => {
                 app.log("showing a pairing code");
                 *lock(&app.code_since) = Some(Instant::now());
@@ -518,8 +532,7 @@ impl Host for Link {
                 }
             }
             Event::ProprietaryAuthRequested { what, .. } => {
-                let mode = PROFILES[lock(&app.model).settings.profile].name;
-                app.note(Tone::Error, format!("In mode {mode} the iPhone asked for Apple's {what} check, which this app does not imitate. Try another mode in Settings, Connection."));
+                app.note(Tone::Error, format!("The iPhone asked for Apple's {what} check, which this app does not imitate."));
             }
         }
     }

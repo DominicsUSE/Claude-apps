@@ -2,7 +2,6 @@
 //! anywhere.
 
 use crate::settings::{Appearance, Settings};
-use nearglass_airplay::profile::PROFILES;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Screen {
@@ -34,17 +33,11 @@ pub enum Obstacle {
 }
 
 impl Obstacle {
-    pub fn text(self) -> &'static str {
-        match self {
-            Obstacle::NoNetwork => "This computer is not connected to a network. Connect it to the same Wi-Fi network as the iPhone.",
-            Obstacle::PublicNetwork => "Windows treats this network as public, so iPhones cannot see this computer. If it is your own network, set it to Private.",
-            Obstacle::Firewall => "Windows Firewall is hiding this computer from iPhones. Allowing Nearglass on private networks needs an administrator's permission.",
-        }
-    }
 
     fn fix(self) -> &'static str {
         match self {
-            Obstacle::NoNetwork | Obstacle::PublicNetwork => "Open network settings",
+            Obstacle::NoNetwork => "Open network settings",
+            Obstacle::PublicNetwork => "Make it private",
             Obstacle::Firewall => "Allow through firewall",
         }
     }
@@ -99,7 +92,6 @@ pub enum Action {
     CloseSettings,
     Show(Section),
     Toggle(Switch),
-    Profile(usize),
     Look(Appearance),
     Forget(usize),
     ForgetAll,
@@ -123,7 +115,11 @@ pub struct Model {
     /// `None` until Windows has been asked for the first time.
     pub network: Option<Result<(), Obstacle>>,
     /// Another device looked for AirPlay receivers a moment ago.
+    /// Name and id of the public network behind [`Obstacle::PublicNetwork`].
+    pub public_network: Option<(String, String)>,
     pub search_heard: bool,
+    /// An iPhone opened a connection a moment ago. Tells a blocked network from a later problem.
+    pub reached: bool,
     pub settings: Settings,
     pub open_with_windows: bool,
     pub phones: Vec<PhoneRow>,
@@ -141,7 +137,9 @@ impl Model {
             computer,
             note: None,
             network: None,
+            public_network: None,
             search_heard: false,
+            reached: false,
             settings,
             open_with_windows: false,
             phones: Vec::new(),
@@ -150,6 +148,15 @@ impl Model {
             hover: None,
             focus: None,
         }
+    }
+
+    pub fn obstacle_text(&self) -> Option<String> {
+        let name = self.public_network.as_ref().map_or("this network", |n| &n.0);
+        Some(match self.obstacle()? {
+            Obstacle::NoNetwork => "This computer is not connected to a network. Connect it to the same Wi-Fi network as the iPhone.".into(),
+            Obstacle::PublicNetwork => format!("Windows treats \u{201c}{name}\u{201d} as public, so iPhones may not get through. If it is your own network or hotspot, make it private."),
+            Obstacle::Firewall => "Windows Firewall is hiding this computer from iPhones. Allowing Nearglass on private networks needs an administrator's permission.".into(),
+        })
     }
 
     pub fn obstacle(&self) -> Option<Obstacle> {
@@ -323,21 +330,21 @@ pub fn buttons(model: &Model, w: f32, h: f32) -> Vec<Button> {
     let x = left(w);
     let row = |y: f32| Rect::new(x, message_top(h) + y, 120.0, 36.0);
     let start = |r: Rect| Button::new(Action::Start, Rect { w: 160.0, ..r }, "Start mirroring", Style::Primary);
-    let fix = |x: f32, y: f32| {
-        model.obstacle().map(|o| Button::new(Action::Fix, Rect::new(x, y, 190.0, 34.0), o.fix(), Style::Plain))
+    let fix = |x: f32, y: f32, style: Style| {
+        model.obstacle().map(|o| Button::new(Action::Fix, Rect::new(x, y, 190.0, 34.0), o.fix(), style))
     };
     let mut all = Vec::new();
     match &model.screen {
         Screen::Welcome => {
             let top = welcome_top(h);
             all.push(start(Rect::new(x, top + WELCOME_BUTTON, 160.0, 40.0)));
-            all.extend(fix(x, top + WELCOME_NOTE + 56.0));
+            all.extend(fix(x, top + WELCOME_NOTE + 56.0, Style::Plain));
         }
         Screen::Off => all.push(start(row(136.0))),
         Screen::Ready => {
             let (x, top, _) = ready_layout(w, h);
             if model.note.is_none() {
-                all.extend(fix(x, top + READY_NOTE + 64.0));
+                all.extend(fix(x, top + READY_NOTE + 64.0, Style::Primary));
             }
         }
         Screen::Ask(_) => {
@@ -428,17 +435,11 @@ pub fn settings_page(model: &Model, w: f32, h: f32) -> (Vec<Label>, Vec<Button>)
                 "When off, this computer is invisible and accepts nothing",
             );
             p.note(20.0, &format!("Shown on the iPhone as \u{201c}{}\u{201d}", model.computer));
-            if let Some(o) = model.obstacle() {
-                p.label(38.0, o.text(), TextStyle::Warning);
+            if let (Some(o), Some(text)) = (model.obstacle(), model.obstacle_text()) {
+                p.label(54.0, &text, TextStyle::Warning);
                 p.row(&[(Action::Fix, o.fix(), 190.0)]);
             } else if model.network.is_some() {
                 p.note(20.0, "Windows Firewall lets iPhones reach this computer.");
-            }
-            p.y += 8.0;
-            p.label(24.0, "Connection mode", TextStyle::Strong);
-            for (i, m) in PROFILES.iter().enumerate() {
-                let label = format!("{}   {}", m.name, m.summary);
-                p.choice(Action::Profile(i), &label, i == model.settings.profile);
             }
         }
         Section::Video => {
@@ -474,9 +475,8 @@ pub fn settings_page(model: &Model, w: f32, h: f32) -> (Vec<Label>, Vec<Button>)
         }
         Section::Privacy => {
             p.note(58.0, "The picture travels directly from the iPhone to this computer. It is never recorded, saved or sent anywhere else, and Nearglass makes no internet connections.");
-            p.label(24.0, "Remembered iPhones", TextStyle::Strong);
-            if model.phones.is_empty() {
-                p.note(40.0, "None. An iPhone is remembered after its code was entered, in the connection mode that asks for one.");
+            if !model.phones.is_empty() {
+                p.label(24.0, "Remembered iPhones", TextStyle::Strong);
             }
             let room = ((h - 24.0 - 130.0 - p.y) / 44.0).max(1.0) as usize;
             for (i, phone) in model.phones.iter().take(room).enumerate() {
@@ -500,10 +500,7 @@ pub fn settings_page(model: &Model, w: f32, h: f32) -> (Vec<Label>, Vec<Button>)
             } else {
                 p.row(&[(Action::ForgetAll, "Forget all", 100.0), (Action::ClearLog, "Clear log", 100.0)]);
             }
-            p.note(
-                40.0,
-                "A forgotten iPhone needs a new code next time. The log holds only the technical steps of this run.",
-            );
+            p.note(40.0, "The log holds only the technical steps of this run.");
         }
     }
     if let Some((tone, text)) = &model.note {

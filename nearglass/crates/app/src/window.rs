@@ -296,17 +296,21 @@ fn perform(window: HWND, app: &App, action: Action) {
             app.change(|s| s.welcomed = true);
             app.command(Command::Start);
         }
-        Action::Profile(i) => {
-            app.change(|s| s.profile = i);
-            if app.model.lock().unwrap().receiving() {
-                app.edit(|m| m.note = None);
-                app.command(Command::Start);
-            }
-        }
         Action::Fix => {
-            let obstacle = app.model.lock().unwrap().obstacle();
+            let (obstacle, network) = {
+                let m = app.model.lock().unwrap();
+                (m.obstacle(), m.public_network.as_ref().map(|n| n.1.clone()))
+            };
             // Windows waits for the permission dialog, and this window has to stay alive meanwhile.
-            std::thread::spawn(move || obstacle.map(shell::fix));
+            std::thread::spawn(move || {
+                let failed = obstacle.is_some_and(|o| !shell::fix(o, network));
+                if let Some(app) = APP.get().filter(|_| failed) {
+                    app.note(
+                        Tone::Error,
+                        "Windows did not make the change. Try again and choose Yes when Windows asks for permission.",
+                    );
+                }
+            });
         }
         Action::OpenSettings => app.edit(|m| {
             m.section = Some(model::Section::General);

@@ -1,4 +1,4 @@
-; Built with Inno Setup 6: ISCC /DVersion=0.9.1 installer\nearglass.iss
+; Built with Inno Setup 6: ISCC /DVersion=0.9.2 installer\nearglass.iss
 #ifndef Version
   #error Pass the version with /DVersion=
 #endif

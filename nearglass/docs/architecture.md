@@ -13,7 +13,7 @@ iPhones can protect a mirroring stream in two ways.
 
 The project brief forbids bypassing Apple's authentication, so Nearglass uses the second route only. It never claims FairPlay or MFi support in what it advertises, and it refuses both if asked. We found no Apple SDK or licence for a software receiver on Windows. Apple's own pages could not be opened to confirm that.
 
-Evidence that the route is real: [airplaydroid](https://github.com/AvianJay/airplaydroid) reports mirroring from Android to an Apple TV this way without touching FairPlay, and its capture of an iPhone shows the same pairing. The open question was whether an iPhone does this with a receiver that has no Apple certification. In the first trial, on 27 December 2026, an iPhone listed the PC and showed its live screen. The four connection modes advertise different abilities, because iPhones may differ in what they accept.
+Evidence that the route is real: [airplaydroid](https://github.com/AvianJay/airplaydroid) reports mirroring from Android to an Apple TV this way without touching FairPlay, and its capture of an iPhone shows the same pairing. The open question was whether an iPhone does this with a receiver that has no Apple certification. In the first trial, on 27 December 2026, an iPhone listed the PC and showed its live screen. The four connection modes advertise different abilities, because iPhones may differ in what they accept. The app offers no choice and uses mode A, the one that has worked.
 
 ## Parts
 
@@ -55,7 +55,8 @@ TCP -> decrypt in place -> Media Foundation (GPU) -> newest-picture slot -> Dire
 - One session at a time. Another phone cannot take over a running one.
 - Header, body, frame and connection counts are all limited. Damaged input ends that session, not the app.
 - Only iPhones that entered a code can be remembered, because only they can prove who they are. The settings list them, and forgetting one deletes its key.
-- The app has no administrator rights. The installer, the uninstaller and the button **Allow through firewall** ask for them, for one firewall rule: incoming, this program only, private networks only, local subnet only.
+- The app has no administrator rights. The installer, the uninstaller and the buttons **Allow through firewall** and **Make it private** ask for them. The firewall rule is for incoming connections to this program, on private networks, from the local subnet.
+- Windows can report the firewall as open on a public network where nothing gets through. A public network therefore counts as an obstacle until an iPhone has made contact.
 - Nothing listens until the person starts receiving, and switching it off closes every port.
 - The advertised hardware address is random, not the PC's own.
 

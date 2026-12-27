@@ -148,6 +148,16 @@ if ($env:CI) {
     Check 'app notices the firewall opening' $true
   }
 
+  # A network that Windows calls public, as a new phone hotspot is, and the button that changes it.
+  Get-NetConnectionProfile | Set-NetConnectionProfile -NetworkCategory Public
+  Start-Sleep 7; (Shot '2-public').Dispose()
+  Check 'the app says that a public network is in the way' ([Win]::Title($w) -eq 'Nearglass' -and ((Read-Log) -split "`n" -match 'firewall lets')[-1] -match 'networks: 0 private')
+  Click 223 447
+  $null = Wait-For 'the button makes the network private' { -not (Get-NetConnectionProfile | Where-Object NetworkCategory -eq Public) } 20
+  Start-Sleep 7; (Shot '2-public-fixed').Dispose()
+  $rules = Rules
+  Check 'one click opens the way' (-not (Get-NetConnectionProfile | Where-Object NetworkCategory -eq Public) -and $rules.Count -eq 1 -and ((Read-Log) -split "`n" -match 'firewall lets')[-1] -match 'find: true, connect: true; networks: [1-9]\d* private, 0 public')
+
   # Every settings page in both themes.
   Open-Settings
   foreach ($name in $sections.Keys) { Section $name; (Shot "s-$name-dark").Dispose() }
@@ -290,15 +300,6 @@ if ($env:CI) {
   [Win]::SetWindowPos($w, [IntPtr](-1), 0, 0, 0, 0, 3) | Out-Null
 }
 
-# The code screen, reached the way iOS reaches it.
-Open-Settings; Section connection; Click 400 264
-$null = Wait-For 'mode B starts' { (Read-Log) -match 'mode B on port' }
-Key 0x1B
-$t = New-Object Net.Sockets.TcpClient '127.0.0.1', (Port)
-$q = [Text.Encoding]::ASCII.GetBytes("POST /pair-pin-start RTSP/1.0`r`nCSeq: 1`r`n`r`n"); $t.GetStream().Write($q, 0, $q.Length)
-$null = Wait-For 'code screen' { (Read-Log) -match 'showing a pairing code' }
-Start-Sleep -Milliseconds 400; (Shot '8-code').Dispose(); $t.Dispose()
-
 [Win]::SetWindowPos($w, [IntPtr](-1), 20, 20, 300, 300, 0) | Out-Null; Start-Sleep -Milliseconds 400
 (Shot '9-smallest').Dispose()
 Click 402 578; (Shot '9-smallest-settings').Dispose(); Key 0x1B
@@ -311,7 +312,7 @@ $decoded = [regex]::Matches($text, 'Skipped for a newer frame: (\d+) of (\d+)')
 Check 'every session decoded frames' ($decoded.Count -eq $(if ($env:CI) { 11 } else { 10 }) -and -not ($decoded | Where-Object { [int]$_.Groups[2].Value -lt 100 })) "$($decoded.Count) sessions"
 Check 'decoder holds no frames back' ($text -notmatch 'Held inside decoder: [1-9]')
 Check 'nothing failed while drawing or decoding' ($text -notmatch 'drawing failed|decoder stopped|unavailable')
-Check 'remembers its place and mode' ((Saved) -match 'window=20,20,' -and (Saved) -match 'profile=1')
+Check 'remembers its place' ((Saved) -match 'window=20,20,')
 Copy-Item $log "$Shots\log.txt"
 "`n--- log ---`n$($text.Substring(0, [Math]::Min(6000, $text.Length)))"
 if ($failures) { throw "$($failures.Count) checks failed: $($failures -join '; ')" }
