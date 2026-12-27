@@ -59,14 +59,14 @@ function Theme([int]$light) {
   if ($script:w) { [Win]::SendMessageW($script:w, 0x1A, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 400 }
 }
 function Port { [int]([regex]::Matches((Read-Log), 'on port (\d+)') | Select-Object -Last 1).Groups[1].Value }
-# How many of 40 screen captures show the toolbar only partly drawn.
+# How many of 150 screen captures show the toolbar only partly drawn.
 function Torn {
   $r = New-Object Win+R; [Win]::GetWindowRect($script:w, [ref]$r) | Out-Null
   $b = New-Object Drawing.Bitmap 1, 38; $g = [Drawing.Graphics]::FromImage($b); $torn = 0
-  foreach ($i in 1..40) {
+  foreach ($i in 1..150) {
     $g.CopyFromScreen($r.L + 300, $r.T + 34, 0, 0, $b.Size)
     if (0..37 | Where-Object { $b.GetPixel(0, $_).ToArgb() -ne [Drawing.Color]::FromArgb(0x23, 0x26, 0x29).ToArgb() }) { $torn++ }
-    Start-Sleep -Milliseconds 37
+    Start-Sleep -Milliseconds 23
   }
   $g.Dispose(); $b.Dispose(); $torn
 }
@@ -80,25 +80,6 @@ function Open-Session($seconds) {
 }
 
 Theme 0
-# Temporary: which swap chain settings avoid half-drawn frames.
-foreach ($trial in '2,0', '3,0', '2,1', '3,1') {
-  $env:NEARGLASS_TRIAL = $trial
-  Remove-Item $log -ErrorAction SilentlyContinue
-  $app = Start-Process "$Bin\nearglass.exe" -PassThru; $null = $app.Handle
-  $null = Wait-For 'window opens' { $script:w = [Win]::FindWindowW('NearglassWindow', [IntPtr]::Zero); $script:w -ne [IntPtr]::Zero }
-  $null = Wait-For 'receiver starts' { (Read-Log) -match 'on port \d+' }
-  [Win]::SetWindowPos($w, [IntPtr](-1), 20, 20, 0, 0, 1) | Out-Null
-  $p = Open-Session 6
-  Key 0x09; Start-Sleep -Milliseconds 200; Key 0x0D
-  $null = Wait-For 'picture appears' { [Win]::Title($script:w) -like 'Test iPhone*' }
-  Start-Sleep -Milliseconds 500
-  Write-Host "trial ${trial}: $(Torn) of 40 torn"
-  $p.WaitForExit(20000) | Out-Null
-  $null = Wait-For 'trial ends' { (Read-Log) -match 'Phone to displayed' }
-  Read-Log | Select-String -AllMatches '(Frames shown|Skipped|Received to|Phone to displayed).*' | ForEach-Object { $_.Matches.Value } | Write-Host
-  [Win]::PostMessageW($w, 0x10, [IntPtr]0, [IntPtr]0) | Out-Null; $app.WaitForExit(8000) | Out-Null
-}
-$env:NEARGLASS_TRIAL = $null; $script:w = $null
 Remove-Item $log -ErrorAction SilentlyContinue
 $started = Get-Date
 $app = Start-Process "$Bin\nearglass.exe" -PassThru
@@ -123,17 +104,25 @@ Key 0x1B; $p.WaitForExit(15000) | Out-Null
 Check 'declined phone is turned away' ($p.ExitCode -ne 0 -and (Read-Log) -notmatch 'first picture')
 
 # A full session: picture, rotation, statistics, full screen.
-$p = Open-Session 14
+$p = Open-Session 24
 Key 0x09; Start-Sleep -Milliseconds 200; Key 0x0D
 $null = Wait-For 'picture appears' { [Win]::Title($script:w) -like 'Test iPhone*' }
 Start-Sleep -Milliseconds 700
 $shot = Shot '4-portrait'
-$colours = @{}
-for ($x = 0; $x -lt $shot.Width; $x += 6) { for ($y = 90; $y -lt $shot.Height; $y += 6) { $colours[$shot.GetPixel($x, $y).ToArgb()] = 1 } }
-Check 'the window shows a picture' ($colours.Count -gt 200) "$($colours.Count) colours"
+# The clip is six bars of pure colour. Compression moves each a little.
+$found = @{}
+for ($x = 0; $x -lt $shot.Width; $x += 6) {
+  $c = $shot.GetPixel($x, 340)
+  $key = -join ($c.R, $c.G, $c.B | ForEach-Object { if ($_ -gt 245) { '1' } elseif ($_ -lt 10) { '0' } else { '-' } })
+  $found[$key] = 1
+}
+$bars = '100', '010', '110', '001', '101', '011' | Where-Object { $found[$_] }
+Check 'the picture has its six colours' ($bars.Count -eq 6) "$($bars -join ' ')"
 $shot.Dispose()
 Start-Sleep -Milliseconds 1700
 (Shot '5-landscape').Dispose()
+$torn = Torn
+Check 'frames are fully drawn' ($torn -le 3) "$torn of 150 captures incomplete"
 Key 0x72; Start-Sleep -Milliseconds 1200; (Shot '6-statistics').Dispose(); Key 0x72
 Key 0x7A; Start-Sleep -Milliseconds 900
 $r = New-Object Win+R; [Win]::GetWindowRect($w, [ref]$r) | Out-Null

@@ -69,17 +69,6 @@ impl Device {
     }
 }
 
-/// Temporary, to compare settings on the test machines: buffers and present interval.
-fn trial() -> (u32, u32) {
-    static T: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
-    *T.get_or_init(|| match std::env::var("NEARGLASS_TRIAL").as_deref() {
-        Ok("3,0") => (3, 0),
-        Ok("2,1") => (2, 1),
-        Ok("3,1") => (3, 1),
-        _ => (2, 0),
-    })
-}
-
 pub struct Swapchain {
     chain: IDXGISwapChain2,
     ready: HANDLE,
@@ -95,7 +84,9 @@ impl Swapchain {
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            BufferCount: trial().0,
+            // With two, drawing often had to reuse the buffer Windows was still showing. That cost
+            // up to a refresh of delay and let half-drawn frames through. See docs/architecture.md.
+            BufferCount: 3,
             Scaling: DXGI_SCALING_NONE,
             SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
             Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
@@ -155,7 +146,7 @@ impl Swapchain {
     /// Interval 0 on a flip-model window does not tear: Windows shows the newest complete frame
     /// at the next refresh and never lines them up.
     pub fn present(&self) -> Result<()> {
-        unsafe { self.chain.Present(trial().1, DXGI_PRESENT(0)).ok() }
+        unsafe { self.chain.Present(0, DXGI_PRESENT(0)).ok() }
     }
 }
 

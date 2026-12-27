@@ -35,6 +35,14 @@ TCP -> decrypt in place -> Media Foundation (GPU) -> newest-picture slot -> Dire
 - **No queue before the decoder.** Each H.264 frame depends on the last, so none can be dropped there. If the PC falls behind, the TCP window closes and the phone slows down.
 - **One slot after the decoder.** A newer picture replaces an unseen older one, and the replacement is counted.
 - **The picture is chosen after Windows is ready for it**, using the swap chain's waitable object with a latency of one frame.
+- **Three swap chain buffers, shown without waiting for a refresh.** Measured on two test machines without a graphics card:
+
+  | Buffers, interval | Received to handed over, p95 | Frames skipped of 480 | Captures half drawn of 40 |
+  | --- | --- | --- | --- |
+  | 2, 0 | 17.0 and 20.7 ms | 18 and 74 | 1 and 6 |
+  | **3, 0** | **5.6 and 6.6 ms** | **0 and 0** | **0 and 1** |
+  | 2, 1 | 20.7 and 22.0 ms | 29 and 142 | 0 and 0 |
+  | 3, 1 | 20.5 and 21.7 ms | 23 and 156 | 0 and 0 |
 - The decoder runs in low-latency mode. The processor takes over when the graphics card cannot decode H.264.
 
 ## Security
