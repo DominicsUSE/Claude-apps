@@ -13,6 +13,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int t, uint f);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowTextW(h, s, 200); return s.ToString(); }
 }
@@ -54,9 +55,21 @@ function Theme([int]$light) {
   $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
   New-Item $k -Force -ErrorAction SilentlyContinue | Out-Null
   Set-ItemProperty $k AppsUseLightTheme $light -Type DWord
-  if ($script:w) { [Win]::PostMessageW($script:w, 0x1A, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 400 }
+  # Sent, not posted: Windows refuses to post WM_SETTINGCHANGE.
+  if ($script:w) { [Win]::SendMessageW($script:w, 0x1A, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 400 }
 }
 function Port { [int]([regex]::Matches((Read-Log), 'on port (\d+)') | Select-Object -Last 1).Groups[1].Value }
+# How many of 40 screen captures show the toolbar only partly drawn.
+function Torn {
+  $r = New-Object Win+R; [Win]::GetWindowRect($script:w, [ref]$r) | Out-Null
+  $b = New-Object Drawing.Bitmap 1, 38; $g = [Drawing.Graphics]::FromImage($b); $torn = 0
+  foreach ($i in 1..40) {
+    $g.CopyFromScreen($r.L + 300, $r.T + 34, 0, 0, $b.Size)
+    if (0..37 | Where-Object { $b.GetPixel(0, $_).ToArgb() -ne [Drawing.Color]::FromArgb(0x23, 0x26, 0x29).ToArgb() }) { $torn++ }
+    Start-Sleep -Milliseconds 37
+  }
+  $g.Dispose(); $b.Dispose(); $torn
+}
 function Open-Session($seconds) {
   $p = Start-Process "$Bin\nearglass-testsender.exe" "127.0.0.1:$(Port) $seconds" -PassThru -NoNewWindow
   $null = $p.Handle
@@ -67,6 +80,25 @@ function Open-Session($seconds) {
 }
 
 Theme 0
+# Temporary: which swap chain settings avoid half-drawn frames.
+foreach ($trial in '2,0', '3,0', '2,1', '3,1') {
+  $env:NEARGLASS_TRIAL = $trial
+  Remove-Item $log -ErrorAction SilentlyContinue
+  $app = Start-Process "$Bin\nearglass.exe" -PassThru; $null = $app.Handle
+  $null = Wait-For 'window opens' { $script:w = [Win]::FindWindowW('NearglassWindow', [IntPtr]::Zero); $script:w -ne [IntPtr]::Zero }
+  $null = Wait-For 'receiver starts' { (Read-Log) -match 'on port \d+' }
+  [Win]::SetWindowPos($w, [IntPtr](-1), 20, 20, 0, 0, 1) | Out-Null
+  $p = Open-Session 6
+  Key 0x09; Start-Sleep -Milliseconds 200; Key 0x0D
+  $null = Wait-For 'picture appears' { [Win]::Title($script:w) -like 'Test iPhone*' }
+  Start-Sleep -Milliseconds 500
+  Write-Host "trial ${trial}: $(Torn) of 40 torn"
+  $p.WaitForExit(20000) | Out-Null
+  $null = Wait-For 'trial ends' { (Read-Log) -match 'Phone to displayed' }
+  Read-Log | Select-String -AllMatches '(Frames shown|Skipped|Received to|Phone to displayed).*' | ForEach-Object { $_.Matches.Value } | Write-Host
+  [Win]::PostMessageW($w, 0x10, [IntPtr]0, [IntPtr]0) | Out-Null; $app.WaitForExit(8000) | Out-Null
+}
+$env:NEARGLASS_TRIAL = $null; $script:w = $null
 Remove-Item $log -ErrorAction SilentlyContinue
 $started = Get-Date
 $app = Start-Process "$Bin\nearglass.exe" -PassThru
@@ -76,7 +108,9 @@ $null = Wait-For 'receiver starts' { (Read-Log) -match 'on port \d+' }
 [Win]::SetWindowPos($w, [IntPtr](-1), 20, 20, 0, 0, 1) | Out-Null   # keep in front for screenshots
 Start-Sleep 1
 (Shot '1-ready-dark').Dispose()
-Theme 1; (Shot '2-ready-light').Dispose(); Theme 0
+Theme 1; $light = Shot '2-ready-light'
+Check 'follows the light theme' ($light.GetPixel(100, 100).GetBrightness() -gt 0.8)
+$light.Dispose(); Theme 0
 
 $before = (Get-Process -Id $app.Id).TotalProcessorTime; Start-Sleep 8
 $idle = ((Get-Process -Id $app.Id).TotalProcessorTime - $before).TotalMilliseconds / 80
