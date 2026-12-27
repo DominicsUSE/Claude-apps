@@ -27,7 +27,7 @@
 
 Windows Server test machines, 886 x 1920 at 60 frames per second from the test sender on the same computer, decoded and drawn by the processor. There is no Wi-Fi and no iPhone in these numbers, so they do not describe real use. Taken from one 4-minute session of 14,520 frames.
 
-| p50 / p95 / p99 | Server 2022 | Server 2025 |
+| p50 / p95 / p99, in ms | Server 2022 | Server 2025 |
 | --- | --- | --- |
 | Decoding | 4.7 / 5.6 / 7.0 | 4.4 / 5.0 / 5.4 |
 | Drawing | 1.0 / 1.5 / 1.7 | 1.3 / 1.5 / 1.7 |
