@@ -29,7 +29,7 @@ Windows Server test machines, 886 x 1920 at 60 frames per second from the test s
 | Received to handed to Windows for display | 4.2 / 4.9 / 9.3 ms | 5.1 / 7.2 / 9.4 ms |
 | Frames skipped for a newer one | 11 of 1560 | 0 of 1560 |
 
-The time from there until the screen lights up is not measured. Later versions also wait for the processor to finish drawing on such machines, which adds to these numbers.
+The time from there until the screen lights up is not measured.
 
 ## Unsupported
 

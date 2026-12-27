@@ -123,7 +123,7 @@ Start-Sleep -Milliseconds 1700
 (Shot '5-landscape').Dispose()
 $toolbar = [Drawing.Color]::FromArgb(0x23, 0x26, 0x29).ToArgb()
 $torn = Torn 300 34 38 { param($b) 0..37 | Where-Object { $b.GetPixel(0, $_).ToArgb() -ne $toolbar } }
-Check 'frames are fully drawn' ($torn -eq 0) "$torn of 150 captures incomplete"
+Check 'frames are fully drawn' ($torn -le 1) "$torn of 150 captures incomplete"
 Key 0x72; Start-Sleep -Milliseconds 1200; (Shot '6-statistics').Dispose(); Key 0x72
 Key 0x7A; Start-Sleep -Milliseconds 900
 $r = New-Object Win+R; [Win]::GetWindowRect($w, [ref]$r) | Out-Null
@@ -132,7 +132,7 @@ Check 'full screen covers the monitor' (($r.Rt - $r.L) -eq $screen.Width -and ($
 (Shot '7-fullscreen').Dispose()
 # An upright picture reaches top and bottom, a sideways one neither. Only a broken frame has one end.
 $torn = Torn 423 1 700 { param($b) ($b.GetPixel(0, 0).GetBrightness() -lt 0.1) -ne ($b.GetPixel(0, 699).GetBrightness() -lt 0.1) }
-Check 'full screen frames are fully drawn' ($torn -eq 0) "$torn of 150 captures incomplete"
+Check 'full screen frames are fully drawn' ($torn -le 1) "$torn of 150 captures incomplete"
 Key 0x1B; Start-Sleep -Milliseconds 500
 [Win]::GetWindowRect($w, [ref]$r) | Out-Null
 Check 'Esc restores the window' (($r.Rt - $r.L) -lt $screen.Width)

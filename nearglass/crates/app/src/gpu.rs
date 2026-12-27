@@ -3,8 +3,7 @@
 use crate::decoder::{Picture, Pixels};
 use crate::model::Rect;
 use std::mem::size_of;
-use std::time::{Duration, Instant};
-use windows::core::{s, Interface, Result, BOOL, PCSTR};
+use windows::core::{s, Interface, Result, PCSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::*;
@@ -20,8 +19,8 @@ pub struct Device {
     pub adapter: String,
     /// The graphics card can decode H.264 itself.
     pub decodes_h264: bool,
-    /// Set when there is no graphics card and Windows draws with the processor.
-    finished: Option<ID3D11Query>,
+    /// There is no graphics card, so Windows draws with the processor.
+    software: bool,
 }
 
 impl Device {
@@ -69,30 +68,8 @@ impl Device {
                 .is_ok_and(|b| b.as_bool())
         });
         // Microsoft Basic Render Driver.
-        let mut finished = None;
-        if (desc.VendorId, desc.DeviceId) == (0x1414, 0x8c) {
-            let event = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
-            unsafe { d3d.CreateQuery(&event, Some(&mut finished))? };
-        }
-        Ok(Self { d3d, context, adapter: name.trim_end_matches('\0').into(), decodes_h264, finished })
-    }
-}
-
-impl Device {
-    /// A graphics card makes the desktop wait until a frame is complete. The software renderer
-    /// does not, and Windows would show frames that are still being drawn.
-    fn finish_drawing(&self) {
-        let Some(query) = &self.finished else { return };
-        let (mut done, began) = (BOOL(0), Instant::now());
-        unsafe {
-            self.context.End(query);
-            while !done.as_bool() && began.elapsed() < Duration::from_millis(100) {
-                if self.context.GetData(query, Some((&raw mut done).cast()), size_of::<BOOL>() as u32, 0).is_err() {
-                    return; // presenting reports what is wrong with the device
-                }
-                std::thread::yield_now();
-            }
-        }
+        let software = (desc.VendorId, desc.DeviceId) == (0x1414, 0x8c);
+        Ok(Self { d3d, context, adapter: name.trim_end_matches('\0').into(), decodes_h264, software })
     }
 }
 
@@ -111,9 +88,10 @@ impl Swapchain {
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-            // With two, drawing often had to reuse the buffer Windows was still showing. That cost
-            // up to a refresh of delay and let half-drawn frames through. See docs/architecture.md.
-            BufferCount: 3,
+            // With two, drawing often had to reuse the buffer Windows was still showing. See
+            // docs/architecture.md. The software renderer does not even wait for Windows to stop
+            // reading a buffer, so there it takes longer until one is used again.
+            BufferCount: if device.software { 6 } else { 3 },
             Scaling: DXGI_SCALING_NONE,
             SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
             Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
@@ -172,8 +150,7 @@ impl Swapchain {
 
     /// Interval 0 on a flip-model window does not tear: Windows shows the newest complete frame
     /// at the next refresh and never lines them up.
-    pub fn present(&self, device: &Device) -> Result<()> {
-        device.finish_drawing();
+    pub fn present(&self) -> Result<()> {
         unsafe { self.chain.Present(0, DXGI_PRESENT(0)).ok() }
     }
 }

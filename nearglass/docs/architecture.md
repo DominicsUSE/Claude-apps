@@ -43,6 +43,8 @@ TCP -> decrypt in place -> Media Foundation (GPU) -> newest-picture slot -> Dire
   | **3, 0** | **5.6 and 6.6 ms** | **0 and 0** | **0 and 1** |
   | 2, 1 | 20.7 and 22.0 ms | 29 and 142 | 0 and 0 |
   | 3, 1 | 20.5 and 21.7 ms | 23 and 156 | 0 and 0 |
+
+  Machines without a graphics card get six buffers, because the software renderer may draw into one that Windows is still reading. Waiting for each frame to finish drawing was tried instead: it raised the median from about 5 to 13 ms and did not help.
 - The decoder runs in low-latency mode. The processor takes over when the graphics card cannot decode H.264.
 
 ## Security
