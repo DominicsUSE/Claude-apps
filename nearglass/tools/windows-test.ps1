@@ -287,7 +287,7 @@ Click 402 578; (Shot '9-smallest-settings').Dispose(); Key 0x1B
 Check 'closes cleanly' ($app.WaitForExit(8000) -and $app.ExitCode -eq 0) "exit $($app.ExitCode)"
 $text = Read-Log
 $decoded = [regex]::Matches($text, 'Skipped for a newer frame: (\d+) of (\d+)')
-Check 'every session decoded frames' ($decoded.Count -eq 9 -and -not ($decoded | Where-Object { [int]$_.Groups[2].Value -lt 100 }))
+Check 'every session decoded frames' ($decoded.Count -eq $(if ($env:CI) { 10 } else { 9 }) -and -not ($decoded | Where-Object { [int]$_.Groups[2].Value -lt 100 })) "$($decoded.Count) sessions"
 Check 'decoder holds no frames back' ($text -notmatch 'Held inside decoder: [1-9]')
 Check 'nothing failed while drawing or decoding' ($text -notmatch 'drawing failed|decoder stopped|unavailable')
 Check 'remembers its place and mode' ((Saved) -match 'window=20,20,' -and (Saved) -match 'profile=1')

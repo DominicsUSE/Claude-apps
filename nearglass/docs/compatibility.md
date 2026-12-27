@@ -25,14 +25,15 @@
 
 ## Measured
 
-Windows Server test machines, 886 x 1920 at 60 frames per second from the test sender on the same computer, decoded and drawn by the processor. There is no Wi-Fi and no iPhone in these numbers, so they do not describe real use. Taken at commit 4bfdeb0.
+Windows Server test machines, 886 x 1920 at 60 frames per second from the test sender on the same computer, decoded and drawn by the processor. There is no Wi-Fi and no iPhone in these numbers, so they do not describe real use. Taken from one 4-minute session of 14,520 frames.
 
 | p50 / p95 / p99 | Server 2022 | Server 2025 |
 | --- | --- | --- |
-| Decoding | 3.3 / 4.0 / 7.9 ms | 4.0 / 5.5 / 8.0 ms |
-| Drawing | 0.8 / 1.0 / 1.3 ms | 0.8 / 1.5 / 2.4 ms |
-| Received to handed to Windows for display | 4.2 / 4.9 / 9.3 ms | 5.1 / 7.2 / 9.4 ms |
-| Frames skipped for a newer one | 11 of 1560 | 0 of 1560 |
+| Decoding | 4.7 / 5.6 / 7.0 | 4.4 / 5.0 / 5.4 |
+| Drawing | 1.0 / 1.5 / 1.7 | 1.3 / 1.5 / 1.7 |
+| Received to handed to Windows for display | 5.9 / 6.8 / 8.2 | 5.8 / 6.4 / 7.6 |
+| Frames skipped for a newer one | 0 of 14,520 | 1 of 14,520 |
+| Memory after 30 s and after 220 s | 40 and 41 MB | 38 and 39 MB |
 
 The time from there until the screen lights up is not measured.
 
