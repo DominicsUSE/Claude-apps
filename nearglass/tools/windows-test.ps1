@@ -59,13 +59,13 @@ function Theme([int]$light) {
   if ($script:w) { [Win]::SendMessageW($script:w, 0x1A, [IntPtr]0, [IntPtr]0) | Out-Null; Start-Sleep -Milliseconds 400 }
 }
 function Port { [int]([regex]::Matches((Read-Log), 'on port (\d+)') | Select-Object -Last 1).Groups[1].Value }
-# How many of 150 screen captures show the toolbar only partly drawn.
-function Torn {
+# How many of 150 captures of one pixel column show a half-drawn frame, as judged by $broken.
+function Torn([int]$x, [int]$y, [int]$height, [scriptblock]$broken) {
   $r = New-Object Win+R; [Win]::GetWindowRect($script:w, [ref]$r) | Out-Null
-  $b = New-Object Drawing.Bitmap 1, 38; $g = [Drawing.Graphics]::FromImage($b); $torn = 0
+  $b = New-Object Drawing.Bitmap 1, $height; $g = [Drawing.Graphics]::FromImage($b); $torn = 0
   foreach ($i in 1..150) {
-    $g.CopyFromScreen($r.L + 300, $r.T + 34, 0, 0, $b.Size)
-    if (0..37 | Where-Object { $b.GetPixel(0, $_).ToArgb() -ne [Drawing.Color]::FromArgb(0x23, 0x26, 0x29).ToArgb() }) { $torn++ }
+    $g.CopyFromScreen($r.L + $x, $r.T + $y, 0, 0, $b.Size)
+    if (& $broken $b) { $torn++ }
     Start-Sleep -Milliseconds 23
   }
   $g.Dispose(); $b.Dispose(); $torn
@@ -104,7 +104,7 @@ Key 0x1B; $p.WaitForExit(15000) | Out-Null
 Check 'declined phone is turned away' ($p.ExitCode -ne 0 -and (Read-Log) -notmatch 'first picture')
 
 # A full session: picture, rotation, statistics, full screen.
-$p = Open-Session 24
+$p = Open-Session 32
 Key 0x09; Start-Sleep -Milliseconds 200; Key 0x0D
 $null = Wait-For 'picture appears' { [Win]::Title($script:w) -like 'Test iPhone*' }
 Start-Sleep -Milliseconds 700
@@ -121,18 +121,22 @@ Check 'the picture has its six colours' ($bars.Count -eq 6) "$($bars -join ' ')"
 $shot.Dispose()
 Start-Sleep -Milliseconds 1700
 (Shot '5-landscape').Dispose()
-$torn = Torn
-Check 'frames are fully drawn' ($torn -le 3) "$torn of 150 captures incomplete"
+$toolbar = [Drawing.Color]::FromArgb(0x23, 0x26, 0x29).ToArgb()
+$torn = Torn 300 34 38 { param($b) 0..37 | Where-Object { $b.GetPixel(0, $_).ToArgb() -ne $toolbar } }
+Check 'frames are fully drawn' ($torn -eq 0) "$torn of 150 captures incomplete"
 Key 0x72; Start-Sleep -Milliseconds 1200; (Shot '6-statistics').Dispose(); Key 0x72
 Key 0x7A; Start-Sleep -Milliseconds 900
 $r = New-Object Win+R; [Win]::GetWindowRect($w, [ref]$r) | Out-Null
 $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 Check 'full screen covers the monitor' (($r.Rt - $r.L) -eq $screen.Width -and ($r.B - $r.T) -eq $screen.Height)
 (Shot '7-fullscreen').Dispose()
+# An upright picture reaches top and bottom, a sideways one neither. Only a broken frame has one end.
+$torn = Torn 423 1 700 { param($b) ($b.GetPixel(0, 0).GetBrightness() -lt 0.1) -ne ($b.GetPixel(0, 699).GetBrightness() -lt 0.1) }
+Check 'full screen frames are fully drawn' ($torn -eq 0) "$torn of 150 captures incomplete"
 Key 0x1B; Start-Sleep -Milliseconds 500
 [Win]::GetWindowRect($w, [ref]$r) | Out-Null
 Check 'Esc restores the window' (($r.Rt - $r.L) -lt $screen.Width)
-$p.WaitForExit(30000) | Out-Null
+$p.WaitForExit(45000) | Out-Null
 Check 'sender finished normally' ($p.ExitCode -eq 0) "exit $($p.ExitCode)"
 $null = Wait-For 'returns to the ready screen' { [Win]::Title($script:w) -eq 'Nearglass' }
 

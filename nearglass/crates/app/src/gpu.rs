@@ -3,7 +3,8 @@
 use crate::decoder::{Picture, Pixels};
 use crate::model::Rect;
 use std::mem::size_of;
-use windows::core::{s, Interface, Result, PCSTR};
+use std::time::{Duration, Instant};
+use windows::core::{s, Interface, Result, BOOL, PCSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::*;
@@ -19,6 +20,8 @@ pub struct Device {
     pub adapter: String,
     /// The graphics card can decode H.264 itself.
     pub decodes_h264: bool,
+    /// Set when there is no graphics card and Windows draws with the processor.
+    finished: Option<ID3D11Query>,
 }
 
 impl Device {
@@ -65,7 +68,31 @@ impl Device {
             v.CheckVideoDecoderFormat(&D3D11_DECODER_PROFILE_H264_VLD_NOFGT, DXGI_FORMAT_NV12)
                 .is_ok_and(|b| b.as_bool())
         });
-        Ok(Self { d3d, context, adapter: name.trim_end_matches('\0').into(), decodes_h264 })
+        // Microsoft Basic Render Driver.
+        let mut finished = None;
+        if (desc.VendorId, desc.DeviceId) == (0x1414, 0x8c) {
+            let event = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
+            unsafe { d3d.CreateQuery(&event, Some(&mut finished))? };
+        }
+        Ok(Self { d3d, context, adapter: name.trim_end_matches('\0').into(), decodes_h264, finished })
+    }
+}
+
+impl Device {
+    /// A graphics card makes the desktop wait until a frame is complete. The software renderer
+    /// does not, and Windows would show frames that are still being drawn.
+    fn finish_drawing(&self) {
+        let Some(query) = &self.finished else { return };
+        let (mut done, began) = (BOOL(0), Instant::now());
+        unsafe {
+            self.context.End(query);
+            while !done.as_bool() && began.elapsed() < Duration::from_millis(100) {
+                if self.context.GetData(query, Some((&raw mut done).cast()), size_of::<BOOL>() as u32, 0).is_err() {
+                    return; // presenting reports what is wrong with the device
+                }
+                std::thread::yield_now();
+            }
+        }
     }
 }
 
@@ -145,7 +172,8 @@ impl Swapchain {
 
     /// Interval 0 on a flip-model window does not tear: Windows shows the newest complete frame
     /// at the next refresh and never lines them up.
-    pub fn present(&self) -> Result<()> {
+    pub fn present(&self, device: &Device) -> Result<()> {
+        device.finish_drawing();
         unsafe { self.chain.Present(0, DXGI_PRESENT(0)).ok() }
     }
 }

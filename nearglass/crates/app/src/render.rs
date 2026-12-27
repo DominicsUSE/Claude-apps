@@ -72,7 +72,7 @@ impl Stage {
             self.painter.draw(&self.chain, &model, &mut stats, &look)?;
         }
         drop(model);
-        self.chain.present()?;
+        self.chain.present(&self.device)?;
 
         if let Some(p) = picture {
             let now = Instant::now();
