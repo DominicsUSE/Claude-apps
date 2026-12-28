@@ -7,9 +7,9 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
-local Board = require(Shared.Board)
 local Courses = require(Shared.Courses)
 local Track = require(Shared.Track)
+local Dummy = require(script.Parent.Dummy)
 local Ride = require(script.Parent.Ride)
 local State = require(script.Parent.State)
 
@@ -150,6 +150,9 @@ local function placeBolt(item: any, cf: CFrame)
 end
 
 local function clear()
+	if ghost then
+		ghost:destroy()
+	end
 	if folder then
 		folder:ClearAllChildren()
 	end
@@ -227,36 +230,12 @@ local function knock(o: any)
 end
 
 local function makeGhost()
-	local m = Board.build({ Board = "Street", Deck = "Glacier" })
-	m.Name = "Ghost"
-	-- A simple rider in frosted glass: clearly not a person you can hit.
-	local base = m.PrimaryPart :: BasePart
-	for _, b in {
-		{ V(0.9, 2.2, 0.9), CFrame.new(0, 2.2, -1.1) * CFrame.Angles(math.rad(-20), 0, 0) },
-		{ V(0.9, 2.2, 0.9), CFrame.new(0, 2.2, 1.1) * CFrame.Angles(math.rad(20), 0, 0) },
-		{ V(1.1, 2.2, 1.9), CFrame.new(0.1, 4.2, -0.2) * CFrame.Angles(0, 0, math.rad(-12)) },
-		{ V(1.2, 1.2, 1.2), CFrame.new(0.3, 5.9, -0.4) },
-		{ V(0.7, 0.7, 2.4), CFrame.new(0.2, 4.7, -1.9) },
-		{ V(0.7, 0.7, 2.4), CFrame.new(0.2, 4.5, 1.6) },
-	} do
-		local p = part(m, b[1], CFrame.identity, rgb(92, 200, 242))
-		local w = Instance.new("Weld")
-		w.Part0, w.Part1, w.C0 = base, p, b[2]
-		w.Parent = p
-		p.Anchored = false
-	end
-	for _, p in m:GetChildren() do
-		if p:IsA("BasePart") and p ~= base then
-			p.Color, p.Material, p.Transparency = rgb(92, 200, 242), M.ForceField, 0.35
-			p.CastShadow = false
-		end
-	end
-	base.Anchored = true
-	m.Parent = folder
-	return m
+	-- Your own rider in frosted glass: clearly you, clearly not a person you can hit.
+	local tint = { rgb(92, 200, 242), M.ForceField, 0.35 }
+	return Dummy.new(State.profile.equipped, State.profile.dyes, { fixed = 1, tint = tint, parent = folder })
 end
 
-local function step()
+local function step(dt: number)
 	if not course then
 		return
 	end
@@ -309,9 +288,11 @@ local function step()
 		local cf = Ride.ghostAt(clock - State.run.startAt)
 		if cf then
 			ghost = ghost or makeGhost()
-			ghost.PrimaryPart.CFrame = cf
+			ghost:ride(cf)
+			local steer, stance = Ride.ghostPose()
+			ghost:pose(stance, steer, 40, dt)
 		elseif ghost then
-			ghost:Destroy()
+			ghost:destroy()
 			ghost = nil
 			Ride.ghost = nil
 		end

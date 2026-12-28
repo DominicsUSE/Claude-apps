@@ -29,6 +29,7 @@ Ride.input = { steer = 0, push = false, brake = false, tuck = false, jump = fals
 Ride.cooldown = 0 -- when the next manual reset is allowed
 Ride.ghost = nil :: any
 Ride.recording = nil :: any
+Ride.won = 0 -- until when to celebrate, on the server's clock
 
 local before = CFrame.identity
 local acc = 0
@@ -126,13 +127,14 @@ function Ride.start(run: any)
 	Ride.board = before
 	Ride.velocity = Vector3.zero
 	Ride.ghost = if run.mode == "Time" and State.setting("ghost") then ghosts[run.course] else nil
-	Ride.recording = if run.mode == "Time" then { course = run.course, times = {}, frames = {} } else nil
+	Ride.recording = if run.mode == "Time" then { course = run.course, times = {}, frames = {}, steers = {}, stances = {} } else nil
 	recordAt = 0
 	hold(true)
 end
 
--- `ms` is the server's time for the run, when it finished.
-function Ride.finish(ms: number?)
+-- `ms` is the server's time for the run, when it finished. `won` puts their arms up.
+function Ride.finish(ms: number?, won: boolean?)
+	Ride.won = if won then workspace:GetServerTimeNow() + 7 else 0
 	if Ride.phase == "live" then
 		Ride.phase = "done"
 	end
@@ -207,7 +209,7 @@ local function drafting(st: any): boolean
 	return false
 end
 
-local STATES = { roll = 0, push = 1, tuck = 2, brake = 3, air = 4, bail = 5, idle = 6 }
+local STATES = { roll = 0, push = 1, tuck = 2, brake = 3, air = 4, bail = 5, idle = 6, cheer = 7 }
 local TRICKS = { Kickflip = 1, Shove = 2, Grab = 3, Spin = 4 }
 
 function Ride.stance(): string
@@ -218,6 +220,8 @@ function Ride.stance(): string
 		return "air"
 	elseif Ride.phase == "grid" then
 		return "idle"
+	elseif Ride.phase == "done" then
+		return if workspace:GetServerTimeNow() < Ride.won then "cheer" elseif st.vel.Magnitude < 3 then "idle" else "brake"
 	elseif input.brake then
 		return "brake"
 	elseif input.tuck then
@@ -248,6 +252,8 @@ local function record(t: number)
 		recordAt = t + 0.1
 		table.insert(rec.times, t)
 		table.insert(rec.frames, Ride.board)
+		table.insert(rec.steers, math.floor(Ride.st.steer * 20 + 0.5) / 20)
+		table.insert(rec.stances, Ride.stance())
 	end
 end
 
@@ -265,7 +271,15 @@ function Ride.ghostAt(t: number): CFrame?
 		k += 1
 	end
 	local x = math.clamp((t - g.times[k]) / (g.times[k + 1] - g.times[k]), 0, 1)
+	Ride.ghostAtFrame = k
 	return g.frames[k]:Lerp(g.frames[k + 1], x)
+end
+
+-- How the ghost stood at that moment.
+function Ride.ghostPose(): (number, string)
+	local g, k = Ride.ghost, Ride.ghostAtFrame or 1
+	local stance = g.stances[k] or "roll"
+	return g.steers[k] or 0, if stance == "bail" then "roll" else stance
 end
 
 local function frame(dt: number)

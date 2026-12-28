@@ -2,9 +2,12 @@
 -- Puts characters on boards and takes them off again.
 
 local PhysicsService = game:GetService("PhysicsService")
+local StarterPlayer = game:GetService("StarterPlayer")
 
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Board = require(Shared.Board)
+local Body = require(Shared.Body)
+local Catalog = require(Shared.Catalog)
 
 local Riders = {}
 
@@ -15,6 +18,30 @@ function Riders.setup()
 	PhysicsService:CollisionGroupSetCollidable("Riders", "Riders", false)
 	PhysicsService:CollisionGroupSetCollidable("Riders", "Walkers", false)
 	PhysicsService:CollisionGroupSetCollidable("Walkers", "Walkers", false)
+	-- Everybody spawns as this rig. Before anyone loads, so nobody gets the other kind.
+	local rig = Body.rig()
+	rig.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+	rig.Parent = StarterPlayer
+end
+
+-- Says what somebody is wearing. Clients cut the clothes themselves; the bare limbs are given
+-- the right colours for the moment before that.
+function Riders.dress(player: Player, equipped: { [string]: string }, dyes: { [string]: { number } })
+	local character = player.Character
+	if not character then
+		return
+	end
+	character:SetAttribute("Wear", Catalog.pack(equipped, dyes))
+	local top = Catalog.colors(Catalog.worn(equipped, "Top"), dyes)
+	local legs = Catalog.colors(Catalog.worn(equipped, "Bottom"), dyes)
+	local shoes = Catalog.colors(Catalog.worn(equipped, "Shoes"), dyes)
+	local skin = Catalog.colors(Catalog.worn(equipped, "Skin"), dyes)
+	for name in Body.Limbs do
+		local p = character:FindFirstChild(name) :: BasePart?
+		if p then
+			p.Color = if name:find("Foot") then shoes elseif name:find("Leg") or name == "LowerTorso" then legs elseif name:find("Torso") or name:find("Arm") then top else skin
+		end
+	end
 end
 
 function Riders.root(player: Player): BasePart?
@@ -92,8 +119,8 @@ function Riders.carry(player: Player, equipped: { [string]: string })
 		local weld = Instance.new("Weld")
 		weld.Name = "Mount"
 		weld.Part0, weld.Part1 = torso, base
-		-- Slung diagonally, graphic facing out
-		weld.C0 = CFrame.new(0, 0, torso.Size.Z / 2 + 0.75) * CFrame.Angles(0, 0, math.rad(-32)) * CFrame.Angles(math.rad(-90), 0, 0)
+		-- Slung diagonally, graphic facing out, clear of a hood or a pack
+		weld.C0 = CFrame.new(0, 0.05, if equipped.Back == "Pack" then 1.62 else 1.28) * CFrame.Angles(0, 0, math.rad(-32)) * CFrame.Angles(math.rad(-90), 0, 0)
 		weld.Parent = base
 		board.Parent = character
 	end

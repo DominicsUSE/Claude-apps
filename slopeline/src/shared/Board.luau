@@ -1,26 +1,32 @@
 --!strict
--- Builds a skateboard from catalogue ids. The origin of "Root" is the contact
--- point on the road, -Z is the nose. Used by the server for riders, by the
--- garage preview and by the display racks.
+-- Builds a skateboard from catalogue ids, out of plain parts. The origin of "Root" is the
+-- contact point on the road, -Z is the nose. It carries what it is in the "Look" attribute,
+-- and a client that may make meshes covers it with the detailed one (see Wardrobe).
 
 local Catalog = require(script.Parent.Catalog)
 
 local Board = {}
 
-Board.DeckHeight = 1.06 -- top of the grip tape above the road
+Board.DeckHeight = 0.7 -- top of the grip tape above the road
+Board.Pivot = 0.42 -- the deck leans on its trucks about this height
 
 local GRIP = Color3.fromRGB(30, 31, 35)
-local STEEL = Color3.fromRGB(176, 182, 190)
 
 function Board.build(equipped: { [string]: string }): Model
 	local function pick(slot: string): any
-		local item = Catalog.Items[equipped[slot] or ""]
-		return if item and item.slot == slot then item else Catalog.Items[Catalog.Default[slot]]
+		return Catalog.worn(equipped, slot)
 	end
 	local shape, deck, wheels, trail = pick("Board"), pick("Deck"), pick("Wheels"), pick("Trail")
+	local STEEL = pick("Trucks").color
 
 	local model = Instance.new("Model")
 	model.Name = "Board"
+	local look = {}
+	for _, slot in { "Board", "Deck", "Sticker", "Trucks", "Wheels" } do
+		table.insert(look, pick(slot).id)
+	end
+	model:SetAttribute("Look", table.concat(look, " "))
+	model:AddTag("Board")
 
 	local root = Instance.new("Part")
 	root.Name = "Root"
@@ -96,6 +102,9 @@ function Board.build(equipped: { [string]: string }): Model
 		for a = 0, 3 do
 			add("Ink", Vector3.new(W / 2, 0.04, flat / 4), CFrame.new((a % 2 - 0.5) * W / 2, under, (a - 1.5) * flat / 4), ink, smooth)
 		end
+	else -- the drawn graphics need meshes; here they are a band and two bars
+		add("Ink", Vector3.new(W, 0.04, 0.5), CFrame.new(0, under, 0.3), ink, smooth)
+		add("Ink", Vector3.new(W, 0.04, 0.14), CFrame.new(0, under, -0.2), ink, smooth)
 	end
 	add("Ink", Vector3.new(0.14, 0.03, flat * 0.7), CFrame.new(0, y + thick / 2 + tape + 0.005, 0), deck.base:Lerp(ink, 0.15), smooth)
 
@@ -117,6 +126,10 @@ function Board.build(equipped: { [string]: string }): Model
 			-- A bar across the hub so you can see the wheel turning.
 			add("Hub", Vector3.new(0.4, 0.12, r * 1.3), at, STEEL, Enum.Material.Metal)
 		end
+	end
+
+	if pick("Sticker").stick then
+		add("Sticker", Vector3.new(0.05, W * 0.5, W * 0.5), CFrame.new(0, under - 0.02, -flat * 0.3) * flip, Color3.fromRGB(244, 242, 236), smooth, true)
 	end
 
 	if trail.from then

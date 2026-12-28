@@ -1,0 +1,47 @@
+-- Cuts every item in the catalogue at both levels of detail and checks the geometry is sound:
+--   lune run tests/cloth
+local process = require("@lune/process")
+local G = require("./session")
+local a = G.join("Ada", 101)
+local Tailor, Catalog = a.mod("Tailor"), a.C.require(G.shared.Catalog)
+local fails, n, most = 0, 0, 0
+local seen = {}
+local function check(pieces, what)
+	for _, p in pieces do
+		for level = 0, 1 do
+			local key = p.key .. "#" .. level
+			if seen[key] then continue end
+			seen[key] = true
+			n += 1
+			local ok, s = pcall(p.make, level)
+			local why
+			if not ok then why = tostring(s) else
+				if #s.f == 0 and not p.fine then why = "is empty" end
+				if #s.f / 3 > 20000 or #s.p > 60000 then why = "is too big for one mesh" end
+				for k, v in s.p do
+					if v ~= v or v.Magnitude > 9 then why = "has a broken point " .. tostring(v) break end
+					local m = s.n[k]
+					if m ~= m or math.abs(m.Magnitude - 1) > 0.01 then why = "has a broken normal " .. tostring(m) break end
+				end
+			end
+			if why then fails += 1 print("  FAIL  " .. key .. " " .. why) end
+		end
+	end
+end
+for slot, list in Catalog.BySlot do
+	for _, item in list do
+		local wear = table.clone(Catalog.Default)
+		wear[slot] = item.id
+		check(Tailor.rider(wear), item.id)
+		check(Tailor.board(wear), item.id)
+		if slot == "Hair" then for _, hat in { "Beanie", "Full" } do wear.Headwear = hat check(Tailor.rider(wear)) end end
+		if slot == "Shape" then for _, face in Catalog.BySlot.Face do wear.Face = face.id check(Tailor.rider(wear)) end end
+	end
+end
+local tally = {}
+for _, p in Tailor.rider(Catalog.unpack("Skin3 Oval Calm Crop Hoodie Loose Canvas BareHead BareEyes Gloves NoBag")) do local k = p.key:match("^[^/]+") tally[k] = (tally[k] or 0) + #p.make(0).f // 3 tally.far = (tally.far or 0) + (if p.fine then 0 else #p.make(1).f // 3) end
+for _, p in Tailor.board(Catalog.unpack("Street Bolt Collage")) do local k = p.key:gsub("[%d%-]+$", "") tally[k] = (tally[k] or 0) + #p.make(0).f // 3 tally.farBoard = (tally.farBoard or 0) + (if p.fine then 0 else #p.make(1).f // 3) end
+for k, v in tally do print("  triangles", v, k) end
+print(n .. " pieces cut")
+print(if fails == 0 then "ALL PASS" else fails .. " FAILED")
+process.exit(if fails == 0 then 0 else 1)

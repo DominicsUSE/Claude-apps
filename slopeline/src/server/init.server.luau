@@ -34,6 +34,7 @@ local MODES = { Race = true, Time = true, Free = true }
 local function toHub(player: Player)
 	local profile = Profiles.get(player)
 	Riders.carry(player, if profile then profile.data.equipped else Catalog.Default)
+	Riders.dress(player, if profile then profile.data.equipped else Catalog.Default, if profile then profile.data.dyes else {})
 	local jitter = CFrame.new((player.UserId % 5 - 2) * 3, 0, (player.UserId // 5 % 3 - 1) * 3)
 	local character = player.Character
 	-- Held until the ground has streamed in, or they would fall through it.
@@ -57,6 +58,8 @@ local function onCharacter(player: Player, character: Model)
 		return
 	end
 	humanoid.BreakJointsOnDeath = false
+	local profile = Profiles.get(player)
+	Riders.dress(player, if profile then profile.data.equipped else Catalog.Default, if profile then profile.data.dyes else {})
 	humanoid.Died:Once(function()
 		task.wait(1.5)
 		if player.Parent and player.Character == character then
@@ -184,7 +187,18 @@ local handlers: { [string]: Handler } = {
 			return true, item.id
 		end,
 	},
-	-- The board on your back catches up once you close the garage.
+	Dye = {
+		rate = 5,
+		burst = 14,
+		run = function(player, arg, profile)
+			if type(arg) ~= "table" or not Profiles.applyDye(profile.data, arg.id, arg.main, arg.second) then
+				return false, "That colour is not available."
+			end
+			Profiles.touch(profile)
+			return true, arg.id
+		end,
+	},
+	-- What you are wearing and carrying catches up once you close the screen.
 	Refit = {
 		rate = 1,
 		burst = 4,
@@ -192,6 +206,7 @@ local handlers: { [string]: Handler } = {
 			local rider = Sessions.of(player)
 			if not rider or rider.session.state == "lobby" then
 				Riders.carry(player, profile.data.equipped)
+				Riders.dress(player, profile.data.equipped, profile.data.dyes)
 			end
 			return true, nil
 		end,

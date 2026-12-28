@@ -1,0 +1,478 @@
+--!nonstrict
+-- Puts the cut pieces from `Tailor` on riders, on the menu's rider and on every board in sight.
+--
+-- The server only says what is worn, in one attribute. Each client builds the looks itself, so
+-- they cost no network traffic, and it can show far riders with a tenth of the triangles.
+-- Pieces of one garment that share a limb and a colour are joined into one mesh and cached:
+-- eight riders in the same hoodie share one hoodie. Where Roblox does not allow meshes made in
+-- the game, riders fall back to rounded parts and boards to the plain ones the server built.
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local Board = require(Shared.Board)
+local Body = require(Shared.Body)
+local Catalog = require(Shared.Catalog)
+local Gfx = require(script.Parent.Gfx)
+local Shapes = require(script.Parent.Shapes)
+local Tailor = require(script.Parent.Tailor)
+
+local Wardrobe = {}
+
+local A = CFrame.Angles
+local CACHE = 700 -- meshes kept before the least recently worn are thrown out
+
+local dressed: { [Instance]: any } = {}
+local cache: { [string]: any } = {}
+local cached = 0
+local clock = 0
+local queue: { any } = {}
+local working = false
+
+---------------------------------------------------------------- pieces into parts
+
+-- Joins the pieces of a garment that move and look the same.
+local function group(pieces: { any }): { any }
+	local out, index = {}, {}
+	for _, p in pieces do
+		local garment = p.key:match("^[^/]+")
+		local id = `{garment}|{p.limb}|{p.color:ToHex()}|{p.material.Name}|{p.name}|{p.alpha}|{p.shine}|{p.deck}|{p.id}|{p.fine}`
+		local g = index[id]
+		if not g then
+			g = { limb = p.limb, color = p.color, material = p.material, name = p.name, pivot = p.pivot, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = p.fine, pieces = {} }
+			index[id] = g
+			table.insert(out, g)
+		end
+		table.insert(g.pieces, p)
+	end
+	for _, g in out do
+		local keys = {}
+		for k, p in g.pieces do
+			keys[k] = p.key
+		end
+		g.key = table.concat(keys, ",")
+	end
+	return out
+end
+
+local function prune()
+	local list = {}
+	for key, c in cache do
+		table.insert(list, { key, c.used })
+	end
+	table.sort(list, function(a, b)
+		return a[2] < b[2]
+	end)
+	for k = 1, #list // 3 do
+		local c = cache[list[k][1]]
+		if c.part then
+			c.part:Destroy()
+		end
+		cache[list[k][1]] = nil
+		cached -= 1
+	end
+end
+
+-- The finished mesh for a group. Yields the first time anybody wears it.
+local function mesh(g: any, level: number): any
+	local key = `{g.key}#{level}`
+	local c = cache[key]
+	if not c then
+		local shape = Shapes.new()
+		for _, p in g.pieces do
+			local one = p.make(level)
+			local base = #shape.p
+			table.move(one.p, 1, #one.p, base + 1, shape.p)
+			table.move(one.n, 1, #one.n, base + 1, shape.n)
+			table.move(one.t, 1, #one.t, base + 1, shape.t)
+			for _, v in one.f do
+				table.insert(shape.f, v + base)
+			end
+		end
+		c = { tris = #shape.f // 3 }
+		if #shape.f == 0 then
+			c.empty = true
+		else
+			local part, offset = Shapes.bake(shape)
+			if not part then
+				return nil -- not allowed, or out of room for now
+			end
+			c.part, c.offset = part, offset
+		end
+		if not cache[key] then
+			cached += 1
+		end
+		cache[key] = c
+	end
+	c.used = clock
+	return c
+end
+
+local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Instance, tint: any?): any
+	p.Name = g.name or "Piece"
+	p.Color, p.Material = g.color, g.material
+	p.Transparency, p.Reflectance = g.alpha or 0, g.shine or 0
+	p.CastShadow = not g.fine
+	if tint then -- a ghost: one colour, one material, no shadow
+		p.Color, p.Material, p.Transparency, p.Reflectance = tint[1], tint[2], tint[3], 0
+		p.CastShadow = false
+	end
+	p.Anchored, p.Massless = false, true
+	p.CanCollide, p.CanTouch, p.CanQuery = false, false, false
+	p.CFrame = limb.CFrame * at
+	local weld = Instance.new("Weld")
+	weld.Part0, weld.Part1, weld.C0 = limb, p, at
+	weld.Parent = p
+	p.Parent = into
+	return { part = p, weld = weld, at = at, g = g }
+end
+
+local function plain(d: any, g: any, into: Instance, list: { any })
+	local limb = d.limbs[g.limb]
+	for _, piece in g.pieces do
+		if piece.egg and piece.egg[2].Magnitude > 0.12 then
+			local p = Instance.new("Part")
+			p.Size = piece.egg[2]
+			local round = Instance.new("SpecialMesh")
+			round.MeshType = Enum.MeshType.Sphere
+			round.Parent = p
+			table.insert(list, part(g, limb, p, CFrame.new(piece.egg[1]), into, d.tint))
+		elseif piece.block then
+			local p = Instance.new("Part")
+			p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+			p.Size = piece.block[2]
+			table.insert(list, part(g, limb, p, piece.block[1], into, d.tint))
+		end
+	end
+end
+
+---------------------------------------------------------------- dressing
+
+local function alive(d: any): boolean
+	return not d.gone and d.model.Parent ~= nil
+end
+
+local function tidy(list: { any }?)
+	for _, w in list or {} do
+		w.part:Destroy()
+	end
+end
+
+-- Builds a look at one level of detail, then swaps it in all at once.
+local function build(d: any, level: number)
+	local look = d.look
+	local made = {}
+	local since = os.clock()
+	for k, g in d.groups do
+		if level > 0 and g.fine then
+			continue
+		end
+		local c = if Shapes.failed then nil else mesh(g, level)
+		if not alive(d) or d.look ~= look then
+			return
+		end
+		made[k] = c or false
+		if os.clock() - since > 0.004 then
+			task.wait()
+			since = os.clock()
+		end
+	end
+	if not alive(d) or d.look ~= look then
+		return
+	end
+	if d.board and Shapes.failed then
+		d.level = level -- the server's own board stays
+		return
+	end
+	local list = {}
+	for _, limb in d.limbs do
+		if not limb:IsDescendantOf(d.model) then
+			return -- streamed out while we worked
+		end
+	end
+	for k, g in d.groups do
+		local c = made[k]
+		if c == nil or (c and c.empty) then
+			continue
+		elseif c and c.part.Parent == nil then
+			local p = c.part:Clone()
+			local at = CFrame.new((c.offset + (g.at or Vector3.zero)) * d.scale)
+			if d.scale ~= 1 then
+				p.Size *= d.scale
+			end
+			table.insert(list, part(g, d.limbs[g.limb], p, at, d.model, d.tint))
+		elseif not d.board then
+			plain(d, g, d.model, list)
+		end
+	end
+	tidy(d.shown)
+	d.shown, d.level = list, level
+	d.named = {}
+	d.wheels, d.deck = {}, {}
+	for _, w in list do
+		if w.g.name then
+			table.insert(d.named, w)
+		elseif w.g.wheel then
+			w.hub = CFrame.new(w.g.at * d.scale)
+			table.insert(d.wheels, w)
+		elseif w.g.deck then
+			table.insert(d.deck, w)
+		end
+	end
+	d.mouth = nil
+	for _, p in d.hide do
+		p.Transparency = 1
+	end
+	if d.ready then
+		d.ready(d)
+	end
+end
+
+local function work()
+	if working then
+		return
+	end
+	working = true
+	task.spawn(function()
+		while #queue > 0 do
+			-- Nearest first; the menu's rider before anyone.
+			local best = 1
+			for k, job in queue do
+				if job.d.rank < queue[best].d.rank then
+					best = k
+				end
+			end
+			local job = table.remove(queue, best)
+			job.d.queued = nil
+			if alive(job.d) then
+				local ok, err = pcall(build, job.d, job.level)
+				if not ok then
+					warn("Slopeline: could not dress a rider:", err)
+				end
+			end
+		end
+		if cached > CACHE then
+			prune()
+		end
+		working = false
+	end)
+end
+
+local function ask(d: any, level: number)
+	if d.queued == level and not d.stale then
+		return
+	end
+	d.stale = false
+	for k, job in queue do
+		if job.d == d then
+			table.remove(queue, k)
+			break
+		end
+	end
+	d.queued = level
+	table.insert(queue, { d = d, level = level })
+	work()
+end
+
+-- Dresses a model that has our skeleton. `look` is a string from Catalog.pack.
+function Wardrobe.wear(model: Model, look: string, opts: any?): any
+	local d = dressed[model]
+	if d and d.look == look then
+		return d
+	end
+	if not d then
+		local limbs, hide = {}, {}
+		for name in Body.Limbs do
+			local p = model:FindFirstChild(name)
+			if not p then
+				return nil
+			end
+			limbs[name] = p
+			if name ~= "HumanoidRootPart" then
+				table.insert(hide, p)
+			end
+		end
+		d = { model = model, limbs = limbs, hide = hide, scale = 1, rank = 1e6, centre = limbs.HumanoidRootPart, blink = 2, mood = "easy", lid = 0, brow = 0 }
+		for k, v in opts or {} do
+			d[k] = v
+		end
+		dressed[model] = d
+	end
+	d.look = look
+	local equipped, dyes = Catalog.unpack(look)
+	d.groups = group(Tailor.rider(equipped, dyes))
+	d.stale = true
+	ask(d, d.level or d.fixed or 1)
+	return d
+end
+
+-- The same for a board, which hides the plain one it was built as.
+function Wardrobe.board(model: Model, opts: any?): any
+	local root = model:FindFirstChild("Root") :: BasePart?
+	local look = model:GetAttribute("Look")
+	if not root or not look or dressed[model] then
+		return dressed[model]
+	end
+	local d = { model = model, board = true, limbs = { Root = root }, hide = {}, scale = root.Size.X, rank = 1e6, centre = root, look = look }
+	for k, v in opts or {} do
+		d[k] = v
+	end
+	for _, p in model:GetChildren() do
+		if p:IsA("BasePart") and p ~= root then
+			table.insert(d.hide, p)
+		end
+	end
+	d.groups = group(Tailor.board((Catalog.unpack(look))))
+	dressed[model] = d
+	d.stale = true
+	ask(d, d.fixed or 1)
+	return d
+end
+
+function Wardrobe.of(model: Instance?): any
+	return if model then dressed[model] else nil
+end
+
+function Wardrobe.drop(model: Instance)
+	local d = dressed[model]
+	if d then
+		d.gone = true
+		dressed[model] = nil
+	end
+end
+
+---------------------------------------------------------------- moving parts
+
+local MOODS = {
+	easy = { lid = 0.06, brow = 0, tilt = 0, mouth = "MouthEasy" },
+	set = { lid = -0.16, brow = -0.024, tilt = -0.2, mouth = "MouthSet" },
+	strain = { lid = 0.22, brow = 0.035, tilt = 0.22, mouth = "MouthOpen" },
+	joy = { lid = -0.06, brow = 0.03, tilt = 0.06, mouth = "MouthOpen" },
+}
+
+-- Eyes, brows, mouth and a loose tail of hair. `wind` is how fast the rider is going.
+function Wardrobe.face(d: any, mood: string, wind: number, dt: number, t: number)
+	if d.level ~= 0 or not d.named then
+		return
+	end
+	local want = MOODS[mood] or MOODS.easy
+	local rate = 1 - math.exp(-9 * dt)
+	d.lid += (want.lid - d.lid) * rate
+	d.brow += (want.brow - d.brow) * rate
+	d.tilt = (d.tilt or 0) + (want.tilt - (d.tilt or 0)) * rate
+	d.blink -= dt
+	if d.blink < 0 then
+		d.blink = 1.8 + math.random() * 3.6
+	end
+	local shut = math.clamp(1 - math.abs(d.blink - 0.08) / 0.08, 0, 1)
+	for _, w in d.named do
+		local name, pivot = w.part.Name, w.g.pivot
+		if name == "LidLeft" or name == "LidRight" then
+			w.weld.C0 = CFrame.new(pivot) * A(d.lid * (1 - shut) - 1.25 * shut, 0, 0) * CFrame.new(-pivot) * w.at
+		elseif name == "BrowLeft" or name == "BrowRight" then
+			local side = if name == "BrowLeft" then 1 else -1
+			w.weld.C0 = CFrame.new(pivot + Vector3.new(0, d.brow, 0)) * A(0, 0, side * d.tilt) * CFrame.new(-pivot) * w.at
+		elseif name == "Tail" then
+			local blow = math.clamp(wind / 90, 0, 1)
+			w.weld.C0 = CFrame.new(pivot) * A(-blow * 0.9 + math.sin(t * (3 + blow * 9)) * (0.05 + blow * 0.12), 0, math.sin(t * (2.3 + blow * 5)) * (0.05 + blow * 0.1)) * CFrame.new(-pivot) * w.at
+		elseif d.mouth ~= want.mouth then
+			w.part.Transparency = if name == want.mouth then 0 else 1
+		end
+	end
+	d.mouth = want.mouth
+end
+
+-- Wheels turned by `spin`, and the deck leaning on its trucks by `tilt`.
+function Wardrobe.roll(d: any, spin: number, tilt: number)
+	if not d.shown then
+		return
+	end
+	for _, w in d.wheels do
+		w.weld.C0 = w.hub * A(-spin, 0, 0) * w.hub:Inverse() * w.at
+	end
+	if math.abs(tilt - (d.lean or 0)) > 0.002 then
+		d.lean = tilt
+		local h = CFrame.new(0, Board.Pivot * d.scale, 0)
+		local cf = h * A(0, 0, tilt) * h:Inverse()
+		for _, w in d.deck do
+			w.weld.C0 = cf * w.at
+		end
+	end
+end
+
+---------------------------------------------------------------- who is in sight
+
+local wait_ = 0
+local function look(dt: number)
+	clock += dt
+	wait_ -= dt
+	if wait_ > 0 then
+		return
+	end
+	wait_ = 0.25
+	local camera = workspace.CurrentCamera
+	local eye = camera.CFrame.Position
+	local zoom = math.tan(math.rad(camera.FieldOfView) / 2) / math.tan(math.rad(35))
+	local near = 26 + Gfx.q.near * 0.5
+	for model, d in dressed do
+		if not model.Parent then
+			if not d.keep then
+				Wardrobe.drop(model)
+			end
+			continue
+		end
+		local far = (d.centre.Position - eye).Magnitude * zoom
+		d.rank = if d.first then 0 else far
+		local level = d.fixed or (if far < near * (if d.level == 0 then 1.12 else 1) then 0 else 1)
+		if level ~= d.level and level ~= d.queued then
+			ask(d, level)
+		end
+	end
+end
+
+local function follow(player: Player)
+	local function onCharacter(character: Model)
+		local function dress()
+			local worn = character:GetAttribute("Wear")
+			if not worn or not character.Parent then
+				return
+			end
+			for name in Body.Limbs do
+				if not character:WaitForChild(name, 10) then
+					return
+				end
+			end
+			if character.Parent and character:GetAttribute("Wear") == worn then
+				Wardrobe.wear(character, worn, { first = player == Players.LocalPlayer })
+			end
+		end
+		character:GetAttributeChangedSignal("Wear"):Connect(dress)
+		dress()
+	end
+	player.CharacterAdded:Connect(onCharacter)
+	if player.Character then
+		task.spawn(onCharacter, player.Character)
+	end
+end
+
+function Wardrobe.init()
+	for _, player in Players:GetPlayers() do
+		follow(player)
+	end
+	Players.PlayerAdded:Connect(follow)
+	local function onBoard(model: Instance)
+		if model:IsDescendantOf(workspace) and model:WaitForChild("Root", 10) then
+			Wardrobe.board(model :: Model)
+		end
+	end
+	for _, model in CollectionService:GetTagged("Board") do
+		task.spawn(onBoard, model)
+	end
+	CollectionService:GetInstanceAddedSignal("Board"):Connect(onBoard)
+	CollectionService:GetInstanceRemovedSignal("Board"):Connect(Wardrobe.drop)
+	RunService.Heartbeat:Connect(look)
+end
+
+return Wardrobe

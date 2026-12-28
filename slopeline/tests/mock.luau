@@ -892,44 +892,18 @@ function Mock.mount(parent, dir, name)
 end
 Mock.ROOT = ROOT
 Mock.CFrame = CF
+Mock.Vector3 = V3
 Mock.workspaceNow = function() return Mock.clock end
 Mock.spawn = mtask.spawn
 
-local JOINTS = {
-	{ "LowerTorso", "HumanoidRootPart", "Root", V3.new(0, -0.8, 0), V3.new(0, 0.2, 0), V3.new(2, 0.4, 1) },
-	{ "UpperTorso", "LowerTorso", "Waist", V3.new(0, 0.2, 0), V3.new(0, -0.8, 0), V3.new(2, 1.6, 1) },
-	{ "Head", "UpperTorso", "Neck", V3.new(0, 0.8, 0), V3.new(0, -0.6, 0), V3.new(1.2, 1.2, 1.2) },
-	{ "LeftUpperArm", "UpperTorso", "LeftShoulder", V3.new(-1, 0.55, 0), V3.new(0.5, 0.4, 0), V3.new(1, 1.2, 1) },
-	{ "LeftLowerArm", "LeftUpperArm", "LeftElbow", V3.new(0, -0.35, 0), V3.new(0, 0.25, 0), V3.new(1, 1.05, 1) },
-	{ "LeftHand", "LeftLowerArm", "LeftWrist", V3.new(0, -0.5, 0), V3.new(0, 0.12, 0), V3.new(1, 0.3, 1) },
-	{ "RightUpperArm", "UpperTorso", "RightShoulder", V3.new(1, 0.55, 0), V3.new(-0.5, 0.4, 0), V3.new(1, 1.2, 1) },
-	{ "RightLowerArm", "RightUpperArm", "RightElbow", V3.new(0, -0.35, 0), V3.new(0, 0.25, 0), V3.new(1, 1.05, 1) },
-	{ "RightHand", "RightLowerArm", "RightWrist", V3.new(0, -0.5, 0), V3.new(0, 0.12, 0), V3.new(1, 0.3, 1) },
-	{ "LeftUpperLeg", "LowerTorso", "LeftHip", V3.new(-0.5, -0.2, 0), V3.new(0, 0.42, 0), V3.new(1, 1.2, 1) },
-	{ "LeftLowerLeg", "LeftUpperLeg", "LeftKnee", V3.new(0, -0.4, 0), V3.new(0, 0.38, 0), V3.new(1, 1.2, 1) },
-	{ "LeftFoot", "LeftLowerLeg", "LeftAnkle", V3.new(0, -0.55, 0), V3.new(0, 0.1, 0), V3.new(1, 0.3, 1) },
-	{ "RightUpperLeg", "LowerTorso", "RightHip", V3.new(0.5, -0.2, 0), V3.new(0, 0.42, 0), V3.new(1, 1.2, 1) },
-	{ "RightLowerLeg", "RightUpperLeg", "RightKnee", V3.new(0, -0.4, 0), V3.new(0, 0.38, 0), V3.new(1, 1.2, 1) },
-	{ "RightFoot", "RightLowerLeg", "RightAnkle", V3.new(0, -0.55, 0), V3.new(0, 0.1, 0), V3.new(1, 0.3, 1) },
-}
 function Mock.spawnCharacter(player)
 	if player.Character then player.Character:Destroy() end
-	local ch = Mock.make("Model", player.Name)
-	local hrp = Mock.make("Part", "HumanoidRootPart", ch)
-	hrp.Size = V3.new(2, 2, 1)
-	hrp.Transparency = 1
-	for _, j in JOINTS do
-		local p = Mock.make("MeshPart", j[1], ch)
-		raw[p].props.Size = j[6]
-		raw[p].props.Color = if j[1]:match("Leg") or j[1] == "LowerTorso" then C3.fromRGB(52, 70, 110) elseif j[1]:match("Torso") or j[1]:match("UpperArm") then C3.fromRGB(230, 90, 60) elseif j[1]:match("Foot") then C3.fromRGB(240, 240, 240) else C3.fromRGB(234, 190, 150)
-		local m = Mock.make("Motor6D", j[3], p)
-		raw[m].props.Part0, raw[m].props.Part1 = ch:FindFirstChild(j[2]), p
-		raw[m].props.C0, raw[m].props.C1 = CF.new(j[4]), CF.new(j[5])
-	end
-	local hum = Mock.make("Humanoid", "Humanoid", ch)
-	Mock.make("Animator", "Animator", hum)
+	-- What Roblox does: clone StarterPlayer.StarterCharacter, name it, add the Animate script.
+	local rig = Methods.FindFirstChild(service("StarterPlayer"), "StarterCharacter")
+	assert(rig, "no StarterCharacter: the player would get a Roblox avatar")
+	local ch = Methods.Clone(rig)
+	ch.Name = player.Name
 	Mock.make("LocalScript", "Animate", ch)
-	ch.PrimaryPart = hrp
 	ch.Parent = service("Workspace")
 	raw[player].props.Character = ch
 	sig(raw[player], "CharacterAdded"):Fire(ch)

@@ -20,6 +20,7 @@ export type Data = {
 	xp: number,
 	owned: { [string]: boolean },
 	equipped: { [string]: string },
+	dyes: { [string]: { number } }, -- item id to its two colours, for items somebody has recoloured
 	best: { [string]: number },
 	splits: { [string]: { number } }, -- gate times of each best run
 	daily: { day: number, progress: { [string]: number }, claimed: { [string]: boolean }, courses: { [string]: boolean } },
@@ -56,17 +57,21 @@ Profiles.Settings = {
 	hints = { true },
 } :: { [string]: { any } }
 
-local function fresh(): Data
+-- A new save. Whatever costs nothing is owned from the start, and `seed` picks a first look.
+local function fresh(seed: number): Data
 	local owned = {}
-	for _, id in Catalog.Default do
-		owned[id] = true
+	for id, item in Catalog.Items do
+		if item.price == 0 then
+			owned[id] = true
+		end
 	end
 	return {
 		v = VERSION,
 		bolts = 0,
 		xp = 0,
 		owned = owned,
-		equipped = table.clone(Catalog.Default),
+		equipped = Catalog.starter(seed),
+		dyes = {},
 		best = {},
 		splits = {},
 		daily = { day = 0, progress = {}, claimed = {}, courses = {} },
@@ -84,8 +89,8 @@ local function whole(value: any, low: number, high: number): number
 end
 
 -- Rebuilds a stored table field by field; anything odd falls back to a default.
-local function clean(raw: any): Data
-	local data = fresh()
+local function clean(raw: any, seed: number): Data
+	local data = fresh(seed)
 	if type(raw) ~= "table" then
 		return data
 	end
@@ -101,6 +106,11 @@ local function clean(raw: any): Data
 		local item = Catalog.Items[id]
 		if item and item.slot == slot and data.owned[id] then
 			data.equipped[slot] = id
+		end
+	end
+	for id, dye in if type(raw.dyes) == "table" then raw.dyes else {} do
+		if type(dye) == "table" then
+			Profiles.applyDye(data, id, dye[1], dye[2])
 		end
 	end
 	for id, ms in if type(raw.best) == "table" then raw.best else {} do
@@ -129,6 +139,22 @@ local function clean(raw: any): Data
 		Profiles.applySetting(data, name, value)
 	end
 	return data
+end
+
+-- Recolours one item. Both colours must be places in that item's own list.
+function Profiles.applyDye(data: Data, id: any, main: any, second: any): boolean
+	local item = if type(id) == "string" then Catalog.Items[id] else nil
+	local spec = item and Catalog.Dyes[item.slot]
+	if not spec or not item.dye or not data.owned[id] then
+		return false
+	end
+	for _, n in { main, second } do
+		if type(n) ~= "number" or n % 1 ~= 0 or not spec.colors[n] then
+			return false
+		end
+	end
+	data.dyes[id] = { main, second }
+	return true
 end
 
 function Profiles.applySetting(data: Data, name: any, value: any): boolean
@@ -278,7 +304,7 @@ function Profiles.load(player: Player): Profile?
 	if status == "gone" then
 		return nil
 	end
-	local profile: Profile = { player = player, data = clean(raw), saving = status == "ok", dirty = false, busy = false, released = false, token = token }
+	local profile: Profile = { player = player, data = clean(raw, player.UserId), saving = status == "ok", dirty = false, busy = false, released = false, token = token }
 	if status == "down" then
 		profile.notice = "Saving is unavailable right now. You can ride, but progress from this visit will not be kept."
 	elseif status == "locked" then
@@ -391,6 +417,7 @@ function Profiles.view(profile: Profile): any
 		xp = data.xp,
 		owned = data.owned,
 		equipped = data.equipped,
+		dyes = data.dyes,
 		best = data.best,
 		stats = data.stats,
 		goals = goals,

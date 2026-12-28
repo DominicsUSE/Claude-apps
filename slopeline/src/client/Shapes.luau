@@ -202,6 +202,185 @@ function Shapes.blossoms(count: number, variant: number): Shape
 	return s
 end
 
+---------------------------------------------------------------- bodies, clothes and boards
+
+-- Points along a smooth curve through `list`, `steps` to each gap. Every entry is a row of numbers.
+function Shapes.curve(list: { { number } }, steps: number): { { number } }
+	if steps <= 1 then
+		return list
+	end
+	local out = {}
+	for k = 1, #list - 1 do
+		local a, b, c, d = list[math.max(k - 1, 1)], list[k], list[k + 1], list[math.min(k + 2, #list)]
+		for j = 0, steps - 1 do
+			local t = j / steps
+			local row = {}
+			for n = 1, #b do
+				local p0, p1, p2, p3 = a[n], b[n], c[n], d[n]
+				row[n] = 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t)
+			end
+			table.insert(out, row)
+		end
+	end
+	table.insert(out, list[#list])
+	return out
+end
+
+-- A skin pulled over rings: the cut of every limb, sleeve and shell. A ring is
+-- { x, y, z, half width, half depth, squareness (2 is an ellipse), slope }, lying flat unless
+-- `upright`, when it stands facing Z and half depth is its half height. `slope` drops the back.
+-- opts: sides, steps, arc { from, to } in turns (0 is the front, 0.25 the right), open (no end
+-- caps), fold (angle, along) -> how far the cloth stands out, in studs.
+function Shapes.loft(s: Shape, rings: { { number } }, opts: any): Shape
+	local full = {}
+	for k, r in rings do
+		full[k] = { r[1], r[2], r[3], r[4], r[5], r[6] or 2, r[7] or 0 }
+	end
+	full = Shapes.curve(full, opts.steps or 1)
+	local sides = opts.sides or 12
+	local from, to = 0, 1
+	if opts.arc then
+		from, to = opts.arc[1], opts.arc[2]
+	end
+	local whole = to - from >= 1
+	local grid: { { Vector3 } } = {}
+	local along = 0
+	local marks = {}
+	for k, r in full do
+		local power = 2 / math.max(r[6], 0.5)
+		local rx, rd = math.max(r[4], 0.002), math.max(r[5], 0.002)
+		if k > 1 then
+			along += (V(r[1], r[2], r[3]) - V(full[k - 1][1], full[k - 1][2], full[k - 1][3])).Magnitude + math.abs(rx - full[k - 1][4]) * 0.5
+		end
+		marks[k] = along
+		local row = {}
+		for a = 0, sides do
+			local turn = (from + (to - from) * a / sides) * pi * 2
+			local c, d = sin(turn), -cos(turn)
+			local px, pd = math.sign(c) * math.abs(c) ^ power, math.sign(d) * math.abs(d) ^ power
+			local out = if opts.fold then opts.fold(turn, along) else 0
+			local x, w = px * (rx + out), pd * (rd + out)
+			row[a + 1] = if opts.upright then V(r[1] + x, r[2] + w, r[3]) else V(r[1] + x, r[2] + r[7] * w, r[3] + w)
+		end
+		grid[k] = row
+	end
+	local n = #grid
+	local rows: { { number } } = {}
+	for k = 1, n do
+		local ids = {}
+		local r = full[k]
+		local girth = (r[4] + r[5]) * pi
+		for a = 1, sides + 1 do
+			local left, right
+			if whole then
+				left, right = grid[k][if a == 1 then sides else a - 1], grid[k][if a == sides + 1 then 2 else a + 1]
+			else
+				left, right = grid[k][math.max(a - 1, 1)], grid[k][math.min(a + 1, sides + 1)]
+			end
+			local normal = (grid[math.min(k + 1, n)][a] - grid[math.max(k - 1, 1)][a]):Cross(right - left)
+			local away = grid[k][a] - V(r[1], r[2], r[3])
+			if normal.Magnitude < 1e-6 then
+				normal = if away.Magnitude > 1e-6 then away else Vector3.yAxis
+			elseif normal:Dot(away) < 0 then
+				normal = -normal
+			end
+			ids[a] = point(s, grid[k][a], normal.Unit, (a - 1) / sides * girth, marks[k])
+		end
+		rows[k] = ids
+		if k > 1 then
+			for a = 1, sides do
+				quad(s, rows[k - 1][a], rows[k - 1][a + 1], ids[a + 1], ids[a])
+			end
+		end
+	end
+	if whole and not opts.open then
+		for _, k in { 1, n } do
+			local r = full[k]
+			local inward = V(full[if k == 1 then 2 else n - 1][1], full[if k == 1 then 2 else n - 1][2], full[if k == 1 then 2 else n - 1][3])
+			local c = V(r[1], r[2], r[3])
+			local normal = if (c - inward).Magnitude > 1e-6 then (c - inward).Unit elseif opts.upright then Vector3.zAxis else Vector3.yAxis
+			local hub = point(s, c, normal, 0, 0)
+			local rim = {}
+			for a = 1, sides + 1 do
+				rim[a] = point(s, grid[k][a], normal, 0, 0)
+			end
+			for a = 1, sides do
+				face(s, hub, rim[a], rim[a + 1])
+			end
+		end
+	end
+	return s
+end
+
+-- A block with soft edges, anywhere and at any angle.
+function Shapes.slab(s: Shape, cf: CFrame, size: Vector3, round: number, sides: number): Shape
+	local x, y, z = size.X / 2, size.Y / 2, size.Z / 2
+	local r = math.min(round, x, y, z)
+	local first = #s.p
+	Shapes.loft(s, { { 0, -y, 0, x - r, z - r, 7 }, { 0, -y + r * 0.3, 0, x - r * 0.3, z - r * 0.3, 7 }, { 0, -y + r, 0, x, z, 7 }, { 0, y - r, 0, x, z, 7 }, { 0, y - r * 0.3, 0, x - r * 0.3, z - r * 0.3, 7 }, { 0, y, 0, x - r, z - r, 7 } }, { sides = sides })
+	for k = first + 1, #s.p do
+		s.p[k], s.n[k] = cf * s.p[k], cf:VectorToWorldSpace(s.n[k])
+	end
+	return s
+end
+
+function Shapes.ball(s: Shape, c: Vector3, r: Vector3, sides: number): Shape
+	local rings = {}
+	local rows = math.max(sides // 2, 4)
+	for k = 0, rows do
+		local a = k / rows * pi
+		rings[k + 1] = { c.X, c.Y - cos(a) * r.Y, c.Z, sin(a) * r.X, sin(a) * r.Z }
+	end
+	local first = #s.p
+	Shapes.loft(s, rings, { sides = sides, open = true })
+	for k = first + 1, #s.p do -- a ball knows its own normals exactly
+		local d = s.p[k] - c
+		s.n[k] = V(d.X / r.X ^ 2, d.Y / r.Y ^ 2, d.Z / r.Z ^ 2).Unit
+	end
+	return s
+end
+
+-- A round cord through points { x, y, z, radius }: laces, straps, strands of hair.
+-- `flat` squashes it toward the direction it is seen from.
+function Shapes.cord(s: Shape, list: { { number } }, sides: number, steps: number?): Shape
+	local path = {}
+	for _, p in Shapes.curve(list, steps or 1) do
+		table.insert(path, { V(p[1], p[2], p[3]), math.max(p[4], 0.002) })
+	end
+	tube(s, path, sides)
+	return s
+end
+
+-- One flat four-sided piece. `corners` gives each corner its own normal instead of sharing `n`.
+function Shapes.patch(s: Shape, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3?, corners: { Vector3 }?)
+	local k = corners or { n, n, n, n } :: any
+	quad(s, point(s, a, k[1], a.X + a.Z, a.Y), point(s, b, k[2], b.X + b.Z, b.Y), point(s, c, k[3], c.X + c.Z, c.Y), point(s, d, k[4], d.X + d.Z, d.Y))
+end
+
+-- A profile of { x, radius } turned about the X axis: wheels.
+function Shapes.lathe(s: Shape, profile: { { number } }, sides: number)
+	local rows = {}
+	for k, step in profile do
+		local a, b = profile[math.max(k - 1, 1)], profile[math.min(k + 1, #profile)]
+		local slope = V(b[2] - a[2], -(b[1] - a[1]), 0) -- square to the profile, x then outward
+		local row = {}
+		for j = 0, sides do
+			local t = j / sides * pi * 2
+			local out = V(0, sin(t), cos(t))
+			local n = V(-slope.X, 0, 0) - out * slope.Y
+			row[j + 1] = point(s, V(step[1], 0, 0) + out * step[2], if n.Magnitude > 1e-6 then n.Unit else out, j / sides * 2, k * 0.2)
+		end
+		rows[k] = row
+		if k > 1 then
+			for j = 1, sides do
+				quad(s, rows[k - 1][j], rows[k - 1][j + 1], row[j + 1], row[j])
+			end
+		end
+	end
+end
+
+Shapes.new = new
+
 ---------------------------------------------------------------- stone, snow and ice
 
 local function hash(x: number, y: number, z: number): number
