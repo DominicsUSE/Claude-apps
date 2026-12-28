@@ -7,7 +7,20 @@ from garments import *
 from garments import NECK, SIDES, P, R
 
 
-def legs(F, widths, cut=1.93, tilt=-.45, by=.22, length=1.34, shoes=True, hold=True, ankle=None, ease=.06, out=.05, back=.02, reach=.7, **kw):
+def rise(v, F, ease=.12, still=1.4):
+    """Draped cloth hangs far below the crotch, which makes legs look short. Takes it up.
+    still: the height under which nothing moves."""
+    def low(p):
+        return p[(np.abs(p[:, 0]) < .04) & (p[:, 1] > 1.5), 1].min()
+    up, y = max(low(F.v) - ease - low(v), 0), v[:, 1]
+    fade = lambda t: np.clip(t, 0, 1) ** 2 * (3 - 2 * np.clip(t, 0, 1))
+    v = v.copy()
+    k = np.exp(-(v[:, 0] / .2) ** 2) * fade((3.05 - y) / .8) * fade((y - still) / .5)
+    v[:, 1] += up * k
+    return v + (between(v, F, HIPS, least=lambda p: .03) - v) * fade(k * 2)[:, None]
+
+
+def legs(F, widths, cut=1.93, tilt=-.45, by=.22, length=1.34, shoes=True, hold=True, ankle=None, ease=.06, out=.05, back=.02, reach=.7, still=1.4, **kw):
     """Draped trousers and the planes of their hems."""
     ends_ = leg_cut(cut, tilt, reach)
     o = dict(step=.058, frames=24, bend=5, stiff=25, mass=.5)
@@ -18,14 +31,15 @@ def legs(F, widths, cut=1.93, tilt=-.45, by=.22, length=1.34, shoes=True, hold=T
                     extra=dict(legs=length, wide=1.0), colliders=feet, **o)
     for x in feet:
         bpy.data.objects.remove(x)
-    v = tucked(lower(v, by) if by else v, F)
+    v = tucked(rise(lower(v, by) if by else v, F, still=still), F)
     return v, f, leg_cut(cut, tilt, reach + .1, by)
 
 
 def sew_legs(g, ends_, role="main", mat="Fabric", tone=.76, inside=True, hem=.012, to=1.95):
     g.seam([limb_line(g.tree, "Leg", s, 4, .05, to) for s, _ in SIDES], .034, .011, role, mat, tone=tone)
     if inside:
-        g.seam([limb_line(g.tree, "Leg", s, 176, .42, to, 13) for s, _ in SIDES], .03, .01, mat=mat, tone=tone)
+        lines = [(limb_line(g.tree, "Leg", s, 176, .42, to, 13), k) for s, k in SIDES]
+        g.seam([q[q[:, 0] * k > .1] for q, k in lines], .03, .01, mat=mat, tone=tone)  # not across the gap between the legs
     if hem:
         g.seam([slice_ring(*g.parts[0][0].ready, at, n, r, .07) for at, n, r in ends_], hem, .011, mat=mat, tone=tone)
 
@@ -73,7 +87,7 @@ def Cargos():
     for s, k in SIDES:
         q = limb_point("Leg", s, .62, 0, g.tree, 0)
         side = R[s + "UpperLeg"] @ np.array([0, 0, -1.0])  # front of the thigh, seen from the side
-        bellows(g, q, side * [1, .3, 1] if False else side)
+        bellows(g, q, side)
         knee = [limb_point("Leg", s, t, a, g.tree, 0) for t, a in ((.72, 60), (.72, 118), (1.0, 118), (1.3, 112), (1.3, 66), (1.0, 60), (.72, 60))]
         g.seam([knee], .02, .014, tone=.72)
         g.patch([(-.14, -.13), (.14, -.13), (.14, .11), (-.14, .11)], (k * .28, 2.82, .8), (1, 0, 0), lift=.018, tone=.92, step=.09)
@@ -84,13 +98,12 @@ def Cargos():
 def Shorts():
     """Wide, to the knee."""
     F = form()
-    v, f, ends_ = legs(F, [(.1, .33), (.5, .36), (1.0, .37), (1.2, .37)], cut=.98, tilt=0, by=0, length=1.02, shoes=False, hold=False, bend=5, mass=.4, reach=.75, out=.1)
+    v, f, ends_ = legs(F, [(.1, .33), (.5, .36), (1.0, .37), (1.2, .37)], cut=.98, tilt=0, by=0, length=1.02, shoes=False, hold=False, bend=5, mass=.4, reach=.75, out=.1, still=2.05)
     g = Garment(v, f, F, near=2400, far=420, hem={"where": lambda p: p[1] < 2.6}, soft=8)
-    sew_legs(g, leg_cut(.92, 0, .5), to=.96)
+    sew_legs(g, leg_cut(.92, 0, .66), to=.96, inside=False)
     mouths(g)
     for _, k in SIDES:
         g.patch([(-.14, -.14), (.14, -.14), (.14, .13), (-.14, .13)], (k * .28, 2.8, .8), (1, 0, 0), lift=.018, tone=.9, step=.09)
-        g.cord([(k * .05, 3.05, -.8), (k * .08, 2.86, -.8), (k * .06 + .02, 2.66 - .05 * k, -.8)], .014, "second", lift=.02)
     return g.parts, F
 
 

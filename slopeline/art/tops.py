@@ -237,7 +237,7 @@ TRIM = [(2.4, .58, .53, -.12), (2.75, .59, .5, -.1), (3.1, .58, .45, -.07), (3.7
 def Tee():
     """Two sizes up, sleeves to the elbow, printed front and back."""
     F = form()
-    v, f = shell(F, OVERSIZE, [(0, .32), (.5, .37), (1.1, .4)], hem=2.42, cuff=.86, pin_hem=False, pin_cuff=False, arms=1.02, body=1.05, wide=1.05, bend=1.2, mass=.3, frames=26)
+    v, f = shell(F, OVERSIZE, [(0, .31), (.5, .33), (1.15, .34)], hem=2.42, cuff=.98, pin_hem=False, pin_cuff=False, arms=1.02, body=1.05, wide=1.05, bend=1.2, mass=.3, frames=26)
     g = Garment(v, f, F, near=3400, far=700)
     rib_collar(g, high=.055, out=.01, role="main", ribs=26)
     armholes(g, x=.92)
@@ -291,12 +291,12 @@ def Flannel():
         g.seam([[(k * (gape(y) + .045), y, -.9) for y in np.linspace(4.7, 2.7, 9)]], .08, .014, tone=.5)
         g.patch([(-.15, -.18), (.15, -.18), (.15, .15), (-.15, .15)], (k * .42, 4.05, -.8), CHEST, tone=.6, lift=.022, step=.08)
         g.patch([(-.16, -.02), (0, -.07), (.16, -.02), (.16, .06), (-.16, .06)], (k * .42, 4.19, -.8), CHEST, tone=.42, lift=.036, step=.08)
-    buttons(g, (4.3, 3.9, 3.5, 3.1), x=-(gape(3.8) + .05), role="second", color="d8d0c0")
+    buttons(g, (4.3, 3.9, 3.5), x=-(gape(3.8) + .05), role="second", color="d8d0c0")
     # The tee under it: front only
     tee = boxy([(y, a - .06, b - .05, z) for y, a, b, z in TRIM], F=F, ease=.03)
     v, f = c.solid(tee, (-1.1, 2.2, -1.2), (1.1, 5.3, .7), .075)
     mid = v[f].mean(1)
-    on = (mid[:, 1] > 2.62) & (mid[:, 1] < 4.93 + .33 * mid[:, 2]) & (np.abs(mid[:, 0]) < np.where(mid[:, 1] > 4.6, .3, gape(mid[:, 1]) + .12)) & (mid[:, 2] < .1)
+    on = (mid[:, 1] > 3.0) & (mid[:, 1] < 4.93 + .33 * mid[:, 2]) & (np.abs(mid[:, 0]) < np.where(mid[:, 1] > 4.6, .3, gape(mid[:, 1]) + .12)) & (mid[:, 2] < .1)
     ids, inv = np.unique(f[on].ravel(), return_inverse=True)
     g.add(v[ids], inv.reshape(-1, 3), "third", near=900, far=160, w=smooth_weights(v[ids], inv.reshape(-1, 3), F.weights(v[ids], 40)))
     return g.parts, F
@@ -375,7 +375,6 @@ def Wind():
     buttons(g, (3.6,), x=-.3, r=.022, mat="Metal", color="b9bcc0")
     ribbed(g, F, hem=2.62, role="second", deep=.09)
     armholes(g, x=.92, mat="SmoothPlastic")
-    g.cord([(.5, 2.62, -.75), (.52, 2.45, -.8), (.5, 2.3, -.8)], .014, "third", lift=.05)
     write_on(g, "SL", (-.4, 4.14, -.8), .11, role="main", width=.024)
     return g.parts, F
 
@@ -492,7 +491,7 @@ def Shell():
     armholes(g, mat="SmoothPlastic")
     write_on(g, "SLOPELINE", (.0, 4.24, .9), .105, BACK, width=.02)
     write_on(g, "07", (0, 3.86, .9), .36, BACK, width=.066, slant=.1, far=40)
-    write_on(g, "SL", (-.36, 4.26, -.8), .13, width=.028)
+    write_on(g, "SL", (-.32, 4.26, -.8), .13, width=.028)
     return g.parts, F
 
 

@@ -128,7 +128,8 @@ local function strapped(which: { string }, p: Vector3): Vector3
 		local z = q.Z - pad.mid - far * (if q.Y > 0 then pad.up else pad.down)
 		local r = math.sqrt(q.X * q.X + z * z)
 		if r > pad.wide and r < 0.75 then
-			local loose = math.clamp((far - pad.reach) / FADE, 0, 1)
+			-- Less toward the crotch, where one side's cloth meets the other's
+			local loose = math.clamp(math.max((far - pad.reach) / FADE, (0.2 - math.abs(p.X)) / 0.14), 0, 1)
 			local k = (pad.wide + (r - pad.wide) * (0.06 + 0.94 * loose * loose * (3 - 2 * loose))) / r
 			return on.turn * V(q.X * k, q.Y, q.Z + z * (k - 1)) + on.from
 		end

@@ -47,7 +47,7 @@ Catalog.Cloth = {
 	rgb(206, 138, 146), rgb(168, 52, 48), rgb(164, 88, 56), rgb(224, 120, 58), rgb(206, 156, 66), rgb(188, 162, 126), rgb(104, 78, 60),
 }
 Catalog.HairDye = {
-	rgb(30, 26, 26), rgb(56, 41, 34), rgb(86, 60, 43), rgb(122, 82, 54), rgb(116, 54, 38), rgb(176, 96, 54), rgb(198, 158, 100),
+	rgb(46, 39, 37), rgb(56, 41, 34), rgb(86, 60, 43), rgb(122, 82, 54), rgb(116, 54, 38), rgb(176, 96, 54), rgb(198, 158, 100),
 	rgb(226, 208, 170), rgb(158, 158, 156), rgb(188, 206, 92), rgb(120, 178, 200), rgb(208, 128, 154), rgb(120, 92, 168), rgb(66, 116, 96),
 }
 Catalog.EyeDye = { rgb(70, 46, 32), rgb(110, 74, 44), rgb(134, 108, 58), rgb(92, 116, 78), rgb(92, 132, 158), rgb(122, 134, 144) }
@@ -117,9 +117,9 @@ local items: { any } = {
 
 	---- the rider. `dye` is what a piece comes in: two places in the colour list. `stock` is the
 	---- sculpted item behind it, when that is not called the same.
-	{ id = "Skin1", slot = "Skin", name = "Porcelain", blurb = "", price = 0, level = 1, color = rgb(240, 206, 184) },
-	{ id = "Skin2", slot = "Skin", name = "Fair", blurb = "", price = 0, level = 1, color = rgb(230, 186, 158) },
-	{ id = "Skin3", slot = "Skin", name = "Honey", blurb = "", price = 0, level = 1, color = rgb(212, 162, 126) },
+	{ id = "Skin1", slot = "Skin", name = "Porcelain", blurb = "", price = 0, level = 1, color = rgb(226, 187, 163) },
+	{ id = "Skin2", slot = "Skin", name = "Fair", blurb = "", price = 0, level = 1, color = rgb(218, 171, 142) },
+	{ id = "Skin3", slot = "Skin", name = "Honey", blurb = "", price = 0, level = 1, color = rgb(205, 153, 117) },
 	{ id = "Skin4", slot = "Skin", name = "Olive", blurb = "", price = 0, level = 1, color = rgb(190, 142, 104) },
 	{ id = "Skin5", slot = "Skin", name = "Tan", blurb = "", price = 0, level = 1, color = rgb(166, 114, 80) },
 	{ id = "Skin6", slot = "Skin", name = "Umber", blurb = "", price = 0, level = 1, color = rgb(136, 90, 63) },

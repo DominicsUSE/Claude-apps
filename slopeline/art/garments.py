@@ -297,7 +297,7 @@ def slice_ring(v, f, at, n, reach=0.75, back=0.0):
         t = (d[i] / (d[i] - d[j] + 1e-12))[on][:, None]
         out.append(v[i][on] * (1 - t) + v[j][on] * t)
     p = np.concatenate(out)
-    p = p[np.linalg.norm(p - at, axis=1) < reach]
+    p = p[(np.linalg.norm(p - at, axis=1) < reach) & (p[:, 0] * at[0] >= 0)]  # not the other leg
     u = np.cross(n, (1, 0, .2))
     u /= np.linalg.norm(u)
     c_ = p.mean(0)
@@ -700,8 +700,14 @@ def thick(v, f, t=0.03):
 
 def neck_ring(v, f, plane=None, n=40):
     """The neckline of a finished top, front first, going round by the rider's left."""
-    at, nn = plane or NECK
-    ring = slice_ring(v, f, at, nn, 1.0, .012)[:-1]
+    at, nn = NECK if plane in (None, "edge") else plane
+    if plane == "edge":  # the very edge of the cloth, where it sags away from the plane it was cut on
+        e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1)
+        e, n_ = np.unique(e, axis=0, return_counts=True)
+        ring = v[np.unique(e[n_ == 1])]
+        ring = ring[ring[:, 1] > 4.5]
+    else:
+        ring = slice_ring(v, f, at, nn, 1.0, .012)[:-1]
     a = np.arctan2(ring[:, 0] - ring[:, 0].mean(), -(ring[:, 2] - ring[:, 2].mean()))  # 0 at the front
     o = np.argsort(a)
     a, ring = a[o], ring[o]
@@ -746,25 +752,25 @@ def rib_collar(g, high=0.13, out=0.03, role="second", ribs=30, plane=None):
 
 def hood(g, F, role="main", fall=0.62, size=1.0, mat="Fabric"):
     """A hood lying on the back. It is built standing open behind the neck and then falls."""
-    a, ring = neck_ring(g.v, g.f, None, 44)
-    ring = ring[np.abs(a) > .06]
-    a = a[np.abs(a) > .06]
-    o = np.argsort(np.where(a > 0, a, a + 2 * np.pi))
-    a, ring = np.where(a > 0, a, a + 2 * np.pi)[o], ring[o]  # from the left of the front, round the back
-    u = (a - a[0]) / (a[-1] - a[0])  # 0..1
+    a, ring = neck_ring(g.v, g.f, "edge", 48)
+    ring = np.r_[ring[24:], ring[:25]]  # from the middle of the front, round the back, to the front again
+    a = np.linspace(0, 2 * np.pi, 49)
+    u = a / (2 * np.pi)
+    # Both edges start at the throat and rise from there, which leaves a V between them
+    rise = np.clip(np.minimum(a, 2 * np.pi - a) / .75, 0, 1)[:, None] ** .7
     mid = ring.mean(0)
     d = ring - mid
     d[:, 1] = 0
     d /= np.linalg.norm(d, axis=1, keepdims=True)
     arch = np.sin(u * np.pi)[:, None]
-    rows = []
+    rows = [np.array(sewn_down(g, ring + d * .05 - [0, .05, 0], .008))]  # sewn on a little below the edge
     for t in np.linspace(0, 1, 15):
         # Up beside the neck, out over the shoulders, and back in to the opening
         r = np.sin(t * np.pi * .92) ** .8
-        full = .25 + .75 * arch ** .8
-        lift = .08 * np.sin(min(t * 3, 1) * np.pi / 2) + .16 * r * full * (1 - .3 * arch) - .3 * t * arch * fall
+        full = (.45 + .55 * arch ** .8) * rise
+        lift = .1 * rise * np.sin(min(t * 3, 1) * np.pi / 2) + .16 * r * full * (1 - .3 * arch) - .3 * t * arch * fall
         back = np.array([0, 0, 1.0]) * arch * (.62 * r + .1 * t) * size
-        wide = d * (.05 + .16 * r * full) * (1 - .3 * arch)
+        wide = d * (.02 + .03 * rise + .16 * r * full) * (1 - .3 * arch)
         rows.append(ring + wide + back + np.array([0, 1.0, 0]) * lift)
     # the opening's edge turns in toward the neck
     v, f = loft(rows)
@@ -775,6 +781,7 @@ def hood(g, F, role="main", fall=0.62, size=1.0, mat="Fabric"):
     c.apply(o)
     q = c.coords(o)
     from scipy.spatial import cKDTree
+    drawn = q.copy()
     pin = np.clip(1.15 - cKDTree(ring).query(q)[0] / .1, 0, 1)
     top = st.mesh("top", *mk.fewer(g.v, g.f, 1500))
     c.drape(o, F, 20, pin, grow=.08, stiff=22, bend=7, mass=.45, gap_=.03, colliders=[top], quality=5)
@@ -782,11 +789,9 @@ def hood(g, F, role="main", fall=0.62, size=1.0, mat="Fabric"):
     c.relax(o, 2, .5)
     v, f = mk.of(o)
     bpy.data.objects.remove(o)
-    # The two ends at the throat come together in a clean fold
-    near = np.min([np.linalg.norm(v - ring[k], axis=1) for k in (0, -1)], 0)
-    calm = np.clip(1.6 - near / .22, 0, 1)[:, None]
-    for _ in range(14):
-        v = v + (smooth_weights(v, f, v, 1) - v) * calm
+    # At the throat it stays as drawn, or the free edges would shrink away from each other
+    calm = np.clip(1.7 - np.linalg.norm(drawn - ring[0], axis=1) / .3, 0, 1)[:, None]
+    v = v + (drawn - v) * calm * calm * (3 - 2 * calm)
     v, f = thick(v, f, .03)
     n = len(v)
     w = np.zeros((n, len(h.BONES)))

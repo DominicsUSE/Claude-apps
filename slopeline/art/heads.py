@@ -35,7 +35,7 @@ def one(**kw):
 FACES = {
     # Easy-going street skater, early twenties, West African roots. Long jaw, broad nose, sleepy eyes.
     "Face1": dict(macro=dict(male=0.95, muscle=0.6, weight=0.35, ideal=.8, african=1.0), set={
-        **one(head__head_oval=.35, head__head_rectangular=.35, chin__chin_width_incr=.15, chin__chin_bones_incr=.45, chin__chin_prominent_incr=.45, mouth__mouth_scale_horiz_incr=.35, nose__nose_width3_incr=.1, nose__nose_width1_incr=.2, head__head_fat_decr=.5, nose__nose_point_width_incr=.2, mouth__mouth_upperlip_volume_decr=.2),
+        **one(head__head_oval=.35, head__head_rectangular=.35, chin__chin_width_incr=.15, chin__chin_bones_incr=.45, chin__chin_prominent_incr=.45, mouth__mouth_scale_horiz_incr=.35, nose__nose_width3_incr=.1, nose__nose_width1_incr=.2, head__head_fat_decr=.5, nose__nose_point_width_incr=.2, mouth__mouth_upperlip_volume_decr=.4, mouth__mouth_lowerlip_volume_decr=.3),
         **both(cheek__cheek_bones_incr=.55, cheek__cheek_volume_decr=.35, eyes__eye_eyefold_down=.25, ears__ear_scale_decr=.2)}),
     # Racer, early thirties, Scandinavian. High cheekbones, straight nose, level stare.
     "Face2": dict(macro=dict(male=0.12, muscle=0.6, weight=0.3, ideal=.9, caucasian=1.0), set={
@@ -70,7 +70,7 @@ FACES = {
 
 # Lash weight, lash wing, brow (x from the nose, height above the eye at nose/peak/temple, thickness), skin colour
 FINISH = {
-    "Face1": dict(lash=0.0055, wing=0, fold=.7, brow=dict(x=(.060, .262), y=(.090, .114, .080), fat=.036, locks=9), tone=dict(lips=(1.08, .82, .84), cheek=.5, stubble=.25)),
+    "Face1": dict(lash=0.0055, wing=0, fold=.7, brow=dict(x=(.060, .262), y=(.090, .114, .080), fat=.036, locks=9), tone=dict(lips=(.90, .75, .79), cheek=.5, stubble=.25)),
     "Face2": dict(lash=0.0085, wing=.009, fold=1, brow=dict(x=(.060, .262), y=(.096, .128, .100), fat=.028, locks=9), tone=dict(lips=(.92, .67, .69))),
     "Face3": dict(lash=0.004, wing=0, fold=.8, brow=dict(x=(.052, .274), y=(.082, .102, .066), fat=.044, locks=10, thick=1.3), tone=dict(lips=(.95, .76, .74), nose=1.4, cheek=1.3, stubble=.9),
                   lines=[(((.082, 5.405), (.150, 5.335), (.182, 5.245)), .010, .026), (((.085, 5.515), (.150, 5.488), (.215, 5.515)), .005, .018)],
