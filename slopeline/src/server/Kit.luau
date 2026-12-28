@@ -17,6 +17,7 @@ export type Options = {
 	alpha: number?,
 	reflect: number?,
 	name: string?,
+	tag: string?, -- how the client finds it: "Wall" gets weathered, "Lamp" gives light
 }
 
 function Kit.part(parent: Instance, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material?, o: Options?): BasePart
@@ -53,6 +54,9 @@ function Kit.part(parent: Instance, size: Vector3, cf: CFrame, color: Color3, ma
 	if options.name then
 		p.Name = options.name
 	end
+	if options.tag then
+		p:AddTag(options.tag)
+	end
 	p.Parent = parent
 	return p
 end
@@ -69,10 +73,25 @@ function Kit.pyramid(parent: Instance, width: number, height: number, cf: CFrame
 	end
 end
 
+-- Something the client may replace with a detailed mesh when it is close enough to matter.
+-- `cf` is where it stands. What the server builds stays as its far-off version.
+local function grown(parent: Instance, kind: string, cf: CFrame, scale: number, snow: number?): Model
+	local m = Instance.new("Model")
+	m.Name = kind
+	m.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
+	m:SetAttribute("At", cf)
+	m:SetAttribute("Scale", scale)
+	m:SetAttribute("Snow", snow or 0)
+	m:AddTag("Grown")
+	m.Parent = parent
+	return m
+end
+
 function Kit.pine(parent: Instance, at: Vector3, scale: number, rng: Random, snow: number)
 	local cf = CFrame.new(at) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)
 	local green = rgb(34, 74, 58):Lerp(rgb(58, 104, 66), rng:NextNumber())
 	local tip = green:Lerp(rgb(236, 242, 247), snow)
+	parent = grown(parent, "Pine", cf, scale, snow)
 	part(parent, Vector3.new(1.5, 6, 1.5) * scale, cf * CFrame.new(0, 2 * scale, 0), rgb(84, 62, 46), M.Wood)
 	Kit.pyramid(parent, 12 * scale, 12 * scale, cf * CFrame.new(0, 4 * scale, 0), green, M.Grass)
 	Kit.pyramid(parent, 9 * scale, 11 * scale, cf * CFrame.new(0, 10.5 * scale, 0) * CFrame.Angles(0, 0.7, 0), tip, if snow > 0.4 then M.Snow else M.Grass)
@@ -80,6 +99,7 @@ end
 
 function Kit.palm(parent: Instance, at: Vector3, scale: number, rng: Random)
 	local cf = CFrame.new(at - Vector3.yAxis * 2) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)
+	parent = grown(parent, "Palm", cf * CFrame.new(0, 2, 0), scale)
 	for _ = 0, 2 do
 		cf *= CFrame.Angles(math.rad(-5), 0, 0)
 		part(parent, Vector3.new(8.8 * scale, 1.6 * scale, 1.6 * scale), cf * CFrame.new(0, 4 * scale, 0) * CFrame.Angles(0, 0, math.pi / 2), rgb(150, 116, 82), M.Wood, { shape = "Cylinder" })
@@ -95,13 +115,14 @@ end
 
 function Kit.rock(parent: Instance, at: Vector3, scale: number, rng: Random, color: Color3, material: Enum.Material)
 	local cf = CFrame.new(at) * CFrame.Angles(rng:NextNumber(-0.4, 0.4), rng:NextNumber(0, 6.28), rng:NextNumber(-0.4, 0.4))
+	parent = grown(parent, "Rock", cf, scale)
 	part(parent, Vector3.new(6, 5, 7) * scale, cf, color, material)
 	part(parent, Vector3.new(5, 4, 5) * scale, cf * CFrame.new(2 * scale, -scale, 2 * scale) * CFrame.Angles(0.5, 0.7, 0.3), color:Lerp(Color3.new(), 0.12), material)
 end
 
 -- A box with a pitched roof, windows and a door on its -Z face.
 function Kit.house(parent: Instance, cf: CFrame, w: number, h: number, d: number, wall: Color3, wallMaterial: Enum.Material, roof: Color3, roofMaterial: Enum.Material, light: Color3)
-	part(parent, Vector3.new(w, h + 14, d), cf * CFrame.new(0, h / 2 - 7, 0), wall, wallMaterial, { query = true })
+	part(parent, Vector3.new(w, h + 14, d), cf * CFrame.new(0, h / 2 - 7, 0), wall, wallMaterial, { query = true, tag = "Wall" })
 	local pitch = d * 0.42
 	for _, side in { 0, math.pi } do
 		part(parent, Vector3.new(w + 3, pitch, d / 2 + 2), cf * CFrame.Angles(0, side, 0) * CFrame.new(0, h + pitch / 2, -(d / 4 + 1)), roof, roofMaterial, { shape = "Wedge" })

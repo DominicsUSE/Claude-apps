@@ -1,0 +1,580 @@
+--!nonstrict
+--!optimize 2
+-- Surface maps, painted by code when the game starts: colour, normal, roughness and
+-- cut-outs. Every map tiles, and every one is a real map handed to Roblox's own
+-- physically based renderer. Ask for one with `Paint.skin` or `Paint.surface`: the answer is
+-- nil until it has been painted, a few milliseconds a frame, in the order things were asked for.
+--
+-- Roblox caps images made at runtime at 1024 x 1024.
+
+local AssetService = game:GetService("AssetService")
+
+local Gfx = require(script.Parent.Gfx)
+local State = require(script.Parent.State)
+
+local Paint = {}
+
+Paint.failed = false -- true once Roblox has refused an image: the experience setting is off
+
+local floor, max, min, abs, sqrt = math.floor, math.max, math.min, math.abs, math.sqrt
+local readf, writef, writeu = buffer.readf32, buffer.writef32, buffer.writeu32
+
+type Field = buffer -- size * size float32, row by row
+type Pause = () -> ()
+
+---------------------------------------------------------------- building blocks
+
+-- Smooth noise that meets itself at the edges. `cx`, `cy` are lattice cells across.
+local function octave(out: Field, size: number, cx: number, cy: number, gain: number, rng: Random, pause: Pause)
+	local grid = table.create(cx * cy)
+	for k = 1, cx * cy do
+		grid[k] = rng:NextNumber(-1, 1)
+	end
+	for y = 0, size - 1 do
+		local v = y / size * cy
+		local j = floor(v)
+		local f = v - j
+		f = f * f * (3 - 2 * f)
+		local r0, r1 = j * cx, ((j + 1) % cy) * cx
+		local at = y * size * 4
+		for x = 0, size - 1 do
+			local u = x / size * cx
+			local i = floor(u)
+			local g = u - i
+			g = g * g * (3 - 2 * g)
+			local i1 = (i + 1) % cx
+			local a = grid[r0 + i + 1] + (grid[r0 + i1 + 1] - grid[r0 + i + 1]) * g
+			local b = grid[r1 + i + 1] + (grid[r1 + i1 + 1] - grid[r1 + i + 1]) * g
+			writef(out, at, readf(out, at) + (a + (b - a) * f) * gain)
+			at += 4
+		end
+		if y % 16 == 0 then
+			pause()
+		end
+	end
+end
+
+local function noise(size: number, cx: number, cy: number, octaves: number, rng: Random, pause: Pause): Field
+	local out = buffer.create(size * size * 4)
+	local gain = 0.5
+	for _ = 1, octaves do
+		if max(cx, cy) > size / 2 then
+			break
+		end
+		octave(out, size, cx, cy, gain, rng, pause)
+		cx *= 2
+		cy *= 2
+		gain *= 0.5
+	end
+	return out
+end
+
+-- Rounded stones pressed together, the way chippings sit in tar. Also returns a shade for each.
+local function pebbles(size: number, across: number, rng: Random, pause: Pause): (Field, Field)
+	local out, shade = buffer.create(size * size * 4), buffer.create(size * size * 4)
+	local cell = size / across
+	for j = 0, across - 1 do
+		for i = 0, across - 1 do
+			local cx, cy = (i + rng:NextNumber()) * cell, (j + rng:NextNumber()) * cell
+			local r = cell * rng:NextNumber(0.45, 0.95)
+			local tall, tone = rng:NextNumber(0.55, 1), rng:NextNumber()
+			for y = floor(cy - r), floor(cy + r) + 1 do
+				local dy = (y - cy) / r
+				for x = floor(cx - r), floor(cx + r) + 1 do
+					local dx = (x - cx) / r
+					local d = dx * dx + dy * dy
+					if d < 1 then
+						local at = ((y % size) * size + x % size) * 4
+						local h = (1 - d) * tall
+						if h > readf(out, at) then
+							writef(out, at, h)
+							writef(shade, at, tone)
+						end
+					end
+				end
+			end
+		end
+		pause()
+	end
+	return out, shade
+end
+
+-- A pen for cut-outs and cracks: a tapered line with soft edges, wrapping at the borders.
+local function stroke(out: Field, size: number, x0: number, y0: number, x1: number, y1: number, w0: number, w1: number, value: number)
+	local dx, dy = x1 - x0, y1 - y0
+	local len2 = max(dx * dx + dy * dy, 1e-6)
+	local pad = max(w0, w1) + 1
+	for y = floor(min(y0, y1) - pad), floor(max(y0, y1) + pad) + 1 do
+		for x = floor(min(x0, x1) - pad), floor(max(x0, x1) + pad) + 1 do
+			local t = max(0, min(1, ((x - x0) * dx + (y - y0) * dy) / len2))
+			local ex, ey = x - x0 - dx * t, y - y0 - dy * t
+			local cover = min(1, w0 + (w1 - w0) * t + 0.5 - sqrt(ex * ex + ey * ey))
+			if cover > 0 then
+				local at = ((y % size) * size + x % size) * 4
+				local v = cover * value
+				if v > readf(out, at) then
+					writef(out, at, v)
+				end
+			end
+		end
+	end
+end
+
+-- Cracks wander, and now and then fork.
+local function cracks(size: number, count: number, rng: Random, pause: Pause): Field
+	local out = buffer.create(size * size * 4)
+	local function run(x: number, y: number, a: number, steps: number, w: number)
+		for k = 1, steps do
+			a += rng:NextNumber(-0.55, 0.55)
+			local nx, ny = x + math.cos(a) * size / 60, y + math.sin(a) * size / 60
+			local w1 = w * (1 - k / steps * 0.8)
+			stroke(out, size, x, y, nx, ny, w, w1, 1)
+			x, y = nx, ny
+			if steps > 8 and rng:NextNumber() < 0.1 then
+				run(x, y, a + (if rng:NextNumber() < 0.5 then -1 else 1) * rng:NextNumber(0.6, 1.2), steps // 2, w1 * 0.8)
+			end
+		end
+		pause()
+	end
+	for _ = 1, count do
+		run(rng:NextNumber(0, size), rng:NextNumber(0, size), rng:NextNumber(0, 6.28), rng:NextInteger(14, 34), size / 512 * rng:NextNumber(0.5, 1.1))
+	end
+	return out
+end
+
+local function pack(r: number, g: number, b: number, a: number): number
+	return floor(max(0, min(1, r)) * 255 + 0.5) + floor(max(0, min(1, g)) * 255 + 0.5) * 256 + floor(max(0, min(1, b)) * 255 + 0.5) * 65536 + floor(max(0, min(1, a)) * 255 + 0.5) * 16777216
+end
+
+-- Slopes of a height field as a tangent-space normal map (green up). `depth` is in pixels.
+local function normals(h: Field, size: number, depth: number, pause: Pause): buffer
+	local out = buffer.create(size * size * 4)
+	for y = 0, size - 1 do
+		local up, down, row = ((y - 1) % size) * size, ((y + 1) % size) * size, y * size
+		for x = 0, size - 1 do
+			local dx = (readf(h, (row + (x + 1) % size) * 4) - readf(h, (row + (x - 1) % size) * 4)) * depth / 2
+			local dy = (readf(h, (down + x) * 4) - readf(h, (up + x) * 4)) * depth / 2
+			local n = 1 / sqrt(dx * dx + dy * dy + 1)
+			writeu(out, (row + x) * 4, pack(0.5 - dx * n / 2, 0.5 + dy * n / 2, 0.5 + n / 2, 1))
+		end
+		if y % 16 == 0 then
+			pause()
+		end
+	end
+	return out
+end
+
+local function each(size: number, pause: Pause, fn: (at: number, x: number, y: number) -> number): buffer
+	local out = buffer.create(size * size * 4)
+	for y = 0, size - 1 do
+		for x = 0, size - 1 do
+			local at = (y * size + x) * 4
+			writeu(out, at, fn(at, x, y))
+		end
+		if y % 16 == 0 then
+			pause()
+		end
+	end
+	return out
+end
+
+local function grey(v: number): number
+	return pack(v, v, v, 1)
+end
+
+local function smooth(a: number, b: number, x: number): number
+	local t = max(0, min(1, (x - a) / (b - a)))
+	return t * t * (3 - 2 * t)
+end
+
+---------------------------------------------------------------- the recipes
+
+-- Each takes a size and returns colour, normal and roughness pixels. Colours are near white
+-- where the game tints them.
+local RECIPES: { [string]: (size: number, rng: Random, pause: Pause) -> { [string]: buffer } } = {}
+
+-- Fresh detail: chippings in tar. 14 studs across.
+function RECIPES.asphalt(size, rng, pause)
+	local stones, shade = pebbles(size, 104, rng, pause)
+	local broad = noise(size, 5, 5, 4, rng, pause)
+	local fine = noise(size, 128, 128, 2, rng, pause)
+	local height = buffer.create(size * size * 4)
+	local color = each(size, pause, function(at)
+		local h, b, f = readf(stones, at), readf(broad, at), readf(fine, at)
+		writef(height, at, h + f * 0.25)
+		-- Tar shows dark between stones; each stone is its own grey, some warm, some cold.
+		local tone = readf(shade, at)
+		local v = 0.5 + smooth(0.05, 0.6, h) * (0.12 + tone * 0.3) + b * 0.1 + f * 0.08
+		local warm = (tone * 7 % 1 - 0.5) * 0.05
+		return pack(v + warm, v, v - warm, 1)
+	end)
+	local rough = each(size, pause, function(at)
+		-- Stone tops are polished by wheels.
+		return grey(0.93 - smooth(0.3, 0.95, readf(stones, at)) * 0.2 + readf(broad, at) * 0.08)
+	end)
+	return { ColorMap = color, NormalMap = normals(height, size, size / 104 * 0.42, pause), RoughnessMap = rough }
+end
+
+-- Laid over the asphalt: stains, cracks and tar repairs. 61 studs across, so its
+-- repeats never line up with the asphalt's.
+function RECIPES.wear(size, rng, pause)
+	local stain = noise(size, 4, 4, 5, rng, pause)
+	local crack = cracks(size, 13, rng, pause)
+	local seal = buffer.create(size * size * 4)
+	for _ = 1, 4 do -- tar poured along old cracks
+		local x, y, a = rng:NextNumber(0, size), rng:NextNumber(0, size), rng:NextNumber(0, 6.28)
+		for _ = 1, 16 do
+			a += rng:NextNumber(-0.4, 0.4)
+			local nx, ny = x + math.cos(a) * size / 45, y + math.sin(a) * size / 45
+			stroke(seal, size, x, y, nx, ny, size / 260, size / 260, 1)
+			x, y = nx, ny
+		end
+	end
+	local height = each(size, pause, function()
+		return 0
+	end)
+	local color = each(size, pause, function(at)
+		local c, t, s = readf(crack, at), readf(seal, at), readf(stain, at)
+		writef(height, at, t * 0.5 - c)
+		local dark = smooth(0.08, 0.5, s) * 0.34
+		local pale = smooth(0.12, 0.55, -s) * 0.16 -- dust, where nobody rides
+		local a = max(c * 0.85, t * 0.9, dark, pale)
+		local v = if max(c, t) * 0.8 > max(dark, pale) then 0.05 elseif dark > pale then 0.07 else 0.62
+		return pack(v, v * 0.98, v * 0.94, a)
+	end)
+	local rough = each(size, pause, function(at)
+		return grey(0.9 - readf(seal, at) * 0.45 - smooth(0.2, 0.5, readf(stain, at)) * 0.25)
+	end)
+	return { ColorMap = color, NormalMap = normals(height, size, 1.6, pause), RoughnessMap = rough }
+end
+
+-- Rain on the road: a thin film everywhere, standing water in the hollows.
+function RECIPES.puddle(size, rng, pause)
+	local hollow = noise(size, 5, 4, 5, rng, pause)
+	local ripple = noise(size, 26, 26, 2, rng, pause)
+	local height = buffer.create(size * size * 4)
+	local color = each(size, pause, function(at)
+		local deep = smooth(0.06, 0.2, readf(hollow, at))
+		writef(height, at, readf(ripple, at) * deep)
+		return pack(0.035, 0.04, 0.05, 0.42 + deep * 0.46)
+	end)
+	local rough = each(size, pause, function(at)
+		return grey(0.42 - smooth(0.03, 0.17, readf(hollow, at)) * 0.37)
+	end)
+	return { ColorMap = color, NormalMap = normals(height, size, size / 512 * 0.5, pause), RoughnessMap = rough }
+end
+
+-- Water running down the hill: long ripples along V, moved by the flow mesh in Surfaces.
+function RECIPES.runoff(size, rng, pause)
+	local long = noise(size, 16, 4, 3, rng, pause)
+	local bend = noise(size, 4, 5, 3, rng, pause)
+	local height = buffer.create(size * size * 4)
+	local color = each(size, pause, function(at, x, y)
+		-- Bent out of line with the grid, so the streams braid instead of running ruled.
+		local sway = readf(bend, at) * size * 0.16
+		local h = readf(long, (floor(y + sway * 0.7) % size * size + floor(x + sway) % size) * 4)
+		writef(height, at, h)
+		return pack(0.5, 0.54, 0.58, 0.03 + smooth(0.1, 0.6, h) * 0.13)
+	end)
+	return { ColorMap = color, NormalMap = normals(height, size, size / 512 * 12, pause), RoughnessMap = each(size, pause, function(at)
+		return grey(0.12 + abs(readf(long, at)) * 0.12)
+	end) }
+end
+
+-- Dirt on walls: runs down from the top, blotches, and a splash line at the foot.
+function RECIPES.grime(size, rng, pause)
+	local runs = noise(size, 34, 2, 4, rng, pause)
+	local blot = noise(size, 5, 5, 5, rng, pause)
+	local crack = cracks(size, 4, rng, pause)
+	return {
+		ColorMap = each(size, pause, function(at)
+			local r, b, c = readf(runs, at), readf(blot, at), readf(crack, at)
+			local a = max(smooth(0.02, 0.6, r + b * 0.7) * 0.55, smooth(0.15, 0.6, b) * 0.4, c * 0.75)
+			local v = if c > 0.4 then 0.06 else 0.15 + b * 0.08
+			return pack(v * 1.12, v, v * 0.84, a)
+		end),
+		RoughnessMap = each(size, pause, function(at)
+			return grey(0.92 + readf(blot, at) * 0.1)
+		end),
+	}
+end
+
+-- Rust blooms on steel, with bare scratched metal around them.
+function RECIPES.rust(size, rng, pause)
+	local bloom = noise(size, 7, 7, 5, rng, pause)
+	local grit = noise(size, 90, 90, 2, rng, pause)
+	local scratch = buffer.create(size * size * 4)
+	for _ = 1, 60 do
+		local x, y, a, l = rng:NextNumber(0, size), rng:NextNumber(0, size), rng:NextNumber(-0.25, 0.25), rng:NextNumber(0.03, 0.16) * size
+		stroke(scratch, size, x, y, x + math.cos(a) * l, y + math.sin(a) * l, 0.4, 0.2, rng:NextNumber(0.3, 0.8))
+	end
+	pause()
+	local height = buffer.create(size * size * 4)
+	local color = each(size, pause, function(at)
+		local b, g, s = readf(bloom, at), readf(grit, at), readf(scratch, at)
+		local a = smooth(0.1, 0.32, b + g * 0.12)
+		writef(height, at, a * (0.6 + g) - s * 0.4)
+		if s * 0.7 > a then
+			return pack(0.75, 0.76, 0.78, s * 0.7)
+		end
+		local deep = smooth(0.2, 0.6, b)
+		return pack(0.46 - deep * 0.2 + g * 0.1, 0.24 - deep * 0.12 + g * 0.07, 0.11 - deep * 0.05, a * 0.92)
+	end)
+	return { ColorMap = color, NormalMap = normals(height, size, 1.4, pause), RoughnessMap = each(size, pause, function(at)
+		return grey(0.4 + smooth(0.08, 0.3, readf(bloom, at)) * 0.52)
+	end) }
+end
+
+-- Road paint, worn thin where wheels cross it.
+function RECIPES.line(size, rng, pause)
+	local chip = noise(size, 12, 12, 4, rng, pause)
+	local grit = noise(size, 60, 60, 2, rng, pause)
+	return {
+		ColorMap = each(size, pause, function(at)
+			local c = readf(chip, at) + readf(grit, at) * 0.5
+			local v = 0.93 + readf(chip, at) * 0.12
+			return pack(v, v, v, 1 - smooth(0.24, 0.42, c) * 0.9)
+		end),
+		RoughnessMap = each(size, pause, function(at)
+			return grey(0.62 + readf(grit, at) * 0.3)
+		end),
+	}
+end
+
+-- Turns a drawn cut-out into maps. `tone` gives each pixel's colour from how strongly it was drawn.
+local function cutout(size: number, ink: Field, mottle: Field, pause: Pause, tone: (v: number, m: number, x: number, y: number) -> (number, number, number)): { [string]: buffer }
+	return {
+		ColorMap = each(size, pause, function(at, x, y)
+			local v = readf(ink, at)
+			local r, g, b = tone(v, readf(mottle, at), x / size, y / size)
+			return pack(r, g, b, smooth(0.12, 0.4, v))
+		end),
+		NormalMap = normals(ink, size, 1.6, pause),
+		RoughnessMap = each(size, pause, function(at)
+			return grey(0.74 + readf(mottle, at) * 0.3)
+		end),
+	}
+end
+
+-- A spruce bough seen from above: stem along U, twigs off it, needles off them.
+local function bough(size: number, rng: Random, pause: Pause): Field
+	local ink = buffer.create(size * size * 4)
+	local s = size
+	local function needles(x0, y0, x1, y1, long)
+		local dx, dy = x1 - x0, y1 - y0
+		local len = sqrt(dx * dx + dy * dy)
+		local a = math.atan2(dy, dx)
+		for k = 0, floor(len / (s * 0.0085)) do
+			local t = k * s * 0.0085 / len
+			for side = -1, 1, 2 do
+				local b = a + side * rng:NextNumber(0.55, 0.95)
+				local l = long * rng:NextNumber(0.75, 1.1) * (1 - t * 0.35)
+				local px, py = x0 + dx * t, y0 + dy * t
+				stroke(ink, s, px, py, px + math.cos(b) * l, py + math.sin(b) * l, s / 480, s / 1100, rng:NextNumber(0.55, 1))
+			end
+		end
+		pause()
+	end
+	needles(s * 0.02, s * 0.5, s * 0.9, s * 0.5, s * 0.06)
+	for k = 0, 12 do
+		local t = k / 13
+		for side = -1, 1, 2 do
+			local l = s * 0.5 * (1 - t) ^ 0.6 * rng:NextNumber(0.88, 1.04)
+			local a = side * rng:NextNumber(0.75, 0.95)
+			local x = s * (0.04 + t * 0.82)
+			needles(x, s * 0.5, x + math.cos(a) * l * 0.62, s * 0.5 + math.sin(a) * l, s * 0.052)
+		end
+	end
+	return ink
+end
+
+function RECIPES.needles(size, rng, pause)
+	return cutout(size, bough(size, rng, pause), noise(size, 9, 9, 3, rng, pause), pause, function(v, m, x)
+		local k = 0.45 + v * 0.55 + m * 0.3
+		return 0.27 * k + x * 0.07, 0.46 * k + x * 0.12, 0.25 * k + x * 0.03 -- new growth is lighter at the tip
+	end)
+end
+
+function RECIPES.snowy(size, rng, pause)
+	return cutout(size, bough(size, rng, pause), noise(size, 7, 7, 4, rng, pause), pause, function(v, m)
+		local snow = smooth(-0.16, 0.12, m + v * 0.1)
+		local k = 0.45 + v * 0.55
+		return 0.25 * k + (0.9 - 0.25 * k) * snow, 0.42 * k + (0.94 - 0.42 * k) * snow, 0.26 * k + (0.98 - 0.26 * k) * snow
+	end)
+end
+
+-- A palm frond: a rib along U with long leaflets swept toward the tip.
+function RECIPES.frond(size, rng, pause)
+	local ink = buffer.create(size * size * 4)
+	local s = size
+	stroke(ink, s, s * 0.01, s * 0.5, s * 0.97, s * 0.5, s / 70, s / 240, 0.95)
+	for k = 0, 46 do
+		local t = k / 47
+		for side = -1, 1, 2 do
+			local l = s * 0.47 * math.sin(math.pi * (0.16 + t * 0.8)) ^ 0.6 * rng:NextNumber(0.86, 1)
+			local a = side * (1.12 - t * 0.55 + rng:NextNumber(-0.06, 0.06))
+			local x = s * (0.05 + t * 0.88)
+			stroke(ink, s, x, s * 0.5, min(x + math.cos(a) * l, s * 0.985), s * 0.5 + math.sin(a) * l, s / 105, s / 700, rng:NextNumber(0.6, 0.95))
+		end
+		pause()
+	end
+	return cutout(size, ink, noise(size, 8, 8, 3, rng, pause), pause, function(v, m, x)
+		local dry = smooth(0.12, 0.4, m) * 0.5
+		local k = 0.55 + v * 0.5
+		return 0.38 * k + dry * 0.34, 0.56 * k + dry * 0.12, 0.22 * k + dry * 0.05
+	end)
+end
+
+-- A leafy sprig for bushes.
+function RECIPES.leaf(size, rng, pause)
+	local ink = buffer.create(size * size * 4)
+	local s = size
+	for _ = 1, 170 do
+		local a, d = rng:NextNumber(0, 6.28), sqrt(rng:NextNumber()) * s * 0.37
+		local x, y = s * 0.5 + math.cos(a) * d, s * 0.5 + math.sin(a) * d
+		local b, l = a + rng:NextNumber(-0.9, 0.9), s * rng:NextNumber(0.07, 0.115)
+		local mx, my = x + math.cos(b) * l * 0.5, y + math.sin(b) * l * 0.5
+		local v = rng:NextNumber(0.5, 0.95)
+		stroke(ink, s, x, y, mx, my, s / 400, s / 36, v)
+		stroke(ink, s, mx, my, x + math.cos(b) * l, y + math.sin(b) * l, s / 36, s / 500, v)
+		pause()
+	end
+	return cutout(size, ink, noise(size, 10, 10, 3, rng, pause), pause, function(v, m)
+		local k = 0.4 + v * 0.7 + m * 0.25
+		return 0.36 * k, 0.54 * k, 0.22 * k
+	end)
+end
+
+Paint.Recipes = RECIPES
+
+-- The pixels alone, with no Roblox objects.
+function Paint.render(name: string, size: number, pause: Pause?): { [string]: buffer }
+	return RECIPES[name](size, Random.new(#name * 1009 + string.byte(name)), pause or function() end)
+end
+
+---------------------------------------------------------------- handing them to Roblox
+
+local MADE = Enum.CreateContentResult.Success
+
+local function upload(pixels: buffer, size: number): any?
+	local image = AssetService:CreateEditableImage({ Size = Vector2.new(size, size) })
+	if not image then
+		return nil -- this device's budget for images is spent
+	end
+	image:WritePixelsBuffer(Vector2.zero, Vector2.new(size, size), pixels)
+	local live = Content.fromObject(image)
+	-- A fixed copy costs far less memory than an editable one.
+	local ok, result, fixed = pcall(AssetService.CreateDataModelContentAsync, AssetService, live)
+	if ok and result == MADE then
+		image:Destroy()
+		return fixed
+	end
+	return live
+end
+
+-- Road maps are seen from two studs away; the rest manage with half of that.
+local FULL = { asphalt = true, wear = true, puddle = true }
+
+type Set = { size: number, maps: { [string]: any }, skin: SurfaceAppearance }
+local sets: { [string]: Set } = {}
+local queue: { string } = {}
+local working = false
+
+local function sizeOf(name: string): number
+	return if FULL[name] then Gfx.q.texture else math.max(Gfx.q.texture // 2, 128)
+end
+
+-- Whether this experience may make images at all, found out before any work is done.
+local function allowed(): boolean
+	local ok, why = pcall(function()
+		local probe = AssetService:CreateEditableImage({ Size = Vector2.new(4, 4) })
+		if probe then
+			probe:Destroy()
+		end
+	end)
+	if not ok then
+		Paint.failed = true
+		warn("Slopeline: detailed surfaces and plants are off. The owner can turn on Allow Mesh / Image APIs in Experience Settings, Security. " .. tostring(why))
+	end
+	return ok
+end
+
+local function make(name: string, size: number): Set?
+	local began = os.clock()
+	local pixels = Paint.render(name, size, function()
+		-- Work harder behind menus, where a dropped frame costs nobody a race.
+		if os.clock() - began > (if State.scene == "ride" then 0.003 else 0.007) then
+			task.wait()
+			began = os.clock()
+		end
+	end)
+	local maps = {}
+	for map, data in pixels do
+		local ok, content = pcall(upload, data, size)
+		if not ok or not content then
+			return nil
+		end
+		maps[map] = content
+		task.wait()
+	end
+	local ok, skin = pcall(AssetService.CreateSurfaceAppearanceAsync, AssetService, maps)
+	if not ok or not skin then
+		return nil
+	end
+	skin.AlphaMode = if name == "asphalt" then Enum.AlphaMode.Overlay else Enum.AlphaMode.Transparency
+	skin.Name = name
+	return { size = size, maps = maps, skin = skin }
+end
+
+local function work()
+	working = true
+	if allowed() then
+		while #queue > 0 do
+			local name = queue[1]
+			local size = sizeOf(name)
+			if Gfx.q.texture > 0 and not (sets[name] and sets[name].size == size) then
+				local set = make(name, size)
+				local again = sets[name] ~= nil
+				if set then
+					sets[name] = set
+					if again then
+						State.fire("Repainted", name)
+					end
+				elseif not again then
+					task.wait(5) -- out of memory for now; other things may let some go
+				end
+			end
+			table.remove(queue, 1)
+		end
+	end
+	working = false
+end
+
+local function want(name: string): Set?
+	local q = Gfx.q.texture
+	if q == 0 or Paint.failed then
+		return nil
+	end
+	local set = sets[name]
+	if not (set and set.size == sizeOf(name)) and not table.find(queue, name) then
+		table.insert(queue, name)
+		if not working then
+			task.spawn(work)
+		end
+	end
+	return set
+end
+
+-- A ready SurfaceAppearance to clone, or nil if it is not painted yet.
+function Paint.skin(name: string): SurfaceAppearance?
+	local set = want(name)
+	return if set then set.skin else nil
+end
+
+-- The maps by themselves, for decals.
+function Paint.surface(name: string): { [string]: any }?
+	local set = want(name)
+	return if set then set.maps else nil
+end
+
+return Paint

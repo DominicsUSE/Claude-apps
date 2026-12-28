@@ -7,10 +7,30 @@ local Land = require(game:GetService("ReplicatedStorage").Shared.Land)
 
 local Terrain = {}
 
-local AIR = Enum.Material.Air
+local AIR, WATER = Enum.Material.Air, Enum.Material.Water
+
+-- Pours the sea around a course: tiles of water one or two cells deep, near enough to see waves on.
+function Terrain.flood(road: { Vector3 }, level: number)
+	local terrain = workspace.Terrain
+	local done: { [string]: boolean } = {}
+	local TILE = 256
+	for i = 1, #road, 24 do
+		local cx, cz = road[i].X // TILE, road[i].Z // TILE
+		for a = -4, 4 do
+			for b = -4, 4 do
+				local key = `{cx + a},{cz + b}`
+				if a * a + b * b <= 17 and not done[key] then
+					done[key] = true
+					terrain:FillBlock(CFrame.new((cx + a + 0.5) * TILE, level - 4, (cz + b + 0.5) * TILE), Vector3.new(TILE, 8, TILE), WATER)
+				end
+			end
+		end
+		task.wait()
+	end
+end
 
 -- Fills the chunks listed in `chunks` (keyed cx * 65536 + cz) from a height function.
-function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, paint: (x: number, y: number, z: number, slope: number, edge: number) -> Enum.Material, limit: number)
+function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, paint: (x: number, y: number, z: number, slope: number, edge: number) -> Enum.Material, limit: number, sea: number?)
 	local terrain = workspace.Terrain
 	local started = os.clock()
 	local count = 0
@@ -39,6 +59,12 @@ function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, pai
 				for b = 0, 15 do
 					local k = a * 17 + b + 1
 					local h, e = heights[k], edges[k]
+					-- Land overwrites every cell of its box, so keep the sea in the ones above it.
+					if sea then
+						for y = math.max(1, if e < limit then math.ceil(h / 4 - y0) else sea // 4 - y0 - 1), math.min(ny, sea // 4 - y0) do
+							mx[y][b + 1], ox2[y][b + 1] = WATER, 1
+						end
+					end
 					if e < limit then
 						local slope = math.max(math.abs(heights[k + 17] - h), math.abs(heights[k + 1] - h)) / 4
 						local mat = paint(ox + a * 4, h, oz + b * 4, slope, e)

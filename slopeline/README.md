@@ -9,6 +9,9 @@ A downhill skateboarding game for Roblox: three mountain-length courses, races f
 2. Press Play. The summit and the three courses are built when the server starts.
 3. To race with friends, publish it (File, Publish to Roblox). To test saves in Studio, turn on
    Game Settings, Security, Enable Studio Access to API Services.
+4. For full graphics in the published game, turn on Experience Settings, Security, **Allow Mesh /
+   Image APIs**. Roblox asks the owner to be 13 or older and ID verified. Without it the game
+   runs the same but the road, trees and rocks stay simple.
 
 | | Keyboard | Gamepad | Touch |
 | --- | --- | --- | --- |
@@ -18,6 +21,26 @@ A downhill skateboarding game for Roblox: three mountain-length courses, races f
 | Tuck | Shift | Left bumper | Tuck |
 | Jump | Space | A | Jump |
 | Pause | P | Select | Pause |
+
+## Graphics
+
+Settings, Graphics, Quality: Auto, Low, Medium, High, Ultra, Cinematic. Auto starts from the
+device and follows the frame rate. Every number a preset sets is in `src/client/Gfx.luau`.
+
+| Part | What it does |
+| --- | --- |
+| `Paint` | Draws the colour, normal and roughness maps when the game starts: asphalt, cracks, puddles, run-off, grime, rust, worn paint, needles, fronds, leaves |
+| `Surfaces` | Smooth road meshes near the camera, puddles that follow the rain, water running downhill, dirt and rust on walls |
+| `Shapes`, `Foliage` | Tree and rock meshes at two levels of detail over the simple originals |
+| `Wind` | One gusting wind for trees, bushes, grass and flowers |
+| `Weather`, `Mood` | Time of day, storms, low warm sun, mist, clouds, exposure that adapts under a roof |
+| `Lamps` | Moves a few real lights to the lamps nearest the camera |
+
+Roblox has no way for a game to do these, so they are not here: custom shaders, planar or
+ray-traced reflections, custom global illumination or tone mapping, displacement, motion blur,
+and images over 1024 x 1024 made while playing. Reflections, bounced light, ambient occlusion,
+anti-aliasing and tone mapping are Roblox's own. There is no motion capture data; riders are
+posed by code with their feet kept on the board.
 
 ## Change it
 
@@ -34,5 +57,8 @@ These run in a stand-in for the Roblox engine, not in Studio.
 - `lune run tests/edges.luau`: quitting, dying, watching and switching at awkward moments.
 - `lune run tests/races.luau`: saves, starts and exits that overlap.
 - `lune run tests/scatter.luau Coastal`: roadside plants stay on the ground, off the road and get reused.
+- `lune run tests/gfx.luau Neon`: every graphics preset, rain, levels of detail and clean-up. Add
+  `off` to run it with Roblox's mesh and image setting turned off.
+- `lune run tests/look.luau out Neon 4 0.8 12`: writes what is on screen, for a viewer to draw.
 - `lune run tests/game.luau Alpine`: two clients and the server play a full race, buy things,
   try to cheat and lose the save service.

@@ -35,6 +35,7 @@ local function print1(list)
 end
 
 check(#folder:GetChildren() == 0, "nothing planted at the menu")
+State.set("graphics", 3) -- on automatic the preset would follow this test's own frame rate
 a.nav("play", id, "Free")
 G.autopilot(a, {})
 check(G.waitFor("live", function() return Ride.phase == "live" end, 20), "riding")

@@ -6,6 +6,7 @@ local UserInputService = game:GetService("UserInputService")
 local Folder = script.Parent
 local State = require(Folder.Parent.State)
 local Audio = require(Folder.Parent.Audio)
+local Gfx = require(Folder.Parent.Gfx)
 local Kit = require(Folder.Kit)
 local Router = require(Folder.Router)
 local Stage = require(Folder.Stage)
@@ -13,13 +14,20 @@ local Stage = require(Folder.Stage)
 local Settings = {}
 Settings.shade = 0.84
 
-local DEFAULTS = { ambience = 0.7, effects = 0.8, hudScale = 1, sensitivity = 1, speedFov = true, shake = true, reducedMotion = false, mph = false, invert = false, ghost = true, scenery = true, hints = true }
+local DEFAULTS = { ambience = 0.7, effects = 0.8, hudScale = 1, graphics = 0, sensitivity = 1, speedFov = true, shake = true, reducedMotion = false, mph = false, invert = false, ghost = true, scenery = true, hints = true }
 
+-- Each group starts a column unless it says it goes under the one before.
 local GROUPS: { { any } } = {
 	{
 		"Sound",
 		{ id = "ambience", text = "Wind and wheels", low = 0, high = 1 },
 		{ id = "effects", text = "Effects", low = 0, high = 1 },
+	},
+	{
+		"Graphics",
+		{ id = "graphics", text = "Quality", steps = true },
+		{ id = "scenery", text = "Roadside detail" },
+		under = true,
 	},
 	{
 		"Riding",
@@ -34,7 +42,6 @@ local GROUPS: { { any } } = {
 		{ id = "speedFov", text = "Widen view at speed" },
 		{ id = "shake", text = "Camera shake" },
 		{ id = "reducedMotion", text = "Reduce motion" },
-		{ id = "scenery", text = "Roadside detail" },
 		{ id = "hudScale", text = "Race display size", low = 0.8, high = 1.3 },
 	},
 }
@@ -103,26 +110,69 @@ local function slider(parent: Frame, x: number, y: number, w: number, row: any, 
 	paint()
 end
 
+-- The graphics preset: less, more, and what is on now.
+local function chooser(parent: Frame, x: number, y: number, w: number, drops: { () -> () }): GuiButton
+	local rail = Kit.box(parent, x, y, w, 38, Kit.Kerb, 8)
+	local word = Kit.text(rail, "", 0, 0, 0, 20, { align = Kit.C, props = { Size = UDim2.fromScale(1, 1) } })
+	local ends = {}
+	local function paint()
+		local pick = State.setting("graphics")
+		word.Text = if pick == 0 then `Auto ({Gfx.Names[Gfx.level]})` else Gfx.Names[pick]
+		for step, b in ends do
+			b.BackgroundColor3 = if pick + step < 0 or pick + step > #Gfx.Names then Kit.Kerb else Kit.Grit
+		end
+	end
+	for _, step in { -1, 1 } do
+		local b = Kit.make("TextButton", { Name = if step < 0 then "Less" else "More", Text = "", AutoButtonColor = false, Position = UDim2.fromOffset(if step < 0 then 4 else w - 46, 4), Size = UDim2.fromOffset(42, 30), BackgroundColor3 = Kit.Grit }, rail)
+		Kit.make("UICorner", { CornerRadius = UDim.new(0, 6) }, b)
+		Kit.text(b, if step < 0 then "-" else "+", 0, 0, 0, 24, { align = Kit.C, color = Kit.Asphalt, props = { Size = UDim2.fromScale(1, 1) } })
+		b.Activated:Connect(function()
+			State.set("graphics", math.clamp(State.setting("graphics") + step, 0, #Gfx.Names))
+			Audio.play("click")
+		end)
+		ends[step] = b
+	end
+	table.insert(drops, State.on("Graphics", paint))
+	table.insert(drops, State.on("Setting", function(name)
+		if name == "graphics" then
+			paint()
+		end
+	end))
+	paint()
+	return ends[1]
+end
+
 function Settings.build(body: Frame, args: any, nav: any): any
 	local compact = Stage.compact
 	local size = Stage.size
 	local leave = args.back or nav.home
 	local x, y = Router.header(body, "Settings", leave)
 	local drops: { RBXScriptConnection } = {}
+	local undo: { () -> () } = {}
 	local gap = if compact then 14 else 24
 	local cols = 3
 	local w = (size.X - x * 2 - gap * (cols - 1)) / cols
 	local rowH = if compact then 62 else 78
 	local h = size.Y - y - (if compact then 76 else 128)
-	local scroll = Kit.scroll(body, x, y, size.X - x * 2 + 10, h, 40 + rowH * 5 + 14)
+	local scroll = Kit.scroll(body, x, y, size.X - x * 2 + 10, h, 40 + rowH * 5 + 30)
 	local first: GuiObject? = nil
-	for c, group in GROUPS do
-		local col = Kit.box(scroll, (c - 1) * (w + gap), 0, w, 44 + rowH * (#group - 1) + 12, Kit.Tar, 14)
+	local c, top, bottom = 0, 0, 0
+	for _, group in GROUPS do
+		if group.under then
+			top = bottom + 14
+		else
+			c, top = c + 1, 0
+		end
+		bottom = top + 44 + rowH * (#group - 1) + 12
+		local col = Kit.box(scroll, (c - 1) * (w + gap), top, w, bottom - top, Kit.Tar, 14)
 		Kit.text(col, group[1], 20, 12, w, if compact then 23 else 27)
 		for k = 2, #group do
 			local row = group[k]
 			local ry = 46 + (k - 2) * rowH
-			if row.low then
+			if row.steps then
+				Kit.text(col, row.text, 20, ry, w - 40, if compact then 16 else 18, { font = Kit.Body })
+				chooser(col, 20, ry + (if compact then 20 else 26), w - 40, undo)
+			elseif row.low then
 				Kit.text(col, row.text, 20, ry, w - 40, if compact then 16 else 18, { font = Kit.Body })
 				slider(col, 20, ry + (if compact then 20 else 26), w - 40, row, drops)
 			else
@@ -161,6 +211,9 @@ function Settings.build(body: Frame, args: any, nav: any): any
 		closed = function()
 			for _, c in drops do
 				c:Disconnect()
+			end
+			for _, off in undo do
+				off()
 			end
 		end,
 	}

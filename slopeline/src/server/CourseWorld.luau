@@ -7,6 +7,7 @@ local Kit = require(script.Parent.Kit)
 local Noise = require(Shared.Noise)
 local Terrain = require(script.Parent.Terrain)
 local Land = require(Shared.Land)
+local Road = require(Shared.Road)
 
 local CourseWorld = {}
 
@@ -15,6 +16,7 @@ local rgb = Color3.fromRGB
 local M = Enum.Material
 local V = Vector3.new
 local DS = Track.DS
+local onOtherPath, spans = Road.covered, Road.spans
 
 type Look = { [string]: any }
 local Looks: { [string]: Look } = {
@@ -47,44 +49,7 @@ local function between(a: Vector3, b: Vector3, up: Vector3): CFrame
 	return CFrame.lookAt((a + b) / 2, b, up)
 end
 
--- Is this point on (or right beside) some other piece of road at the same height?
-local function onOtherPath(course: any, path: any, i: number, pos: Vector3, margin: number): boolean
-	for _, other in course.paths do
-		if other ~= path and i >= other.i0 and i < other.i1 then
-			local k, _, lat, h, ok = Track.locate(other, pos, i)
-			if ok and math.abs(lat) < other.half[k] + margin and math.abs(h) < 5 then
-				return true
-			end
-		end
-	end
-	return false
-end
-
--- Splits a path into straight-enough spans so long straights cost few parts.
-local function spans(course: any, path: any): { { number } }
-	local out = {}
-	local i = path.i0
-	while i < path.i1 do
-		local j = i + 1
-		while j < path.i1 and j - i < 10 do
-			local bend = math.acos(math.clamp(path.T[i]:Dot(path.T[j + 1]), -1, 1))
-			local twist = math.acos(math.clamp(path.U[i]:Dot(path.U[j + 1]), -1, 1))
-			if bend > 0.035 or twist > 0.03 or course.surface[j] ~= course.surface[i] or math.abs(path.half[j + 1] - path.half[i]) > 0.5 then
-				break
-			end
-			if Track.isGap(path, (j - 1) * DS) ~= Track.isGap(path, (i - 1) * DS) then
-				break
-			end
-			j += 1
-		end
-		table.insert(out, { i, j })
-		i = j
-	end
-	return out
-end
-
 local function buildRoad(course: any, look: Look, parent: Instance)
-	local dash = 0
 	local bucket: Model = nil :: any
 	for _, path in course.paths do
 		for n, span in spans(course, path) do
@@ -101,13 +66,20 @@ local function buildRoad(course: any, look: Look, parent: Instance)
 			local bend = math.acos(math.clamp(path.T[i]:Dot(path.T[j]), -1, 1))
 			local over = half * bend + 0.15
 			local surf = SURFACES[course.surface[i]]
+			-- The client swaps asphalt for a smooth, worn mesh close up, and hides these.
+			local key = Road.key(course, path, n)
+			local function swappable(p: BasePart)
+				if course.surface[i] == "Asphalt" then
+					p:SetAttribute("Span", key)
+					p:AddTag("Road")
+				end
+			end
 			if not Track.isGap(path, (i - 0.5) * DS) then
 				-- The two paths overlap where they fork; sink the branch a hair so they never flicker.
 				local sink = if path ~= course.main then 0.06 else 0
-				part(bucket, V(half * 2, 4, len + over), mid * CFrame.new(0, -2 - sink, 0), surf[1] or look.road, surf[2], { collide = true, shadow = false })
-				dash += 1
-				if dash % 2 == 0 and path == course.main then
-					part(bucket, V(0.7, 0.1, math.min(len * 0.7, 14)), mid * CFrame.new(0, 0.03, 0), look.line, M.SmoothPlastic, { shadow = false })
+				swappable(part(bucket, V(half * 2, 4, len + over), mid * CFrame.new(0, -2 - sink, 0), surf[1] or look.road, surf[2], { collide = true, shadow = false }))
+				if n % 2 == 0 and path == course.main then
+					swappable(part(bucket, V(0.7, 0.1, math.min(len * 0.7, 14)), mid * CFrame.new(0, 0.03, 0), look.line, M.SmoothPlastic, { shadow = false }))
 				end
 			end
 			for _, side in { -1, 1 } do
@@ -115,15 +87,15 @@ local function buildRoad(course: any, look: Look, parent: Instance)
 				if not (onOtherPath(course, path, i, ea, 0.5) or onOtherPath(course, path, j, eb, 0.5)) and not Track.isGap(path, (i - 0.5) * DS) then
 					local edge = between(ea, eb, u)
 					local el = (eb - ea).Magnitude + 0.2
-					part(bucket, V(0.6, 0.1, el), edge * CFrame.new(-side * 1.6, 0.04, 0), look.line, M.SmoothPlastic, { shadow = false })
+					swappable(part(bucket, V(0.6, 0.1, el), edge * CFrame.new(-side * 1.6, 0.04, 0), look.line, M.SmoothPlastic, { shadow = false }))
 					if course.def.theme == "Coastal" then
-						part(bucket, V(1.2, 2.6, el), edge * CFrame.new(side * 0.5, 1.2, 0), look.rail, M.Concrete)
+						part(bucket, V(1.2, 2.6, el), edge * CFrame.new(side * 0.5, 1.2, 0), look.rail, M.Concrete, { tag = "Wall" })
 						part(bucket, V(1.7, 0.4, el), edge * CFrame.new(side * 0.5, 2.6, 0), look.accent, M.SmoothPlastic, { shadow = false })
 					elseif course.def.theme == "Neon" then
-						part(bucket, V(1, 2.2, el), edge * CFrame.new(side * 0.4, 1, 0), look.rail, M.Metal)
+						part(bucket, V(1, 2.2, el), edge * CFrame.new(side * 0.4, 1, 0), look.rail, M.Metal, { tag = "Wall" })
 						part(bucket, V(0.4, 0.3, el), edge * CFrame.new(side * 0.4, 2.3, 0), if side == 1 then look.accent else look.line, M.Neon, { shadow = false })
 					else
-						part(bucket, V(0.4, 1.1, el), edge * CFrame.new(side * 0.4, 2.3, 0), look.rail, M.Metal)
+						part(bucket, V(0.4, 1.1, el), edge * CFrame.new(side * 0.4, 2.3, 0), look.rail, M.Metal, { tag = "Wall" })
 						part(bucket, V(0.9, 4.4, 0.9), edge * CFrame.new(side * 1.1, 1, 0), look.post, look.postMaterial, { shadow = false })
 						part(bucket, V(0.5, 0.4, 0.3), edge * CFrame.new(side * 0.15, 2.3, 0), Kit.Hi, M.Neon, { shadow = false })
 					end
@@ -280,15 +252,15 @@ local function buildZones(course: any, look: Look, parent: Instance)
 				if not (onOtherPath(course, course.main, i, (cf * CFrame.new(half, 0, 0)).Position, 4) or onOtherPath(course, course.main, i, (cf * CFrame.new(-half, 0, 0)).Position, 4)) then
 					local bend = math.abs(course.curvature[i]) * step * half + 0.4
 					local wall = -zone.side
-					part(model, V(half * 2 + 6, 2.4, step + bend), cf * CFrame.new(0, 27, 0), look.stone, M.Concrete, { query = true })
-					part(model, V(2.4, 32, step + bend), cf * CFrame.new(wall * (half + 1.4), 11, 0), look.stone, M.Concrete, { query = true })
+					part(model, V(half * 2 + 6, 2.4, step + bend), cf * CFrame.new(0, 27, 0), look.stone, M.Concrete, { query = true, tag = "Wall" })
+					part(model, V(2.4, 32, step + bend), cf * CFrame.new(wall * (half + 1.4), 11, 0), look.stone, M.Concrete, { query = true, tag = "Wall" })
 					if kind == "tunnel" then
-						part(model, V(2.4, 32, step + bend), cf * CFrame.new(-wall * (half + 1.4), 11, 0), look.stone, M.Concrete, { query = true })
-						part(model, V(1, 0.5, step * 0.7), cf * CFrame.new(-half + 2, 25.5, 0), look.line, M.Neon, { shadow = false })
-						part(model, V(1, 0.5, step * 0.7), cf * CFrame.new(half - 2, 25.5, 0), look.accent, M.Neon, { shadow = false })
+						part(model, V(2.4, 32, step + bend), cf * CFrame.new(-wall * (half + 1.4), 11, 0), look.stone, M.Concrete, { query = true, tag = "Wall" })
+						part(model, V(1, 0.5, step * 0.7), cf * CFrame.new(-half + 2, 25.5, 0), look.line, M.Neon, { shadow = false, tag = "Lamp" })
+						part(model, V(1, 0.5, step * 0.7), cf * CFrame.new(half - 2, 25.5, 0), look.accent, M.Neon, { shadow = false, tag = "Lamp" })
 					else
 						part(model, V(3, 44, 3), cf * CFrame.new(-wall * (half + 1.4), 5, 0), look.stone, M.Concrete)
-						part(model, V(1.4, 0.4, 8), cf * CFrame.new(0, 25.6, 0), look.light, M.Neon, { shadow = false })
+						part(model, V(1.4, 0.4, 8), cf * CFrame.new(0, 25.6, 0), look.light, M.Neon, { shadow = false, tag = "Lamp" })
 					end
 				end
 				s += step
@@ -409,10 +381,12 @@ local function backdrop(course: any, look: Look, parent: Instance, rng: Random)
 			Kit.pyramid(model, w * 0.46, h * 0.46, cf * CFrame.new(0, h * 0.548, 0), rgb(238, 243, 248), M.Snow, { shadow = false })
 		end
 	elseif theme == "Coastal" then
-		local sea = course.bottom - 26
+		-- Real water is poured near the course (Terrain.flood). This carries on to the horizon,
+		-- and near in it is the sea bed.
+		local sea = Land.seaLevel(course) - 7
 		for a = -3, 3 do
 			for b = -4, 4 do
-				part(model, V(2040, 4, 2040), CFrame.new(mid.X + a * 2040, sea, mid.Z + b * 2040), rgb(34, 132, 158), M.Glass, { shadow = false, reflect = 0.12 })
+				part(model, V(2040, 4, 2040), CFrame.new(mid.X + a * 2040, sea, mid.Z + b * 2040), rgb(24, 84, 104), M.SmoothPlastic, { shadow = false })
 			end
 		end
 		for k = 1, 14 do
@@ -441,7 +415,7 @@ local NEON_WORDS = { "Ramen", "Hotel", "24 hr", "Vinyl", "Arcade", "Noodle", "Ta
 local function building(parent: Instance, cf: CFrame, w: number, h: number, d: number, look: Look, rng: Random, roadY: number)
 	local wall = look.walls[rng:NextInteger(1, #look.walls)]
 	local top = cf.Position.Y + h / 2
-	part(parent, V(w, h, d), cf, wall, look.wallMaterial, { query = true })
+	part(parent, V(w, h, d), cf, wall, look.wallMaterial, { query = true, tag = "Wall" })
 	part(parent, V(w + 1.4, 1.6, d + 1.4), cf * CFrame.new(0, h / 2, 0), wall:Lerp(Color3.new(), 0.4), M.Concrete, { shadow = false })
 	local tint = ({ rgb(255, 206, 134), rgb(255, 206, 134), rgb(150, 214, 255), rgb(255, 150, 200) })[rng:NextInteger(1, 4)]
 	-- Lit window bands around road level, where riders can see them.
@@ -513,7 +487,7 @@ local function scenery(course: any, look: Look, parent: Instance, ground: any, r
 					if not onOtherPath(course, course.main, (Track.split(course.main, s + 20)), lamp.Position, 3) then
 						part(bucket, V(0.6, 20, 0.6), lamp * CFrame.new(0, 10, 0), look.rail, M.Metal)
 						part(bucket, V(7, 0.5, 1), lamp * CFrame.new(-side * 3, 20, 0), look.rail, M.Metal, { shadow = false })
-						part(bucket, V(4, 0.3, 0.8), lamp * CFrame.new(-side * 4.4, 19.6, 0), look.light, M.Neon, { shadow = false })
+						part(bucket, V(4, 0.3, 0.8), lamp * CFrame.new(-side * 4.4, 19.6, 0), look.light, M.Neon, { shadow = false, tag = "Lamp" })
 					end
 				end
 			else
@@ -637,7 +611,11 @@ function CourseWorld.build(course: any, parent: Instance)
 	if style then
 		local chunks
 		ground, chunks = Land.forCourse(course, style)
-		Terrain.fill(chunks, ground, Land.painter(course.def.theme, course.top, course.bottom), style.reach)
+		local sea = if style.sea then Land.seaLevel(course) else nil
+		if sea then
+			Terrain.flood(course.main.P, sea)
+		end
+		Terrain.fill(chunks, ground, Land.painter(course.def.theme, course.top, course.bottom), style.reach, sea)
 	end
 	for _, job in {
 		function() buildRoad(course, look, folder) end,

@@ -155,6 +155,11 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 	return ground, chunks
 end
 
+-- The top of the sea, on a voxel boundary so its surface is level.
+function Land.seaLevel(course: any): number
+	return (course.bottom - 24) // 4 * 4
+end
+
 Land.Styles = {
 	Alpine = { reach = 230, phase = 0.4, base = 0.1, lean = 0.85, drop = 85, hills = 26, ridges = 105 },
 	Coastal = { reach = 230, phase = 2.2, base = 0.02, lean = 0.7, drop = 60, hills = 30, ridges = 48, sea = true },

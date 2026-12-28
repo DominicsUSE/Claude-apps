@@ -52,6 +52,7 @@ Profiles.Settings = {
 	invert = { false },
 	ghost = { true },
 	scenery = { true },
+	graphics = { 0, 0, 5 }, -- 0 is automatic; see the client's Gfx
 	hints = { true },
 } :: { [string]: { any } }
 

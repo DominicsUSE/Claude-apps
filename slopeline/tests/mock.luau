@@ -179,6 +179,7 @@ end
 local ALIAS = { bool = "boolean", string = "string", float = "number", double = "number", int = "number", int64 = "number", ContentId = "string", Content = "string", BinaryString = "string", ProtectedString = "string" }
 local Inst = {}
 local Methods = {}
+local EnumLib
 Mock.Methods = Methods
 local raw = setmetatable({}, { __mode = "k" })
 Mock.raw = raw
@@ -196,6 +197,10 @@ local function check(self, name, value, info, class)
 		end
 	else
 		local t = typeOf(value)
+		if want == "Content" then
+			if not (type(value) == "table" and value.__content) then error(`{class}.{name} expects Content, got {t}`, 4) end
+			return
+		end
 		local expect = ALIAS[want] or (want:match("^Optional") and want:sub(9)) or want
 		if value == nil and (want:match("^Optional") or want:match("%?$")) then return end
 		if t ~= expect and not (want == "Font") then
@@ -218,6 +223,23 @@ local function sig(r, name)
 	return s
 end
 
+-- Tells CollectionService's listeners when tagged things enter or leave the world.
+local function announce(self, event)
+	local r = raw[self]
+	for t in r.tags do
+		local s = Mock.tagSignals[event .. t]
+		if s then s:Fire(self) end
+	end
+	for _, c in table.clone(r.children) do announce(c, event) end
+end
+Mock.tagSignals = {}
+local function inGame(x)
+	while x do
+		if x == Mock.game then return true end
+		x = raw[x].parent
+	end
+	return false
+end
 local function setParent(self, r, parent)
 	local old = r.parent
 	if old == parent then return end
@@ -228,13 +250,16 @@ local function setParent(self, r, parent)
 		if k then table.remove(list, k) end
 		sig(raw[old], "ChildRemoved"):Fire(self)
 	end
+	local was, will = inGame(old), inGame(parent)
 	r.parent = parent
+	if was and not will then announce(self, "-") end
 	if parent then
 		local pr = raw[parent]
 		assert(pr, "Parent must be an Instance")
 		table.insert(pr.children, self)
 		if pr.signals.ChildAdded then pr.signals.ChildAdded:Fire(self) end
 	end
+	if will and not was then announce(self, "+") end
 	if r.signals.AncestryChanged then r.signals.AncestryChanged:Fire(self, parent) end
 end
 
@@ -442,14 +467,107 @@ function Methods.WriteVoxels(self, region, res, mats, occs)
 	if Mock.onVoxels then Mock.onVoxels(region, mats, occs) end
 end
 function Methods.SetMaterialColor(self, m, c) assert(typeOf(c) == "Color3") end
-function Methods.Raycast() return nil end
+function Methods.Raycast(self, from, dir) if Mock.raycast then return Mock.raycast(from, dir) end return nil end
 function Methods.GetTextSize(self, text, size, f, frame) assert(typeOf(f) == "EnumItem" and typeOf(frame) == "Vector2") return V2.new(#text * size * 0.48, size) end
 function Methods.GetServerTimeNow() return Mock.clock end
 function Methods.WorldToViewportPoint(self, p) return V3.new(640, 360, 10), true end
 Methods.WorldToScreenPoint = Methods.WorldToViewportPoint
 function Methods.RegisterCollisionGroup(self, n) Mock.groups = Mock.groups or { Default = true } Mock.groups[n] = true end
 function Methods.CollisionGroupSetCollidable(self, a, b, v) assert(Mock.groups[a] and Mock.groups[b], "unknown collision group") end
-function Methods.AddTag(self, t) raw[self].tags[t] = true end
+Mock.tagged = {}
+function Methods.AddTag(self, t)
+	if raw[self].tags[t] then return end
+	raw[self].tags[t] = true
+	Mock.tagged[t] = Mock.tagged[t] or setmetatable({}, { __mode = "k" })
+	Mock.tagged[t][self] = true
+	local s = Mock.tagSignals["+" .. t]
+	if s and inGame(self) then s:Fire(self) end
+end
+function Methods.GetTagged(self, t)
+	local out = {}
+	for x in Mock.tagged[t] or {} do if inGame(x) then table.insert(out, x) end end
+	return out
+end
+local function tagSignal(event) return function(self, t)
+	Mock.tagSignals[event .. t] = Mock.tagSignals[event .. t] or Signal.new(t)
+	return Mock.tagSignals[event .. t]
+end end
+Methods.GetInstanceAddedSignal, Methods.GetInstanceRemovedSignal = tagSignal("+"), tagSignal("-")
+function Methods.GetSunDirection(self)
+	local a, lat = (self.ClockTime - 6) / 12 * math.pi, math.rad(self.GeographicLatitude)
+	return V3.new(math.cos(a), math.sin(a) * math.cos(lat), math.sin(a) * math.sin(lat))
+end
+function Methods.FillBlock(self, cf, size, m)
+	assert(typeOf(cf) == "CFrame" and typeOf(size) == "Vector3" and typeOf(m) == "EnumItem", "FillBlock arguments")
+	Mock.water = Mock.water or {}
+	table.insert(Mock.water, { cf.Position, size })
+end
+
+-- Meshes and images made in the game. `Mock.meshApi` is the owner's experience setting.
+Mock.meshApi = false
+Mock.meshes, Mock.images = 0, 0
+-- One enum newer than Lune's copy of Roblox's.
+local MADE = { Name = "Success", Value = 1 }
+EnumLib = setmetatable({ CreateContentResult = { Success = MADE } }, { __index = function(_, k) return roblox.Enum[k] end })
+local ContentLib = { fromObject = function(o) assert(raw[o], "Content.fromObject needs an object") return { __content = true, object = o } end }
+Mock.ContentLib = ContentLib
+local function api(name) if not Mock.meshApi then error(name .. " is not available: Mesh / Image APIs are not enabled for this experience", 3) end end
+function Methods.CreateEditableImage(self, o)
+	api("CreateEditableImage")
+	assert(typeOf(o.Size) == "Vector2" and math.max(o.Size.X, o.Size.Y) <= 1024, "EditableImage size")
+	local i = Mock.make("EditableImage", "EditableImage")
+	raw[i].size = o.Size
+	Mock.images += 1
+	return i
+end
+function Methods.WritePixelsBuffer(self, at, size, b)
+	assert(typeOf(at) == "Vector2" and size == raw[self].size and buffer.len(b) == size.X * size.Y * 4, "WritePixelsBuffer arguments")
+	raw[self].pixels = b
+end
+function Methods.CreateEditableMesh(self)
+	api("CreateEditableMesh")
+	local m = Mock.make("EditableMesh", "EditableMesh")
+	raw[m].v, raw[m].n, raw[m].t, raw[m].f = {}, {}, {}, {}
+	Mock.meshes += 1
+	return m
+end
+function Methods.AddVertex(self, p) assert(typeOf(p) == "Vector3" and p.X == p.X) table.insert(raw[self].v, p) assert(#raw[self].v <= 60000) return #raw[self].v end
+function Methods.AddNormal(self, n) assert(typeOf(n) == "Vector3" and math.abs(n.Magnitude - 1) < 0.01, "normal is not a unit vector: " .. tostring(n)) table.insert(raw[self].n, n) return #raw[self].n end
+function Methods.AddUV(self, t) assert(typeOf(t) == "Vector2" and t.X == t.X and t.Y == t.Y) table.insert(raw[self].t, t) return #raw[self].t end
+function Methods.SetUV(self, id, t) assert(raw[self].t[id] and typeOf(t) == "Vector2" and t.X == t.X) raw[self].t[id] = t end
+function Methods.AddTriangle(self, a, b, c) assert(raw[self].v[a] and raw[self].v[b] and raw[self].v[c], "unknown vertex") table.insert(raw[self].f, { a, b, c }) assert(#raw[self].f <= 20000) return #raw[self].f end
+function Methods.SetFaceNormals(self, f, ids) for _, k in ids do assert(raw[self].n[k]) end raw[self].f[f].n = ids end
+function Methods.SetFaceUVs(self, f, ids) for _, k in ids do assert(raw[self].t[k]) end raw[self].f[f].t = ids end
+function Methods.CreateDataModelContentAsync(self, content)
+	assert(content.__content, "needs Content")
+	mtask.wait(0.01)
+	local o = raw[content.object]
+	assert(not o.destroyed, "object was destroyed")
+	return MADE, { __content = true, fixed = { pixels = o.pixels, size = o.size, v = o.v, n = o.n, t = o.t, f = o.f } }
+end
+local function data(content) return content.fixed or raw[content.object] end
+Mock.contentData = data
+function Methods.CreateMeshPartAsync(self, content, o)
+	api("CreateMeshPartAsync")
+	assert(content.__content and (o == nil or type(o) == "table"))
+	mtask.wait(0.01)
+	local d = data(content)
+	local low, high = d.v[1], d.v[1]
+	for _, p in d.v do low, high = low:Min(p), high:Max(p) end
+	local part = Mock.make("MeshPart", "MeshPart")
+	raw[part].props.Size = V3.new(math.max(high.X - low.X, 0.05), math.max(high.Y - low.Y, 0.05), math.max(high.Z - low.Z, 0.05))
+	raw[part].props._mesh = content
+	raw[part].props._size = raw[part].props.Size
+	return part
+end
+function Methods.CreateSurfaceAppearanceAsync(self, maps)
+	api("CreateSurfaceAppearanceAsync")
+	for k, c in maps do assert(table.find({ "ColorMap", "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMask" }, k) and c.__content, "surface map " .. k) end
+	mtask.wait(0.01)
+	local sa = Mock.make("SurfaceAppearance", "SurfaceAppearance")
+	raw[sa].props._maps = maps
+	return sa
+end
 function Methods.HasTag(self, t) return raw[self].tags[t] == true end
 function Methods.AddItem(self, i, t) mtask.delay(t, function() Methods.Destroy(i) end) end
 function Methods.GetGuiInset() return V2.new(0, 58), V2.zero end
@@ -618,7 +736,7 @@ local function service(name)
 	return Mock.services[name]
 end
 Mock.service = service
-for _, n in { "Workspace", "Players", "ReplicatedStorage", "ReplicatedFirst", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPlayer", "Lighting", "SoundService", "TweenService", "UserInputService", "GuiService", "RunService", "DataStoreService", "HttpService", "PhysicsService", "ContentProvider", "Debris", "CollectionService", "ContextActionService", "HapticService", "TextService", "ProximityPromptService" } do service(n) end
+for _, n in { "Workspace", "Players", "ReplicatedStorage", "ReplicatedFirst", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPlayer", "Lighting", "SoundService", "TweenService", "UserInputService", "GuiService", "RunService", "DataStoreService", "HttpService", "PhysicsService", "ContentProvider", "Debris", "CollectionService", "ContextActionService", "HapticService", "TextService", "ProximityPromptService", "AssetService" } do service(n) end
 Mock.camera = Mock.make("Camera", "Camera", service("Workspace"))
 raw[Mock.camera].props.ViewportSize = Mock.viewport
 raw[service("Workspace")].props.Terrain = Mock.make("Terrain", "Terrain", service("Workspace"))
@@ -666,9 +784,11 @@ function Mock.environment(side, player)
 	local env = {}
 	for _, k in { "Vector3", "Vector2", "CFrame", "Color3", "UDim", "UDim2", "Region3", "NumberRange", "NumberSequence", "ColorSequence", "NumberSequenceKeypoint", "ColorSequenceKeypoint", "Rect", "Font", "Enum", "PhysicalProperties" } do env[k] = roblox[k] end
 	env.CFrame = CFrameLib
+	env.Enum = EnumLib
 	env.Instance = Inst
 	env.TweenInfo = TweenInfoLib
 	env.Random = RandomLib
+	env.Content = Mock.ContentLib
 	env.RaycastParams = { new = function() return {} end }
 	env.OverlapParams = env.RaycastParams
 	env.task = mtask

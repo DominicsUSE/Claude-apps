@@ -67,6 +67,15 @@ env.task.spawn(function()
 		S.require(server.CourseWorld).build(course, Mock.service("Workspace"))
 		print(string.format("%s built in %.1fs", id, os.clock() - t))
 		local parts = export(Mock.service("Workspace")[id], columns, id, course)
+		if course.def.theme == "Coastal" then
+			local level, wet, bad, low = S.require(shared.Land).seaLevel(course), 0, 0, 0
+			for k = 4, #columns, 4 do
+				if columns[k] == "Water" then wet += 1 if columns[k - 2] > level + 0.1 then bad += 1 end low = math.min(low, columns[k - 2] - level) end
+			end
+			print(string.format("  sea: %d columns and %d open tiles, %d above the surface, lowest top %d", wet, #(Mock.water or {}), bad, low))
+			-- Boxes that end lower are covered by the tiles, which reach 8 studs down.
+			assert(wet > 1000 and bad == 0 and low >= -8 and level < course.bottom - 10)
+		end
 		-- Terrain must stay under every piece of road, props must stay off it.
 		local poke, worst = 0, 0
 		local grid = {}

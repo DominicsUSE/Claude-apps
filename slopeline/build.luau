@@ -72,6 +72,13 @@ players.CharacterAutoLoads = false
 players.RespawnTime = 1
 local light = game:GetService("Lighting")
 light.Technology = Enum.Technology.ShadowMap
+-- What the graphics presets start from. Each client sets these again to suit its preset.
+pcall(function()
+	light.LightingStyle = Enum.LightingStyle.Realistic
+	light.PrioritizeLightingQuality = true
+end)
+light.EnvironmentDiffuseScale = 1
+light.EnvironmentSpecularScale = 1
 light.GlobalShadows = true
 light.Ambient = Color3.fromRGB(110, 118, 132)
 light.OutdoorAmbient = Color3.fromRGB(128, 136, 150)
