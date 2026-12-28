@@ -8,6 +8,7 @@ local Courses = require(Shared.Courses)
 local Catalog = require(Shared.Catalog)
 local Board = require(Shared.Board)
 local Kit = require(script.Parent.Kit)
+local Noise = require(script.Parent.Noise)
 local Terrain = require(script.Parent.Terrain)
 
 local Hub = {}
@@ -37,7 +38,12 @@ function Hub.ground(x: number, z: number): (number, number)
 	local facing = -dz / math.max(d, 1)
 	local rise = if facing > 0.25 then -1.1 * Track.smooth((facing - 0.25) / 0.4) else 0.95 * Track.smooth((0.25 - facing) / 0.6)
 	local h = c.Y - 1.4 + rise * out ^ 1.1 * 0.85
-	h += (math.noise(x / 80, z / 80, 2.2) * 30 + math.noise(x / 30, z / 30, 6.4) * 7) * math.clamp(out / 70, 0, 1)
+	if out > 0 then
+		local wx, wz = Noise.warp(x, z, 150, 40)
+		h += Noise.fbm(wx / 90, wz / 90, 2.2, 4) * 28 * math.clamp(out / 70, 0, 1)
+		-- Crests on the sheltering ridge only; the view stays open.
+		h += Noise.ridge(wx / 170, wz / 170, 6.4, 4) * 62 * Track.smooth(out / 140) * math.max(rise, 0)
+	end
 	return h, d - Hub.Radius
 end
 

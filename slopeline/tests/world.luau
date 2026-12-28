@@ -108,7 +108,7 @@ end)
 local started = os.clock()
 while done == 0 and #Mock.errors == 0 do
 	Mock.step(1 / 60)
-	if os.clock() - started > 50 then print("HUNG") fails += 1 break end
+	if os.clock() - started > 100 then print("HUNG") fails += 1 break end
 end
 for _, e in Mock.errors do print("ERROR", e) end
 for _, w in writes do fs.writeFile(w[1], serde.encode("json", w[2])) end

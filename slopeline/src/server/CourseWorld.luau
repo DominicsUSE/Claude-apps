@@ -4,6 +4,7 @@
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Track = require(Shared.Track)
 local Kit = require(script.Parent.Kit)
+local Noise = require(script.Parent.Noise)
 local Terrain = require(script.Parent.Terrain)
 
 local CourseWorld = {}
@@ -519,6 +520,11 @@ local function scenery(course: any, look: Look, parent: Instance, ground: any, r
 				for _ = 1, crowd do
 					local lat = side * (half + 12 + rng:NextNumber() ^ 1.6 * 150)
 					local p = Track.point(course.main, s + rng:NextNumber(-20, 20), lat, 0).Position
+					-- Two spots drawn, the one with more forest noise kept: woods and clearings, not an even sprinkle.
+					local other = Track.point(course.main, s + rng:NextNumber(-20, 20), side * (half + 12 + rng:NextNumber() ^ 1.6 * 150), 0).Position
+					if Noise.fbm(other.X / 90, other.Z / 90, 61.7, 2) > Noise.fbm(p.X / 90, p.Z / 90, 61.7, 2) then
+						p = other
+					end
 					local h, edge = ground(p.X, p.Z)
 					if edge > 14 and h > -1e6 and not (theme == "Coastal" and h < course.bottom - 18) then
 						local at = V(p.X, h, p.Z)
@@ -538,9 +544,10 @@ local function scenery(course: any, look: Look, parent: Instance, ground: any, r
 					local lat = side * (half + 20 + d / 2 + rng:NextNumber(0, 10))
 					local c = Track.point(course.main, s, lat, 0).Position
 					local face = Track.point(course.main, s, 0, 0).Position
-					local _, edge = ground(c.X, c.Z)
-					if edge > d / 2 + 6 then
-						local y = Track.point(course.main, s, side * half, 0).Position.Y - 1
+					local h, edge = ground(c.X, c.Z)
+					local y = Track.point(course.main, s, side * half, 0).Position.Y - 1
+					-- Not where the hillside would swallow it.
+					if edge > d / 2 + 6 and h < y + 9 then
 						Kit.house(bucket, CFrame.lookAt(V(c.X, y, c.Z), V(face.X, y, face.Z)), w, rng:NextInteger(1, 3) * 9 + 4, d, look.walls[rng:NextInteger(1, #look.walls)], look.wallMaterial, look.roofs[rng:NextInteger(1, #look.roofs)], M.ClayRoofTiles, look.light)
 						-- Footing, so a house on a slope sits on something.
 						part(bucket, V(w + 6, 16, d + 8), CFrame.lookAt(V(c.X, y - 8.2, c.Z), V(face.X, y - 8.2, face.Z)), look.stone, M.Cobblestone, { shadow = false })

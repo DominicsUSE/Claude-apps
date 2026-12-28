@@ -5,11 +5,13 @@
 -- function of (x, z), so props can ask for the ground without raycasting.
 
 local Track = require(game:GetService("ReplicatedStorage").Shared.Track)
+local Noise = require(script.Parent.Noise)
 
 local Terrain = {}
 
 local AIR, SNOW, ROCK, GRASS, GROUND = Enum.Material.Air, Enum.Material.Snow, Enum.Material.Rock, Enum.Material.Grass, Enum.Material.Ground
 local LEAFY, SAND, SANDSTONE = Enum.Material.LeafyGrass, Enum.Material.Sand, Enum.Material.Sandstone
+local SLATE, LIMESTONE = Enum.Material.Slate, Enum.Material.Limestone
 local noise = math.noise
 
 export type Ground = (x: number, z: number) -> (number, number) -- height, distance from the road edge
@@ -49,7 +51,7 @@ function Terrain.fill(chunks: { [number]: { number } }, ground: Ground, paint: (
 						local mat = paint(ox + a * 4, h, oz + b * 4, slope, e)
 						local cells = h / 4 - y0
 						-- Hollow far below the surface: nobody sees it and it halves the work.
-						for y = math.max(1, math.floor(cells) - 5), math.min(ny, math.ceil(cells)) do
+						for y = math.max(1, math.floor(cells) - 5 - math.ceil(slope)), math.min(ny, math.ceil(cells)) do
 							mx[y][b + 1] = mat
 							ox2[y][b + 1] = math.clamp(cells - (y - 1), 0, 1)
 						end
@@ -164,7 +166,15 @@ function Terrain.forCourse(course: any, style: any): (Ground, { [number]: { numb
 		local rise = style.base + style.lean * lean * side
 		local curve = if rise > 0 then d ^ 1.18 * 0.62 else d ^ 1.08 * 0.8
 		local h = road - 1.6 + rise * curve
-		h += (noise(x / 95, z / 95, 3.1) * 26 + noise(x / 34, z / 34, 8.7) * 8) * math.clamp((d - 10) / 90, 0, 1)
+		-- Nothing within 10 studs of the road, full strength further out.
+		local wild = math.clamp((d - 10) / 90, 0, 1)
+		-- Land past the drawn edge is only ever asked for its slope, so it can stay plain.
+		if wild > 0 and d < style.reach + 12 then
+			local wx, wz = Noise.warp(x, z, 150, 40)
+			h += Noise.fbm(wx / 105, wz / 105, 3.1, 4) * style.hills * wild
+			local crest = Noise.ridge(wx / 230, wz / 230, style.phase, 4) - 0.4
+			h += crest * style.ridges * Track.smooth((d - 25) / 130) * (if rise > 0 then 1 else 0.4)
+		end
 		if drop[i] > 0 then
 			h -= drop[i] * (30 + style.drop * Track.smooth((d + 24) / 60))
 		end
@@ -200,31 +210,38 @@ function Terrain.forCourse(course: any, style: any): (Ground, { [number]: { numb
 end
 
 Terrain.Styles = {
-	Alpine = { reach = 230, phase = 0.4, base = 0.1, lean = 0.85, drop = 85 },
-	Coastal = { reach = 230, phase = 2.2, base = 0.02, lean = 0.7, drop = 60 },
+	Alpine = { reach = 230, phase = 0.4, base = 0.1, lean = 0.85, drop = 85, hills = 26, ridges = 105 },
+	Coastal = { reach = 230, phase = 2.2, base = 0.02, lean = 0.7, drop = 60, hills = 30, ridges = 48 },
 } :: { [string]: any }
+
+-- Layers of rock laid down flat, then bent. Kept tens of studs thick: a cliff climbs
+-- several voxels per column, and thinner layers would break up into a checkerboard.
+local function strata(x: number, y: number, z: number, thickness: number): boolean
+	return (y / thickness + Noise.fbm(x / 170, z / 170, 23.5, 2) * 1.6) % 1 < 0.4
+end
 
 function Terrain.painter(theme: string, top: number, bottom: number): (number, number, number, number, number) -> Enum.Material
 	if theme == "Alpine" then
 		return function(x, y, z, slope, edge)
-			local mix = noise(x / 60, z / 60, 1.7) * 0.22
+			local mix = Noise.fbm(x / 70, z / 70, 1.7, 3) * 0.2
 			local high = (y - bottom) / (top - bottom) + mix
 			if slope > 1.15 then
-				return ROCK
+				return if strata(x, y, z, 80) then SLATE else ROCK
 			elseif high > 0.42 then
 				return SNOW
 			elseif edge < 4 then
 				return GROUND
 			end
-			return if high > 0.3 then GRASS else LEAFY
+			-- Bare earth shows through the meadow in patches.
+			return if mix > 0.13 then GROUND elseif high > 0.3 then GRASS else LEAFY
 		end
 	end
 	return function(x, y, z, slope, edge)
-		local mix = noise(x / 50, z / 50, 5.1) * 26
+		local mix = Noise.fbm(x / 60, z / 60, 5.1, 3) * 24
 		if y < bottom + 16 + mix * 0.3 then
 			return SAND
 		elseif slope > 1 then
-			return SANDSTONE
+			return if strata(x, y, z, 95) then LIMESTONE else SANDSTONE
 		elseif edge < 4 then
 			return GROUND
 		end
