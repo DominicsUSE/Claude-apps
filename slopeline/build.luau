@@ -21,9 +21,9 @@ local function mount(dir, name, parent)
 	table.sort(files)
 	local class, source = "Folder", nil
 	for _, f in files do
-		local kind = f:match("^init%.(%a+)%.luau$")
-		if kind then
-			class, source = if kind == "server" then "Script" else "LocalScript", fs.readFile(dir .. "/" .. f)
+		if f:match("^init%.") then
+			class = if f == "init.server.luau" then "Script" elseif f == "init.client.luau" then "LocalScript" else "ModuleScript"
+			source = fs.readFile(dir .. "/" .. f)
 		end
 	end
 	local node = make(class, name, parent)
@@ -119,4 +119,17 @@ for _, d in back:GetDescendants() do
 	end
 end
 assert(found == count, `{found} scripts in the file, {count} expected`)
+
+-- And every file under src/ must be in it.
+local sources = {}
+for _, d in back:GetDescendants() do
+	if d:IsA("LuaSourceContainer") then sources[d.Source] = true end
+end
+local function check(dir)
+	for _, f in fs.readDir(dir) do
+		local path = dir .. "/" .. f
+		if fs.isDir(path) then check(path) else assert(sources[fs.readFile(path)], path .. " was left out of the place") end
+	end
+end
+check("src")
 print(`{OUT}: {found} scripts, {math.floor(#fs.readFile(OUT) / 1024)} KB`)

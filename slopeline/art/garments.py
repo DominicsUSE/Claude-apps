@@ -892,7 +892,7 @@ def Skin(F=None):
     import importlib
     try:
         neck = importlib.import_module("heads").NECK_CUT
-        cut = lambda p: neck(p - [0, .05, 0])  # a little more than the head leaves off, so they overlap
+        cut = lambda p: neck(p - [0, .2, 0])  # reaches up inside the head's neck, so a turned head opens no gap
     except (ImportError, AttributeError):
         cut = lambda p: p[:, 1] > 5.0
     v, f = F.v, np.array([t for q in F.f for t in ((q[0], q[1], q[2]), (q[0], q[2], q[3]))])
@@ -901,7 +901,8 @@ def Skin(F=None):
     n = mk.normals(v, f)
     # Nobody sees the root of the neck; drawn in, it stays inside every collar
     low = np.clip((.1 - (v - NECK[0]) @ np.array(NECK[1])) / .1, 0, 1) * (v[:, 1] > 4.3)
-    v = v - n * (.04 * low)[:, None]
+    inside = np.mean([neck(v - [0, y, 0]) for y in (-.03, 0, .03, .06)], 0) if "neck" in locals() else 0
+    v = v - n * (.04 * low + .055 * inside * (v[:, 1] > 4.3))[:, None]
     # a little redder where blood is near the surface
     tone = np.ones((len(v), 3)) * [.97, .95, .94]
     for s, _ in SIDES:

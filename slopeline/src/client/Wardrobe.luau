@@ -161,45 +161,90 @@ local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Insta
 	return { part = p, weld = weld, at = at, g = g }
 end
 
--- Rounded stand-ins for a sculpted piece: one to a limb, as big as what the piece has there.
-local rounds: { [string]: { any } } = {}
-local function round(g: any, piece: any): { any }
-	local got = rounds[piece.key]
+-- Plain stand-ins, for places where meshes may not be made: what a sculpted piece has on each limb.
+local spans: { [string]: { any } } = {}
+local function span(g: any, piece: any): { any }
+	local got = spans[piece.key]
 	if not got then
 		got = {}
-		rounds[piece.key] = got
+		spans[piece.key] = got
 		local s = piece.make(1)
 		if #s.p == 0 then
 			return got
 		end
 		for _, cut in if s.j then Stock.cut(s) else { { limb = g.limb, shape = s } } do
 			local mid, size = Shapes.centre(cut.shape)
-			table.insert(got, { limb = cut.limb, at = mid, size = size })
+			table.insert(got, { limb = cut.limb, at = mid, size = size, room = size.X * size.Y * size.Z })
 		end
 	end
 	return got
 end
 
-local function plain(d: any, g: any, into: Instance, list: { any })
-	for _, piece in g.pieces do
-		local eggs = if piece.garment then round(g, piece) elseif piece.egg then { { limb = g.limb, at = piece.egg[1], size = piece.egg[2] } } else {}
-		for _, egg in eggs do
-			if egg.size.Magnitude < 0.12 or piece.fine and piece.garment then
-				continue
+-- A classic avatar in the colours of the clothes: limbs, shoes and bags are boxes, while heads, hair
+-- and hats are round.
+local function plain(d: any, groups: { any }, into: Instance, list: { any })
+	local function add(g: any, limb: string, at: CFrame, size: Vector3, ball: boolean?)
+		local p = Instance.new("Part")
+		p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+		p.Size = size
+		if ball then
+			local mesh_ = Instance.new("SpecialMesh")
+			mesh_.MeshType = Enum.MeshType.Sphere
+			mesh_.Parent = p
+		end
+		table.insert(list, part(g, d.limbs[limb], p, at, into, d.tint))
+	end
+	local cloth, most = {}, {}
+	local function better(t: any, key: string, room: number, g: any, e: any)
+		if not t[key] or t[key].room < room then
+			t[key] = { room = room, g = g, e = e }
+		end
+	end
+	for _, g in groups do
+		for _, piece in g.pieces do
+			if piece.block then
+				add(g, g.limb, piece.block[1], piece.block[2])
+			elseif piece.egg then
+				add(g, g.limb, CFrame.new(piece.egg[1]), piece.egg[2], true)
+			elseif piece.garment and not piece.fine then
+				local list_ = span(g, piece)
+				local top = false
+				for _, e in list_ do
+					top = top or e.limb == "UpperTorso" and e.size.Y > 0.7 -- a waistband only just reaches it
+				end
+				for _, e in list_ do
+					if e.limb == "Head" then
+						if e.size.Magnitude >= 0.12 then
+							add(g, "Head", CFrame.new(e.at), e.size, true)
+						end
+					elseif g.skin then
+						-- A top hangs over the hips but does not dress the legs, and any cloth goes over skin
+						if not (top and e.limb:find("Leg")) then
+							better(cloth, e.limb, e.room * (if piece.garment == "Skin" then 0.001 elseif top then 10 else 1), g, e)
+						end
+					else
+						better(most, `{piece.garment}/{e.limb}`, e.room, g, e)
+						if e.limb:find("Foot") and e.size.Y < 0.3 then
+							better(most, `sole/{e.limb}`, e.size.X * e.size.Z, g, e)
+						end
+					end
+				end
 			end
-			local p = Instance.new("Part")
-			p.Size = egg.size
-			local ball = Instance.new("SpecialMesh")
-			ball.MeshType = Enum.MeshType.Sphere
-			ball.Parent = p
-			table.insert(list, part(g, d.limbs[egg.limb], p, CFrame.new(egg.at), into, d.tint))
 		end
-		if piece.block then
-			local p = Instance.new("Part")
-			p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
-			p.Size = piece.block[2]
-			table.insert(list, part(g, d.limbs[g.limb], p, piece.block[1], into, d.tint))
+	end
+	for limb, w in cloth do
+		local size = Body.Limbs[limb][2]
+		add(w.g, limb, CFrame.identity, if w.room < 0.01 then size else size * Vector3.new(1.15, 1, 1.15))
+	end
+	for _, w in most do
+		local at, size = w.e.at, w.e.size
+		local back = at.Z + size.Z / 2
+		if w.e.limb == "UpperTorso" and back > 0.5 then -- a bag: what is behind the back, without its straps
+			at, size = Vector3.new(at.X, at.Y, (0.38 + back) / 2), Vector3.new(size.X * 0.8, size.Y * 0.8, back - 0.38)
+		elseif w.e.limb == "UpperTorso" and at.Z < 0 then
+			continue -- a buckle or a print is no box on the chest
 		end
+		add(w.g, w.e.limb, CFrame.new(at), size)
 	end
 end
 
@@ -294,6 +339,7 @@ local function build(d: any, level: number)
 			return -- streamed out while we worked
 		end
 	end
+	local without = {} -- groups that got no mesh
 	for k, g in d.groups do
 		local c = made[k]
 		if c == nil or (c and c.empty) then
@@ -313,9 +359,10 @@ local function build(d: any, level: number)
 			end
 			table.insert(list, part(g, d.limbs[g.limb], p, at, d.model, d.tint))
 		elseif not d.board then
-			plain(d, g, d.model, list)
+			table.insert(without, g)
 		end
 	end
+	plain(d, without, d.model, list)
 	tidy(d.shown)
 	d.shown, d.level = list, level
 	d.named = {}

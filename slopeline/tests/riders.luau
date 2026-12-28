@@ -1,5 +1,5 @@
 -- Draws riders for looking at:  lune run tests/riders <outdir> <set>
---   wear: a row of outfits     pose: one rider in every stance     fall: meshes switched off
+--   wear: a row of outfits     pose: one rider in every stance     fall: meshes switched off     stiff: meshes that do not bend
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
@@ -8,6 +8,7 @@ local Mock = G.Mock
 local raw = Mock.raw
 local OUT, SET = process.args[1], process.args[2]
 Mock.meshApi = SET ~= "fall"
+Mock.stiff = SET == "stiff"
 G.waitFor("boot", function() return Mock.service("ReplicatedStorage"):GetAttribute("Boot") == "Ready" end, 60)
 local a = G.join("Ada", 101)
 Mock.run(1, 1 / 30)

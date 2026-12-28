@@ -55,7 +55,7 @@ eyewear, gloves, pads, bags, dyes and a riding style, all in `src/shared/Catalog
 | `Poser` | Poses every rider from what they are doing, feet kept on the board, in one of four styles |
 
 Riders are drawn in one of three ways, the best the server allows: skinned meshes, the same meshes
-cut up by limb, or plain rounded shapes when Mesh / Image APIs are off.
+cut up by limb, or a plain boxy avatar in the same colours when Mesh / Image APIs are off.
 
 The models are made by the Python scripts in `art/` with Blender's `bpy` module: clothes are cut on
 a body and settled with a cloth simulation, then sewn, shaded and thinned out. The naked body and
@@ -72,7 +72,8 @@ prices and speeds are in `Catalog.luau` and `Config.luau`. Rebuild with
 
 ## Tests
 
-These run in a stand-in for the Roblox engine, not in Studio.
+These run in a stand-in for the Roblox engine, not in Studio. Put `PLACE=SLOPELINE.rbxl` in front to
+play the scripts inside the built place instead of those in `src/`; do that before handing a build out.
 
 - `lune run tests/ride.luau`: a bot rides every course and shortcut.
 - `lune run tests/world.luau`: builds the world and checks nothing blocks the road.

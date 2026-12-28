@@ -921,7 +921,22 @@ function Methods.InvokeServer(self, ...)
 end
 
 ---------------------------------------------------------------- project tree and characters
+-- With PLACE=SLOPELINE.rbxl the game comes out of the built place, so the build is tested too.
+local PLACES = { ["src/shared"] = { "ReplicatedStorage", "Shared" }, ["src/server"] = { "ServerScriptService", "Server" }, ["src/client"] = { "StarterPlayer", "StarterPlayerScripts", "Client" }, ["src/first"] = { "ReplicatedFirst" } }
+local place = if process.env.PLACE then roblox.deserializePlace(fs.readFile(ROOT .. "/" .. process.env.PLACE)) else nil
+local function copy(parent, from, name, path)
+	local isScript = from:IsA("LuaSourceContainer")
+	local node = Mock.make(if isScript then from.ClassName else "Folder", name, parent)
+	if isScript then raw[node].file = path .. ".luau" raw[node].source = from.Source end
+	for _, c in from:GetChildren() do copy(node, c, c.Name, path .. "/" .. c.Name) end
+	return node
+end
 function Mock.mount(parent, dir, name)
+	if place then
+		local at = place
+		for k, n in PLACES[dir:match("src/%a+$")] do at = if k == 1 then at:GetService(n) else at:FindFirstChild(n) end
+		return copy(parent, at, name, dir)
+	end
 	-- Same rules as build.luau: init.* makes the folder itself a script.
 	local entry
 	for _, f in fs.readDir(dir) do if f:match("^init%.") then entry = f end end
