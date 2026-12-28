@@ -539,7 +539,7 @@ ALL = {k: v for k, v in list(globals().items()) if k in ("Vulc", "Cup", "Slip", 
 
 if __name__ == "__main__":
     import time
-    os.environ["ART_FROM"] = "art/shoes.py"
+    os.environ["ART_FROM"] = "shoes.py"
     for name in sys.argv[1:] or list(ALL):
         t = time.time()
         st.clear()

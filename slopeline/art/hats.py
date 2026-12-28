@@ -531,7 +531,7 @@ ALL = {k: globals()[k] for k in ("Beanie", "Cap", "CapBack", "Bucket", "SkateLid
 
 if __name__ == "__main__":
     import time
-    os.environ["ART_FROM"] = "art/hats.py"
+    os.environ["ART_FROM"] = "hats.py"
     for name in sys.argv[1:] or list(ALL):
         t = time.time()
         st.clear()

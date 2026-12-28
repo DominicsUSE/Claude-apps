@@ -72,7 +72,7 @@ ITEMS = [
     (shoe, "Vulc Cup Slip Mid Race"), (hat, "Beanie Cap CapBack Bucket SkateLid FullFace Aero"), (eyewear, "Shades Sport Goggles"),
     (glove, "Slide Work Knit"), (pad, "Knees Full"), (bag, "Daypack HipBag Sling"),
     (head, "Face1 Face2 Face3 Face4 Face5 Face6 Face7 Face8"),
-    (hair, "Crop SidePart Messy Curls Afro Buzz Undercut Ponytail Bun Waves BoxBraids TwinBraids Stubble Beard Moustache"),
+    (hair, "Crop SidePart Messy Curls Afro Buzz Undercut Ponytail Bun Waves BoxBraids TwinBraids Beard Moustache"),
 ]
 MAKE = {}
 for how, names in ITEMS:

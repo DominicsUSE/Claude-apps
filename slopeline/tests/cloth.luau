@@ -36,6 +36,13 @@ for slot, list in Catalog.BySlot do
 		check(Tailor.board(wear), item.id)
 		-- What is left out under something else, and what each build does to the cut
 		if slot == "Hair" then for _, hat in { "Beanie", "FullFace" } do wear.Headwear = hat check(Tailor.rider(wear), item.id .. " and " .. hat) end end
+		if slot == "Eyewear" then wear.Headwear = "SkateLid" check(Tailor.rider(wear), item.id .. " over a helmet") end
+		-- Clothes give way to what is strapped over them, and pads close up on bare skin
+		if slot == "Back" or slot == "Pads" then
+			for _, top in Catalog.BySlot.Top do wear.Top = top.id check(Tailor.rider(wear), item.id .. " and " .. top.id) end
+			for _, bottom in Catalog.BySlot.Bottom do wear.Bottom = bottom.id check(Tailor.rider(wear), item.id .. " and " .. bottom.id) end
+		end
+		if slot == "Shoes" then wear.Bottom = "Shorts" check(Tailor.rider(wear), item.id .. " and shorts") end
 		if slot == "Build" then for _, top in Catalog.BySlot.Top do wear.Top = top.id check(Tailor.rider(wear), item.id .. " and " .. top.id) end end
 	end
 end

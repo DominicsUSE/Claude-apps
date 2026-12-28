@@ -443,7 +443,7 @@ def buzz():
 
     line = LINE.copy()
     line[2] = (38, 28.5)
-    p = [cap(lambda phi, el: np.interp(el, [-45, 0, 30], [.010, .018, .024]), line=line, wave=.35, seed=1, fine=5, soft=.022, tone=.92, many=1500, grain=grain)]
+    p = [cap(lambda phi, el: np.interp(el, [-45, -20, 0, 30], [.010, .022, .025, .027]), line=line, wave=.35, seed=1, fine=5, soft=.022, tone=.92, many=1500, grain=grain)]
     return dict(open=p, slope=1.0, far=260)
 
 
@@ -860,6 +860,7 @@ def finer(f, n):
 def pressed(p, slope):
     """The same hair with a hat pulled over it, minus what the hat hides."""
     out = []
+    flat = max(scalp().gap(v)[0].max() for v, f, n, t in p) < .03  # clipped hair fits under a hat as it is
     for v, f, n, t in p:
         a = h.above_hat(v)
         cross = (a[f].max(1) > -.05) & (a[f].min(1) < .02)
@@ -871,7 +872,8 @@ def pressed(p, slope):
         # Squeezed, not cut off: what lay on top stays on top
         lim = .018 + slope * np.maximum(0, -.02 - a)
         k = np.maximum(d, 0) / .22
-        v = v - nn * np.maximum(d - lim * np.where(k < 1, k ** .6, k ** .3), 0)[:, None]
+        if not flat:
+            v = v - nn * np.maximum(d - lim * np.where(k < 1, k ** .6, k ** .3), 0)[:, None]
         f = f[(a[f] < .05).any(1)]
         if len(f):
             ids, inv = np.unique(f.ravel(), return_inverse=True)

@@ -186,9 +186,6 @@ local function under(bag: string): { [number]: { any } }
 end
 
 local function pressed(by: { [number]: { any } }, p: Vector3): Vector3
-	if p.Y > 4.88 and p.X * p.X + p.Z * p.Z < 0.2 then
-		return p -- a collar stands over the straps
-	end
 	local list = by[cell(math.floor(p.X / CELL), math.floor(p.Y / CELL), math.floor(p.Z / CELL))]
 	if not list then
 		return p
@@ -197,7 +194,7 @@ local function pressed(by: { [number]: { any } }, p: Vector3): Vector3
 	for _, s in list do
 		local d = p - s.at
 		local h = d:Dot(s.out)
-		local far = d:Dot(d) - h * h
+		local far = math.max(d:Dot(d) - h * h, 0)
 		if far < best and h > -0.1 and h < 0.4 then
 			best, spot, high = far, s, h
 		end
@@ -205,7 +202,10 @@ local function pressed(by: { [number]: { any } }, p: Vector3): Vector3
 	if not spot or high <= spot.room then
 		return p
 	end
-	return p - spot.out * ((high - spot.room) * math.clamp((BESIDE - math.sqrt(best)) / 0.11, 0, 1))
+	-- A collar and a hood lie over the straps
+	local round = math.sqrt(p.X * p.X + (p.Z + 0.05) ^ 2)
+	local open = math.clamp(math.max((4.72 - p.Y) / 0.12, (round - 0.44) / 0.12), 0, 1)
+	return p - spot.out * ((high - spot.room) * open * math.clamp((BESIDE - math.sqrt(best)) / 0.11, 0, 1))
 end
 
 -- The part of a shoe above the ankle goes narrow enough for a trouser leg.
@@ -417,6 +417,7 @@ function Stock.take(name: string, take: Take, list: { any })
 				material = (Enum.Material :: any)[part.mat],
 				name = part.name,
 				pivot = if part.pivot then V(part.pivot[1], part.pivot[2], part.pivot[3]) - (home :: Vector3) else nil,
+				shut = part.shut,
 				alpha = part.alpha,
 				shine = part.shine,
 				fine = levels[2] == nil,

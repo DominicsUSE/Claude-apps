@@ -42,7 +42,7 @@ local function group(pieces: { any }): { any }
 		local id = `{garment}|{p.limb}|{p.color:ToHex()}|{p.material.Name}|{p.name}|{p.alpha}|{p.shine}|{p.deck}|{p.id}|{if p.garment then p.skin else p.fine}`
 		local g = index[id]
 		if not g then
-			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
+			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, shut = p.shut, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
 			index[id] = g
 			table.insert(out, g)
 		end
@@ -464,19 +464,32 @@ end
 
 ---------------------------------------------------------------- moving parts
 
+-- lid: how far shut, from 0 to 1.
 local MOODS = {
 	easy = { lid = 0.06, brow = 0, tilt = 0, mouth = "MouthEasy" },
-	set = { lid = -0.16, brow = -0.024, tilt = -0.2, mouth = "MouthSet" },
-	strain = { lid = 0.22, brow = 0.035, tilt = 0.22, mouth = "MouthOpen" },
-	joy = { lid = -0.06, brow = 0.03, tilt = 0.06, mouth = "MouthOpen" },
+	set = { lid = 0.24, brow = -0.024, tilt = -0.2, mouth = "MouthSet" },
+	strain = { lid = 0.34, brow = 0.02, tilt = 0.18, mouth = "MouthOpen" },
+	joy = { lid = 0.14, brow = 0.03, tilt = 0.06, mouth = "MouthOpen" },
 }
 
 -- Eyes, brows, mouth and a loose tail of hair. `wind` is how fast the rider is going.
 function Wardrobe.face(d: any, mood: string, wind: number, dt: number, t: number)
-	if d.level ~= 0 or not d.named then
+	if not d.named then
 		return
 	end
 	local want = MOODS[mood] or MOODS.easy
+	local mouth = if d.level == 0 then want.mouth else "MouthEasy" -- the only one made for a distance
+	if d.mouth ~= mouth then
+		d.mouth = mouth
+		for _, w in d.named do
+			if string.sub(w.part.Name, 1, 5) == "Mouth" then
+				w.part.Transparency = if w.part.Name == mouth then 0 else 1
+			end
+		end
+	end
+	if d.level ~= 0 then
+		return
+	end
 	local rate = 1 - math.exp(-9 * dt)
 	d.lid += (want.lid - d.lid) * rate
 	d.brow += (want.brow - d.brow) * rate
@@ -489,18 +502,15 @@ function Wardrobe.face(d: any, mood: string, wind: number, dt: number, t: number
 	for _, w in d.named do
 		local name, pivot = w.part.Name, w.g.pivot
 		if name == "LidLeft" or name == "LidRight" then
-			w.weld.C0 = CFrame.new(pivot) * A(d.lid * (1 - shut) - 1.25 * shut, 0, 0) * CFrame.new(-pivot) * w.at
+			w.weld.C0 = CFrame.new(pivot) * A(w.g.shut * (d.lid + (1 - d.lid) * shut), 0, 0) * CFrame.new(-pivot) * w.at
 		elseif name == "BrowLeft" or name == "BrowRight" then
 			local side = if name == "BrowLeft" then 1 else -1
 			w.weld.C0 = CFrame.new(pivot + Vector3.new(0, d.brow, 0)) * A(0, 0, side * d.tilt) * CFrame.new(-pivot) * w.at
-		elseif name == "Tail" then
-			local blow = math.clamp(wind / 90, 0, 1)
-			w.weld.C0 = CFrame.new(pivot) * A(-blow * 0.9 + math.sin(t * (3 + blow * 9)) * (0.05 + blow * 0.12), 0, math.sin(t * (2.3 + blow * 5)) * (0.05 + blow * 0.1)) * CFrame.new(-pivot) * w.at
-		elseif d.mouth ~= want.mouth then
-			w.part.Transparency = if name == want.mouth then 0 else 1
+		elseif name == "Tie" or string.sub(name, 1, 4) == "Tail" then
+			local blow, own = math.clamp(wind / 90, 0, 1), pivot.X * 4 -- two tails do not swing as one
+			w.weld.C0 = CFrame.new(pivot) * A(-blow * 0.9 + math.sin(t * (3 + blow * 9) + own) * (0.05 + blow * 0.12), 0, math.sin(t * (2.3 + blow * 5) + own) * (0.05 + blow * 0.1)) * CFrame.new(-pivot) * w.at
 		end
 	end
-	d.mouth = want.mouth
 end
 
 -- Wheels turned by `spin`, and the deck leaning on its trucks by `tilt`.

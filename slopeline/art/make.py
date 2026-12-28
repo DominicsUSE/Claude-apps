@@ -160,6 +160,13 @@ def rim(v, f, w, n, tone, thick=0.035, deep=0.1, where=None):
             back[pos[i]] += np.cross(n[i], d)
     back /= np.maximum(np.linalg.norm(back, axis=1, keepdims=True), 1e-9)
     ni = n[ids]
+    ends = np.array([(pos[a], pos[b]) for a, b in edge])
+    for _ in range(5):  # neighbours agree, so a crease at the edge does not fold the hem out
+        for row in (back, ni):
+            add = row.copy()
+            np.add.at(add, ends[:, 0], row[ends[:, 1]])
+            np.add.at(add, ends[:, 1], row[ends[:, 0]])
+            row[:] = add / np.maximum(np.linalg.norm(add, axis=1, keepdims=True), 1e-9)
     outer = v[ids]
     inner = outer - ni * thick
     up = inner + back * deep - ni * .02
@@ -167,7 +174,7 @@ def rim(v, f, w, n, tone, thick=0.035, deep=0.1, where=None):
     for row, least in ((inner, .02), (up, .04)):  # and it stays behind the cloth where that curves in
         for i, p in enumerate(row):
             at, out, _, _ = tree.find_nearest(Vector(p))
-            if at is not None and (Vector(p) - at).dot(out) > -least:
+            if at is not None and .1 > (Vector(p) - at).dot(out) > -least:
                 row[i] = np.array(at - out * least)
     v2 = np.r_[v, outer, inner, inner, up]
     k = len(ids)

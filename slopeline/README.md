@@ -11,7 +11,7 @@ A downhill skateboarding game for Roblox: three mountain-length courses, races f
    Game Settings, Security, Enable Studio Access to API Services.
 4. For full graphics in the published game, turn on Experience Settings, Security, **Allow Mesh /
    Image APIs**. Roblox asks the owner to be 13 or older and ID verified. Without it the game
-   runs the same but the road, trees and rocks stay simple.
+   runs the same but riders, road, trees and rocks stay simple.
 
 | | Keyboard | Gamepad | Touch |
 | --- | --- | --- | --- |
@@ -42,6 +42,28 @@ and images over 1024 x 1024 made while playing. Reflections, bounced light, ambi
 anti-aliasing and tone mapping are Roblox's own. There is no motion capture data; riders are
 posed by code with their feet kept on the board.
 
+## Riders
+
+Eight ready-made riders, or your own: skin, build, face, hair, beard, tops, trousers, shoes, hats,
+eyewear, gloves, pads, bags, dyes and a riding style, all in `src/shared/Catalog.luau`.
+
+| Part | What it does |
+| --- | --- |
+| `Stock/` | The models: one file per item, packed as text, unpacked when somebody wears it |
+| `Tailor` | Which pieces a look needs. Clothes are pulled in under pads and bag straps, hair changes under a hat |
+| `Wardrobe` | Dresses a rider with skinned meshes at two levels of detail; blinks, mouths and loose hair |
+| `Poser` | Poses every rider from what they are doing, feet kept on the board, in one of four styles |
+
+Riders are drawn in one of three ways, the best the server allows: skinned meshes, the same meshes
+cut up by limb, or plain rounded shapes when Mesh / Image APIs are off.
+
+The models are made by the Python scripts in `art/` with Blender's `bpy` module: clothes are cut on
+a body and settled with a cloth simulation, then sewn, shaded and thinned out. The naked body and
+faces start from the MakeHuman base mesh and its shaping targets, which are CC0. Everything else is
+made for this game. To rebuild: `pip install bpy numpy scipy scikit-image zstandard`, `pip install --no-deps anny`
+(for the MakeHuman data), set `S` to a scratch folder, then in `art/` run `python stock.py all`,
+or name the items you changed. After changing a bag run `python fits.py` too.
+
 ## Change it
 
 The scripts are in `src/`; courses are lists of road pieces in `src/shared/Courses.luau`, and
@@ -56,6 +78,9 @@ These run in a stand-in for the Roblox engine, not in Studio.
 - `lune run tests/world.luau`: builds the world and checks nothing blocks the road.
 - `lune run tests/edges.luau`: quitting, dying, watching and switching at awkward moments.
 - `lune run tests/races.luau`: saves, starts and exits that overlap.
+- `lune run tests/cloth.luau`: every item, build and clash between items makes sound geometry.
+- `lune run tests/menus.luau`: every button on every page does something, and choices come back after rejoining.
+- `lune run tests/scenery.luau`: sections of each course, weathers, moving trains and the finish crowd.
 - `lune run tests/scatter.luau Coastal`: roadside plants stay on the ground, off the road and get reused.
 - `lune run tests/gfx.luau Neon`: every graphics preset, rain, levels of detail and clean-up. Add
   `off` to run it with Roblox's mesh and image setting turned off.

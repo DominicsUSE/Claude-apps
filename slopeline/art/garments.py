@@ -408,6 +408,39 @@ def onto_limb(w):
     return w
 
 
+def sleeve_head(v, s, side):
+    """How far down the arm each point is, in studs, and how much it lies on top (1) or under (-1)."""
+    at, down = h.POSE_P[s + "UpperArm"], h.POSE_P[s + "LowerArm"] - h.POSE_P[s + "UpperArm"]
+    down = down / np.linalg.norm(down)
+    top = np.array([side, .45, 0]) - down * (np.array([side, .45, 0]) @ down)
+    d = v - at
+    along = d @ down
+    d = d - along[:, None] * down
+    return along, d @ top / np.linalg.norm(top) / np.maximum(np.linalg.norm(d, axis=1), 1e-6)
+
+
+def shoulders(v, f, w):
+    """On top, a sleeve hands over to the body along a hand's width, so its head hangs round."""
+    wide = smooth_weights(v, f, w, 90)
+    for s, side in SIDES:
+        along, over = sleeve_head(v, s, side)
+        k = np.clip(1.9 - np.linalg.norm(v - h.POSE_P[s + "UpperArm"], axis=1) / .4, 0, 1) * np.clip(over * 1.5 + .4, 0, 1)
+        w = w + (wide - w) * k[:, None]
+    return w
+
+
+def ironed(v, f, F):
+    """The creases a half raised arm leaves on top of a sleeve would stand out as a corner once the
+    arm hangs, so they are ironed out."""
+    for s, side in SIDES:
+        along, over = sleeve_head(v, s, side)
+        far = np.sqrt(np.maximum(((v - h.POSE_P[s + "UpperArm"]) ** 2).sum(1) - along ** 2, 0))
+        k = np.clip(1.33 - np.abs(along - .2) / .75, 0, 1) * np.clip(over * 1.6 + .5, 0, 1) * np.clip(3 - far / .25, 0, 1)
+        flat_ = between(smooth_weights(v, f, v, 60), F, [s + "UpperArm", "UpperTorso"], least=lambda p: .035)
+        v = v + (flat_ - v) * (k * k * (3 - 2 * k))[:, None]
+    return v
+
+
 def between(v, F, bones, least=None, most=None):
     """Keeps cloth at a distance from the body. least, most: studs, as functions of the points."""
     tree, n = F.region(bones)
@@ -543,8 +576,9 @@ class Garment:
 
     def __init__(self, v, f, F, role="main", mat="Fabric", near=3800, far=760, hem=True, soft=6, tone=None):
         self.F, self.parts = F, []
+        v = ironed(v, f, F)
         self.v, self.f = v, f
-        self.w = smooth_weights(v, f, onto_limb(F.weights(v, 40)), soft)
+        self.w = shoulders(v, f, smooth_weights(v, f, onto_limb(F.weights(v, 40)), soft))
         shell = mk.Part(v, f, self.w, role, mat, tone=tone)
         shell.ready = mk.fewer(v, f, near)  # what will be seen, so what is sewn on lies on that
         self.tree = tree_of(*shell.ready)
@@ -852,7 +886,8 @@ def Skin(F=None):
     F = F or form()
     import importlib
     try:
-        cut = importlib.import_module("heads").NECK_CUT
+        neck = importlib.import_module("heads").NECK_CUT
+        cut = lambda p: neck(p - [0, .05, 0])  # a little more than the head leaves off, so they overlap
     except (ImportError, AttributeError):
         cut = lambda p: p[:, 1] > 5.0
     v, f = F.v, np.array([t for q in F.f for t in ((q[0], q[1], q[2]), (q[0], q[2], q[3]))])

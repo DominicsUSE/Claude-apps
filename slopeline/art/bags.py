@@ -47,7 +47,9 @@ def torso():
         rows = [(2.5, .62, .46, -.09), (2.75, .66, .47, -.07), (3.1, .68, .46, -.05), (3.7, .70, .45, -.06), (4.25, .72, .45, -.06), (4.6, .60, .36, 0), (4.95, .30, .26, .02)]
         grid = np.stack(np.meshgrid(*[np.arange(s) for s in m.d.shape], indexing="ij"), -1).reshape(-1, 3) * m.step + m.low
         core = c.trunk(grid, rows).reshape(m.d.shape)
-        m.d = c.smin(m.d, core, 0.06)
+        # Straps are pulled tight at the sides, where arms hang; the game presses the cloth in under them
+        side = np.clip((np.abs(grid[:, 0]) - .42) / .28, 0, 1).reshape(m.d.shape)
+        m.d = c.smin(m.d + .11 * side * side * (3 - 2 * side), core, 0.06)
         _t["t"] = m
     return _t["t"]
 
@@ -401,7 +403,7 @@ ALL = {k: globals()[k] for k in ("Daypack", "HipBag", "Sling")}
 
 if __name__ == "__main__":
     import time
-    os.environ["ART_FROM"] = "art/bags.py"
+    os.environ["ART_FROM"] = "bags.py"
     for name in sys.argv[1:] or list(ALL):
         t = time.time()
         st.clear()

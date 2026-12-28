@@ -243,7 +243,7 @@ def Tee():
     armholes(g, x=.92)
     write_on(g, "SLOPELINE", (0, 4.16, -.8), .108, width=.022)
     ridge(g, (0, 3.98, .9), .46, BACK)
-    write_on(g, "SLOPELINE", (0, 3.78, .9), .112, BACK, width=.022)
+    write_on(g, "SLOPELINE", (0, 3.78, .9), .095, BACK, width=.02)
     hem_line(g, 2.5)
     return g.parts, F
 
@@ -491,7 +491,7 @@ def Shell():
     ribbed(g, F, wrist=(.17, .16), hem=2.7, role="third", deep=.1)
     armholes(g, mat="SmoothPlastic")
     write_on(g, "SLOPELINE", (.0, 4.24, .9), .105, BACK, width=.02)
-    write_on(g, "07", (0, 3.86, .9), .42, BACK, width=.075, slant=.1, far=40)
+    write_on(g, "07", (0, 3.86, .9), .36, BACK, width=.066, slant=.1, far=40)
     write_on(g, "SL", (-.36, 4.26, -.8), .13, width=.028)
     return g.parts, F
 

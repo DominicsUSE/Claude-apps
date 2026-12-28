@@ -195,9 +195,9 @@ local items: { any } = {
 	{ id = "Cap", slot = "Headwear", name = "Cap", blurb = "Six panels, curved peak.", price = 0, level = 1, dye = { 13, 5 } },
 	{ id = "CapBack", slot = "Headwear", name = "Cap, backwards", blurb = "The same cap, the other way.", price = 0, level = 1, dye = { 9, 5 } },
 	{ id = "Bucket", slot = "Headwear", name = "Bucket hat", blurb = "Stitched brim, gone soft.", price = 160, level = 2, dye = { 5, 9 } },
-	{ id = "SkateLid", slot = "Headwear", name = "Skate helmet", blurb = "Round shell, foam liner, chin strap.", price = 0, level = 1, dye = { 6, 1 }, hard = true },
-	{ id = "FullFace", slot = "Headwear", name = "Full-face helmet", blurb = "Vented chin bar and a tinted visor.", price = 700, level = 5, dye = { 6, 18 }, hard = true, mask = true },
-	{ id = "Aero", slot = "Headwear", name = "Aero helmet", blurb = "Open face, short wrap visor, for somebody serious.", price = 1200, level = 8, dye = { 18, 1 }, hard = true, mask = true },
+	{ id = "SkateLid", slot = "Headwear", name = "Skate helmet", blurb = "Round shell, foam liner, chin strap.", price = 0, level = 1, dye = { 6, 1 } },
+	{ id = "FullFace", slot = "Headwear", name = "Full-face helmet", blurb = "Vented chin bar and a tinted visor.", price = 700, level = 5, dye = { 6, 18 }, mask = true },
+	{ id = "Aero", slot = "Headwear", name = "Aero helmet", blurb = "Open face, short wrap visor, for somebody serious.", price = 1200, level = 8, dye = { 18, 1 }, mask = true },
 
 	{ id = "BareEyes", slot = "Eyewear", name = "Nothing", blurb = "Clear view.", price = 0, level = 1 },
 	{ id = "Shades", slot = "Eyewear", name = "Sunglasses", blurb = "Square acetate frames.", price = 0, level = 1, dye = { 1, 2 } },
@@ -207,7 +207,7 @@ local items: { any } = {
 	{ id = "BareHands", slot = "Hands", name = "Nothing", blurb = "Mind the road.", price = 0, level = 1 },
 	{ id = "Slide", slot = "Hands", name = "Slide gloves", blurb = "Leather, with pucks to lean on.", price = 0, level = 1, dye = { 1, 6 } },
 	{ id = "Work", slot = "Hands", name = "Work gloves", blurb = "Hide palms from the hardware shop.", price = 80, level = 1, dye = { 20, 21 } },
-	{ id = "Knit", slot = "Hands", name = "Fingerless knits", blurb = "Warm hands, free fingers.", price = 80, level = 1, dye = { 2, 2 }, fingers = true },
+	{ id = "Knit", slot = "Hands", name = "Fingerless knits", blurb = "Warm hands, free fingers.", price = 80, level = 1, dye = { 2, 2 } },
 
 	{ id = "NoPads", slot = "Pads", name = "Nothing", blurb = "Confident.", price = 0, level = 1 },
 	{ id = "Knees", slot = "Pads", name = "Knee sleeves", blurb = "Soft foam, low profile.", price = 140, level = 1, dye = { 1, 2 }, over = { "Knee" } },

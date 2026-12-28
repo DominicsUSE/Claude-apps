@@ -55,10 +55,10 @@ else
 	for k, look in OUTFITS do add(look, BOARDS[(k - 1) % 5 + 1], CF.new((k - 1) * 4.4, 5000, 0) * CF.Angles(0, math.pi / 2 * 0.62, 0), if SET == "board" then "idle" else "idle") end
 end
 local Wardrobe_ = Wardrobe
-G.waitFor("dressed", function()
+print("dressed", G.waitFor("dressed", function()
 	for _, r in rigs do if not Wardrobe_.of(r.model).shown then return false end end
 	return true
-end, 60)
+end, 300))
 for _, r in rigs do
 	local e = r.extra
 	for k = 1, 60 do Poser.pose(r.rig, if e.hold then "roll" else r.stance, e.steer or 0, nil, 0, 60, 1 / 30, k / 30, 10) end

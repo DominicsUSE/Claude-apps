@@ -29,6 +29,7 @@ export type Piece = {
 	fine: boolean?, -- left out from a distance, and where meshes are not allowed
 	name: string?, -- pieces that move by themselves
 	pivot: Vector3?, -- what a named piece turns about, in the limb's own space
+	shut: number?, -- an eyelid: the angle that closes it
 	alpha: number?,
 	shine: number?,
 	egg: { any }?, -- without meshes: an ellipsoid (centre, size) in the limb's space
@@ -62,9 +63,10 @@ function Tailor.rider(equipped: { [string]: string }, dyes: { [string]: { number
 
 	-- What shows and how it is worn. Parts of an item that name one of these need it to be true.
 	local when = {
-		open = not covered, hat = covered, helmet = hat.hard == true, soft = covered and not hat.hard,
+		open = not covered, hat = covered, -- hair
+		bare = not covered, helmet = covered, -- a goggle strap
 		short = bottom.short == true, ankle = not bottom.short,
-		arms = top.short == true, legs = bottom.short == true, hands = BARE[hands.id] == true, fingers = hands.fingers == true,
+		arms = top.short == true, legs = bottom.short == true, hands = BARE[hands.id] == true,
 	}
 	local base = { skin = skin, hair = hair, iris = (Catalog.colors(face, dyes)) }
 
