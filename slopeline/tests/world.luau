@@ -1,0 +1,116 @@
+-- Builds hub and courses through the mock and dumps parts + terrain for viewing,
+-- then checks that nothing pokes through the road.
+local fs = require("@lune/fs")
+local process = require("@lune/process")
+local serde = require("@lune/serde")
+local Mock = require("./mock")
+local OUT = process.args[1]
+local shared = Mock.mount(Mock.service("ReplicatedStorage"), Mock.ROOT .. "/src/shared", "Shared")
+local server = Mock.mount(Mock.service("ServerScriptService"), Mock.ROOT .. "/src/server", "Server")
+local S = Mock.environment("server")
+local raw = Mock.raw
+local round = function(n) return math.floor(n * 1000 + 0.5) / 1000 end
+
+local fails = 0
+local writes = {} -- file IO yields to Lune, so it waits for the main thread
+local function export(folder, columns, name, course)
+	local parts = {}
+	for _, d in folder:GetDescendants() do
+		if d:IsA("BasePart") and d.Transparency < 1 then
+			local c = { d.CFrame:GetComponents() }
+			for k = 1, 12 do c[k] = round(c[k]) end
+			local shape = if d.ClassName == "WedgePart" then "Wedge" elseif d.ClassName == "CornerWedgePart" then "Corner" elseif d.ClassName == "Part" then d.Shape.Name else "Block"
+			local text
+			for _, g in d:GetChildren() do if g:IsA("SurfaceGui") then local l = g:FindFirstChildOfClass("TextLabel") if l then text = { l.Text, g.Face.Name, l.TextColor3:ToHex() } end end end
+			table.insert(parts, { c = c, s = { round(d.Size.X), round(d.Size.Y), round(d.Size.Z) }, h = d.Color:ToHex(), m = d.Material.Name, a = d.Transparency, k = shape, t = text })
+		end
+	end
+	local path = {}
+	if course then for i = 1, course.n, 10 do local p, t = course.main.P[i], course.main.T[i] table.insert(path, { p.X, p.Y, p.Z, t.X, t.Y, t.Z }) end end
+	if OUT and OUT ~= "-" then table.insert(writes, { OUT .. "/" .. name .. ".json", { parts = parts, columns = columns, path = path } }) end
+	print(name, "parts", #parts, "terrain columns", #columns / 4)
+	return parts
+end
+
+local columns = {}
+Mock.onVoxels = function(region, mats, occs)
+	local o = region.CFrame.Position - region.Size / 2
+	for a = 1, #mats do for b = 1, 16 do
+		for y = #mats[a], 1, -1 do
+			local occ = occs[a][y][b]
+			if occ > 0 then
+				table.insert(columns, o.X + a * 4 - 2)
+				table.insert(columns, round(o.Y + (y - 1 + occ) * 4))
+				table.insert(columns, o.Z + b * 4 - 2)
+				table.insert(columns, mats[a][y][b].Name)
+				break
+			end
+		end
+	end end
+end
+local want = process.args[2]
+local Courses = S.require(shared.Courses)
+local done = 0
+local env = S.env
+env.task.spawn(function()
+	if not want or want == "Hub" then
+		S.require(server.Hub).build(Mock.service("Workspace"))
+		export(Mock.service("Workspace").Hub, columns, "Hub")
+	end
+	columns = {}
+	local Track = S.require(shared.Track)
+	for _, id in Courses.Order do
+		if want and want ~= id then continue end
+		columns = {}
+		local course = Courses.get(id)
+		local t = os.clock()
+		S.require(server.CourseWorld).build(course, Mock.service("Workspace"))
+		print(string.format("%s built in %.1fs", id, os.clock() - t))
+		local parts = export(Mock.service("Workspace")[id], columns, id, course)
+		-- Terrain must stay under every piece of road, props must stay off it.
+		local poke, worst = 0, 0
+		local grid = {}
+		for k = 1, #columns, 4 do grid[math.floor(columns[k] / 4) * 65536 + math.floor(columns[k + 2] / 4)] = columns[k + 1] end
+		for _, path in course.paths do
+			for i = path.i0, path.i1 do
+				for f = -1, 1, 0.25 do
+					local p = path.P[i] + path.R[i] * (path.half[i] * f)
+					local h = grid[math.floor(p.X / 4) * 65536 + math.floor(p.Z / 4)]
+					if h and h > p.Y - 0.8 then poke += 1 worst = math.max(worst, h - p.Y) end
+				end
+			end
+		end
+		local blocked = {}
+		for _, d in Mock.service("Workspace")[id]:GetDescendants() do
+			if d:IsA("BasePart") and (d.Parent.Name == "Scenery" or d.Parent.Name == "Supports" or d.Parent.Name == "Bridge" or d.Parent.Name == "Gallery" or d.Parent.Name == "Signs" or d.Parent.Name == "Backdrop") then
+				-- sample points of the part against the ride corridor
+				local s = d.Size / 2
+				for _, o in { { 0, 0, 0 }, { 1, 1, 1 }, { -1, 1, 1 }, { 1, 1, -1 }, { -1, 1, -1 }, { 1, -1, 1 }, { -1, -1, 1 }, { 1, -1, -1 }, { -1, -1, -1 }, {0.5,0,0.5}, {-0.5,0,-0.5}, {0, 0.5, 0}, {0,-0.5,0} } do
+					local p = (d.CFrame * env.CFrame.new(s.X * o[1], s.Y * o[2], s.Z * o[3])).Position
+					for _, path in course.paths do
+						-- nearest sample by brute force on a coarse grid
+						local bi, bd = nil, 90 ^ 2
+						for i = path.i0, path.i1, 12 do local q = path.P[i] local dd = (q.X - p.X) ^ 2 + (q.Z - p.Z) ^ 2 if dd < bd then bi, bd = i, dd end end
+						if bi then
+							local i, _, lat, h, ok = Track.locate(path, p, bi)
+							if ok and math.abs(lat) < path.half[i] - 1 and h > 0.5 and h < 11 then blocked[d.Parent.Name] = (blocked[d.Parent.Name] or 0) + 1 if process.env.SHOW then print(d.Parent.Name, d.Size, string.format("s=%d lat=%.1f h=%.1f half=%.1f", i * 4, lat, h, path.half[i])) end end
+						end
+					end
+				end
+			end
+		end
+		print(string.format("  terrain above road: %d (worst %.1f)", poke, worst))
+		if poke > 0 then fails += 1 end
+		for k, v in blocked do print("  BLOCKING corridor:", k, v) fails += 1 end
+	end
+	done = 1
+end)
+local started = os.clock()
+while done == 0 and #Mock.errors == 0 do
+	Mock.step(1 / 60)
+	if os.clock() - started > 50 then print("HUNG") fails += 1 break end
+end
+for _, e in Mock.errors do print("ERROR", e) end
+for _, w in writes do fs.writeFile(w[1], serde.encode("json", w[2])) end
+print("voxels", Mock.voxels)
+process.exit(if fails + #Mock.errors == 0 then 0 else 1)

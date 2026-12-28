@@ -11,6 +11,7 @@ setup steps.
 | [**Build Atlas**](realestate-globe) | An interactive 3D globe that scores cities and countries for starting a real-estate development company, by price, growth potential and property safety. | [Open the README](realestate-globe) |
 | [**Money, Charted**](money-charted) | A pipeline that turns official money data into finished YouTube Shorts: narration, animated chart, captions and thumbnail. | [Open the README](money-charted) |
 | [**Pulse**](pulse) | A messenger app design: a single-page web app with the full chat interface. | [Open it](pulse) |
+| [**Slopeline**](slopeline) | A Roblox downhill skateboarding game: three long mountain courses, 12-rider races, time trials with a ghost, tricks and a garage. | [Get the place file](slopeline/SLOPELINE.rbxl) |
 
 ## How these are built
 
