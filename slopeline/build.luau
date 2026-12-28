@@ -57,6 +57,8 @@ local world = game:GetService("Workspace")
 world.StreamingEnabled = true
 world.StreamingMinRadius = 512
 world.StreamingTargetRadius = 1536
+-- Riders follow the course by calculation, so a late chunk of scenery must not freeze them.
+world.StreamingIntegrityMode = Enum.StreamingIntegrityMode.Disabled
 world.FallenPartsDestroyHeight = -2000
 world.Gravity = 196.2
 make("Terrain", "Terrain", world)

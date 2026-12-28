@@ -101,6 +101,10 @@ local lobby: Frame? = nil
 local lobbyData: any = nil
 local lobbyClock: TextLabel? = nil
 
+local function pad(button: string, text: string): string
+	return if State.device == "gamepad" then `{button}  {text}` else text
+end
+
 local function drawLobby()
 	if lobby then
 		lobby:Destroy()
@@ -143,17 +147,18 @@ local function drawLobby()
 	local bw = if compact then 150 else 182
 	Kit.button(f, w - bw - 16, 14, bw, if compact then 46 else 60, {
 		kind = if mine then "plain" else "primary",
-		text = if mine then "Wait for all" else "Go now",
+		text = pad("Y", if mine then "Wait for all" else "Go now"),
 		size = if compact then 21 else 27,
 		on = function()
 			State.ask("Ready")
 		end,
 	})
-	Kit.button(f, w - bw - 16, if compact then 68 else 86, bw, if compact then 36 else 46, { text = "Leave", size = if compact then 18 else 21, on = Overlay.nav.leave, sound = "back" })
+	Kit.button(f, w - bw - 16, if compact then 68 else 86, bw, if compact then 36 else 46, { text = pad("B", "Leave"), size = if compact then 18 else 21, on = Overlay.nav.leave, sound = "back" })
 end
 
 function Overlay.lobby(data: any?)
 	lobbyData = data
+	State.lobby = data ~= nil
 	drawLobby()
 end
 
@@ -336,6 +341,17 @@ function Overlay.init()
 	State.on("Toast", Overlay.toast)
 	State.on("Blink", Overlay.blink)
 	State.on("Resize", drawLobby)
+	State.on("Device", drawLobby)
+	State.on("LobbyKey", function(ready)
+		if State.scene ~= "walk" then
+			return
+		end
+		if ready then
+			State.ask("Ready")
+		else
+			Overlay.nav.leave()
+		end
+	end)
 	State.on("Screen", function(name)
 		paused = name ~= nil
 	end)

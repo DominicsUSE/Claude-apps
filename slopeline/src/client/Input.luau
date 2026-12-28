@@ -33,7 +33,7 @@ local ACTIONS: { [Enum.KeyCode]: string } = {
 	[K.R] = "reset",
 	[K.DPadDown] = "reset",
 	[K.P] = "pause",
-	[K.ButtonStart] = "pause",
+	[K.ButtonSelect] = "pause", -- Start belongs to Roblox's own menu
 }
 
 local function down(a: Enum.KeyCode, b: Enum.KeyCode): boolean
@@ -110,7 +110,9 @@ function Input.start()
 		if not action or UserInputService:GetFocusedTextBox() or (taken and GuiService.SelectedObject) then
 			return
 		end
-		if action == "pause" then
+		if State.lobby and (code == K.ButtonY or code == K.ButtonB) then
+			State.fire("LobbyKey", code == K.ButtonY)
+		elseif action == "pause" then
 			State.fire("Pause")
 		elseif not Input.enabled then
 			return
@@ -160,7 +162,7 @@ local LABELS: { [string]: { [string]: string } } = {
 	jump = { keyboard = "Space", gamepad = "A", touch = "Jump" },
 	trick = { keyboard = "Q E F G", gamepad = "X B RB Y", touch = "Trick buttons" },
 	reset = { keyboard = "R", gamepad = "D-pad down", touch = "Pause, then Reset" },
-	pause = { keyboard = "P", gamepad = "Start", touch = "Pause" },
+	pause = { keyboard = "P", gamepad = "Select", touch = "Pause" },
 }
 function Input.label(action: string): string
 	return LABELS[action][State.device]

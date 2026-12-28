@@ -17,6 +17,7 @@ A downhill skateboarding game for Roblox: three mountain-length courses, races f
 | Brake | S | Left trigger | Brake |
 | Tuck | Shift | Left bumper | Tuck |
 | Jump | Space | A | Jump |
+| Pause | P | Select | Pause |
 
 ## Change it
 
@@ -31,5 +32,6 @@ These run in a stand-in for the Roblox engine, not in Studio.
 - `lune run tests/ride.luau`: a bot rides every course and shortcut.
 - `lune run tests/world.luau`: builds the world and checks nothing blocks the road.
 - `lune run tests/edges.luau`: quitting, dying, watching and switching at awkward moments.
+- `lune run tests/races.luau`: saves, starts and exits that overlap.
 - `lune run tests/game.luau Alpine`: two clients and the server play a full race, buy things,
   try to cheat and lose the save service.

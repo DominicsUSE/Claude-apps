@@ -30,6 +30,15 @@ function Riders.standing(character: Model): number
 end
 
 local function group(character: Model, name: string)
+	if not character:GetAttribute("Group") then
+		-- Avatars finish loading after they spawn and swap parts in; those have to follow.
+		character.DescendantAdded:Connect(function(d)
+			if d:IsA("BasePart") then
+				d.CollisionGroup = character:GetAttribute("Group")
+			end
+		end)
+	end
+	character:SetAttribute("Group", name)
 	for _, d in character:GetDescendants() do
 		if d:IsA("BasePart") then
 			d.CollisionGroup = name

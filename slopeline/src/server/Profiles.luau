@@ -28,13 +28,15 @@ export type Data = {
 	tutorialDone: boolean,
 }
 
-export type Profile = { player: Player, data: Data, saving: boolean, notice: string?, dirty: boolean, busy: boolean, released: boolean }
+export type Profile = { player: Player, data: Data, saving: boolean, notice: string?, dirty: boolean, busy: boolean, released: boolean, token: string }
 
 local Profiles = {}
 Profiles.Changed = nil :: ((Player) -> ())?
 
 local loaded: { [Player]: Profile } = {}
-local token = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false)
+local server = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID(false)
+-- Final saves still on their way out, by UserId. A profile leaves `loaded` before its last write lands.
+local leaving: { [number]: number } = {}
 local store: DataStore? = nil
 
 -- Bounds for everything a client may put in its settings.
@@ -177,7 +179,7 @@ local function openStore(): DataStore?
 	return store
 end
 
-local function claim(player: Player): (string, any)
+local function claim(player: Player, token: string): (string, any)
 	local ds = openStore()
 	if not ds then
 		return "down", nil
@@ -189,11 +191,11 @@ local function claim(player: Player): (string, any)
 			return ds:UpdateAsync(key(player), function(old: any)
 				local value = old or { v = VERSION }
 				local lock = value.lock
-				if lock and lock.id ~= token and os.time() - (lock.at or 0) < D.LockStaleSeconds then
+				if lock and lock.server ~= server and os.time() - (lock.at or 0) < D.LockStaleSeconds then
 					taken = true
 					return nil
 				end
-				value.lock = { id = token, at = os.time() }
+				value.lock = { id = token, server = server, at = os.time() }
 				return value
 			end)
 		end)
@@ -230,13 +232,14 @@ local function write(profile: Profile, release: boolean): boolean
 		lost = false
 		return ds:UpdateAsync(key(profile.player), function(old: any)
 			local lock = old and old.lock
-			if lock and lock.id ~= token then
+			-- No lock means someone else loaded, saved and let go since: just as lost.
+			if not lock or lock.id ~= profile.token then
 				lost = true
 				return nil
 			end
 			local value: any = table.clone(profile.data)
 			if not release then
-				value.lock = { id = token, at = os.time() }
+				value.lock = { id = profile.token, server = server, at = os.time() }
 			end
 			return value
 		end)
@@ -256,19 +259,31 @@ local function write(profile: Profile, release: boolean): boolean
 	return ok and not lost
 end
 
+local function finalWrite(profile: Profile)
+	local id = profile.player.UserId
+	leaving[id] = (leaving[id] or 0) + 1
+	write(profile, true)
+	leaving[id] = if leaving[id] > 1 then leaving[id] - 1 else nil
+end
+
 function Profiles.load(player: Player): Profile?
-	local status, raw = claim(player)
+	-- Rejoining the same server: let the last visit finish saving first.
+	while leaving[player.UserId] do
+		task.wait(0.1)
+	end
+	local token = HttpService:GenerateGUID(false)
+	local status, raw = claim(player, token)
 	if status == "gone" then
 		return nil
 	end
-	local profile: Profile = { player = player, data = clean(raw), saving = status == "ok", dirty = false, busy = false, released = false }
+	local profile: Profile = { player = player, data = clean(raw), saving = status == "ok", dirty = false, busy = false, released = false, token = token }
 	if status == "down" then
 		profile.notice = "Saving is unavailable right now. You can ride, but progress from this visit will not be kept."
 	elseif status == "locked" then
 		profile.notice = "Your save is still open on another server. You can ride, but progress from this visit will not be kept."
 	end
 	if player.Parent ~= Players then
-		write(profile, true)
+		finalWrite(profile)
 		return nil
 	end
 	loaded[player] = profile
@@ -303,21 +318,16 @@ function Profiles.release(player: Player)
 	local profile = loaded[player]
 	loaded[player] = nil
 	if profile then
-		write(profile, true)
+		finalWrite(profile)
 	end
 end
 
 function Profiles.releaseAll()
-	local waiting = 0
 	for player in table.clone(loaded) do
-		waiting += 1
-		task.spawn(function()
-			Profiles.release(player)
-			waiting -= 1
-		end)
+		task.spawn(Profiles.release, player)
 	end
 	local deadline = os.clock() + 25
-	while waiting > 0 and os.clock() < deadline do
+	while next(leaving) and os.clock() < deadline do
 		task.wait(0.1)
 	end
 end

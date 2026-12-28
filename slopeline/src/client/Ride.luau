@@ -121,6 +121,7 @@ function Ride.start(run: any)
 	Ride.active = true
 	Ride.cooldown = 0
 	acc, recovering = 0, false
+	lastPose = -1
 	before = snapshot()
 	Ride.board = before
 	Ride.velocity = Vector3.zero
@@ -147,6 +148,10 @@ function Ride.finish(ms: number?)
 end
 
 function Ride.stop()
+	local _, root = parts()
+	if root and Ride.active then
+		root.AssemblyLinearVelocity = Vector3.zero -- or it carries on across the summit
+	end
 	Ride.active = false
 	Ride.phase = "none"
 	Ride.st = nil
@@ -230,7 +235,8 @@ local function sendPose(st: any, t: number)
 	local steer = math.clamp(math.round((st.steer + 1) * 10), 0, 20)
 	local trick = if st.trick then TRICKS[st.trick.id] else 0
 	local pose = steer + 21 * STATES[Ride.stance()] + 168 * trick
-	if pose ~= lastPose then
+	-- Repeated now and then even if unchanged: these packets can be lost.
+	if pose ~= lastPose or t > poseAt + 0.4 then
 		poseAt, lastPose = t + 0.1, pose
 		Net.Pose:FireServer(pose)
 	end

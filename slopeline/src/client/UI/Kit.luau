@@ -81,6 +81,13 @@ function Kit.text(parent: Instance, text: string, x: number, y: number, w: numbe
 		TextWrapped = o.wrap == true,
 		TextTruncate = if o.wrap then Enum.TextTruncate.None else Enum.TextTruncate.AtEnd,
 	})
+	if size > 100 then
+		-- Roblox stops TextSize at 100. Lay it out at 100 and enlarge the label.
+		local k = size / 100
+		t.TextSize = 100
+		t.Size = UDim2.fromOffset(w / k, (o.h or math.ceil(size * 1.22)) / k)
+		make("UIScale", { Scale = k }, t)
+	end
 	for k, v in o.props or {} do
 		t[k] = v
 	end

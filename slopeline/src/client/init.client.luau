@@ -38,6 +38,7 @@ local Kit = require(UI.Kit)
 
 local controls: any = nil
 local function walking(on: boolean)
+	GuiService.TouchControlsEnabled = on
 	-- Roblox's own walk controls, only while you are on foot.
 	task.spawn(function()
 		if not controls then
@@ -133,7 +134,19 @@ function nav.leave()
 	Overlay.curtain(true)
 	Router.close()
 	task.wait(0.32)
-	State.ask("Leave")
+	for _ = 1, 3 do
+		if State.ask("Leave") then
+			return -- "Hub" follows and lifts the curtain
+		end
+		task.wait(1.2)
+	end
+	Overlay.curtain(false)
+	Overlay.toast("Could not leave. Try again.", "bad")
+	if State.scene == "ride" then
+		nav.resume()
+	elseif State.scene ~= "walk" then
+		nav.home()
+	end
 end
 
 function nav.resume()
@@ -184,6 +197,9 @@ end
 ---------------------------------------------------------------- server events
 
 local on: { [string]: (any) -> () } = {}
+-- Counts trips up and down the hill. A handler that waited checks it is still the latest.
+local trip = 0
+local lobbyKey: string? = nil
 
 function on.Profile(view)
 	local before = State.profile
@@ -197,6 +213,12 @@ end
 
 function on.Lobby(data)
 	Overlay.lobby(data)
+	-- Sent again whenever anyone joins or readies up; only the first one moves you.
+	local key = `{data.course} {data.startsAt}`
+	if key == lobbyKey then
+		return
+	end
+	lobbyKey = key
 	if State.scene ~= "menu" and State.scene ~= "walk" then
 		scene("menu")
 	end
@@ -210,9 +232,15 @@ function on.Lobby(data)
 end
 
 function on.Start(run)
+	trip += 1
+	local mine = trip
+	lobbyKey = nil
 	Overlay.lobby(nil)
 	Overlay.curtain(true)
 	task.wait(0.3)
+	if trip ~= mine then
+		return
+	end
 	Router.close()
 	endRide()
 	State.run = run
@@ -232,9 +260,14 @@ function on.Start(run)
 		task.wait()
 	end
 	task.wait(0.15)
-	Overlay.curtain(false)
+	if trip == mine then
+		Overlay.curtain(false)
+	end
 end
 
+function on.Field(n)
+	State.fire("Field", n)
+end
 function on.Checkpoint(e)
 	State.fire("Checkpoint", e)
 end
@@ -290,7 +323,11 @@ function on.Rows(update)
 			local target = CameraRig.watching
 			for _, row in update.rows do
 				if target and row.id == target.UserId and (row.ms or row.out) then
-					task.delay(1.2, nav.cycle, 1)
+					task.delay(1.2, function()
+						if State.scene == "watch" and CameraRig.watching == target then
+							nav.cycle(1)
+						end
+					end)
 				end
 			end
 		end
@@ -298,6 +335,9 @@ function on.Rows(update)
 end
 
 function on.Hub()
+	trip += 1
+	local mine = trip
+	lobbyKey = nil
 	Overlay.lobby(nil)
 	endRide()
 	Mood.set("Hub")
@@ -305,7 +345,9 @@ function on.Hub()
 		nav.home()
 	end
 	task.wait(0.15)
-	Overlay.curtain(false)
+	if trip == mine then
+		Overlay.curtain(false)
+	end
 end
 
 ---------------------------------------------------------------- start

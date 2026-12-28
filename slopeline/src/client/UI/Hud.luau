@@ -117,7 +117,7 @@ local function build()
 		then scaled(f, Vector2.new(1, 0), UDim2.new(1, if compact then -34 else -32, 0, if compact then 62 else 82), sw, sh)
 		else scaled(f, Vector2.new(1, 1), UDim2.new(1, -32, 1, -28), sw, sh)
 	Kit.box(speed, 0, 0, sw, sh, Kit.Asphalt, 14, { BackgroundTransparency = GLASS })
-	parts.speed = Kit.digits(speed, 16 * ss, 42 * ss, 3, 104 * ss, nil, "right")
+	parts.speed = Kit.digits(speed, 16 * ss, 42 * ss, 3, 100 * ss, nil, "right")
 	parts.unit = Kit.text(speed, if State.setting("mph") then "mph" else "km/h", 200 * ss, 104 * ss, 76 * ss, if compact then 17 else 26, { color = Kit.Grit })
 	parts.pips = {}
 	for k = 1, 22 do
@@ -355,6 +355,11 @@ function Hud.init()
 	State.on("Screen", function(name)
 		if root then
 			root.Visible = name == nil
+		end
+	end)
+	State.on("Field", function(n)
+		if parts.field then
+			parts.field.Text = `of {n}`
 		end
 	end)
 	State.on("Go", function()

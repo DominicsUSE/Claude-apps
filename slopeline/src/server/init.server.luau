@@ -35,9 +35,19 @@ local function toHub(player: Player)
 	local profile = Profiles.get(player)
 	Riders.carry(player, if profile then profile.data.equipped else Catalog.Default)
 	local jitter = CFrame.new((player.UserId % 5 - 2) * 3, 0, (player.UserId // 5 % 3 - 1) * 3)
-	Riders.move(player, Hub.Spawn * jitter, false)
-	Riders.letGo(player)
+	local character = player.Character
+	-- Held until the ground has streamed in, or they would fall through it.
+	Riders.move(player, Hub.Spawn * jitter, true)
 	Net.Event:FireClient(player, "Hub")
+	task.spawn(function()
+		pcall(function()
+			player:RequestStreamAroundAsync(Hub.Spawn.Position, 5)
+		end)
+		local rider = Sessions.of(player)
+		if player.Character == character and (not rider or rider.session.state == "lobby") then
+			Riders.letGo(player)
+		end
+	end)
 end
 Sessions.ToHub = toHub
 
@@ -107,7 +117,11 @@ local handlers: { [string]: Handler } = {
 		rate = 1,
 		burst = 4,
 		run = function(player)
-			Sessions.leave(player)
+			if Sessions.of(player) then
+				Sessions.leave(player)
+			else
+				toHub(player) -- the screen is dark and waiting for this
+			end
 			return true, nil
 		end,
 	},

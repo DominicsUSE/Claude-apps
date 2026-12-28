@@ -313,7 +313,10 @@ local function pay(rider: Rider): any
 	local data = profile.data
 	local courseId = session.course.id
 	local previous = data.best[courseId]
-	local finished = rider.ms ~= nil
+	-- Faster than the speed cap all the way down is not a run anybody rode.
+	local course = session.course
+	local floorMs = (course.finishS - course.startS) / Config.Ride.MaxSpeed * 1000
+	local finished = rider.ms ~= nil and rider.ms >= floorMs
 	local payout = Rules.payout({
 		finished = finished,
 		place = rider.place or 99,
@@ -653,6 +656,12 @@ local function tick(dt: number)
 		elseif session.state == "countdown" then
 			if t >= session.startAt then
 				session.state = "live"
+				-- Whoever left during the countdown never raced.
+				local field = count(session)
+				if field ~= session.field then
+					session.field = field
+					tellAll(session, "Field", field)
+				end
 			end
 		elseif session.state == "live" then
 			for _, rider in table.clone(session.riders) do

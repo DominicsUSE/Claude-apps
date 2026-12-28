@@ -562,7 +562,7 @@ function Methods.GetOrderedDataStore(self, name) return makeStore(name, "Ordered
 local function deep(v) if type(v) ~= "table" then return v end local o = {} for k, x in v do o[k] = deep(x) end return o end
 function Methods.UpdateAsync(self, key, f)
 	if Mock.storeFail then error("502: API Services rejected request") end
-	mtask.wait(0.05)
+	mtask.wait(Mock.storeDelay or 0.05)
 	local s = raw[self].store
 	local new = f(deep(s[key]))
 	if new ~= nil then
