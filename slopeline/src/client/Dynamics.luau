@@ -140,7 +140,7 @@ local function boltModel(): any
 	return { model = m, slabs = slabs, bolt = nil }
 end
 
-local HIDDEN = CFrame.new(0, -5000, 0)
+local HIDDEN = CFrame.new(0, 20000, 0) -- up, because Roblox destroys what falls too low
 local TURNS = { CFrame.identity, CFrame.Angles(0, 0, math.rad(60)), CFrame.Angles(0, 0, math.rad(120)), CFrame.Angles(0, math.pi / 2, 0) }
 
 local function placeBolt(item: any, cf: CFrame)

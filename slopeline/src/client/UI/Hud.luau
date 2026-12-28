@@ -228,7 +228,7 @@ local function gate(e: any)
 	parts.splitText.Text = text
 	parts.split.Visible = State.run.mode ~= "Free"
 	task.delay(2.6, function()
-		if splitToken == mine and parts.split.Parent then
+		if splitToken == mine and parts.split and parts.split.Parent then
 			parts.split.Visible = false
 		end
 	end)

@@ -33,5 +33,6 @@ These run in a stand-in for the Roblox engine, not in Studio.
 - `lune run tests/world.luau`: builds the world and checks nothing blocks the road.
 - `lune run tests/edges.luau`: quitting, dying, watching and switching at awkward moments.
 - `lune run tests/races.luau`: saves, starts and exits that overlap.
+- `lune run tests/scatter.luau Coastal`: roadside plants stay on the ground, off the road and get reused.
 - `lune run tests/game.luau Alpine`: two clients and the server play a full race, buy things,
   try to cheat and lose the save service.

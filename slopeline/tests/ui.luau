@@ -17,7 +17,7 @@ local function curve(seq, value, plain) if not seq then return { { 0, plain }, {
 local function solid(part, list)
 	if part.Transparency >= 1 then return end
 	local c = { part.CFrame:GetComponents() }
-	local shape = if part.ClassName == "WedgePart" then "Wedge" elseif part.ClassName == "Part" then part.Shape.Name else "Block"
+	local shape = if part.ClassName == "WedgePart" then "Wedge" elseif part.ClassName == "Part" then if part.Shape.Name == "CornerWedge" then "Corner" else part.Shape.Name else "Block"
 	table.insert(list, { c = c, s = { part.Size.X, part.Size.Y, part.Size.Z }, h = part.Color:ToHex(), m = part.Material.Name, a = part.Transparency, k = shape })
 end
 local function dump(g)
@@ -55,6 +55,8 @@ local function shot(c, name, world)
 			for _, d in cl.player.Character:GetDescendants() do if d:IsA("BasePart") then solid(d, parts) end end
 		end
 	end
+	local scatter = Mock.service("Workspace"):FindFirstChild("SlopelineScatter")
+	for _, d in if scatter then scatter:GetChildren() else {} do if d.Position.Y < 10000 then solid(d, parts) end end
 	local screens = {}
 	for _, s in c.player.PlayerGui:GetChildren() do if s:IsA("ScreenGui") then table.insert(screens, dump(s)) end end
 	table.insert(writes, { `{OUT}/{name}.json`, serde.encode("json", { size = { tonumber(W), tonumber(H) }, world = world, cam = { Mock.camera.CFrame:GetComponents() }, fov = Mock.camera.FieldOfView, parts = parts, gui = screens }) })

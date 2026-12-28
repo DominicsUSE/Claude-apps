@@ -393,6 +393,10 @@ function Methods.GetPivot(self)
 	end
 	return r.props.CFrame or CF.new()
 end
+function Methods.BulkMoveTo(self, parts, places, mode)
+	assert(#parts == #places and typeOf(mode) == "EnumItem", "BulkMoveTo needs matching lists and a mode")
+	for k, p in parts do assert(typeOf(places[k]) == "CFrame", "BulkMoveTo needs CFrames") p.CFrame = places[k] end
+end
 function Methods.PivotTo(self, cf)
 	assert(typeOf(cf) == "CFrame", "PivotTo needs a CFrame")
 	if isA(raw[self].class, "BasePart") then self.CFrame = cf return end

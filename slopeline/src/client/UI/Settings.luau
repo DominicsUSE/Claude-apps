@@ -13,7 +13,7 @@ local Stage = require(Folder.Stage)
 local Settings = {}
 Settings.shade = 0.84
 
-local DEFAULTS = { ambience = 0.7, effects = 0.8, hudScale = 1, sensitivity = 1, speedFov = true, shake = true, reducedMotion = false, mph = false, invert = false, ghost = true, hints = true }
+local DEFAULTS = { ambience = 0.7, effects = 0.8, hudScale = 1, sensitivity = 1, speedFov = true, shake = true, reducedMotion = false, mph = false, invert = false, ghost = true, scenery = true, hints = true }
 
 local GROUPS: { { any } } = {
 	{
@@ -27,13 +27,14 @@ local GROUPS: { { any } } = {
 		{ id = "invert", text = "Swap left and right" },
 		{ id = "ghost", text = "Ghost in time trials" },
 		{ id = "hints", text = "Riding tips" },
+		{ id = "mph", text = "Speed in mph" },
 	},
 	{
 		"Picture",
 		{ id = "speedFov", text = "Widen view at speed" },
 		{ id = "shake", text = "Camera shake" },
 		{ id = "reducedMotion", text = "Reduce motion" },
-		{ id = "mph", text = "Speed in mph" },
+		{ id = "scenery", text = "Roadside detail" },
 		{ id = "hudScale", text = "Race display size", low = 0.8, high = 1.3 },
 	},
 }

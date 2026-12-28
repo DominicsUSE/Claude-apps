@@ -4,8 +4,9 @@
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Track = require(Shared.Track)
 local Kit = require(script.Parent.Kit)
-local Noise = require(script.Parent.Noise)
+local Noise = require(Shared.Noise)
 local Terrain = require(script.Parent.Terrain)
+local Land = require(Shared.Land)
 
 local CourseWorld = {}
 
@@ -632,15 +633,11 @@ function CourseWorld.build(course: any, parent: Instance)
 	local rng = Random.new(#course.id * 101 + 7)
 
 	local ground: any = nil
-	local style = Terrain.Styles[course.def.theme]
+	local style = Land.Styles[course.def.theme]
 	if style then
-		if course.def.theme == "Coastal" then
-			style = table.clone(style)
-			style.floor = course.bottom - 24
-		end
 		local chunks
-		ground, chunks = Terrain.forCourse(course, style)
-		Terrain.fill(chunks, ground, Terrain.painter(course.def.theme, course.top, course.bottom), style.reach)
+		ground, chunks = Land.forCourse(course, style)
+		Terrain.fill(chunks, ground, Land.painter(course.def.theme, course.top, course.bottom), style.reach)
 	end
 	for _, job in {
 		function() buildRoad(course, look, folder) end,

@@ -8,7 +8,7 @@ local Courses = require(Shared.Courses)
 local Catalog = require(Shared.Catalog)
 local Board = require(Shared.Board)
 local Kit = require(script.Parent.Kit)
-local Noise = require(script.Parent.Noise)
+local Noise = require(Shared.Noise)
 local Terrain = require(script.Parent.Terrain)
 
 local Hub = {}

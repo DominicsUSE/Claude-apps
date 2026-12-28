@@ -51,6 +51,7 @@ Profiles.Settings = {
 	mph = { false },
 	invert = { false },
 	ghost = { true },
+	scenery = { true },
 	hints = { true },
 } :: { [string]: { any } }
 
