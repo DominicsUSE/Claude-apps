@@ -13,23 +13,30 @@ local RS = Mock.service("ReplicatedStorage")
 G.waitFor("built", function() return RS:GetAttribute("Ready_" .. id) end, 200)
 local a = G.join("Ada", 101)
 for _, p in a.mod("Gfx").Presets do p.texture //= 2 end -- half-size maps draw the same and take a quarter of the time
-G.waitFor("menu", function() return G.button(a, "Drop in") end, 30)
+G.waitFor("menu", function() return G.button(a, "PLAY") end, 30)
 local State, Mood, Ride = a.mod("State"), a.mod("Mood"), a.mod("Ride")
 local Weather = a.C.require(G.shared.Weather)
 local Land = a.C.require(G.shared.Land)
 local real = Weather.at
+local KIND = process.env.WEATHER
 Weather.at = function(place, t)
-	local sky = real(place, 0)
+	local sky = real(place, 0, KIND)
+	if KIND then return sky end
 	sky.rain, sky.snow = if place == "Alpine" then 0 else rain, if place == "Alpine" then math.max(rain, 0.2) else 0
 	sky.wet = if place == "Alpine" then 0 else math.max(rain, sky.wet)
 	sky.cloud = math.max(sky.cloud, rain)
 	return sky
 end
 State.set("graphics", level)
+local hub = process.env.HUB
+if hub then id = "Hub" end
+if not hub then
 a.nav("play", id, "Free")
 G.autopilot(a, {})
 G.waitFor("live", function() return Ride.phase == "live" end, 20)
-local course = a.C.require(G.shared.Courses).get(id)
+if process.env.AT then Mock.run(8, 1 / 20) end -- time for the mountains to grow
+end
+local course = not hub and a.C.require(G.shared.Courses).get(id) or nil
 
 local saved = {}
 local function map(content)
@@ -43,23 +50,31 @@ local function map(content)
 end
 local function maps(set) local o = {} for k, c in set do o[k] = map(c) end return o end
 local function dump(name)
+	if hub then -- "x,y,z,tx,ty,tz" from the middle of the plaza
+		local n = {}
+		for w in string.gmatch(hub, "[^,]+") do table.insert(n, tonumber(w)) end
+		local V3 = a.C.env.Vector3
+		local mid = a.C.require(G.shared.Places).Hub
+		Mock.camera.CFrame = a.C.env.CFrame.lookAt(mid + V3.new(n[1], n[2], n[3]), mid + V3.new(n[4], n[5], n[6]))
+	end
 	local eye = Mock.camera.CFrame.Position
 	local parts, meshes, list, lamps = {}, {}, {}, {}
 	local index = {}
 	Mock.solveJoints(a.player.Character)
 	for _, p in W:GetDescendants() do
-		if p:IsA("BasePart") and p.Transparency < 1 and (p.CFrame.Position - eye).Magnitude - p.Size.Magnitude / 2 < 1500 and p.CFrame.Position.Y < 9000 then
+		if p:IsA("BasePart") and p.Transparency < 1 and (p.CFrame.Position - eye).Magnitude - p.Size.Magnitude / 2 < (if p.Size.Magnitude > 250 then 3600 else 1500) and p.CFrame.Position.Y < 9000 then
 			local e = { c = { p.CFrame:GetComponents() }, s = { p.Size.X, p.Size.Y, p.Size.Z }, h = p.Color:ToHex(), m = p.Material.Name, a = p.Transparency }
 			if raw[p].props._mesh then
-				local d = Mock.contentData(raw[p].props._mesh)
+				local d = Mock.posed(p)
 				if not index[d] then
-					local v, n, t = {}, {}, {}
+					local v, n, t, ink = {}, {}, {}, if d.c then {} else nil
 					local f = {}
 					for _, x in d.f do for k = 1, 3 do
 						local q, m, u = d.v[x[k]], d.n[x.n[k]], d.t[x.t[k]]
+						if ink then local c = d.c[x.c[k]] table.insert(ink, c.R) table.insert(ink, c.G) table.insert(ink, c.B) end
 						table.insert(v, q.X) table.insert(v, q.Y) table.insert(v, q.Z) table.insert(n, m.X) table.insert(n, m.Y) table.insert(n, m.Z) table.insert(t, u.X) table.insert(t, u.Y)
 					end end
-					table.insert(meshes, { v = v, n = n, t = t })
+					table.insert(meshes, { v = v, n = n, t = t, c = ink })
 					index[d] = #meshes
 				end
 				e.mesh = index[d]
@@ -68,7 +83,7 @@ local function dump(name)
 				local sa = p:FindFirstChildWhichIsA("SurfaceAppearance")
 				if sa then e.maps, e.tint, e.cut = maps(raw[sa].props._maps), (if sa.Color then sa.Color:ToHex() else "ffffff"), sa.AlphaMode.Name == "Transparency" e.skin = sa.Name end
 			else
-				e.k = if p.ClassName == "WedgePart" then "Wedge" elseif p.ClassName == "Part" then if p.Shape.Name == "CornerWedge" then "Corner" else p.Shape.Name else "Block"
+				e.k = if p.ClassName == "WedgePart" then "Wedge" elseif p.ClassName == "CornerWedgePart" then "Corner" elseif p.ClassName == "Part" then if p.Shape.Name == "CornerWedge" then "Corner" else p.Shape.Name else "Block"
 				for _, x in p:GetChildren() do
 					if x.ClassName == "Texture" then
 						e.skins = e.skins or {}
@@ -84,18 +99,27 @@ local function dump(name)
 		end
 	end
 	local land = {}
-	local style = Land.Styles[course.def.theme]
+	local style = if hub then { } else Land.Styles[course.def.theme]
 	if style then
-		local ground, paint = Land.forCourse(course, style), Land.painter(course.def.theme, course.top, course.bottom)
-		local x0, z0 = eye.X // 8 * 8, eye.Z // 8 * 8
-		for x = x0 - 640, x0 + 640, 8 do
-			for z = z0 - 640, z0 + 640, 8 do
-				local h, edge = ground(x, z)
+		local ground, paint
+		if hub then
+			ground, paint = G.server.require(G.serverScript.Hub).ground, function(_, _, _, slope) return { Name = if slope > 1.2 then "Rock" else "Snow" } end
+		else
+			ground, paint = Land.forCourse(course, style), Land.painter(course.def.theme, course.top, course.bottom)
+		end
+		local STEP = 5 -- studs between points, 221 a side
+		local x0, z0 = eye.X // STEP * STEP, eye.Z // STEP * STEP
+		for x = x0 - 110 * STEP, x0 + 110 * STEP, STEP do
+			for z = z0 - 110 * STEP, z0 + 110 * STEP, STEP do
+				local h, edge, under = ground(x, z)
+				if under then -- leave the mouth of a tunnel open
+					for _, o in { { 8, 0 }, { -8, 0 }, { 0, 8 }, { 0, -8 } } do if select(3, ground(x + o[1], z + o[2])) == nil and ground(x + o[1], z + o[2]) < under then edge = 1e4 end end
+				end
 				local dx, dz = ground(x + 2, z) - h, ground(x, z + 2) - h
-				table.insert(land, math.floor(h * 10) / 10) table.insert(land, if edge > 420 then "" else paint(x, h, z, math.max(math.abs(dx), math.abs(dz)) / 2, edge).Name)
+				table.insert(land, math.floor(h * 10) / 10) table.insert(land, if edge > (style.reach or 330) then "" else paint(x, h, z, math.max(math.abs(dx), math.abs(dz)) / 2, edge).Name)
 			end
 		end
-		land = { x = x0 - 640, z = z0 - 640, n = 161, d = land }
+		land = { x = x0 - 110 * STEP, z = z0 - 110 * STEP, n = 221, step = STEP, d = land }
 	end
 	local sun = L:GetSunDirection()
 	local air, t = L.SlopelineAir, W.Terrain
@@ -105,14 +129,34 @@ local function dump(name)
 		sun = { sun.X, sun.Y, sun.Z }, bright = L.Brightness, shift = L.ColorShift_Top:ToHex(), ambient = L.Ambient:ToHex(), outdoor = L.OutdoorAmbient:ToHex(), exposure = L.ExposureCompensation, bloom = L.SlopelineBloom.Intensity,
 		air = { air.Density, air.Color:ToHex(), air.Decay:ToHex(), air.Haze }, shadows = L.GlobalShadows, cloud = Mood.sky.cloud,
 	}))
-	print("shot", name, #list .. " parts", #meshes .. " meshes", "s=" .. math.floor(Ride.st.s))
+	print("shot", name, #list .. " parts", #meshes .. " meshes", "s=" .. (if hub then 0 else math.floor(Ride.st.s)))
+end
+-- AT="s,s,..." jumps down the course instead of riding all of it.
+if process.env.AT then
+	local Track = a.C.require(G.shared.Track)
+	for w in string.gmatch(process.env.AT, "[^,]+") do
+		local s, st = tonumber(w), Ride.st
+		local cf = Track.point(course.main, s - 110, 0)
+		st.path, st.s, st.i, st.pos = course.main, s - 110, (Track.split(course.main, s - 110)), cf.Position
+		st.vel, st.yaw = cf.LookVector * 55, math.atan2(cf.LookVector.X, -cf.LookVector.Z)
+		a.mod("CameraRig").snap()
+		Mock.run(3, 1 / 20)
+		if math.abs(Ride.st.s - s) > 160 then -- put back by the game: once more
+			st = Ride.st
+			st.path, st.s, st.i, st.pos = course.main, s - 110, (Track.split(course.main, s - 110)), cf.Position
+			st.vel, st.yaw = cf.LookVector * 55, math.atan2(cf.LookVector.X, -cf.LookVector.Z)
+			a.mod("CameraRig").snap()
+			Mock.run(3, 1 / 20)
+		end
+		dump(`{id}_{level}_{KIND or math.floor(rain * 10)}_s{w}`)
+	end
 end
 local t0 = 0
 for k = 5, #process.args do
 	local t = tonumber(process.args[k])
 	Mock.run(t - t0, 1 / 30)
 	t0 = t
-	dump(`{id}_{level}_{math.floor(rain * 10)}_{t}`)
+	dump(`{id}_{level}_{KIND or math.floor(rain * 10)}_{t}`)
 end
 for _, e in Mock.errors do print("ERROR", e) end
 process.exit(0)

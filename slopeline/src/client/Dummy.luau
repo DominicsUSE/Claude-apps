@@ -33,7 +33,9 @@ end
 
 -- Only what differs from last time is rebuilt.
 function Dummy:dress(equipped: { [string]: string }, dyes: any)
-	Wardrobe.wear(self.model, Catalog.pack(equipped, dyes), self.opts)
+	local wear = Catalog.pack(equipped, dyes)
+	self.model:SetAttribute("Wear", wear) -- Poser takes the riding style from it
+	Wardrobe.wear(self.model, wear, self.opts)
 	if self.opts.board == false then
 		self.rig = self.rig or Poser.rig(self.model)
 		return

@@ -17,6 +17,7 @@ local Body = require(Shared.Body)
 local Catalog = require(Shared.Catalog)
 local Gfx = require(script.Parent.Gfx)
 local Shapes = require(script.Parent.Shapes)
+local Stock = require(script.Parent.Stock)
 local Tailor = require(script.Parent.Tailor)
 
 local Wardrobe = {}
@@ -37,15 +38,16 @@ local working = false
 local function group(pieces: { any }): { any }
 	local out, index = {}, {}
 	for _, p in pieces do
-		local garment = p.key:match("^[^/]+")
-		local id = `{garment}|{p.limb}|{p.color:ToHex()}|{p.material.Name}|{p.name}|{p.alpha}|{p.shine}|{p.deck}|{p.id}|{p.fine}`
+		local garment = p.garment or p.key:match("^[^/]+")
+		local id = `{garment}|{p.limb}|{p.color:ToHex()}|{p.material.Name}|{p.name}|{p.alpha}|{p.shine}|{p.deck}|{p.id}|{if p.garment then p.skin else p.fine}`
 		local g = index[id]
 		if not g then
-			g = { limb = p.limb, color = p.color, material = p.material, name = p.name, pivot = p.pivot, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = p.fine, pieces = {} }
+			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
 			index[id] = g
 			table.insert(out, g)
 		end
 		table.insert(g.pieces, p)
+		g.fine, g.coarse = g.fine and p.fine == true, g.coarse and p.coarse == true
 	end
 	for _, g in out do
 		local keys = {}
@@ -75,31 +77,61 @@ local function prune()
 	end
 end
 
--- The finished mesh for a group. Yields the first time anybody wears it.
+-- One shape out of all the pieces of a group.
+local function join(g: any, level: number): any
+	local shape = Shapes.new()
+	for _, p in g.pieces do
+		if level > 0 and p.fine then
+			continue
+		end
+		local one = p.make(level)
+		local base = #shape.p
+		for _, list in { "c", "j", "w" } do
+			if one[list] then
+				shape[list] = shape[list] or {}
+				table.move(one[list], 1, #one[list], base + 1, shape[list])
+			end
+		end
+		shape.rig = one.rig
+		table.move(one.p, 1, #one.p, base + 1, shape.p)
+		table.move(one.n, 1, #one.n, base + 1, shape.n)
+		table.move(one.t, 1, #one.t, base + 1, shape.t)
+		for _, v in one.f do
+			table.insert(shape.f, v + base)
+		end
+	end
+	return shape
+end
+
+-- The finished mesh for a group. Yields the first time anybody wears it. Cloth is one mesh that
+-- bends; where Roblox will not bend it, `cuts` has it in pieces, one to a limb.
 local function mesh(g: any, level: number): any
 	local key = `{g.key}#{level}`
 	local c = cache[key]
 	if not c then
-		local shape = Shapes.new()
-		for _, p in g.pieces do
-			local one = p.make(level)
-			local base = #shape.p
-			table.move(one.p, 1, #one.p, base + 1, shape.p)
-			table.move(one.n, 1, #one.n, base + 1, shape.n)
-			table.move(one.t, 1, #one.t, base + 1, shape.t)
-			for _, v in one.f do
-				table.insert(shape.f, v + base)
-			end
-		end
+		local shape = join(g, level)
 		c = { tris = #shape.f // 3 }
 		if #shape.f == 0 then
 			c.empty = true
 		else
-			local part, offset = Shapes.bake(shape)
-			if not part then
-				return nil -- not allowed, or out of room for now
+			local part, offset
+			if not (g.skin and Shapes.stiff) then
+				part, offset = Shapes.bake(shape)
 			end
-			c.part, c.offset = part, offset
+			if part then
+				c.part, c.offset = part, offset
+			elseif Shapes.failed or not g.skin then
+				return nil -- not allowed, or out of room for now
+			else
+				c.cuts = {}
+				for _, cut in Stock.cut(join(g, level)) do
+					local piece, at = Shapes.bake(cut.shape)
+					if not piece then
+						return nil
+					end
+					table.insert(c.cuts, { limb = cut.limb, part = piece, offset = at })
+				end
+			end
 		end
 		if not cache[key] then
 			cached += 1
@@ -129,23 +161,93 @@ local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Insta
 	return { part = p, weld = weld, at = at, g = g }
 end
 
+-- Rounded stand-ins for a sculpted piece: one to a limb, as big as what the piece has there.
+local rounds: { [string]: { any } } = {}
+local function round(g: any, piece: any): { any }
+	local got = rounds[piece.key]
+	if not got then
+		got = {}
+		rounds[piece.key] = got
+		local s = piece.make(1)
+		if #s.p == 0 then
+			return got
+		end
+		for _, cut in if s.j then Stock.cut(s) else { { limb = g.limb, shape = s } } do
+			local mid, size = Shapes.centre(cut.shape)
+			table.insert(got, { limb = cut.limb, at = mid, size = size })
+		end
+	end
+	return got
+end
+
 local function plain(d: any, g: any, into: Instance, list: { any })
-	local limb = d.limbs[g.limb]
 	for _, piece in g.pieces do
-		if piece.egg and piece.egg[2].Magnitude > 0.12 then
+		local eggs = if piece.garment then round(g, piece) elseif piece.egg then { { limb = g.limb, at = piece.egg[1], size = piece.egg[2] } } else {}
+		for _, egg in eggs do
+			if egg.size.Magnitude < 0.12 or piece.fine and piece.garment then
+				continue
+			end
 			local p = Instance.new("Part")
-			p.Size = piece.egg[2]
-			local round = Instance.new("SpecialMesh")
-			round.MeshType = Enum.MeshType.Sphere
-			round.Parent = p
-			table.insert(list, part(g, limb, p, CFrame.new(piece.egg[1]), into, d.tint))
-		elseif piece.block then
+			p.Size = egg.size
+			local ball = Instance.new("SpecialMesh")
+			ball.MeshType = Enum.MeshType.Sphere
+			ball.Parent = p
+			table.insert(list, part(g, d.limbs[egg.limb], p, CFrame.new(egg.at), into, d.tint))
+		end
+		if piece.block then
 			local p = Instance.new("Part")
 			p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
 			p.Size = piece.block[2]
-			table.insert(list, part(g, limb, p, piece.block[1], into, d.tint))
+			table.insert(list, part(g, d.limbs[g.limb], p, piece.block[1], into, d.tint))
 		end
 	end
+end
+
+---------------------------------------------------------------- bones
+
+local HIPS = Stock.rig.LowerTorso
+
+-- Bends everything a rider wears the way their joints are turned. Call it after posing.
+function Wardrobe.bend(d: any)
+	if not d.bones or #d.bones == 0 then
+		return
+	end
+	local half, still = d.half, d.still
+	for joint, own in still do
+		-- The joint's turn without the part that spins the limb about its own length
+		local axis, turn = (own * joint.Transform):ToAxisAngle()
+		local spin = 2 * math.atan2(axis.Y * math.sin(turn / 2), math.cos(turn / 2))
+		d.calm[joint] = joint.Transform * CFrame.Angles(0, -spin, 0)
+	end
+	for joint in half do
+		half[joint] = CFrame.identity:Lerp(d.calm[joint] or joint.Transform, 0.5)
+	end
+	for _, b in d.bones do
+		b.bone.Transform = b.pre * (if b.still then d.calm[b.joint] elseif b.half then half[b.joint] else b.joint.Transform)
+	end
+end
+
+-- Every bone in what a rider wears, with the joint it follows.
+local function bones(d: any, list: { any })
+	d.bones, d.half, d.still, d.calm = {}, {}, {}, {}
+	for _, w in list do
+		if not w.g.skin then
+			continue
+		end
+		for _, b in w.part:GetDescendants() do
+			local r = b:IsA("Bone") and Stock.rig[b.Name]
+			if r and r.up then
+				local joint = d.joints[r.joint]
+				if r.still then
+					d.still[joint], d.calm[joint] = r.pre, CFrame.identity
+				elseif r.share < 1 then
+					d.half[joint] = CFrame.identity
+				end
+				table.insert(d.bones, { bone = b, pre = r.pre, joint = joint, half = r.share < 1, still = r.still })
+			end
+		end
+	end
+	Wardrobe.bend(d)
 end
 
 ---------------------------------------------------------------- dressing
@@ -166,7 +268,7 @@ local function build(d: any, level: number)
 	local made = {}
 	local since = os.clock()
 	for k, g in d.groups do
-		if level > 0 and g.fine then
+		if (level > 0 and g.fine) or (level == 0 and g.coarse) then
 			continue
 		end
 		local c = if Shapes.failed then nil else mesh(g, level)
@@ -196,7 +298,14 @@ local function build(d: any, level: number)
 		local c = made[k]
 		if c == nil or (c and c.empty) then
 			continue
-		elseif c and c.part.Parent == nil then
+		elseif c and c.cuts then
+			for _, cut in c.cuts do
+				table.insert(list, part(g, d.limbs[cut.limb], cut.part:Clone(), CFrame.new(cut.offset), d.model, d.tint))
+			end
+		elseif c and g.skin then
+			local at = CFrame.new(HIPS.at - Body.Limbs.LowerTorso[1]) * (HIPS.bind - c.offset):Inverse()
+			table.insert(list, part(g, d.limbs.LowerTorso, c.part:Clone(), at, d.model, d.tint))
+		elseif c then
 			local p = c.part:Clone()
 			local at = CFrame.new((c.offset + (g.at or Vector3.zero)) * d.scale)
 			if d.scale ~= 1 then
@@ -220,6 +329,9 @@ local function build(d: any, level: number)
 		elseif w.g.deck then
 			table.insert(d.deck, w)
 		end
+	end
+	if not d.board then
+		bones(d, list)
 	end
 	d.mouth = nil
 	for _, p in d.hide do
@@ -283,7 +395,14 @@ function Wardrobe.wear(model: Model, look: string, opts: any?): any
 		return d
 	end
 	if not d then
-		local limbs, hide = {}, {}
+		local limbs, hide, joints = {}, {}, {}
+		for _, j in Body.Joints do
+			local p = model:FindFirstChild(j[3])
+			joints[j[1]] = p and p:FindFirstChild(j[1])
+			if not joints[j[1]] then
+				return nil
+			end
+		end
 		for name in Body.Limbs do
 			local p = model:FindFirstChild(name)
 			if not p then
@@ -294,7 +413,7 @@ function Wardrobe.wear(model: Model, look: string, opts: any?): any
 				table.insert(hide, p)
 			end
 		end
-		d = { model = model, limbs = limbs, hide = hide, scale = 1, rank = 1e6, centre = limbs.HumanoidRootPart, blink = 2, mood = "easy", lid = 0, brow = 0 }
+		d = { model = model, limbs = limbs, joints = joints, hide = hide, scale = 1, rank = 1e6, centre = limbs.HumanoidRootPart, blink = 2, mood = "easy", lid = 0, brow = 0 }
 		for k, v in opts or {} do
 			d[k] = v
 		end

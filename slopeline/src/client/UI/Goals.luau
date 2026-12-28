@@ -1,7 +1,5 @@
---!strict
--- Three goals a day, the same for everyone. No streaks to keep up.
-
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+--!nonstrict
+-- Three things to do today, and what they pay.
 
 local Folder = script.Parent
 local State = require(Folder.Parent.State)
@@ -9,50 +7,54 @@ local Audio = require(Folder.Parent.Audio)
 local Kit = require(Folder.Kit)
 local Router = require(Folder.Router)
 local Stage = require(Folder.Stage)
-local Rules = require(ReplicatedStorage.Shared.Rules)
+local Showroom = require(Folder.Parent.Showroom)
+local Rules = require(game:GetService("ReplicatedStorage").Shared.Rules)
 
 local Goals = {}
-Goals.shade = 0.8
+Goals.shade = 0.92
+Goals.beside = true
 
 function Goals.build(body: Frame, _: any, nav: any): any
 	local compact = Stage.compact
 	local size = Stage.size
 	local x, y = Router.header(body, "Today's goals", nav.home)
-	local setPurse = Router.purse(body)
-	local w = math.min(size.X - x * 2, 860)
-	local left = (size.X - w) / 2
-	local h = if compact then 86 else 116
-	local gap = if compact then 12 else 18
-	local holder: Frame? = nil
+	local w = math.min(size.X - x * 2, 900)
+	if Router.beside then
+		local slab = x + w + 34
+		Kit.slab(body, "left", slab, size)
+		Showroom.view("Side", slab / size.X)
+	end
+	local setPurse = Router.purse(body, size.X - x - w)
+	local h, gap = if compact then 86 else 124, if compact then 10 else 14
+	local f = Kit.make("Frame", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, 3 * (h + gap) + 40), BackgroundTransparency = 1 }, body)
 	local first: GuiObject? = nil
 
 	local function draw()
-		setPurse(State.profile.bolts)
-		if holder then
-			holder:Destroy()
-		end
+		f:ClearAllChildren()
 		first = nil
-		local f = Kit.box(body, left, y, w, 520)
-		holder = f
+		setPurse(State.profile.bolts)
 		for k, goal in State.profile.goals do
 			local done = goal.progress >= goal.target
-			local card = Kit.box(f, 0, (k - 1) * (h + gap), w, h, Kit.Tar, 14)
+			local card = Kit.box(f, 0, (k - 1) * (h + gap), w, h, Kit.Tar, Kit.Round, { ClipsDescendants = true })
 			if done and not goal.claimed then
-				Kit.stroke(card, Kit.Hi, 3)
+				Kit.box(card, 0, 0, 5, h, Kit.Hi)
 			end
-			local bw = if compact then 150 else 190
-			local tw = w - bw - 80
-			Kit.text(card, goal.text, 26, if compact then 12 else 20, tw, if compact then 23 else 29, { color = if goal.claimed then Kit.Grit else Kit.Chalk })
-			Kit.meter(card, 26, h - (if compact then 32 else 42), tw - 110, if compact then 8 else 10, goal.progress / goal.target, if goal.claimed then Kit.Line else Kit.Hi)
-			Kit.text(card, `{Rules.commas(goal.progress)} of {Rules.commas(goal.target)}`, tw - 74, h - (if compact then 40 else 50), 110, if compact then 16 else 18, { font = Kit.Strong, color = Kit.Grit })
+			local bw = if compact then 172 else 224
+			local tw = w - bw - 76
+			Kit.text(card, goal.text, 26, if compact then 10 else 18, tw, if compact then 26 else 34, { color = if goal.claimed then Kit.Grit else Kit.Chalk })
+			local my = h - (if compact then 27 else 38)
+			Kit.meter(card, 26, my, tw - 120, 7, goal.progress / goal.target, if goal.claimed then Kit.Grit else Kit.Hi)
+			Kit.text(card, `{Rules.commas(goal.progress)} of {Rules.commas(goal.target)}`, tw - 82, my - 8, 120, if compact then 17 else 20, { font = Kit.Strong, color = Kit.Grit })
+			local bh = if compact then 52 else 64
 			if goal.claimed then
-				Kit.text(card, "Collected", w - bw - 24, 0, bw, if compact then 21 else 25, { color = Kit.Grit, align = Kit.C, h = h })
+				Kit.icon(card, "check", w - bw - 24 + 24, h / 2, if compact then 22 else 28, Kit.Grit)
+				Kit.text(card, "Collected", w - bw - 24 + 48, 0, bw - 48, if compact then 22 else 28, { color = Kit.Grit, h = h })
 			elseif done then
 				local b: any
-				b = Kit.button(card, w - bw - 24, (h - (if compact then 50 else 60)) / 2, bw, if compact then 50 else 60, {
+				b = Kit.button(card, w - bw - 24, (h - bh) / 2, bw, bh, {
 					kind = "primary",
 					text = `Collect {goal.reward}`,
-					size = if compact then 21 else 26,
+					size = if compact then 26 else 34,
 					on = function()
 						b.enable(false)
 						local ok, result = State.ask("Claim", { id = goal.id })
@@ -60,19 +62,19 @@ function Goals.build(body: Frame, _: any, nav: any): any
 							Audio.play("buy")
 							State.fire("Toast", `{result} bolts collected.`, "good")
 						else
-							State.fire("Toast", result, "bad")
+							State.fire("Toast", result or "That did not work. Try again.", "bad")
 							b.enable(true)
 						end
 					end,
 				})
 				first = first or b.hit
 			else
-				Kit.nut(card, w - bw + 34, h / 2, if compact then 26 else 32)
-				Kit.text(card, tostring(goal.reward), w - bw + 58, 0, 90, if compact then 28 else 34, { h = h })
+				Kit.nut(card, w - 24 - bw + 40, h / 2, if compact then 26 else 32)
+				Kit.text(card, tostring(goal.reward), w - 24 - bw + 66, 0, 100, if compact then 32 else 42, { h = h })
 			end
 		end
-		local left24 = 86400 - os.time() % 86400
-		Kit.text(f, `New goals in {left24 // 3600} h {left24 % 3600 // 60} min. Collect finished ones before then.`, 4, 3 * (h + gap) + 2, w, if compact then 16 else 18, { font = Kit.Body, color = Kit.Grit })
+		local left = 86400 - os.time() % 86400
+		Kit.text(f, `New goals in {left // 3600} h {left % 3600 // 60} min. Collect finished ones before then.`, 2, 3 * (h + gap) + 2, w, if compact then 16 else 19, { font = Kit.Body, color = Kit.Grit })
 	end
 	draw()
 	return { focus = first, back = nav.home, update = draw }

@@ -36,12 +36,12 @@ function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, pai
 	local count = 0
 	for _, chunk in chunks do
 		local ox, oz = chunk[1] * 64, chunk[2] * 64
-		local heights, edges = table.create(289), table.create(289)
+		local heights, edges, roads = table.create(289), table.create(289), {}
 		local low, high = math.huge, -math.huge
 		for a = 0, 16 do
 			for b = 0, 16 do
-				local h, e = ground(ox + a * 4 + 2, oz + b * 4 + 2)
-				heights[a * 17 + b + 1], edges[a * 17 + b + 1] = h, e
+				local h, e, under = ground(ox + a * 4 + 2, oz + b * 4 + 2)
+				heights[a * 17 + b + 1], edges[a * 17 + b + 1], roads[a * 17 + b + 1] = h, e, under
 				if e < limit then
 					low, high = math.min(low, h), math.max(high, h)
 				end
@@ -69,8 +69,13 @@ function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, pai
 						local slope = math.max(math.abs(heights[k + 17] - h), math.abs(heights[k + 1] - h)) / 4
 						local mat = paint(ox + a * 4, h, oz + b * 4, slope, e)
 						local cells = h / 4 - y0
+					local road = roads[k]
 						-- Hollow far below the surface: nobody sees it and it halves the work.
 						for y = math.max(1, math.floor(cells) - 5 - math.ceil(slope)), math.min(ny, math.ceil(cells)) do
+							local at = (y0 + y) * 4
+							if road and at > road - 5 and at < road + 36 then
+								continue -- the bore of a tunnel
+							end
 							mx[y][b + 1] = mat
 							ox2[y][b + 1] = math.clamp(cells - (y - 1), 0, 1)
 						end

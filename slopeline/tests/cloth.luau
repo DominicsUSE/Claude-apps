@@ -34,12 +34,13 @@ for slot, list in Catalog.BySlot do
 		wear[slot] = item.id
 		check(Tailor.rider(wear), item.id)
 		check(Tailor.board(wear), item.id)
-		if slot == "Hair" then for _, hat in { "Beanie", "Full" } do wear.Headwear = hat check(Tailor.rider(wear)) end end
-		if slot == "Shape" then for _, face in Catalog.BySlot.Face do wear.Face = face.id check(Tailor.rider(wear)) end end
+		-- What is left out under something else, and what each build does to the cut
+		if slot == "Hair" then for _, hat in { "Beanie", "FullFace" } do wear.Headwear = hat check(Tailor.rider(wear), item.id .. " and " .. hat) end end
+		if slot == "Build" then for _, top in Catalog.BySlot.Top do wear.Top = top.id check(Tailor.rider(wear), item.id .. " and " .. top.id) end end
 	end
 end
 local tally = {}
-for _, p in Tailor.rider(Catalog.unpack("Skin3 Oval Calm Crop Hoodie Loose Canvas BareHead BareEyes Gloves NoBag")) do local k = p.key:match("^[^/]+") tally[k] = (tally[k] or 0) + #p.make(0).f // 3 tally.far = (tally.far or 0) + (if p.fine then 0 else #p.make(1).f // 3) end
+for _, p in Tailor.rider(Catalog.unpack("Skin3 Average Face1 Crop Hoodie Chinos Vulc BareHead BareEyes Slide NoBag")) do local k = p.key:match("^[^/]+") tally[k] = (tally[k] or 0) + #p.make(0).f // 3 tally.far = (tally.far or 0) + (if p.fine then 0 else #p.make(1).f // 3) end
 for _, p in Tailor.board(Catalog.unpack("Street Bolt Collage")) do local k = p.key:gsub("[%d%-]+$", "") tally[k] = (tally[k] or 0) + #p.make(0).f // 3 tally.farBoard = (tally.farBoard or 0) + (if p.fine then 0 else #p.make(1).f // 3) end
 for k, v in tally do print("  triangles", v, k) end
 print(n .. " pieces cut")

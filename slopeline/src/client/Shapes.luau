@@ -10,9 +10,12 @@ local Shapes = {}
 local V, V2 = Vector3.new, Vector2.new
 local sin, cos, pi = math.sin, math.cos, math.pi
 
-export type Shape = { p: { Vector3 }, n: { Vector3 }, t: { Vector2 }, f: { number } } -- f: three indices a face
+-- f: three indices a face. c: a shade for every point, 0xRRGGBB with 200 as plain, and then the
+-- texture coordinates in t are left out and worked out from where each face looks.
+export type Shape = { p: { Vector3 }, n: { Vector3 }, t: { Vector2 }, f: { number }, c: { number }?, j: { { number } }?, w: { { number } }?, rig: { any }? }
 
-Shapes.failed = false
+Shapes.failed = false -- Roblox does not allow meshes made in the game
+Shapes.stiff = false -- ... or allows them but does not bend them
 
 local function new(): Shape
 	return { p = {}, n = {}, t = {}, f = {} }
@@ -381,6 +384,74 @@ end
 
 Shapes.new = new
 
+---------------------------------------------------------------- the crowd
+
+-- Four ways to stand: arms up, one arm waving, hands together, hands in pockets.
+local ARMS = {
+	{ { 1.05, 5.6, -0.1, 1.25, 7.2, -0.1 }, { -1.05, 5.6, -0.1, -1.35, 7.1, 0 } },
+	{ { 1.15, 5.4, -0.1, 1.0, 6.9, -0.2 }, { -0.98, 3.4, 0.05, -0.8, 2.7, -0.35 } },
+	{ { 0.98, 3.6, -0.25, 0.18, 4.2, -0.95 }, { -0.98, 3.6, -0.25, -0.14, 4.1, -0.95 } },
+	{ { 1.0, 3.6, 0.15, 0.72, 2.75, -0.2 }, { -1.0, 3.6, 0.15, -0.72, 2.75, -0.2 } },
+}
+
+-- A spectator, feet at y = 0, facing -Z. Three pieces, so each can wear its own colour.
+function Shapes.fanLegs(lod: number, variant: number, seated: boolean?): Shape
+	local s = new()
+	local sides = if lod == 0 then 9 else 5
+	for _, x in { -0.36, 0.36 } do
+		local out = x * (1.1 + variant * 0.12)
+		if seated then
+			Shapes.loft(s, { { x, 2.05, 0.2, 0.36, 0.34 }, { out, 2.0, -1.0, 0.31, 0.34 }, { out, 1.7, -1.35, 0.28, 0.3 } }, { sides = sides, upright = true })
+			Shapes.loft(s, { { out, 0.25, -1.25, 0.22, 0.24 }, { out, 1.1, -1.2, 0.26, 0.28 }, { out, 1.95, -1.15, 0.3, 0.3 } }, { sides = sides })
+			Shapes.slab(s, CFrame.new(out, 0.16, -1.45), V(0.46, 0.34, 1), 0.14, if lod == 0 then 10 else 6)
+		else
+			Shapes.loft(s, { { out, 0.2, 0, 0.23, 0.25 }, { out, 1.2, 0, 0.28, 0.3 }, { x, 2.3, 0, 0.38, 0.4 }, { x * 0.9, 2.75, 0, 0.42, 0.4 } }, { sides = sides })
+			Shapes.slab(s, CFrame.new(out, 0.16, -0.2), V(0.46, 0.34, 1), 0.14, if lod == 0 then 10 else 6)
+		end
+	end
+	return s
+end
+
+function Shapes.fanTop(lod: number, variant: number, seated: boolean?): Shape
+	local s = new()
+	local down = if seated then -0.55 else 0
+	local sides = if lod == 0 then 14 else 7
+	Shapes.loft(s, { { 0, 2.35 + down, 0, 0.7, 0.46 }, { 0, 2.6 + down, 0, 0.82, 0.56, 2.3 }, { 0, 3.6 + down, 0, 0.84, 0.56, 2.4 }, { 0, 4.35 + down, 0, 0.88, 0.5, 2.4 }, { 0, 4.72 + down, 0, 0.5, 0.36 }, { 0, 4.95 + down, 0, 0.36, 0.36 } }, { sides = sides, steps = if lod == 0 then 2 else 1 })
+	for k, a in ARMS[(variant - 1) % 4 + 1] do
+		local x = if k == 1 then 0.74 else -0.74
+		Shapes.cord(s, { { x, 4.4 + down, 0, 0.3 }, { a[1], a[2] + down - (if a[2] > 5 then 0.35 else 0), a[3], 0.27 }, { a[4], a[5] + down, a[6], 0.19 } }, if lod == 0 then 8 else 5, if lod == 0 then 3 else 1)
+	end
+	return s
+end
+
+function Shapes.fanHead(lod: number, variant: number, seated: boolean?): Shape
+	local s = new()
+	local down = if seated then -0.55 else 0
+	Shapes.ball(s, V(0, 5.5 + down, -0.03), V(0.5, 0.6, 0.55), if lod == 0 then 12 else 7)
+	if lod == 0 then
+		Shapes.ball(s, V(0, 5.42 + down, -0.58), V(0.08, 0.1, 0.1), 6)
+	end
+	for _, a in ARMS[(variant - 1) % 4 + 1] do
+		if a[5] > 3 then
+			Shapes.ball(s, V(a[4], a[5] + down + (if a[5] > 5 then 0.22 else 0), a[6] - 0.04), V(0.2, 0.24, 0.2), if lod == 0 then 7 else 5)
+		end
+	end
+	return s
+end
+
+function Shapes.fanHat(lod: number, variant: number, seated: boolean?): Shape
+	local s = new()
+	local down = if seated then -0.55 else 0
+	local sides = if lod == 0 then 12 else 7
+	if variant % 2 == 0 then -- a woollen hat and a bobble
+		Shapes.loft(s, { { 0, 5.58 + down, 0.02, 0.58, 0.62 }, { 0, 5.8 + down, 0.02, 0.59, 0.63 }, { 0, 6.1 + down, 0.03, 0.47, 0.5 }, { 0, 6.32 + down, 0.04, 0.12, 0.12 } }, { sides = sides })
+		Shapes.ball(s, V(0, 6.42 + down, 0.04), V(0.17, 0.17, 0.17), 6)
+	else -- hair, or a hood pushed back
+		Shapes.loft(s, { { 0, 5.2 + down, 0.22, 0.46, 0.42 }, { 0, 5.6 + down, 0.12, 0.57, 0.56 }, { 0, 5.95 + down, 0.06, 0.5, 0.54 }, { 0, 6.17 + down, 0.04, 0.2, 0.24 } }, { sides = sides })
+	end
+	return s
+end
+
 ---------------------------------------------------------------- stone, snow and ice
 
 local function hash(x: number, y: number, z: number): number
@@ -441,6 +512,164 @@ function Shapes.rock(lod: number, variant: number, squash: number?): Shape
 	end
 	for k, p in s.p do
 		s.n[k] = sum[key(p)].Unit
+	end
+	return s
+end
+
+-- The snow lying on `Shapes.rock` of the same variant: its upward faces, lifted a little.
+function Shapes.rockSnow(lod: number, variant: number): Shape
+	local whole, s = Shapes.rock(lod, variant), new()
+	local kept: { [number]: number } = {}
+	for k = 1, #whole.f, 3 do
+		local up = 0
+		for j = 0, 2 do
+			up += whole.n[whole.f[k + j]].Y / 3
+		end
+		if up > 0.52 then
+			for j = 0, 2 do
+				local id = whole.f[k + j]
+				if not kept[id] then
+					local n = whole.n[id]
+					kept[id] = point(s, whole.p[id] + V(n.X * 0.02, 0.03 + math.max(n.Y - 0.5, 0) * 0.13, n.Z * 0.02), (n + Vector3.yAxis * 0.7).Unit, whole.t[id].X, whole.t[id].Y)
+				end
+				s.f[#s.f + 1] = kept[id]
+			end
+		end
+	end
+	return s
+end
+
+-- A mountain, one to a seed: a ring of ridges climbing to one or more summits. `shape` gives
+-- its size, how sharp it is (0 a hill, 1 an alp) and where its layers start, as shares of its
+-- height. Returns one mesh for each layer: bare rock, snow, and the woods round its foot.
+function Shapes.massif(seed: number, size: Vector3, sharp: number, snowline: number, treeline: number, cells: number): { Shape }
+	local rng = Random.new(seed)
+	local shift = seed * 3.71
+	local peaks = {}
+	for k = 1, rng:NextInteger(2, 4) do
+		local a, d = rng:NextNumber(0, pi * 2), if k == 1 then 0.08 else rng:NextNumber(0.25, 0.5)
+		peaks[k] = { cos(a) * d, sin(a) * d, if k == 1 then 1 else rng:NextNumber(0.5, 0.86), rng:NextNumber(1.5, 2.3) }
+	end
+	local wide = math.max(size.X, size.Z)
+	local ax, az = size.X / wide, size.Z / wide
+	local function height(u: number, w: number): number
+		local d = math.sqrt(u * u + w * w)
+		local rim = 1 - math.clamp((d - 0.55) / 0.45, 0, 1)
+		rim = rim * rim * (3 - 2 * rim)
+		if rim <= 0 then
+			return -0.08
+		end
+		-- Bent coordinates, so ridges wander and no two flanks match.
+		local x = u * ax * 2.1 + math.noise(u * 2.2, w * 2.2, shift) * 0.55
+		local z = w * az * 2.1 + math.noise(u * 2.2, w * 2.2, shift + 9) * 0.55
+		local top = 0
+		for _, p in peaks do
+			local r = math.sqrt((u - p[1]) ^ 2 + (w - p[2]) ^ 2)
+			top = math.max(top, p[3] * math.max(1 - r * p[4] * 0.62, 0) ^ (1 + sharp * 0.2))
+		end
+		local crest, high, total, weight = 0, 1, 0, 1
+		for k = 1, 5 do
+			local fold = 1 - math.min(math.abs(math.noise(x, z, shift + k * 5.17)) * 1.8, 1)
+			fold *= fold * weight
+			crest += fold * high
+			total += high
+			weight = math.min(fold * 2, 1)
+			high *= 0.52
+			x, z = x * 2.07 - 5.3, z * 2.07 + 13.1
+		end
+		crest /= total
+		return (top * (0.72 + crest * 0.36 * sharp + (1 - sharp) * 0.18) + crest * 0.17 * (0.4 + sharp * 0.6)) * rim - 0.08 * (1 - rim)
+	end
+	local grid: { { Vector3 } } = {}
+	local most = 0
+	for i = 0, cells do
+		local row = {}
+		for j = 0, cells do
+			local u, w = i / cells * 2 - 1, j / cells * 2 - 1
+			local h = height(u, w)
+			most = math.max(most, h)
+			row[j + 1] = V(u * size.X / 2, h * size.Y, w * size.Z / 2)
+		end
+		grid[i + 1] = row
+	end
+	local layers = { new(), new(), new() }
+	local ids: { { [number]: number } } = { {}, {}, {} }
+	local normals = {}
+	for i = 1, cells + 1 do
+		for j = 1, cells + 1 do
+			local n = (grid[i][math.min(j + 1, cells + 1)] - grid[i][math.max(j - 1, 1)]):Cross(grid[math.min(i + 1, cells + 1)][j] - grid[math.max(i - 1, 1)][j])
+			normals[i * (cells + 2) + j] = n.Unit
+		end
+	end
+	local function corner(layer: number, i: number, j: number): number
+		local key = i * (cells + 2) + j
+		local id = ids[layer][key]
+		if not id then
+			id = point(layers[layer], grid[i][j], normals[key], i / 4, j / 4)
+			ids[layer][key] = id
+		end
+		return id
+	end
+	local function lay(a: { number }, b: { number }, c: { number })
+		local pa, pb, pc = grid[a[1]][a[2]], grid[b[1]][b[2]], grid[c[1]][c[2]]
+		local n = (pb - pa):Cross(pc - pa)
+		local up = math.abs(n.Y) / math.max(n.Magnitude, 1e-6)
+		local mid = (pa + pb + pc) / 3
+		local at = mid.Y / size.Y / most
+		if at < -0.05 then
+			return -- under the valley floor
+		end
+		local grain = math.noise(mid.X / 70, mid.Z / 70, shift) * 0.14 + math.noise(mid.X / 23, mid.Z / 23, shift) * 0.06
+		local layer = 1
+		if at + grain > snowline and up > 0.5 - math.clamp((at - snowline) * 0.5, 0, 0.22) + grain then
+			layer = 2
+		elseif at + grain * 0.8 < treeline and up > 0.45 then
+			layer = 3
+		end
+		face(layers[layer], corner(layer, a[1], a[2]), corner(layer, b[1], b[2]), corner(layer, c[1], c[2]))
+	end
+	for i = 1, cells do
+		for j = 1, cells do
+			local a, b, c, d = { i, j }, { i + 1, j }, { i + 1, j + 1 }, { i, j + 1 }
+			-- Split along the ridge, not across it.
+			if math.abs(grid[i][j].Y - grid[i + 1][j + 1].Y) < math.abs(grid[i + 1][j].Y - grid[i][j + 1].Y) then
+				lay(a, b, c)
+				lay(a, c, d)
+			else
+				lay(a, b, d)
+				lay(b, c, d)
+			end
+		end
+	end
+	return layers
+end
+
+-- Snow or gravel banked along the edge of a road. `rows` is as for `ribbon`, and `side` says
+-- which edge. It reaches in over the tarmac by a wandering amount and piles up behind the rail.
+function Shapes.bank(rows: { { any } }, side: number, tall: number, reach: number, seed: number, into: Shape?): Shape
+	local s = into or new()
+	local last: { number }? = nil
+	for k, row in rows do
+		local cf: CFrame, half: number, at: number = row[1], row[3], row[4]
+		local grain = math.noise(at / 23, seed, side * 3.7)
+		local lump = math.noise(at / 7.3, seed + 4, side)
+		-- Down to nothing at either end of a stretch, where its neighbour may not have one.
+		local inside = math.max(0.5 + (grain + 0.25) * reach, 0.25)
+		local high = tall * (0.75 + lump * 0.5 + grain * 0.4)
+		local profile = { { half - inside, 0.03 }, { half - inside * 0.45, 0.1 + math.max(lump, 0) * 0.12 }, { half + 0.5, 0.16 + high * 0.3 }, { half + 1.9, high }, { half + 3.6, high * 0.8 }, { half + 6.2, -1.7 } }
+		local ids = {}
+		for j, p in profile do
+			local before, after = profile[math.max(j - 1, 1)], profile[math.min(j + 1, #profile)]
+			local slope = (after[2] - before[2]) / math.max(after[1] - before[1], 0.01)
+			local n = (cf.UpVector - cf.RightVector * side * slope).Unit
+			ids[j] = point(s, (cf * CFrame.new(side * p[1], p[2], 0)).Position, n, p[1] / 6, at / 6)
+		end
+		if last then
+			for j = 1, #ids - 1 do
+				quad(s, last[j], last[j + 1], ids[j + 1], ids[j])
+			end
+		end
+		last = ids
 	end
 	return s
 end
@@ -551,6 +780,86 @@ function Shapes.centre(s: Shape): (Vector3, Vector3)
 end
 
 local MADE = Enum.CreateContentResult.Success
+local WEAVE = 1.6 -- how often a material repeats in a stud on sculpted things
+
+-- Lets the game draw a frame when filling a big mesh takes too long. Bakers all run in threads.
+local since = 0
+local function breathe()
+	if os.clock() - since > 0.005 then
+		task.wait()
+		since = os.clock()
+	end
+end
+
+-- Gives a mesh the bones its shape names, and each point its share of them.
+local function bones(mesh: any, s: Shape, ps: { number }, offset: Vector3)
+	local ids: { [number]: number } = {}
+	local rig = s.rig :: { any }
+	local function bone(i: number): number
+		if not ids[i] then
+			local r = rig[i]
+			ids[i] = mesh:AddBone({ Name = r.name, ParentId = if r.parent then bone(r.parent) else nil, CFrame = r.bind - offset })
+		end
+		return ids[i]
+	end
+	for k, list in s.j :: any do
+		local own = table.create(#list)
+		for q, i in list do
+			own[q] = bone(i)
+		end
+		mesh:SetVertexBones(ps[k], own)
+		mesh:SetVertexBoneWeights(ps[k], (s.w :: any)[k])
+		if k % 256 == 0 then
+			breathe()
+		end
+	end
+	return ids
+end
+
+-- Fills a mesh with a shape that has shades. Cloth is textured from the side each face looks to.
+local function shaded(mesh: any, s: Shape, c: { number }): { number }
+	local ps, ns, cs = {}, {}, {}
+	local ink: { [number]: number } = {}
+	for k, p in s.p do
+		ps[k], ns[k] = mesh:AddVertex(p), mesh:AddNormal(s.n[k])
+		local v = c[k]
+		local id = ink[v]
+		if not id then
+			id = mesh:AddColor(Color3.new(math.min(v // 65536 / 200, 1), math.min(v // 256 % 256 / 200, 1), math.min(v % 256 / 200, 1)), 1)
+			ink[v] = id
+		end
+		cs[k] = id
+		if k % 256 == 0 then
+			breathe()
+		end
+	end
+	local uv: { { [number]: number } } = { {}, {}, {} }
+	local f = s.f
+	for k = 1, #f, 3 do
+		local a, b, d = f[k], f[k + 1], f[k + 2]
+		local id = mesh:AddTriangle(ps[a], ps[b], ps[d])
+		mesh:SetFaceNormals(id, { ns[a], ns[b], ns[d] })
+		mesh:SetFaceColors(id, { cs[a], cs[b], cs[d] })
+		local n = s.n[a] + s.n[b] + s.n[d]
+		local x, y, z = math.abs(n.X), math.abs(n.Y), math.abs(n.Z)
+		local axis = if y > x and y > z then 2 elseif x > z then 1 else 3
+		local own, ids = uv[axis], { a, b, d }
+		for q, point_ in ids do
+			local t = own[point_]
+			if not t then
+				local p = s.p[point_]
+				t = mesh:AddUV(if axis == 1 then V2(p.Z, p.Y) * WEAVE elseif axis == 2 then V2(p.X, p.Z) * WEAVE else V2(p.X, p.Y) * WEAVE)
+				own[point_] = t
+			end
+			ids[q] = t
+		end
+		mesh:SetFaceUVs(id, ids)
+		if k % 256 == 1 then
+			breathe()
+		end
+	end
+	return ps
+end
 
 -- Makes a MeshPart of a shape. Yields. `keep` leaves the mesh editable and returns it with
 -- its UV ids, for surfaces that move. Nil when Roblox will not allow it.
@@ -567,10 +876,19 @@ function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { num
 		return nil, offset -- out of budget for now
 	end
 	local ps, ns, ts = {}, {}, {}
-	for k, p in s.p do
-		ps[k], ns[k], ts[k] = mesh:AddVertex(p), mesh:AddNormal(s.n[k]), mesh:AddUV(s.t[k])
-	end
 	local f = s.f
+	local skin = nil
+	if s.c then
+		ps = shaded(mesh, s, s.c)
+		f = {}
+		if s.j then
+			skin = bones(mesh, s, ps, offset)
+		end
+	else
+		for k, p in s.p do
+			ps[k], ns[k], ts[k] = mesh:AddVertex(p), mesh:AddNormal(s.n[k]), mesh:AddUV(s.t[k])
+		end
+	end
 	for k = 1, #f, 3 do
 		local a, b, c = f[k], f[k + 1], f[k + 2]
 		local id = mesh:AddTriangle(ps[a], ps[b], ps[c])
@@ -579,7 +897,7 @@ function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { num
 	end
 	local content = Content.fromObject(mesh)
 	local fixed = false
-	if not keep then
+	if not keep and not skin then -- a baked mesh no longer bends
 		local fine, result, cheap = pcall(AssetService.CreateDataModelContentAsync, AssetService, content)
 		if fine and result == MADE then
 			content, fixed = cheap, true
@@ -592,8 +910,36 @@ function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { num
 	if not made then
 		return nil, offset
 	end
+	if skin then
+		local fine, bends = pcall(function()
+			return (part :: any).HasSkinnedMesh
+		end)
+		if not fine or not bends then
+			Shapes.stiff = true
+			part:Destroy()
+			mesh:Destroy()
+			return nil, offset
+		end
+		-- The mesh follows Bone instances that carry the names of its bones
+		local made_: { [number]: Bone } = {}
+		local function bone(i: number): Bone
+			if not made_[i] then
+				local r = (s.rig :: any)[i]
+				local b = Instance.new("Bone")
+				b.Name = r.name
+				b.CFrame = if r.parent then (s.rig :: any)[r.parent].bind:ToObjectSpace(r.bind) else r.bind - offset
+				b.Parent = if r.parent then bone(r.parent) else part
+				made_[i] = b
+			end
+			return made_[i]
+		end
+		for i in skin do
+			bone(i)
+		end
+	end
 	part.Anchored = true
 	part.CanCollide, part.CanTouch, part.CanQuery = false, false, false
+	part.DoubleSided = s.c ~= nil -- one looks up sleeves and into hoods
 	return part, offset, if keep then mesh else nil, if keep then ts else nil
 end
 

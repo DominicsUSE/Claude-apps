@@ -33,6 +33,7 @@ local function export(folder, columns, name, course)
 end
 
 local columns = {}
+local under = {} -- where a hill has a hollow in it: { roof, floor }
 Mock.onVoxels = function(region, mats, occs)
 	local o = region.CFrame.Position - region.Size / 2
 	for a = 1, #mats do for b = 1, 16 do
@@ -43,6 +44,11 @@ Mock.onVoxels = function(region, mats, occs)
 				table.insert(columns, round(o.Y + (y - 1 + occ) * 4))
 				table.insert(columns, o.Z + b * 4 - 2)
 				table.insert(columns, mats[a][y][b].Name)
+				local low = y
+				while low > 1 and occs[a][low - 1][b] > 0 do low -= 1 end
+				local floor = -math.huge
+				for k = low - 1, 1, -1 do if occs[a][k][b] > 0 then floor = o.Y + (k - 1 + occs[a][k][b]) * 4 break end end
+				under[math.floor((o.X + a * 4 - 2) / 4) * 65536 + math.floor((o.Z + b * 4 - 2) / 4)] = { o.Y + (low - 1) * 4, floor }
 				break
 			end
 		end
@@ -61,7 +67,7 @@ env.task.spawn(function()
 	local Track = S.require(shared.Track)
 	for _, id in Courses.Order do
 		if want and want ~= id then continue end
-		columns = {}
+		columns, under = {}, {}
 		local course = Courses.get(id)
 		local t = os.clock()
 		S.require(server.CourseWorld).build(course, Mock.service("Workspace"))
@@ -84,8 +90,10 @@ env.task.spawn(function()
 			for i = path.i0, path.i1 do
 				for f = -1, 1, 0.25 do
 					local p = path.P[i] + path.R[i] * (path.half[i] * f)
-					local h = grid[math.floor(p.X / 4) * 65536 + math.floor(p.Z / 4)]
-					if h and h > p.Y - 0.8 then poke += 1 worst = math.max(worst, h - p.Y) end
+					local key = math.floor(p.X / 4) * 65536 + math.floor(p.Z / 4)
+					local h = grid[key]
+					-- A hill may stand over a tunnel, as long as its bore is clear.
+					if h and h > p.Y - 0.8 and (under[key][1] < p.Y + 29 or under[key][2] > p.Y - 0.8) then poke += 1 worst = math.max(worst, h - p.Y) end
 				end
 			end
 		end

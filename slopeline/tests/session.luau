@@ -75,7 +75,7 @@ function G.call(fn, ...)
 	Mock.spawn(function(...) out = table.pack(fn(...)) end, ...)
 	local t = 0
 	while not out and t < 20 and #Mock.errors == 0 do Mock.step(1 / 30) t += 1 / 30 end
-	assert(out, "call did not return")
+	assert(out, `call did not return: {Mock.errors[1] or "still waiting"}`)
 	return table.unpack(out, 1, out.n)
 end
 
@@ -89,7 +89,8 @@ function G.waitFor(what, test, limit)
 	return true, t
 end
 
--- Clicks a button by the text on it, the way a player would find it.
+-- Clicks a button by the text on it, the way a player would find it. Ones with only a picture
+-- go by their name.
 function G.button(c, text)
 	for _, d in c.player.PlayerGui:GetDescendants() do
 		if d:IsA("TextButton") then
@@ -97,6 +98,7 @@ function G.button(c, text)
 			for _, l in d:GetDescendants() do if l:IsA("TextLabel") and l.Text == text then return d end end
 		end
 	end
+	for _, d in c.player.PlayerGui:GetDescendants() do if d:IsA("TextButton") and d.Name == text then return d end end
 	return nil
 end
 function G.click(c, text)

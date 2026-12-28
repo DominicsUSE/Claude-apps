@@ -23,11 +23,16 @@ local Profiles = require(script.Profiles)
 local Riders = require(script.Riders)
 local Sessions = require(script.Sessions)
 local Times = require(script.Times)
+local Weather = require(Shared.Weather)
 
 Riders.setup()
 
 local hubReady = false
 local MODES = { Race = true, Time = true, Free = true }
+local SKIES = {}
+for _, kind in Weather.Kinds do
+	SKIES[kind.id] = true
+end
 
 ---------------------------------------------------------------- hub
 
@@ -106,7 +111,7 @@ local handlers: { [string]: Handler } = {
 			if not hubReady then
 				return false, "The mountain is still being built."
 			end
-			return Sessions.join(player, arg.course, arg.mode)
+			return Sessions.join(player, arg.course, arg.mode, if SKIES[arg.weather] then arg.weather else "Live")
 		end,
 	},
 	Ready = {
@@ -198,6 +203,37 @@ local handlers: { [string]: Handler } = {
 			return true, arg.id
 		end,
 	},
+	-- A ready-made rider, put on in one go. Pieces they do not own yet are left out.
+	Wear = {
+		rate = 2,
+		burst = 6,
+		run = function(_, arg, profile)
+			local look = nil
+			for _, rider in (Catalog :: any).Riders or {} do
+				if type(arg) == "table" and rider.id == arg.id then
+					look = rider
+				end
+			end
+			if not look then
+				return false, "That rider is not available."
+			end
+			local equipped, dyes = Catalog.unpack(look.wear)
+			local missing = 0
+			for slot, id in equipped do
+				if profile.data.owned[id] then
+					profile.data.equipped[slot] = id
+					local dye = dyes[id]
+					if dye then
+						Profiles.applyDye(profile.data, id, dye[1], dye[2])
+					end
+				else
+					missing += 1
+				end
+			end
+			Profiles.touch(profile)
+			return true, missing
+		end,
+	},
 	-- What you are wearing and carrying catches up once you close the screen.
 	Refit = {
 		rate = 1,
@@ -221,7 +257,7 @@ local handlers: { [string]: Handler } = {
 			local seen = 0
 			for name, value in arg do
 				seen += 1
-				if seen > 20 then
+				if seen > 60 then
 					break
 				end
 				Profiles.applySetting(profile.data, name, value)

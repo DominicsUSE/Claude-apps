@@ -17,18 +17,9 @@ local W = Mock.service("Workspace")
 local folder = Mock.make("Folder", "Looks", W)
 local CF, V3 = Mock.CFrame, Mock.Vector3
 
-local OUTFITS = {
-	"Skin3 Oval Calm Crop Hoodie Loose Canvas BareHead BareEyes NoPads NoBag",
-	"Skin7 Round Grin Curls Tee.6.18 Shorts.12.6 High BareHead BareEyes Gloves NoBag",
-	"Skin1 Long Freckles Ponytail.6.6 Shell Guard TrailShoe BareHead Wrap Gloves NoBag",
-	"Skin5 Square Stubble Messy SkateJacket Jeans Puffy Beanie BareEyes NoPads Pack",
-	"Skin2 Oval Sharp Bob.11.11 Wind Cargo High BareHead Shades NoPads HipBag",
-	"Skin6 Oval Grin Braids Sweat Track Puffy Cap BareEyes Knees NoBag",
-	"Skin4 Square Plaster Mohawk.10.10 Armour Guard Canvas Bucket BareEyes FullSet NoBag",
-	"Skin8 Long Calm Flow Hoodie.7.1 Track.1.7 TrailShoe Full BareEyes Gloves Bib",
-	"Skin3 Round Freckles Buzz Shell.12.6 Guard.13.6 Canvas Aero BareEyes Knees NoBag",
-	"Skin5 Oval Grin Crop.7.7 Tee Loose.8.1 Puffy.7.1 Cans Goggles NoPads NoBag",
-}
+local OUTFITS = {}
+for k, r in Catalog.Riders do OUTFITS[k] = r.wear end
+if process.args[3] then OUTFITS = process.args[3]:split("/") end -- looks of your own, a slash between each
 local BOARDS = { "Starter Maple NoSticker Steel Cream", "Street Bolt Peaks BlackTruck Cream", "Carbon Contour RaceNumber Gold Cherry", "Longboard Skyline Collage RedTruck Cream", "Pintail Rays Hazard BlueTruck Cream" }
 local rigs = {}
 local function add(look, board, at, stance, extra)
@@ -44,13 +35,21 @@ local function add(look, board, at, stance, extra)
 	b.Parent = m
 	root.CFrame = at * CF.new(0, Body.RootY + Board.DeckHeight, 0) * CF.Angles(0, -math.pi / 2, 0)
 	local far = SET == "far"
+	m:SetAttribute("Wear", look)
 	Wardrobe.wear(m, look, { fixed = if far then 1 else 0, keep = true })
 	Wardrobe.board(b, { fixed = if far then 1 else 0, keep = true })
 	table.insert(rigs, { rig = Poser.rig(m, b), stance = stance, extra = extra or {}, model = m, at = at })
 end
 if SET == "pose" then
 	for k, p in { { "idle" }, { "roll" }, { "roll", steer = 1 }, { "roll", steer = -1 }, { "push", hold = 0.2 }, { "push", hold = 0.62 }, { "tuck" }, { "tuck", steer = 0.8 }, { "brake" }, { "air", hold = 0.14 }, { "air" }, { "air", trick = "Kickflip", x = 0.45 }, { "air", trick = "Shove", x = 0.35 }, { "air", trick = "Grab", x = 0.7 }, { "bail", hold = 0.3 }, { "bail", hold = 1 }, { "cheer" }, { "show" } } do
-		add(OUTFITS[(k - 1) % 5 + 1], BOARDS[(k - 1) % 5 + 1], CF.new(((k - 1) % 6) * 6, 5000, (k - 1) // 6 * 11), p[1], p)
+		add(OUTFITS[(k - 1) % #OUTFITS + 1], BOARDS[(k - 1) % 5 + 1], CF.new(((k - 1) % 6) * 6, 5000, (k - 1) // 6 * 11), p[1], p)
+	end
+elseif SET == "style" then
+	-- One rider in each riding style: rolling, turning, tucked
+	for k, style in { "Easy", "Low", "Surf", "Square" } do
+		for n, p in { { "roll" }, { "roll", steer = 1 }, { "tuck" } } do
+			add(OUTFITS[k] .. " " .. style, BOARDS[k], CF.new((k - 1) * 6, 5000, (n - 1) * 11), p[1], p)
+		end
 	end
 else
 	for k, look in OUTFITS do add(look, BOARDS[(k - 1) % 5 + 1], CF.new((k - 1) * 4.4, 5000, 0) * CF.Angles(0, math.pi / 2 * 0.62, 0), if SET == "board" then "idle" else "idle") end
@@ -73,16 +72,17 @@ for _, p in folder:GetDescendants() do
 		local q = p.CFrame - V3.new(0, 5000, 0)
 		local e = { c = { q:GetComponents() }, s = { p.Size.X, p.Size.Y, p.Size.Z }, h = p.Color:ToHex(), m = p.Material.Name, a = p.Transparency }
 		if raw[p].props._mesh then
-			local d = Mock.contentData(raw[p].props._mesh)
+			local d = Mock.posed(p)
 			tris += #d.f
 			if not index[d] then
-				local v, n, t = {}, {}, {}
+				local v, n, t, ink = {}, {}, {}, if d.c then {} else nil
 				local function r(x) return math.round(x * 1000) / 1000 end
+				if ink then for _, x in d.f do for k = 1, 3 do local c = d.c[x.c[k]] table.insert(ink, r(c.R)) table.insert(ink, r(c.G)) table.insert(ink, r(c.B)) end end end
 				for _, x in d.f do for k = 1, 3 do
 					local c, m, u = d.v[x[k]], d.n[x.n[k]], d.t[x.t[k]]
 					for _, w in { c.X, c.Y, c.Z } do table.insert(v, r(w)) end for _, w in { m.X, m.Y, m.Z } do table.insert(n, r(w)) end table.insert(t, r(u.X)) table.insert(t, r(u.Y))
 				end end
-				table.insert(meshes, { v = v, n = n, t = t })
+				table.insert(meshes, { v = v, n = n, t = t, c = ink })
 				index[d] = #meshes
 			end
 			e.mesh = index[d]

@@ -24,7 +24,7 @@ local function saved(id)
 	return nil
 end
 local a, b, c = G.join("Ada", 101), G.join("Bo", 202), G.join("Cy", 303)
-G.waitFor("menu", function() return G.button(a, "Drop in") and G.button(b, "Drop in") and G.button(c, "Drop in") end, 30)
+G.waitFor("menu", function() return G.button(a, "PLAY") and G.button(b, "PLAY") and G.button(c, "PLAY") end, 30)
 local function st(x) return x.mod("State") end
 local function ride(x) return x.mod("Ride") end
 local function router(x) return x.mod("UI/Router") end
@@ -35,10 +35,10 @@ b.nav("play", "Neon", "Race")
 Mock.run(0.5, 1 / 30)
 check(not a.player.Character.HumanoidRootPart.Anchored and st(a).scene == "walk", "the lobby leaves you free to walk")
 a.nav("home")
-G.click(a, "Garage")
+G.click(a, "CHARACTER")
 c.nav("play", "Neon", "Race")
 G.click(b, "Go now")
-check(router(a).name == "Garage", "someone else getting ready does not close your garage")
+check(router(a).name == "Character", "someone else getting ready does not close the page you are on")
 a.nav("walk")
 Mock.run(0.3, 1 / 30)
 st(a).fire("LobbyKey", true)
@@ -55,16 +55,14 @@ check(not ride(a).active and st(a).scene ~= "ride", "leaving as the race starts 
 G.call(c.ask, "Leave")
 G.waitFor("live", function() return ride(b).phase == "live" end, 15)
 Mock.run(0.3, 1 / 30)
-check(Sessions.of(b.player).session.field == 1 and G.says(b, "of 1"), "riders who left in the countdown are not counted")
+check(Sessions.of(b.player).session.field == 1 and G.says(b, "of 1 "), "riders who left in the countdown are not counted")
 
 -- Leave when the server thinks you are home already
 a.nav("walk")
 a.nav("leave")
 Mock.run(1.5, 1 / 30)
-local dark = false
-for _, bar in a.player.PlayerGui.Curtain:GetDescendants() do
-	if bar:IsA("Frame") and bar.Size.X.Scale > 0.1 and bar.Size.X.Scale < 0.2 and math.abs(bar.Position.Y.Scale) < 0.5 then dark = true end
-end
+local sheet = a.player.PlayerGui.Curtain:FindFirstChild("Sheet", true)
+local dark = sheet ~= nil and math.abs(sheet.Position.X.Scale) < 0.9
 check(G.button(a, "Menu") ~= nil and not dark, "leaving nothing still lifts the curtain")
 
 -- An impossible time earns nothing

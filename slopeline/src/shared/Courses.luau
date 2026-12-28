@@ -10,6 +10,10 @@
 --   ramps / obstacles / boosts / bolts  features; `at` is 0..1 along the segment,
 --           `lat` is studs right of centre, `branch = true` puts it on the branch
 --
+-- `dress` lays more set dressing over the segments, from one distance to another, and changes
+-- nothing about the road: tunnel, town, forest, vista (long views), switchback (cliff on the
+-- inside of each bend, open air on the outside).
+--
 -- To add a course: copy one of these, give it a free `origin` at least 3000
 -- studs from the others, and add its id to `Order`. Track.validate reports mistakes.
 
@@ -25,6 +29,15 @@ local Alpine = {
 	origin = V(-6000, 1500, 4200),
 	heading = -20,
 	width = 46,
+	dress = {
+		{ kind = "town", from = 0, to = 420 },
+		{ kind = "forest", from = 420, to = 1560 },
+		{ kind = "tunnel", from = 1690, to = 2170 },
+		{ kind = "forest", from = 2230, to = 3180 },
+		{ kind = "switchback", from = 3220, to = 4080 },
+		{ kind = "vista", from = 5160, to = 7540 },
+		{ kind = "switchback", from = 7540, to = 8400 },
+	},
 	segments = {
 		{ len = 260, grade = 5, width = 60 },
 		{ len = 520, turn = 38, grade = 10, bolts = { { at = 0.4, lat = 6, count = 6 } } },
@@ -84,6 +97,16 @@ local Coastal = {
 	origin = V(0, 1120, 4200),
 	heading = 25,
 	width = 46,
+	dress = {
+		{ kind = "town", from = 0, to = 420 },
+		{ kind = "vista", from = 800, to = 1560 },
+		{ kind = "tunnel", from = 1600, to = 1930 },
+		{ kind = "forest", from = 1960, to = 2600 },
+		{ kind = "vista", from = 3760, to = 4560 },
+		{ kind = "switchback", from = 5680, to = 6080 },
+		{ kind = "switchback", from = 6800, to = 7340 },
+		{ kind = "vista", from = 7340, to = 8560 },
+	},
 	segments = {
 		{ len = 260, grade = 5, width = 60 },
 		{ len = 560, grade = 14, bolts = { { at = 0.3, lat = 0, count = 8 } } },
@@ -191,7 +214,12 @@ local Courses = {
 local built: { [string]: any } = {}
 function Courses.get(id: string): any
 	if not built[id] then
-		built[id] = require(script.Parent.Track).build(Courses.ById[id])
+		local def = Courses.ById[id]
+		local course = require(script.Parent.Track).build(def)
+		for _, z in def.dress or {} do
+			table.insert(course.zones, { kind = z.kind, s0 = z.from, s1 = z.to, side = z.side or 1 })
+		end
+		built[id] = course
 	end
 	return built[id]
 end

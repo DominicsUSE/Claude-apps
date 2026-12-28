@@ -3,9 +3,10 @@
 -- The server follows each rider with the same track maths the client rides on,
 -- so gates, bolts, shortcuts and times are observed here and never reported in.
 
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
-local Shared = game:GetService("ReplicatedStorage").Shared
+local Shared = ReplicatedStorage.Shared
 local Config = require(Shared.Config)
 local Courses = require(Shared.Courses)
 local Net = require(Shared.Net)
@@ -58,6 +59,7 @@ export type Session = {
 	id: number,
 	course: any,
 	mode: string,
+	weather: string, -- what the first rider in asked for
 	state: string, -- "lobby" | "countdown" | "live" | "over"
 	riders: { [Player]: Rider },
 	opened: number,
@@ -103,6 +105,13 @@ local function count(session: Session): number
 	return n
 end
 
+-- Anyone at the summit can see which races are filling up: "riders|starts at", or nothing.
+local function post(courseId: string)
+	local session = lobbies[courseId]
+	local n = if session and session.state == "lobby" then count(session) else 0
+	ReplicatedStorage:SetAttribute("Lobby_" .. courseId, if n > 0 then `{n}|{math.floor((session.opened + C.LobbySeconds) * 10) / 10}|{session.weather}` else nil)
+end
+
 local function newRider(player: Player, session: Session): Rider
 	return {
 		player = player,
@@ -146,7 +155,8 @@ local function sendLobby(session: Session)
 	table.sort(riders, function(a, b)
 		return a.name < b.name
 	end)
-	tellAll(session, "Lobby", { course = session.course.id, riders = riders, startsAt = session.opened + C.LobbySeconds, max = C.MaxRiders })
+	tellAll(session, "Lobby", { course = session.course.id, weather = session.weather, riders = riders, startsAt = session.opened + C.LobbySeconds, max = C.MaxRiders })
+	post(session.course.id)
 end
 
 local function slot(session: Session, k: number): number
@@ -158,16 +168,18 @@ end
 
 local function begin(session: Session)
 	session.state = "countdown"
-	session.startAt = now() + LOAD_SECONDS + C.CountdownSeconds
+	-- A field of riders is introduced before the beats. On your own you go straight to them.
+	session.startAt = now() + LOAD_SECONDS + C.CountdownSeconds + (if session.mode == "Race" and count(session) > 1 then C.IntroSeconds else 0)
 	if lobbies[session.course.id] == session then
 		lobbies[session.course.id] = nil
+		post(session.course.id)
 	end
 	local list = {}
 	local k = 0
 	for player, rider in session.riders do
 		k += 1
 		rider.lat = slot(session, k)
-		table.insert(list, { id = player.UserId, name = player.DisplayName })
+		table.insert(list, { id = player.UserId, name = player.DisplayName, lat = rider.lat, slot = k })
 	end
 	session.field = k
 	for player, rider in session.riders do
@@ -177,6 +189,7 @@ local function begin(session: Session)
 			id = session.id,
 			course = session.course.id,
 			mode = session.mode,
+			weather = session.weather,
 			startAt = session.startAt,
 			lat = rider.lat,
 			riders = list,
@@ -207,12 +220,13 @@ local function begin(session: Session)
 	end
 end
 
-local function open(course: any, mode: string): Session
+local function open(course: any, mode: string, weather: string): Session
 	nextId += 1
 	local session: Session = {
 		id = nextId,
 		course = course,
 		mode = mode,
+		weather = weather,
 		state = "lobby",
 		riders = {},
 		opened = now(),
@@ -225,7 +239,7 @@ local function open(course: any, mode: string): Session
 	return session
 end
 
-function Sessions.join(player: Player, courseId: string, mode: string): (boolean, string?)
+function Sessions.join(player: Player, courseId: string, mode: string, weather: string): (boolean, string?)
 	if not Sessions.Ready[courseId] then
 		return false, "That course is still being built. Try again in a few seconds."
 	end
@@ -241,12 +255,12 @@ function Sessions.join(player: Player, courseId: string, mode: string): (boolean
 	if mode == "Race" then
 		local lobby = lobbies[courseId]
 		if not lobby or lobby.state ~= "lobby" or count(lobby) >= C.MaxRiders then
-			lobby = open(course, mode)
+			lobby = open(course, mode, weather)
 			lobbies[courseId] = lobby
 		end
 		session = lobby
 	else
-		session = open(course, mode)
+		session = open(course, mode, weather)
 	end
 	local rider = newRider(player, session)
 	session.riders[player] = rider
@@ -496,7 +510,7 @@ function Sessions.trick(player: Player, arg: any): (boolean, any)
 		return false, nil
 	end
 	local ids = {}
-	local needed = 0
+	local needed, whole = 0, 0
 	for k = 1, Tricks.MaxCombo do
 		local id = arg.ids[k]
 		local spec = if type(id) == "string" then Tricks.List[id] else nil
@@ -505,6 +519,7 @@ function Sessions.trick(player: Player, arg: any): (boolean, any)
 		end
 		table.insert(ids, id)
 		needed += spec.time * Config.Ride.TrickSaveFraction
+		whole += spec.time
 	end
 	-- Only pays for hang time the server saw, and only once per jump.
 	local t = now()
@@ -512,15 +527,17 @@ function Sessions.trick(player: Player, arg: any): (boolean, any)
 	if rider.lastAir > air and t - rider.lastAirAt < 1.5 then
 		air = rider.lastAir
 	end
-	if air < 0.3 or needed > air + 0.35 then
+	if air < (if #ids == 0 then Tricks.OllieAir - 0.15 else 0.3) or needed > air + 0.35 then
 		return false, nil
 	end
 	rider.lastAir, rider.lastAirAt = 0, 0
 	rider.air = 0
-	local score = Tricks.score(ids, air, arg.clean == true, rider.seen)
+	-- A landing is only clean if there was time to finish what they say they did.
+	local clean = arg.clean == true and whole <= air + 0.25
+	local score, combo = Tricks.score(ids, air, clean, rider.seen)
 	rider.score += score
 	rider.landed += #ids
-	return true, { score = score, total = rider.score }
+	return true, { score = score, total = rider.score, combo = combo, clean = clean, count = rider.landed }
 end
 
 local function gates(rider: Rider, before: number, after: number, t0: number, t1: number)
@@ -642,6 +659,7 @@ local function tick(dt: number)
 			active[id] = nil
 			if lobbies[session.course.id] == session then
 				lobbies[session.course.id] = nil
+				post(session.course.id)
 			end
 			continue
 		end

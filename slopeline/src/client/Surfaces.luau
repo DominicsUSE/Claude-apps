@@ -12,6 +12,7 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local Courses = require(Shared.Courses)
 local Road = require(Shared.Road)
 local Track = require(Shared.Track)
+local Land = require(Shared.Land)
 local Gfx = require(script.Parent.Gfx)
 local Mood = require(script.Parent.Mood)
 local Paint = require(script.Parent.Paint)
@@ -161,6 +162,46 @@ local function tinted(box: Color3): Color3
 	return Color3.new(math.min(c.R / 0.68, 1), math.min(c.G / 0.68, 1), math.min(c.B / 0.68, 1))
 end
 
+-- Snow, or sand and grit, lying along each edge: in over the tarmac by a wandering amount, heaped
+-- behind the rail. Not where the edge is a bridge, a wall, or another road.
+local function banks(group: Group): { BasePart }
+	local out = {}
+	local path = group.path
+	if path ~= course.main or course.def.theme == "Neon" then
+		return out
+	end
+	for side = -1, 1, 2 do
+		local shape = nil
+		for _, span in group.spans do
+			local i, j = span[1], span[2]
+			local s = (i - 1) * DS
+			local bare = false
+			for _, zone in course.zones do
+				local kind = zone.kind
+				bare = bare or ((kind == "bridge" or kind == "boardwalk" or kind == "gallery" or kind == "tunnel" or kind == "town") and s > zone.s0 - 30 and s < zone.s1 + 10)
+			end
+			local a = path.P[i] + path.R[i] * (side * path.half[i])
+			local b = path.P[j] + path.R[j] * (side * path.half[j])
+			if not bare and not (Road.covered(course, path, i, a, 3) or Road.covered(course, path, j, b, 3)) then
+				shape = Shapes.bank(whole({ path = path, spans = { span } } :: any), side, if course.def.theme == "Alpine" then 0.95 else 0.3, if course.def.theme == "Alpine" then 2.6 else 1.6, 8, shape)
+			end
+		end
+		if shape then
+			local part, offset = Shapes.bake(shape)
+			if part then
+				local snow = Land.snowy(course, group.at.Y)
+				part.Name = "bank"
+				part.CFrame = CFrame.new(offset)
+				part.Material = if snow then Enum.Material.Snow else Enum.Material.Ground
+				part.Color = if snow then Color3.fromRGB(228, 235, 243) elseif course.def.theme == "Alpine" then Color3.fromRGB(116, 106, 88) else Color3.fromRGB(176, 152, 114)
+				part.CastShadow = false
+				table.insert(out, part)
+			end
+		end
+	end
+	return out
+end
+
 local function build(group: Group)
 	local mine = trip
 	local sink = if group.path ~= course.main then -0.1 else 0
@@ -187,6 +228,9 @@ local function build(group: Group)
 	film = add(put(Shapes.ribbon(rows, 4, TILE.puddle, sink + 0.08, 0), "puddle"))
 	if film then
 		film.Transparency = 1
+	end
+	for _, bank in banks(group) do
+		add(bank)
 	end
 	if mine ~= trip then -- the course changed while Roblox was working
 		for _, p in made do
@@ -526,7 +570,9 @@ function Surfaces.init()
 			if course and not tar then
 				for _, group in groups do
 					for _, p in boxes[group.keys[1]] or {} do
-						if p.Size.Y > 3 then
+						if p:GetAttribute("Patch") then
+							continue
+						elseif p.Size.Y > 3 then
 							tar = p.Color
 						else
 							chalk = p.Color

@@ -120,7 +120,7 @@ function Riders.carry(player: Player, equipped: { [string]: string })
 		weld.Name = "Mount"
 		weld.Part0, weld.Part1 = torso, base
 		-- Slung diagonally, graphic facing out, clear of a hood or a pack
-		weld.C0 = CFrame.new(0, 0.05, if equipped.Back == "Pack" then 1.62 else 1.28) * CFrame.Angles(0, 0, math.rad(-32)) * CFrame.Angles(math.rad(-90), 0, 0)
+		weld.C0 = CFrame.new(0, 0.05, if equipped.Back == "Daypack" then 1.62 else 1.28) * CFrame.Angles(0, 0, math.rad(-32)) * CFrame.Angles(math.rad(-90), 0, 0)
 		weld.Parent = base
 		board.Parent = character
 	end

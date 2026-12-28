@@ -32,6 +32,8 @@ local ACTIONS: { [Enum.KeyCode]: string } = {
 	[K.ButtonY] = "Spin",
 	[K.R] = "reset",
 	[K.DPadDown] = "reset",
+	[K.C] = "camera",
+	[K.DPadUp] = "camera",
 	[K.P] = "pause",
 	[K.ButtonSelect] = "pause", -- Start belongs to Roblox's own menu
 }
@@ -114,6 +116,8 @@ function Input.start()
 			State.fire("LobbyKey", code == K.ButtonY)
 		elseif action == "pause" then
 			State.fire("Pause")
+		elseif action == "camera" then
+			State.fire("Camera")
 		elseif not Input.enabled then
 			return
 		elseif action == "jump" then
@@ -155,13 +159,14 @@ end
 
 -- What to print on a key cap for the device in hand.
 local LABELS: { [string]: { [string]: string } } = {
-	steer = { keyboard = "A D", gamepad = "Left stick", touch = "Slide left thumb" },
+	steer = { keyboard = "A D", gamepad = "Left stick", touch = "Steering" },
 	push = { keyboard = "W", gamepad = "RT", touch = "Automatic" },
 	brake = { keyboard = "S", gamepad = "LT", touch = "Brake" },
 	tuck = { keyboard = "Shift", gamepad = "LB", touch = "Tuck" },
 	jump = { keyboard = "Space", gamepad = "A", touch = "Jump" },
 	trick = { keyboard = "Q E F G", gamepad = "X B RB Y", touch = "Trick buttons" },
 	reset = { keyboard = "R", gamepad = "D-pad down", touch = "Pause, then Reset" },
+	camera = { keyboard = "C", gamepad = "D-pad up", touch = "Pause, then Camera" },
 	pause = { keyboard = "P", gamepad = "Select", touch = "Pause" },
 }
 function Input.label(action: string): string

@@ -10,6 +10,7 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local Courses = require(Shared.Courses)
 local Track = require(Shared.Track)
 local Dummy = require(script.Parent.Dummy)
+local Life = require(script.Parent.Life)
 local Ride = require(script.Parent.Ride)
 local State = require(script.Parent.State)
 
@@ -165,6 +166,7 @@ local function clear()
 end
 
 function Dynamics.load(id: string)
+	Life.load(id)
 	clear()
 	course = Courses.get(id)
 	for _, o in course.obstacles do
@@ -200,6 +202,7 @@ function Dynamics.load(id: string)
 end
 
 function Dynamics.unload()
+	Life.unload()
 	clear()
 	course = nil
 end
@@ -300,6 +303,7 @@ local function step(dt: number)
 end
 
 function Dynamics.init()
+	Life.init()
 	folder = Instance.new("Folder")
 	folder.Name = "SlopelineLocal"
 	folder.Parent = workspace

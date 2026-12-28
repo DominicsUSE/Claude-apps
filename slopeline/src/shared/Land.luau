@@ -14,7 +14,8 @@ local LEAFY, SAND, SANDSTONE = Enum.Material.LeafyGrass, Enum.Material.Sand, Enu
 local SLATE, LIMESTONE = Enum.Material.Slate, Enum.Material.Limestone
 local noise = math.noise
 
-export type Ground = (x: number, z: number) -> (number, number) -- height, distance from the road edge
+-- Height, distance from the road edge, and where a tunnel runs beneath, the road's own height.
+export type Ground = (x: number, z: number) -> (number, number, number?)
 
 -- Height function for a course: a road-hugging shoulder, then a valley on one
 -- side and a mountainside on the other, trading places as the road descends.
@@ -49,6 +50,8 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 
 	-- What the set dressing asks of the ground at each sample.
 	local drop, wall = table.create(course.n, 0), table.create(course.n, 0)
+	local level, sheer = table.create(course.n, 0), table.create(course.n, 0) -- building land; cliff
+	local cover = table.create(course.n, 0) -- hill standing over a tunnel, in studs
 	for _, zone in course.zones do
 		for i = math.max(1, math.floor(zone.s0 / 4)), math.min(course.n, math.floor(zone.s1 / 4)) do
 			local x = (i * 4 - zone.s0) / (zone.s1 - zone.s0)
@@ -57,6 +60,17 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 				drop[i] = ease
 			elseif zone.kind == "gallery" then
 				wall[i] = -zone.side * ease
+			elseif zone.kind == "town" then
+				-- The start and finish run off the ends of the road, so they stay level there.
+				local a, b = if zone.s0 < 40 then 1 else x / 0.16, if zone.s1 > course.length - 40 then 1 else (1 - x) / 0.16
+				level[i] = Track.smooth(math.min(a, b))
+			elseif zone.kind == "tunnel" then
+				local s = math.min(i * 4 - zone.s0, zone.s1 - i * 4) - 6
+				cover[i] = if s > 0 then 47 + 34 * Track.smooth(s / 90) else 0
+			elseif zone.kind == "switchback" then
+				local bend = math.clamp(course.curvature[i] * 420, -1, 1)
+				wall[i] = bend * ease
+				sheer[i] = math.abs(bend) * ease
 			end
 		end
 	end
@@ -107,11 +121,19 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 		local s = i * 4
 		local lean = math.sin(s / 780 + style.phase) * 0.9 + noise(s / 500, style.phase) * 0.6
 		if wall[i] ~= 0 then
-			lean += (wall[i] * 1.6 - lean) * math.abs(wall[i])
+			-- Strong by the road, faint far off: out there one stud of road is many of hillside.
+			local hold = math.abs(wall[i]) * (1 - 0.85 * Track.smooth((d - 50) / 130))
+			lean += ((if wall[i] > 0 then 1.6 else -1.6) - lean) * hold
 		end
 		local rise = style.base + style.lean * lean * side
 		local curve = if rise > 0 then d ^ 1.18 * 0.62 else d ^ 1.08 * 0.8
 		local h = road - 1.6 + rise * curve
+		if sheer[i] > 0 and rise > 0 then -- a rock face, starting just past the ditch
+			-- Ledges and gullies, so it breaks up the light instead of standing like a dam.
+			local jag = noise(x / 23, z / 23, 3.3) * 11 + noise(x / 9, z / 9, 5.1) * 5
+			local tall = 30 + noise(x / 47, z / 47, 7.7) * 26
+			h += sheer[i] * (tall * Track.smooth((d - 14 + math.max(jag, -9)) / 15) + math.clamp((d - 10) / 12, 0, 1) * noise(x / 6, z / 6, 1.9) * 5)
+		end
 		-- Nothing within 10 studs of the road, full strength further out.
 		local wild = math.clamp((d - 10) / 90, 0, 1)
 		-- Land past the drawn edge is only ever asked for its slope, so it can stay plain.
@@ -121,10 +143,23 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 			local crest = Noise.ridge(wx / 230, wz / 230, style.phase, 4) - 0.4
 			h += crest * style.ridges * Track.smooth((d - 25) / 130) * (if rise > 0 then 1 else 0.4)
 		end
+		if level[i] > 0 then
+			-- Room for houses: a shelf beside the road that eases back into the hillside.
+			h += (road - 1.6 - h) * level[i] * (1 - Track.smooth((d - 58) / 90))
+		end
+		local under: number? = nil
+		if cover[i] > 0 then
+			local lump = noise(x / 34, z / 34, 9.1) * 7 + noise(x / 90, z / 90, 4.4) * 16
+			local top = road + cover[i] + lump - math.max(d - 34, 0) * 0.55
+			h += (math.max(top, h) - h) * (1 - Track.smooth((d - 90) / 110))
+			if edge < 9 then
+				under = road
+			end
+		end
 		if drop[i] > 0 then
 			h -= drop[i] * (30 + style.drop * Track.smooth((d + 24) / 60))
 		end
-		if edge < 5 then
+		if edge < 5 and not under then
 			h = math.min(h, road - 4.6 + math.max(edge, 0) * 0.55)
 		end
 		if branch then
@@ -142,7 +177,7 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 					h += (bRoad - 2 - h) * (1 - Track.smooth((be - 5) / 21))
 				end
 			end
-			if edge < 5 then
+			if edge < 5 and not under then
 				h = math.min(h, road - 4.6 + math.max(edge, 0) * 0.55)
 			end
 			edge = math.min(edge, be)
@@ -150,9 +185,14 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 		if h < floor then
 			h = floor + (h - floor) * 0.12
 		end
-		return h, edge
+		return h, edge, under
 	end
 	return ground, chunks
+end
+
+-- Is it white up here? Above this the shoulders of the road are snow, below it earth and grass.
+function Land.snowy(course: any, y: number): boolean
+	return course.def.theme == "Alpine" and (y - course.bottom) / (course.top - course.bottom) > 0.4
 end
 
 -- The top of the sea, on a voxel boundary so its surface is level.

@@ -30,6 +30,10 @@ Ride.cooldown = 0 -- when the next manual reset is allowed
 Ride.ghost = nil :: any
 Ride.recording = nil :: any
 Ride.won = 0 -- until when to celebrate, on the server's clock
+Ride.celebrate = false -- the last run was won
+Ride.top = 0 -- the fastest of this run, in studs a second
+Ride.trace = {} :: { number } -- speed at equal steps down the course
+Ride.Steps = 60
 
 local before = CFrame.identity
 local acc = 0
@@ -123,6 +127,7 @@ function Ride.start(run: any)
 	Ride.cooldown = 0
 	acc, recovering = 0, false
 	lastPose = -1
+	Ride.top, Ride.trace, Ride.celebrate = 0, {}, false
 	before = snapshot()
 	Ride.board = before
 	Ride.velocity = Vector3.zero
@@ -134,6 +139,7 @@ end
 
 -- `ms` is the server's time for the run, when it finished. `won` puts their arms up.
 function Ride.finish(ms: number?, won: boolean?)
+	Ride.celebrate = won == true
 	Ride.won = if won then workspace:GetServerTimeNow() + 7 else 0
 	if Ride.phase == "live" then
 		Ride.phase = "done"
@@ -172,14 +178,14 @@ local function claim(ids: { string }, air: number, clean: boolean)
 	task.spawn(function()
 		local ok, result = State.ask("Trick", { ids = ids, clean = clean })
 		if ok then
-			State.fire("TrickScore", ids, result.score, result.total, clean, air)
+			State.fire("TrickScore", ids, result)
 		end
 	end)
 end
 
 local function drain(st: any)
 	for _, e in st.events do
-		if e.kind == "land" and #e.tricks > 0 then
+		if e.kind == "land" and (#e.tricks > 0 or e.air >= Tricks.OllieAir) and Ride.phase == "live" then
 			claim(e.tricks, e.air, e.quality == "clean")
 		elseif e.kind == "recover" then
 			if Ride.phase == "done" then
@@ -254,6 +260,21 @@ local function record(t: number)
 		table.insert(rec.frames, Ride.board)
 		table.insert(rec.steers, math.floor(Ride.st.steer * 20 + 0.5) / 20)
 		table.insert(rec.stances, Ride.stance())
+	end
+end
+
+-- For the graph on the results.
+local function measure(st: any)
+	local v = st.vel.Magnitude
+	Ride.top = math.max(Ride.top, v)
+	local course = st.course
+	local k = math.floor((st.s - course.startS) / (course.finishS - course.startS) * Ride.Steps) + 1
+	if k >= 1 and k <= Ride.Steps then
+		-- Steps passed over in one frame, or by a shortcut, take the speed on the far side.
+		for n = #Ride.trace + 1, k do
+			Ride.trace[n] = v
+		end
+		Ride.trace[k] = (Ride.trace[k] + v) / 2
 	end
 end
 
@@ -344,6 +365,7 @@ local function frame(dt: number)
 	end
 	if Ride.phase == "live" then
 		record(clock - State.run.startAt)
+		measure(st)
 	end
 	sendPose(st, clock)
 end

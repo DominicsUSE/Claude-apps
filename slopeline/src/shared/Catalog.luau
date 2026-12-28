@@ -19,12 +19,13 @@ export type Item = {
 
 -- The two screens that change them, as tabs. Each tab lists the slots it covers.
 Catalog.RiderTabs = {
-	{ id = "Head", slots = { "Skin", "Shape", "Hair" } },
-	{ id = "Face", slots = { "Face", "Eyewear" } },
+	{ id = "Body", slots = { "Build", "Skin", "Stance" } },
+	{ id = "Head", slots = { "Hair", "Headwear" } },
+	{ id = "Face", slots = { "Face", "Beard", "Eyewear" } },
 	{ id = "Upper body", slots = { "Top" } },
 	{ id = "Lower body", slots = { "Bottom" } },
 	{ id = "Footwear", slots = { "Shoes" } },
-	{ id = "Accessories", slots = { "Headwear", "Pads", "Back" } },
+	{ id = "Accessories", slots = { "Hands", "Pads", "Back" } },
 }
 Catalog.BoardTabs = {
 	{ id = "Deck", slots = { "Board" } },
@@ -34,20 +35,26 @@ Catalog.BoardTabs = {
 	{ id = "Wheels", slots = { "Wheels" } },
 	{ id = "Trail", slots = { "Trail" } },
 }
-Catalog.SlotNames = { Skin = "Skin", Shape = "Head shape", Hair = "Hair", Face = "Face", Eyewear = "Eyewear", Top = "Top", Bottom = "Bottoms", Shoes = "Shoes", Headwear = "Headwear", Pads = "Pads and gloves", Back = "Bags", Board = "Deck shape", Deck = "Graphic", Sticker = "Stickers", Trucks = "Trucks", Wheels = "Wheels", Trail = "Trail" } :: { [string]: string }
+Catalog.SlotNames = {
+	Skin = "Skin", Build = "Build", Stance = "Riding style", Hair = "Hair", Face = "Face", Beard = "Facial hair", Eyewear = "Eyewear", Top = "Top", Bottom = "Bottoms", Shoes = "Shoes",
+	Headwear = "Headwear", Hands = "Gloves", Pads = "Pads", Back = "Bag", Board = "Shape", Deck = "Graphic", Sticker = "Stickers", Trucks = "Trucks", Wheels = "Wheels", Trail = "Trail",
+} :: { [string]: string }
 
 -- Colours a player can put on what they wear, and the slots that take them.
 Catalog.Cloth = {
-	rgb(28, 30, 34), rgb(58, 62, 69), rgb(98, 108, 120), rgb(160, 166, 172), rgb(224, 218, 204), rgb(242, 242, 238), rgb(198, 228, 42),
-	rgb(88, 106, 64), rgb(34, 78, 62), rgb(30, 122, 128), rgb(150, 204, 224), rgb(40, 88, 186), rgb(32, 46, 84), rgb(86, 50, 106),
-	rgb(212, 122, 142), rgb(194, 46, 46), rgb(176, 86, 46), rgb(238, 122, 38), rgb(212, 158, 50), rgb(190, 160, 122), rgb(104, 72, 52),
+	rgb(34, 35, 38), rgb(66, 69, 74), rgb(112, 117, 122), rgb(168, 170, 168), rgb(222, 213, 194), rgb(240, 238, 230), rgb(206, 214, 88),
+	rgb(98, 106, 76), rgb(52, 80, 66), rgb(44, 112, 118), rgb(150, 188, 204), rgb(78, 94, 120), rgb(44, 52, 72), rgb(92, 64, 104),
+	rgb(206, 138, 146), rgb(168, 52, 48), rgb(164, 88, 56), rgb(224, 120, 58), rgb(206, 156, 66), rgb(188, 162, 126), rgb(104, 78, 60),
 }
 Catalog.HairDye = {
-	rgb(26, 23, 24), rgb(54, 38, 30), rgb(88, 58, 38), rgb(126, 78, 44), rgb(122, 46, 28), rgb(190, 92, 38), rgb(214, 170, 98),
-	rgb(236, 220, 184), rgb(160, 164, 170), rgb(198, 228, 42), rgb(120, 196, 226), rgb(222, 120, 158), rgb(124, 84, 190), rgb(58, 122, 96),
+	rgb(30, 26, 26), rgb(56, 41, 34), rgb(86, 60, 43), rgb(122, 82, 54), rgb(116, 54, 38), rgb(176, 96, 54), rgb(198, 158, 100),
+	rgb(226, 208, 170), rgb(158, 158, 156), rgb(188, 206, 92), rgb(120, 178, 200), rgb(208, 128, 154), rgb(120, 92, 168), rgb(66, 116, 96),
 }
+Catalog.EyeDye = { rgb(70, 46, 32), rgb(110, 74, 44), rgb(134, 108, 58), rgb(92, 116, 78), rgb(92, 132, 158), rgb(122, 134, 144) }
 Catalog.Dyes = {
 	Hair = { colors = Catalog.HairDye, parts = { "Colour" } },
+	Face = { colors = Catalog.EyeDye, parts = { "Eyes" } },
+	Hands = { colors = Catalog.Cloth, parts = { "Main", "Second" } },
 	Top = { colors = Catalog.Cloth, parts = { "Main", "Second" } },
 	Bottom = { colors = Catalog.Cloth, parts = { "Main", "Second" } },
 	Shoes = { colors = Catalog.Cloth, parts = { "Main", "Second" } },
@@ -108,82 +115,116 @@ local items: { any } = {
 	{ id = "HiVisTrail", slot = "Trail", name = "Road paint", blurb = "Matches the hi-vis deck.", price = 380, level = 5, from = rgb(214, 242, 30), to = rgb(120, 200, 40) },
 	{ id = "Neon", slot = "Trail", name = "City light", blurb = "Cyan into violet.", price = 700, level = 8, from = rgb(70, 230, 255), to = rgb(150, 70, 255) },
 
-	---- the rider. `dye` is what a piece comes in: two places in the colour list.
-	{ id = "Skin1", slot = "Skin", name = "Porcelain", blurb = "", price = 0, level = 1, color = rgb(244, 212, 190) },
-	{ id = "Skin2", slot = "Skin", name = "Fair", blurb = "", price = 0, level = 1, color = rgb(232, 190, 160) },
-	{ id = "Skin3", slot = "Skin", name = "Honey", blurb = "", price = 0, level = 1, color = rgb(214, 164, 124) },
-	{ id = "Skin4", slot = "Skin", name = "Olive", blurb = "", price = 0, level = 1, color = rgb(188, 140, 100) },
-	{ id = "Skin5", slot = "Skin", name = "Tan", blurb = "", price = 0, level = 1, color = rgb(164, 112, 76) },
-	{ id = "Skin6", slot = "Skin", name = "Umber", blurb = "", price = 0, level = 1, color = rgb(132, 86, 58) },
-	{ id = "Skin7", slot = "Skin", name = "Deep", blurb = "", price = 0, level = 1, color = rgb(100, 64, 46) },
-	{ id = "Skin8", slot = "Skin", name = "Ebony", blurb = "", price = 0, level = 1, color = rgb(70, 46, 36) },
+	---- the rider. `dye` is what a piece comes in: two places in the colour list. `stock` is the
+	---- sculpted item behind it, when that is not called the same.
+	{ id = "Skin1", slot = "Skin", name = "Porcelain", blurb = "", price = 0, level = 1, color = rgb(240, 206, 184) },
+	{ id = "Skin2", slot = "Skin", name = "Fair", blurb = "", price = 0, level = 1, color = rgb(230, 186, 158) },
+	{ id = "Skin3", slot = "Skin", name = "Honey", blurb = "", price = 0, level = 1, color = rgb(212, 162, 126) },
+	{ id = "Skin4", slot = "Skin", name = "Olive", blurb = "", price = 0, level = 1, color = rgb(190, 142, 104) },
+	{ id = "Skin5", slot = "Skin", name = "Tan", blurb = "", price = 0, level = 1, color = rgb(166, 114, 80) },
+	{ id = "Skin6", slot = "Skin", name = "Umber", blurb = "", price = 0, level = 1, color = rgb(136, 90, 63) },
+	{ id = "Skin7", slot = "Skin", name = "Deep", blurb = "", price = 0, level = 1, color = rgb(106, 69, 51) },
+	{ id = "Skin8", slot = "Skin", name = "Ebony", blurb = "", price = 0, level = 1, color = rgb(78, 52, 41) },
 
-	{ id = "Oval", slot = "Shape", name = "Oval", blurb = "Even all round.", price = 0, level = 1, wide = 1, tall = 1, jaw = 1 },
-	{ id = "Square", slot = "Shape", name = "Square", blurb = "Strong jaw.", price = 0, level = 1, wide = 1.02, tall = 1, jaw = 1.2 },
-	{ id = "Round", slot = "Shape", name = "Round", blurb = "Full cheeks.", price = 0, level = 1, wide = 1.05, tall = 0.96, jaw = 1.1 },
-	{ id = "Long", slot = "Shape", name = "Long", blurb = "Narrow, with a long chin.", price = 0, level = 1, wide = 0.95, tall = 1.05, jaw = 0.92 },
+	{ id = "Average", slot = "Build", name = "Average", blurb = "Even shoulders and hips.", price = 0, level = 1 },
+	{ id = "Lean", slot = "Build", name = "Lean", blurb = "Narrow all the way down.", price = 0, level = 1, shape = "Lean" },
+	{ id = "Strong", slot = "Build", name = "Strong", blurb = "Broad across the shoulders.", price = 0, level = 1, shape = "Strong" },
+	{ id = "Solid", slot = "Build", name = "Solid", blurb = "Heavy, low and hard to knock over.", price = 0, level = 1, shape = "Solid" },
+	{ id = "Slight", slot = "Build", name = "Slight", blurb = "Light on the board.", price = 0, level = 1, shape = "Slight" },
+	{ id = "Curvy", slot = "Build", name = "Curvy", blurb = "Narrow waist, strong hips.", price = 0, level = 1, shape = "Curvy" },
 
-	{ id = "Calm", slot = "Face", name = "Calm", blurb = "Brown eyes, level brow.", price = 0, level = 1, eye = rgb(92, 60, 38), brow = 0, mouth = 0 },
-	{ id = "Grin", slot = "Face", name = "Grin", blurb = "Green eyes. Always about to laugh.", price = 0, level = 1, eye = rgb(74, 122, 74), brow = 0.35, mouth = 1 },
-	{ id = "Sharp", slot = "Face", name = "Sharp", blurb = "Grey eyes, heavy brow.", price = 0, level = 1, eye = rgb(112, 128, 144), brow = -0.5, mouth = -0.4, heavy = true },
-	{ id = "Freckles", slot = "Face", name = "Freckles", blurb = "Blue eyes and a summer outdoors.", price = 0, level = 1, eye = rgb(66, 124, 180), brow = 0.2, mouth = 0.5, freckles = true },
-	{ id = "Stubble", slot = "Face", name = "Beard", blurb = "Trimmed close, matches your hair.", price = 0, level = 1, eye = rgb(84, 62, 44), brow = 0.1, mouth = 0.5, beard = true, heavy = true },
-	{ id = "Plaster", slot = "Face", name = "Plaster", blurb = "Hazel eyes and a strip across the nose.", price = 80, level = 1, eye = rgb(140, 104, 50), brow = -0.2, mouth = 0.6, plaster = true },
+	{ id = "Easy", slot = "Stance", name = "Easy", blurb = "Tall, arms low, knees doing the work.", price = 0, level = 1, style = "Easy" },
+	{ id = "Low", slot = "Stance", name = "Low", blurb = "Crouched, hands in, eyes on the exit.", price = 0, level = 1, style = "Low" },
+	{ id = "Surf", slot = "Stance", name = "Surf", blurb = "Wide open arms, all of it in the hips.", price = 0, level = 1, style = "Surf" },
+	{ id = "Square", slot = "Stance", name = "Square", blurb = "Chest to the road, weight in the middle.", price = 0, level = 1, style = "Square" },
+
+	{ id = "Face1", slot = "Face", name = "One", blurb = "", price = 0, level = 1, dye = { 1 } },
+	{ id = "Face2", slot = "Face", name = "Two", blurb = "", price = 0, level = 1, dye = { 1 } },
+	{ id = "Face3", slot = "Face", name = "Three", blurb = "", price = 0, level = 1, dye = { 1 } },
+	{ id = "Face4", slot = "Face", name = "Four", blurb = "", price = 0, level = 1, dye = { 1 } },
+	{ id = "Face5", slot = "Face", name = "Five", blurb = "", price = 0, level = 1, dye = { 1 } },
+	{ id = "Face6", slot = "Face", name = "Six", blurb = "", price = 0, level = 1, dye = { 1 } },
+	{ id = "Face7", slot = "Face", name = "Seven", blurb = "", price = 0, level = 1, dye = { 1 } },
+	{ id = "Face8", slot = "Face", name = "Eight", blurb = "", price = 0, level = 1, dye = { 1 } },
+
+	{ id = "NoBeard", slot = "Beard", name = "Clean shaven", blurb = "", price = 0, level = 1 },
+	{ id = "Moustache", slot = "Beard", name = "Moustache", blurb = "Committed.", price = 0, level = 1 },
+	{ id = "Beard", slot = "Beard", name = "Full beard", blurb = "Short, kept in shape.", price = 0, level = 1 },
 
 	{ id = "Crop", slot = "Hair", name = "Textured crop", blurb = "Short sides, rough on top.", price = 0, level = 1, dye = { 2 } },
+	{ id = "SidePart", slot = "Hair", name = "Side part", blurb = "Combed once, this morning.", price = 0, level = 1, dye = { 3 } },
+	{ id = "Messy", slot = "Hair", name = "Grown out", blurb = "Over the brow and behind the ears.", price = 0, level = 1, dye = { 4 } },
+	{ id = "Curls", slot = "Hair", name = "Curls", blurb = "Loose rings that bounce on landings.", price = 0, level = 1, dye = { 1 } },
+	{ id = "Afro", slot = "Hair", name = "Afro", blurb = "Full, round, picked out.", price = 0, level = 1, dye = { 1 } },
 	{ id = "Buzz", slot = "Hair", name = "Buzz cut", blurb = "Nothing to get in your eyes.", price = 0, level = 1, dye = { 1 } },
-	{ id = "Messy", slot = "Hair", name = "Windswept", blurb = "Looks like you already finished.", price = 0, level = 1, dye = { 4 } },
-	{ id = "Bob", slot = "Hair", name = "Bob", blurb = "Jaw length with a fringe.", price = 0, level = 1, dye = { 1 } },
-	{ id = "Ponytail", slot = "Hair", name = "Ponytail", blurb = "Tied high. Shows how fast you are going.", price = 0, level = 1, dye = { 7 } },
-	{ id = "Curls", slot = "Hair", name = "Curls", blurb = "Big, round and entirely itself.", price = 0, level = 1, dye = { 1 } },
-	{ id = "Flow", slot = "Hair", name = "Long and loose", blurb = "Past the shoulders.", price = 150, level = 2, dye = { 3 } },
-	{ id = "Braids", slot = "Hair", name = "Twin braids", blurb = "Two, tight, down the front.", price = 180, level = 3, dye = { 5 } },
-	{ id = "Mohawk", slot = "Hair", name = "Fin", blurb = "For stability at speed.", price = 260, level = 4, dye = { 10 } },
-	{ id = "Bald", slot = "Hair", name = "Shaved", blurb = "Aerodynamic.", price = 0, level = 1, dye = { 1 } },
+	{ id = "Undercut", slot = "Hair", name = "Undercut", blurb = "Shaved sides, long on top, swept over.", price = 0, level = 1, dye = { 7 } },
+	{ id = "Ponytail", slot = "Hair", name = "Ponytail", blurb = "Tied loose. Shows how fast you are going.", price = 0, level = 1, dye = { 6 } },
+	{ id = "Bun", slot = "Hair", name = "Top knot", blurb = "Up and out of the way, mostly.", price = 0, level = 1, dye = { 2 } },
+	{ id = "Waves", slot = "Hair", name = "Long waves", blurb = "Past the shoulders.", price = 150, level = 2, dye = { 3 } },
+	{ id = "BoxBraids", slot = "Hair", name = "Box braids", blurb = "To the shoulder, half tied back.", price = 180, level = 2, dye = { 1 } },
+	{ id = "TwinBraids", slot = "Hair", name = "Two plaits", blurb = "Three strands each, tight.", price = 180, level = 3, dye = { 5 } },
+	{ id = "Shaved", slot = "Hair", name = "Shaved", blurb = "Aerodynamic.", price = 0, level = 1, dye = { 1 } },
 
-	{ id = "Hoodie", slot = "Top", name = "Oversized hoodie", blurb = "Heavy cotton, front pocket, hood down.", price = 0, level = 1, dye = { 2, 7 } },
-	{ id = "Tee", slot = "Top", name = "Graphic tee", blurb = "Boxy cut with a printed chest.", price = 0, level = 1, dye = { 6, 1 } },
-	{ id = "Sweat", slot = "Top", name = "Crew sweatshirt", blurb = "Ribbed cuffs, raglan sleeves.", price = 0, level = 1, dye = { 9, 5 } },
-	{ id = "SkateJacket", slot = "Top", name = "Skate jacket", blurb = "Snap front, contrast sleeves.", price = 280, level = 2, dye = { 13, 5 } },
-	{ id = "Wind", slot = "Top", name = "Windproof", blurb = "Light shell in two colours, collar up.", price = 320, level = 3, dye = { 10, 6 } },
-	{ id = "Shell", slot = "Top", name = "Downhill jacket", blurb = "Taped seams, storm collar, reflective chest.", price = 620, level = 5, dye = { 7, 1 } },
-	{ id = "Armour", slot = "Top", name = "Protective jacket", blurb = "Hard shoulders, chest and spine.", price = 900, level = 7, dye = { 1, 18 } },
+	{ id = "Hoodie", slot = "Top", name = "Heavy hoodie", blurb = "Dropped shoulders, sleeves that stack, hood down.", price = 0, level = 1, dye = { 9, 9 }, third = rgb(226, 218, 200) },
+	{ id = "Tee", slot = "Top", name = "Printed tee", blurb = "Two sizes up. Screen print front and back.", price = 0, level = 1, dye = { 6, 17 }, short = true },
+	{ id = "Sweat", slot = "Top", name = "Raglan crew", blurb = "Loopback cotton with contrast sleeves.", price = 0, level = 1, dye = { 5, 13 } },
+	{ id = "Flannel", slot = "Top", name = "Checked overshirt", blurb = "Brushed cotton, worn open over a tee.", price = 0, level = 1, dye = { 16, 1 }, third = rgb(232, 228, 218) },
+	{ id = "Coach", slot = "Top", name = "Coach jacket", blurb = "Nylon, press studs, collar, print on the back.", price = 280, level = 2, dye = { 13, 19 } },
+	{ id = "Denim", slot = "Top", name = "Denim jacket", blurb = "Pointed yoke, two chest pockets, worn in.", price = 300, level = 2, dye = { 12, 19 } },
+	{ id = "Wind", slot = "Top", name = "Half-zip windbreaker", blurb = "Light shell with a front pouch and elastic cuffs.", price = 320, level = 3, dye = { 10, 5 }, third = rgb(224, 120, 58) },
+	{ id = "Fleece", slot = "Top", name = "Pile fleece", blurb = "Warm, with a nylon chest pocket.", price = 360, level = 3, dye = { 20, 9 } },
+	{ id = "Gilet", slot = "Top", name = "Padded vest", blurb = "Down baffles over a heavy sweatshirt.", price = 480, level = 4, dye = { 17, 2 } },
+	{ id = "Shell", slot = "Top", name = "Downhill jacket", blurb = "Cut close, stretch side panels, storm collar.", price = 620, level = 5, dye = { 2, 18 } },
+	{ id = "Leathers", slot = "Top", name = "Race leathers", blurb = "Hide, padded at the shoulder, elbow and spine.", price = 900, level = 7, dye = { 1, 6 } },
 
-	{ id = "Loose", slot = "Bottom", name = "Loose trousers", blurb = "Wide leg, stacked over the shoe.", price = 0, level = 1, dye = { 20, 1 } },
-	{ id = "Jeans", slot = "Bottom", name = "Jeans", blurb = "Dark denim, turned-up hems.", price = 0, level = 1, dye = { 13, 20 } },
-	{ id = "Shorts", slot = "Bottom", name = "Shorts", blurb = "To the knee, with long socks.", price = 0, level = 1, dye = { 2, 6 } },
-	{ id = "Track", slot = "Bottom", name = "Track trousers", blurb = "Tapered, striped down the side.", price = 160, level = 2, dye = { 1, 7 } },
-	{ id = "Cargo", slot = "Bottom", name = "Cargo trousers", blurb = "Four pockets. All of them bolts.", price = 260, level = 3, dye = { 8, 2 } },
-	{ id = "Guard", slot = "Bottom", name = "Race trousers", blurb = "Hard knees, stretch panels, zipped ankles.", price = 640, level = 6, dye = { 1, 7 } },
+	{ id = "Jeans", slot = "Bottom", name = "Baggy jeans", blurb = "Wide leg, worn pale at the knee, stacked on the shoe.", price = 0, level = 1, dye = { 12, 19 } },
+	{ id = "Chinos", slot = "Bottom", name = "Loose chinos", blurb = "Heavy twill with a crease that gave up.", price = 0, level = 1, dye = { 20, 21 } },
+	{ id = "Shorts", slot = "Bottom", name = "Wide shorts", blurb = "To the knee, with proper socks.", price = 0, level = 1, dye = { 2, 1 }, short = true },
+	{ id = "Track", slot = "Bottom", name = "Track trousers", blurb = "Piped down the side, gathered at the ankle.", price = 160, level = 2, dye = { 1, 6 } },
+	{ id = "Cargos", slot = "Bottom", name = "Cargo trousers", blurb = "Ripstop, two bellows pockets, a double knee.", price = 260, level = 3, dye = { 8, 8 } },
+	{ id = "Race", slot = "Bottom", name = "Race trousers", blurb = "Tapered, ribbed knee panels, zips at the ankle.", price = 640, level = 6, dye = { 1, 18 }, stock = "RaceLegs" },
 
-	{ id = "Canvas", slot = "Shoes", name = "Canvas lows", blurb = "Flat sole, white foxing.", price = 0, level = 1, dye = { 1, 6 } },
-	{ id = "Puffy", slot = "Shoes", name = "Skate shoes", blurb = "Padded tongue, thick laces, gum sole.", price = 0, level = 1, dye = { 5, 1 } },
-	{ id = "High", slot = "Shoes", name = "High tops", blurb = "Laced over the ankle.", price = 220, level = 2, dye = { 16, 6 } },
-	{ id = "TrailShoe", slot = "Shoes", name = "Trail runners", blurb = "Lugged sole, heel pull, wave midsole.", price = 340, level = 4, dye = { 3, 7 } },
+	{ id = "Vulc", slot = "Shoes", name = "Suede lows", blurb = "Vulcanised sole, stitched toe cap.", price = 0, level = 1, dye = { 1, 6 } },
+	{ id = "Cup", slot = "Shoes", name = "Cupsoles", blurb = "Nineties bulk. Fat tongue, thick laces.", price = 0, level = 1, dye = { 5, 17 } },
+	{ id = "Slip", slot = "Shoes", name = "Slip-ons", blurb = "No laces, no problem.", price = 0, level = 1, dye = { 13, 6 } },
+	{ id = "Mid", slot = "Shoes", name = "Trail mids", blurb = "Padded ankle and a lugged sole.", price = 220, level = 2, dye = { 21, 19 } },
+	{ id = "RaceShoe", slot = "Shoes", name = "Race shoes", blurb = "Stiff upper and a brake sole that wears out first.", price = 340, level = 4, dye = { 2, 18 }, stock = "Race" },
 
 	{ id = "BareHead", slot = "Headwear", name = "Nothing", blurb = "Let them see the hair.", price = 0, level = 1 },
-	{ id = "Beanie", slot = "Headwear", name = "Beanie", blurb = "Ribbed wool, cuff turned up.", price = 0, level = 1, dye = { 17, 5 } },
-	{ id = "Cap", slot = "Headwear", name = "Cap", blurb = "Curved peak, worn forward.", price = 0, level = 1, dye = { 2, 7 } },
-	{ id = "Bucket", slot = "Headwear", name = "Skate helmet", blurb = "Round shell, eleven vents, chin strap.", price = 0, level = 1, dye = { 1, 6 } },
-	{ id = "Cans", slot = "Headwear", name = "Headphones", blurb = "Over the ear. Nothing is playing.", price = 200, level = 2, dye = { 1, 7 } },
-	{ id = "Full", slot = "Headwear", name = "Full-face helmet", blurb = "Chin bar, peak and a tinted visor.", price = 700, level = 5, dye = { 6, 1 } },
-	{ id = "Aero", slot = "Headwear", name = "Aero helmet", blurb = "The long tail of somebody serious.", price = 1200, level = 8, dye = { 7, 1 } },
+	{ id = "Beanie", slot = "Headwear", name = "Beanie", blurb = "Chunky rib, cuff turned up.", price = 0, level = 1, dye = { 17, 5 } },
+	{ id = "Cap", slot = "Headwear", name = "Cap", blurb = "Six panels, curved peak.", price = 0, level = 1, dye = { 13, 5 } },
+	{ id = "CapBack", slot = "Headwear", name = "Cap, backwards", blurb = "The same cap, the other way.", price = 0, level = 1, dye = { 9, 5 } },
+	{ id = "Bucket", slot = "Headwear", name = "Bucket hat", blurb = "Stitched brim, gone soft.", price = 160, level = 2, dye = { 5, 9 } },
+	{ id = "SkateLid", slot = "Headwear", name = "Skate helmet", blurb = "Round shell, foam liner, chin strap.", price = 0, level = 1, dye = { 6, 1 }, hard = true },
+	{ id = "FullFace", slot = "Headwear", name = "Full-face helmet", blurb = "Vented chin bar and a tinted visor.", price = 700, level = 5, dye = { 6, 18 }, hard = true, mask = true },
+	{ id = "Aero", slot = "Headwear", name = "Aero helmet", blurb = "Open face, short wrap visor, for somebody serious.", price = 1200, level = 8, dye = { 18, 1 }, hard = true, mask = true },
 
 	{ id = "BareEyes", slot = "Eyewear", name = "Nothing", blurb = "Clear view.", price = 0, level = 1 },
-	{ id = "Shades", slot = "Eyewear", name = "Sunglasses", blurb = "Square frames.", price = 0, level = 1, dye = { 1, 2 } },
-	{ id = "Wrap", slot = "Eyewear", name = "Sports wrap", blurb = "One lens, ear to ear.", price = 180, level = 2, dye = { 6, 18 } },
-	{ id = "Goggles", slot = "Eyewear", name = "Goggles", blurb = "Foam, wide strap, mirrored.", price = 320, level = 4, dye = { 1, 11 } },
+	{ id = "Shades", slot = "Eyewear", name = "Sunglasses", blurb = "Square acetate frames.", price = 0, level = 1, dye = { 1, 2 } },
+	{ id = "Sport", slot = "Eyewear", name = "Sports glasses", blurb = "One lens, ear to ear.", price = 180, level = 2, dye = { 1, 18 } },
+	{ id = "Goggles", slot = "Eyewear", name = "Goggles", blurb = "Foam, a wide strap and a mirrored lens.", price = 320, level = 4, dye = { 1, 11 } },
+
+	{ id = "BareHands", slot = "Hands", name = "Nothing", blurb = "Mind the road.", price = 0, level = 1 },
+	{ id = "Slide", slot = "Hands", name = "Slide gloves", blurb = "Leather, with pucks to lean on.", price = 0, level = 1, dye = { 1, 6 } },
+	{ id = "Work", slot = "Hands", name = "Work gloves", blurb = "Hide palms from the hardware shop.", price = 80, level = 1, dye = { 20, 21 } },
+	{ id = "Knit", slot = "Hands", name = "Fingerless knits", blurb = "Warm hands, free fingers.", price = 80, level = 1, dye = { 2, 2 }, fingers = true },
 
 	{ id = "NoPads", slot = "Pads", name = "Nothing", blurb = "Confident.", price = 0, level = 1 },
-	{ id = "Gloves", slot = "Pads", name = "Slide gloves", blurb = "Palm pucks for getting low.", price = 0, level = 1, dye = { 1, 7 } },
-	{ id = "Knees", slot = "Pads", name = "Knee and elbow pads", blurb = "Hard caps on thick straps.", price = 140, level = 1, dye = { 1, 5 } },
-	{ id = "FullSet", slot = "Pads", name = "Full set", blurb = "Knees, elbows, wrist guards and gloves.", price = 420, level = 4, dye = { 1, 18 } },
+	{ id = "Knees", slot = "Pads", name = "Knee sleeves", blurb = "Soft foam, low profile.", price = 140, level = 1, dye = { 1, 2 }, over = { "Knee" } },
+	{ id = "FullSet", slot = "Pads", name = "Full pads", blurb = "Capped knees, elbows and wrist guards.", price = 420, level = 4, dye = { 1, 5 }, stock = "Full", over = { "Knee", "Elbow" } },
 
 	{ id = "NoBag", slot = "Back", name = "Nothing", blurb = "Travelling light.", price = 0, level = 1 },
-	{ id = "HipBag", slot = "Back", name = "Hip bag", blurb = "Worn across the back.", price = 120, level = 2, dye = { 1, 7 } },
-	{ id = "Pack", slot = "Back", name = "Day pack", blurb = "Roll top, two straps, one bottle.", price = 300, level = 3, dye = { 9, 20 } },
-	{ id = "Bib", slot = "Back", name = "Race bib", blurb = "Number seven, pinned front and back.", price = 240, level = 4, dye = { 6, 16 } },
+	{ id = "HipBag", slot = "Back", name = "Hip bag", blurb = "Worn across the back.", price = 120, level = 2, dye = { 1, 5 } },
+	{ id = "Sling", slot = "Back", name = "Sling", blurb = "One strap, over the shoulder.", price = 160, level = 2, dye = { 13, 5 } },
+	{ id = "Daypack", slot = "Back", name = "Day pack", blurb = "Soft canvas, front pocket, padded straps.", price = 300, level = 3, dye = { 8, 21 } },
 }
+
+-- What earlier items became, so that nobody loses one they paid for.
+Catalog.Renamed = {
+	Calm = "Face1", Grin = "Face2", Sharp = "Face3", Freckles = "Face4", Stubble = "Face5", Plaster = "Face6", Bob = "Messy", Flow = "Waves", Braids = "TwinBraids", Mohawk = "Undercut", Bald = "Shaved",
+	SkateJacket = "Coach", Armour = "Leathers", Loose = "Chinos", Cargo = "Cargos", Guard = "Race", Canvas = "Vulc", Puffy = "Cup", High = "Mid", TrailShoe = "RaceShoe",
+	Cans = "CapBack", Full = "FullFace", Wrap = "Sport", Gloves = "Slide", Pack = "Daypack", Bib = "Sling",
+} :: { [string]: string }
 
 Catalog.Items = {} :: { [string]: Item }
 Catalog.BySlot = {} :: { [string]: { Item } }
@@ -194,19 +235,26 @@ for _, item in items do
 	table.insert(Catalog.BySlot[item.slot], item)
 end
 
+-- The item a saved name stands for today, if any.
+function Catalog.current(id: any): string?
+	local now = if Catalog.Items[id] then id else Catalog.Renamed[id]
+	return if Catalog.Items[now or ""] then now else nil
+end
+
 Catalog.Default = {
 	Board = "Starter", Deck = "Maple", Sticker = "NoSticker", Trucks = "Steel", Wheels = "Cream", Trail = "None",
-	Skin = "Skin3", Shape = "Oval", Face = "Calm", Hair = "Crop", Top = "Hoodie", Bottom = "Loose", Shoes = "Canvas", Headwear = "BareHead", Eyewear = "BareEyes", Pads = "NoPads", Back = "NoBag",
+	Skin = "Skin3", Build = "Average", Stance = "Easy", Face = "Face1", Beard = "NoBeard", Hair = "Crop", Top = "Hoodie", Bottom = "Jeans", Shoes = "Vulc",
+	Headwear = "BareHead", Eyewear = "BareEyes", Hands = "BareHands", Pads = "NoPads", Back = "NoBag",
 } :: { [string]: string }
 
 -- A first look for a new player, so a full grid of newcomers is not a row of twins.
 function Catalog.starter(seed: number): { [string]: string }
 	local rng = Random.new(seed)
 	local wear = table.clone(Catalog.Default)
-	for _, slot in { "Skin", "Shape", "Face", "Hair", "Top", "Bottom", "Shoes" } do
+	for _, slot in { "Skin", "Build", "Stance", "Face", "Hair", "Top", "Bottom", "Shoes" } do
 		local free = {}
 		for _, item in Catalog.BySlot[slot] do
-			if item.price == 0 and item.id ~= "Bald" then
+			if item.price == 0 and item.id ~= "Shaved" then
 				table.insert(free, item.id)
 			end
 		end
@@ -259,6 +307,19 @@ function Catalog.unpack(text: string): ({ [string]: string }, { [string]: { numb
 	end
 	return equipped, dyes
 end
+
+-- Whole riders to pick from: a place to start, all of it free to change afterwards. Wearing one
+-- needs what it wears, so each says which of its things have to be earned.
+Catalog.Riders = {
+	{ id = "Rio", name = "Rio", blurb = "Kerbs, stairs, car parks. Came down the mountain for a dare.", wear = "Skin5 Lean Easy Face6.1 NoBeard Curls.1 Tee.6.17 Jeans.12.19 Cup.5.17 BareHead BareEyes BareHands NoPads NoBag" },
+	{ id = "Maren", name = "Maren", blurb = "Third-generation racer. Walks every corner first.", wear = "Skin2 Slight Low Face2.5 NoBeard Ponytail.7 Shell.10.18 Race.1.18 RaceShoe.2.18 BareHead BareEyes Slide.1.18 NoPads NoBag" },
+	{ id = "Tomas", name = "Tomas", blurb = "Guides hikers up. Skates home.", wear = "Skin3 Strong Square Face3.4 Beard Crop.3 Fleece.20.9 Cargos.8.8 Mid.21.19 Beanie.17.5 BareEyes Knit.2.2 NoPads Daypack.9.21" },
+	{ id = "Juno", name = "Juno", blurb = "Built the first ramp in town out of a barn door.", wear = "Skin7 Curvy Surf Face5.1 NoBeard BoxBraids.1 Flannel.16.1 Chinos.20.21 Vulc.1.6 BareHead BareEyes BareHands NoPads NoBag" },
+	{ id = "Kit", name = "Kit", blurb = "Collects windbreakers older than they are.", wear = "Skin4 Slight Surf Face4.1 NoBeard Undercut.1 Wind.10.5 Shorts.13.1 Vulc.18.6 BareHead BareEyes BareHands NoPads Sling.13.5" },
+	{ id = "Ade", name = "Ade", blurb = "Never hurries. Never brakes either.", wear = "Skin8 Lean Easy Face1.1 NoBeard Afro.1 Coach.13.19 Track.1.6 Slip.6.6 BareHead Shades.1.2 BareHands NoPads NoBag" },
+	{ id = "Wren", name = "Wren", blurb = "Eighteen, and already knows where every patch of gravel is.", wear = "Skin1 Average Square Face8.6 NoBeard Bun.6 Denim.12.19 Chinos.5.21 Cup.9.5 BareHead BareEyes Work.20.21 NoPads NoBag" },
+	{ id = "Bo", name = "Bo", blurb = "Loud, heavy, and lighter on the brakes than you.", wear = "Skin5 Solid Low Face7.2 NoBeard TwinBraids.1 Sweat.5.14 Shorts.8.1 Vulc.14.6 CapBack.14.5 BareEyes BareHands Knees.1.2 NoBag" },
+} :: { { id: string, name: string, blurb: string, wear: string } }
 
 -- Daily goals. `stat` names a number the server counts by itself.
 Catalog.Goals = {

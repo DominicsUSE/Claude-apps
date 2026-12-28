@@ -14,7 +14,7 @@ local id = process.args[1] or "Alpine"
 local RS = Mock.service("ReplicatedStorage")
 G.waitFor("built", function() return RS:GetAttribute("Ready_" .. id) end, 200)
 local a = G.join("Ada", 101)
-G.waitFor("menu", function() return G.button(a, "Drop in") end, 30)
+G.waitFor("menu", function() return G.button(a, "PLAY") end, 30)
 local Ride, State = a.mod("Ride"), a.mod("State")
 local Track = a.C.require(G.shared.Track)
 local Land = a.C.require(G.shared.Land)

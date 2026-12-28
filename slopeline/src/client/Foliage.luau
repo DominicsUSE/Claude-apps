@@ -8,6 +8,7 @@ local RunService = game:GetService("RunService")
 
 local Gfx = require(script.Parent.Gfx)
 local Paint = require(script.Parent.Paint)
+local Peaks = require(script.Parent.Peaks)
 local Shapes = require(script.Parent.Shapes)
 local State = require(script.Parent.State)
 local Wind = require(script.Parent.Wind)
@@ -16,6 +17,12 @@ local Foliage = {}
 
 local V = Vector3.new
 local FADE = 0.35 -- seconds for one level to appear over another
+
+local function seated(make: any): any
+	return function(lod: number, variant: number)
+		return make(lod, variant, true)
+	end
+end
 
 -- What stands in for each kind, at two levels. `skin` is a painted map, `flex` how far it bends.
 local KINDS: { [string]: any } = {
@@ -29,6 +36,20 @@ local KINDS: { [string]: any } = {
 	} },
 	Rock = { variants = 4, grow = V(4.2, 4.2, 4.6), pieces = {
 		{ make = Shapes.rock, copy = true, flex = 0, rate = 0 },
+		{ make = Shapes.rockSnow, only = "snow", like = "Cap", flex = 0, rate = 0 },
+	} },
+	-- `like` names the part a piece takes its colour from.
+	Fan = { variants = 4, pieces = {
+		{ make = Shapes.fanLegs, like = "Legs", flex = 0, rate = 0 },
+		{ make = Shapes.fanTop, like = "Top", flex = 0, rate = 0 },
+		{ make = Shapes.fanHead, like = "Head", flex = 0, rate = 0 },
+		{ make = Shapes.fanHat, like = "Hat", flex = 0, rate = 0 },
+	} },
+	Sitter = { variants = 4, pieces = {
+		{ make = seated(Shapes.fanLegs), like = "Legs", flex = 0, rate = 0 },
+		{ make = seated(Shapes.fanTop), like = "Top", flex = 0, rate = 0 },
+		{ make = seated(Shapes.fanHead), like = "Head", flex = 0, rate = 0 },
+		{ make = seated(Shapes.fanHat), like = "Hat", flex = 0, rate = 0 },
 	} },
 }
 
@@ -105,14 +126,21 @@ end
 local function pieces(tree: Tree, lod: number): { Standing }?
 	local def = KINDS[tree.kind]
 	for k, piece in def.pieces do
+		if piece.only == "snow" and tree.snow <= 0 then
+			continue
+		end
 		local skin = if piece.skin then (if tree.snow > 0.35 and piece.snowy then piece.snowy else piece.skin) else nil
 		if not original(tree.kind, k, lod, tree.variant) or (skin and not Paint.skin(skin)) then
 			return nil
 		end
 	end
 	local out = {}
-	local like = tree.model:FindFirstChildWhichIsA("BasePart") :: BasePart
+	local first = tree.model:FindFirstChildWhichIsA("BasePart") :: BasePart
 	for k, piece in def.pieces do
+		if piece.only == "snow" and tree.snow <= 0 then
+			continue
+		end
+		local like = if piece.like then tree.model:FindFirstChild(piece.like) or first else first
 		local source = originals[`{tree.kind}{k}{lod}{tree.variant}`]
 		local skin = if piece.skin then (if tree.snow > 0.35 and piece.snowy then piece.snowy else piece.skin) else nil
 		local key = `{tree.kind}{k}{lod}{tree.variant}{skin}`
@@ -123,7 +151,7 @@ local function pieces(tree: Tree, lod: number): { Standing }?
 				(Paint.skin(skin) :: any):Clone().Parent = part
 			end
 		end
-		if piece.copy then
+		if piece.copy or piece.like then
 			part.Material, part.Color = like.Material, like.Color
 		elseif piece.material then
 			part.Material, part.Color = piece.material, like.Color
@@ -213,6 +241,7 @@ local function clear()
 end
 
 function Foliage.init()
+	Peaks.init()
 	folder = Instance.new("Folder")
 	folder.Name = "SlopelineFoliage"
 	folder.Parent = workspace

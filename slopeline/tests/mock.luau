@@ -152,7 +152,7 @@ local DEFAULTS = {
 	Camera = { CFrame = CF.new(), FieldOfView = 70, ViewportSize = V2.new(1280, 720), CameraType = roblox.Enum.CameraType.Custom },
 	Weld = { C0 = CF.new(), C1 = CF.new() },
 	Motor6D = { C0 = CF.new(), C1 = CF.new(), Transform = CF.new() },
-	Attachment = { CFrame = CF.new(), Position = V3.zero },
+	Attachment = { CFrame = CF.new(), Position = V3.zero }, Bone = { CFrame = CF.new(), Transform = CF.new() },
 	ParticleEmitter = { Enabled = true, Rate = 20 },
 	Trail = { Enabled = true },
 	PointLight = { Enabled = true },
@@ -508,7 +508,7 @@ Mock.meshApi = false
 Mock.meshes, Mock.images = 0, 0
 -- One enum newer than Lune's copy of Roblox's.
 local MADE = { Name = "Success", Value = 1 }
-EnumLib = setmetatable({ CreateContentResult = { Success = MADE } }, { __index = function(_, k) return roblox.Enum[k] end })
+EnumLib = setmetatable({ CreateContentResult = { Success = MADE }, CompressionAlgorithm = { Zstd = "Enum.CompressionAlgorithm.Zstd" } }, { __index = function(_, k) return roblox.Enum[k] end })
 local ContentLib = { fromObject = function(o) assert(raw[o], "Content.fromObject needs an object") return { __content = true, object = o } end }
 Mock.ContentLib = ContentLib
 local function api(name) if not Mock.meshApi then error(name .. " is not available: Mesh / Image APIs are not enabled for this experience", 3) end end
@@ -537,13 +537,63 @@ function Methods.AddUV(self, t) assert(typeOf(t) == "Vector2" and t.X == t.X and
 function Methods.SetUV(self, id, t) assert(raw[self].t[id] and typeOf(t) == "Vector2" and t.X == t.X) raw[self].t[id] = t end
 function Methods.AddTriangle(self, a, b, c) assert(raw[self].v[a] and raw[self].v[b] and raw[self].v[c], "unknown vertex") table.insert(raw[self].f, { a, b, c }) assert(#raw[self].f <= 20000) return #raw[self].f end
 function Methods.SetFaceNormals(self, f, ids) for _, k in ids do assert(raw[self].n[k]) end raw[self].f[f].n = ids end
+local SIX = { [61] = 0 }
+for k = 1, 64 do SIX[("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"):byte(k)] = k - 1 end
+function Methods.AddColor(self, c, alpha) assert(typeOf(c) == "Color3" and alpha >= 0 and alpha <= 1) local list = raw[self].c or {} raw[self].c = list table.insert(list, c) return #list end
+function Methods.SetFaceColors(self, f, ids) assert(#ids == 3) for _, k in ids do assert(raw[self].c[k]) end raw[self].f[f].c = ids end
+-- Bones, and points tied to them. `Mock.stiff` plays an engine that ignores them.
+Mock.stiff = false
+function Methods.AddBone(self, o)
+	local list = raw[self].b or {} raw[self].b = list
+	assert(type(o.Name) == "string" and typeOf(o.CFrame) == "CFrame" and (o.ParentId == nil or list[o.ParentId]), "AddBone arguments")
+	for _, b in list do assert(b.name ~= o.Name, "bone name in use: " .. o.Name) end
+	table.insert(list, { name = o.Name, parent = o.ParentId, cf = o.CFrame })
+	return #list
+end
+function Methods.SetVertexBones(self, v, ids) assert(raw[self].v[v] and #ids >= 1 and #ids <= 4) for _, i in ids do assert(raw[self].b[i]) end local j = raw[self].j or {} raw[self].j = j j[v] = ids end
+function Methods.SetVertexBoneWeights(self, v, w) local s = 0 for _, x in w do s += x end assert(#w == #raw[self].j[v] and math.abs(s - 1) < 0.01, "weights add up to " .. s) local l = raw[self].w or {} raw[self].w = l l[v] = w end
+-- What a MeshPart looks like once its bones have moved, in its own space.
+function Mock.posed(part)
+	local d = Mock.contentData(raw[part].props._mesh)
+	if not d.b then return d end
+	local world = part.CFrame
+	local move = {}
+	for i, b in d.b do
+		local bone = part:FindFirstChild(b.name, true)
+		assert(bone and bone.ClassName == "Bone", "no Bone called " .. b.name)
+		local cf, x = CF.new(), bone
+		while x ~= part do cf = x.CFrame * x.Transform * cf x = x.Parent end
+		move[i] = cf * b.cf:Inverse()
+	end
+	local v, n = {}, {}
+	for k, p in d.v do
+		local q, m = V3.zero, V3.zero
+		for z, i in d.j[k] do q += move[i] * p * d.w[k][z] m += move[i].Rotation * d.n[k] * d.w[k][z] end
+		v[k], n[k] = q, m.Unit
+	end
+	return { v = v, n = n, t = d.t, f = d.f, c = d.c, posed = true }
+end
+function Methods.Base64Decode(self, b)
+	assert(type(b) == "buffer")
+	local n = buffer.len(b)
+	local out = buffer.create(n // 4 * 3)
+	for k = 0, n // 4 - 1 do
+		local v = 0
+		for q = 0, 3 do v = v * 64 + SIX[buffer.readu8(b, k * 4 + q)] end
+		buffer.writeu8(out, k * 3, v // 65536) buffer.writeu8(out, k * 3 + 1, v // 256 % 256) buffer.writeu8(out, k * 3 + 2, v % 256)
+	end
+	local cut = 0
+	while n > cut and buffer.readu8(b, n - 1 - cut) == 61 do cut += 1 end
+	return buffer.fromstring(buffer.readstring(out, 0, buffer.len(out) - cut))
+end
+function Methods.DecompressBuffer(self, b, how) assert(type(b) == "buffer" and tostring(how):find("Zstd")) return buffer.fromstring(serde.decompress("zstd", buffer.tostring(b))) end
 function Methods.SetFaceUVs(self, f, ids) for _, k in ids do assert(raw[self].t[k]) end raw[self].f[f].t = ids end
 function Methods.CreateDataModelContentAsync(self, content)
 	assert(content.__content, "needs Content")
 	mtask.wait(0.01)
 	local o = raw[content.object]
 	assert(not o.destroyed, "object was destroyed")
-	return MADE, { __content = true, fixed = { pixels = o.pixels, size = o.size, v = o.v, n = o.n, t = o.t, f = o.f } }
+	return MADE, { __content = true, fixed = { pixels = o.pixels, size = o.size, v = o.v, n = o.n, t = o.t, f = o.f, c = o.c } }
 end
 local function data(content) return content.fixed or raw[content.object] end
 Mock.contentData = data
@@ -558,6 +608,7 @@ function Methods.CreateMeshPartAsync(self, content, o)
 	raw[part].props.Size = V3.new(math.max(high.X - low.X, 0.05), math.max(high.Y - low.Y, 0.05), math.max(high.Z - low.Z, 0.05))
 	raw[part].props._mesh = content
 	raw[part].props._size = raw[part].props.Size
+	raw[part].props.HasSkinnedMesh = d.b ~= nil and not Mock.stiff
 	return part
 end
 function Methods.CreateSurfaceAppearanceAsync(self, maps)
@@ -569,6 +620,7 @@ function Methods.CreateSurfaceAppearanceAsync(self, maps)
 	return sa
 end
 function Methods.HasTag(self, t) return raw[self].tags[t] == true end
+function Methods.RemoveTag(self, t) raw[self].tags[t] = nil if Mock.tagged[t] then Mock.tagged[t][self] = nil end end
 function Methods.AddItem(self, i, t) mtask.delay(t, function() Methods.Destroy(i) end) end
 function Methods.GetGuiInset() return V2.new(0, 58), V2.zero end
 function Methods.IsTenFootInterface() return false end
@@ -736,7 +788,7 @@ local function service(name)
 	return Mock.services[name]
 end
 Mock.service = service
-for _, n in { "Workspace", "Players", "ReplicatedStorage", "ReplicatedFirst", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPlayer", "Lighting", "SoundService", "TweenService", "UserInputService", "GuiService", "RunService", "DataStoreService", "HttpService", "PhysicsService", "ContentProvider", "Debris", "CollectionService", "ContextActionService", "HapticService", "TextService", "ProximityPromptService", "AssetService" } do service(n) end
+for _, n in { "Workspace", "Players", "ReplicatedStorage", "ReplicatedFirst", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPlayer", "Lighting", "SoundService", "TweenService", "UserInputService", "GuiService", "RunService", "DataStoreService", "HttpService", "PhysicsService", "ContentProvider", "Debris", "CollectionService", "ContextActionService", "HapticService", "TextService", "ProximityPromptService", "AssetService", "EncodingService" } do service(n) end
 Mock.camera = Mock.make("Camera", "Camera", service("Workspace"))
 raw[Mock.camera].props.ViewportSize = Mock.viewport
 raw[service("Workspace")].props.Terrain = Mock.make("Terrain", "Terrain", service("Workspace"))

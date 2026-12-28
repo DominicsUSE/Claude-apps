@@ -21,7 +21,7 @@ local a = G.join("Ada", 101)
 for _, e in Mock.errors do print("ERROR " .. e) end
 local Gfx, Paint = a.mod("Gfx"), a.mod("Paint")
 for _, p in Gfx.Presets do p.texture = p.texture // 16 end -- small maps keep this quick
-G.waitFor("menu", function() return G.button(a, "Drop in") end, 30)
+G.waitFor("menu", function() return G.button(a, "PLAY") end, 30)
 local Ride, State, Mood, Surfaces, Foliage, Lamps, Wind, Scatter = a.mod("Ride"), a.mod("State"), a.mod("Mood"), a.mod("Surfaces"), a.mod("Foliage"), a.mod("Lamps"), a.mod("Wind"), a.mod("Scatter")
 local Weather = a.C.require(G.shared.Weather)
 

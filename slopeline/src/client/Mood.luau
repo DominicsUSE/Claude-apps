@@ -19,12 +19,12 @@ local rgb = Color3.fromRGB
 local LOOKS: { [string]: any } = {
 	Hub = {
 		latitude = 24, brightness = 2.9, ambient = rgb(70, 80, 98), outdoor = rgb(120, 134, 160), exposure = 0.05,
-		air = { density = 0.27, offset = 0.1, color = rgb(206, 222, 240), decay = rgb(140, 168, 206), glare = 0.2, haze = 1.2 },
+		air = { density = 0.15, offset = 0.05, color = rgb(196, 214, 236), decay = rgb(124, 156, 200), glare = 0.2, haze = 0.7 },
 		contrast = 0.08, saturation = 0.04, bloom = 0.35, rays = 0.06, water = rgb(70, 140, 170), cloud = rgb(255, 255, 255),
 	},
 	Alpine = {
 		latitude = 30, brightness = 3, ambient = rgb(68, 78, 98), outdoor = rgb(120, 136, 166), exposure = 0.05,
-		air = { density = 0.25, offset = 0.1, color = rgb(208, 224, 242), decay = rgb(138, 170, 210), glare = 0.25, haze = 1.1 },
+		air = { density = 0.17, offset = 0.05, color = rgb(208, 224, 242), decay = rgb(138, 170, 210), glare = 0.25, haze = 0.8 },
 		contrast = 0.08, saturation = 0.04, bloom = 0.35, rays = 0.07, water = rgb(70, 140, 170), cloud = rgb(255, 255, 255),
 	},
 	Coastal = {
@@ -40,6 +40,8 @@ local LOOKS: { [string]: any } = {
 }
 local STORM, GREY = rgb(150, 158, 168), rgb(120, 126, 136)
 local WARM = rgb(255, 150, 72)
+local DUSK = rgb(236, 142, 118)
+local ROSE = rgb(244, 196, 172)
 
 local air: Atmosphere, grade: ColorCorrectionEffect, bloom: BloomEffect, blur: BlurEffect
 local rays: SunRaysEffect, focus: DepthOfFieldEffect
@@ -50,6 +52,15 @@ local streaks: ParticleEmitter
 
 local place = "Hub"
 Mood.sky = Weather.at("Hub", 0)
+
+-- The weather the player picked for this run, or for the village. Nil is the live one.
+local function picked(): string?
+	if place == "Hub" then
+		return State.setting("weather")
+	end
+	return if State.run then State.run.weather else nil
+end
+
 Mood.covered = false -- the camera is under a roof: no rain, and eyes open wider
 Mood.eye = 0 -- 0 in the open, 1 once used to the dark
 
@@ -68,6 +79,9 @@ end
 local function paint()
 	local look, q, sky = LOOKS[place] or LOOKS.Hub, Gfx.q, Mood.sky
 	local storm = math.max(sky.rain, sky.snow - 0.25)
+	local fog = sky.fog or 0
+	-- A full lid of cloud takes the sun with it. Fog lets a little more through.
+	local lid = math.clamp((sky.cloud - 0.55) / 0.45, 0, 1)
 	local calm = State.setting("reducedMotion")
 	Lighting.ClockTime = sky.clock
 	Lighting.GeographicLatitude = look.latitude
@@ -76,14 +90,14 @@ local function paint()
 	-- shade stays lit by the blue of the sky. This colours the sunlight, not the picture.
 	local height = Lighting:GetSunDirection().Y
 	local low = math.clamp(1 - height / 0.5, 0, 1) * math.clamp(height * 12, 0, 1) * (1 - sky.cloud * 0.6)
-	Lighting.ColorShift_Top = Color3.new():Lerp(WARM, low * 0.55)
+	Lighting.ColorShift_Top = Color3.new():Lerp(WARM, low * 0.7)
 	Lighting.ColorShift_Bottom = Color3.new()
-	Lighting.Brightness = look.brightness * (1 - storm * 0.55)
-	Lighting.ShadowSoftness = 0.12 + sky.cloud * 0.5
+	Lighting.Brightness = look.brightness * (1 - math.max(storm * 0.55, lid * 0.5, fog * 0.42))
+	Lighting.ShadowSoftness = math.min(0.12 + sky.cloud * 0.5 + fog * 0.3, 1)
 	-- Without Realistic lighting there is less bounced light to go round, so more is given.
 	local fill = if q.realistic then 1 else 1.4
 	local function lit(c: Color3): Color3
-		local grey = c:Lerp(GREY, storm * 0.4)
+		local grey = c:Lerp(GREY, math.max(storm * 0.4, lid * 0.45, fog * 0.45))
 		return Color3.new(math.min(grey.R * fill, 1), math.min(grey.G * fill, 1), math.min(grey.B * fill, 1))
 	end
 	Lighting.Ambient, Lighting.OutdoorAmbient = lit(look.ambient), lit(look.outdoor)
@@ -92,17 +106,19 @@ local function paint()
 	Lighting.ExposureCompensation = look.exposure + Mood.eye * 0.45
 
 	local a = look.air
-	air.Density = a.density + storm * 0.1
-	air.Offset = a.offset
-	air.Color = a.color:Lerp(STORM, storm * 0.6)
-	air.Decay = a.decay:Lerp(GREY, storm * 0.7)
-	air.Glare = a.glare * (1 - storm)
-	air.Haze = a.haze + storm * 1.6
+	local grey = math.max(storm, lid * 0.8, fog)
+	air.Density = math.min(a.density + storm * 0.34 + fog * 0.31 - (1 - sky.cloud) * 0.03, 0.56)
+	air.Offset = a.offset * (1 - fog)
+	air.Color = a.color:Lerp(STORM, grey * 0.6):Lerp(ROSE, low * 0.55)
+	-- Toward a low sun the far air glows rose and gold; the near air and the snow stay clean.
+	air.Decay = a.decay:Lerp(GREY, grey * 0.7):Lerp(DUSK, low * 0.8)
+	air.Glare = a.glare * (1 - grey) + low * 0.35
+	air.Haze = a.haze + storm * 1.6 + fog * 2.2 + low * 0.5
 
-	grade.Contrast, grade.Saturation = look.contrast, look.saturation - storm * 0.1
+	grade.Contrast, grade.Saturation = look.contrast, look.saturation - grey * 0.1 + low * 0.03
 	bloom.Intensity, bloom.Size, bloom.Threshold = look.bloom * q.bloom, 22, 1.7
 	rays.Enabled = q.rays > 0 and look.rays > 0
-	rays.Intensity, rays.Spread = look.rays * q.rays * (1 - storm), 0.7
+	rays.Intensity, rays.Spread = look.rays * q.rays * (1 - grey) * (1 + low * 0.8), 0.7
 	focus.Enabled = q.focus > 0
 	focus.FarIntensity, focus.NearIntensity = q.focus, 0
 	focus.FocusDistance, focus.InFocusRadius = 30, 160
@@ -111,7 +127,7 @@ local function paint()
 		clouds.Enabled = q.clouds
 		clouds.Cover = 0.45 + sky.cloud * 0.4
 		clouds.Density = 0.25 + sky.cloud * 0.55
-		clouds.Color = look.cloud:Lerp(GREY, storm * 0.7)
+		clouds.Color = look.cloud:Lerp(GREY, math.max(storm * 0.7, lid * 0.45)):Lerp(DUSK, low * 0.35)
 	end
 	local terrain = workspace:FindFirstChildOfClass("Terrain")
 	if terrain then
@@ -126,18 +142,21 @@ local function paint()
 	Wind.vector = if calm then sky.wind * 0.35 else sky.wind
 
 	local share = q.particles * (if calm then 0.3 else 1) * (if Mood.covered then 0 else 1)
-	flakes.Rate = sky.snow * 170 * share
+	flakes.Rate = sky.snow * (130 + sky.snow * 620) * share
+	flakes.Size = NumberSequence.new(0.2 + sky.snow * 0.12)
 	flakes.Acceleration = sky.wind * 0.8
 	drops.Rate = sky.rain * 620 * share
 	drops.Acceleration = sky.wind * 2
 	-- Mist that takes the colour of the light around it, so lamps glow into it.
-	mist.Rate = math.max(sky.rain * 7, if place == "Neon" then 3 else 0) * share
+	-- In hard snow it is the powder the wind lifts off the road.
+	mist.Rate = math.max(sky.rain * 7, (sky.snow - 0.5) * 16, fog * 6, if place == "Neon" then 3 else 0) * share
+	mist.Acceleration = sky.wind * 0.5
 end
 
 -- Sets a place at once, for behind a curtain. After that the weather carries it along.
 function Mood.set(name: string)
 	place = name
-	Mood.sky = Weather.at(place, workspace:GetServerTimeNow())
+	Mood.sky = Weather.at(place, workspace:GetServerTimeNow(), picked())
 	Mood.eye = 0
 	paint()
 end
@@ -259,7 +278,7 @@ function Mood.init()
 		if os.clock() > next then
 			next = os.clock() + 0.1
 			Mood.covered = roofed()
-			Mood.sky = Weather.at(place, workspace:GetServerTimeNow())
+			Mood.sky = Weather.at(place, workspace:GetServerTimeNow(), picked())
 			paint()
 		end
 		weather.CFrame = CFrame.new(cf.Position + cf.LookVector * 34 + Vector3.new(0, 34, 0))

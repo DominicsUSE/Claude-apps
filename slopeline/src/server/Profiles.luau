@@ -10,9 +10,10 @@ local Players = game:GetService("Players")
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Config = require(Shared.Config)
 local Catalog = require(Shared.Catalog)
+local Weather = require(Shared.Weather)
 
 local D = Config.Data
-local VERSION = 1
+local VERSION = 2 -- 2: the wardrobe was remade; see Catalog.Renamed
 
 export type Data = {
 	v: number,
@@ -40,7 +41,13 @@ local server = if game.JobId ~= "" then game.JobId else HttpService:GenerateGUID
 local leaving: { [number]: number } = {}
 local store: DataStore? = nil
 
--- Bounds for everything a client may put in its settings.
+local skies = {}
+for _, kind in Weather.Kinds do
+	skies[kind.id] = true
+end
+
+-- Bounds for everything a client may put in its settings: the default, then the lowest and
+-- highest number, or for a word the set of words allowed.
 Profiles.Settings = {
 	ambience = { 0.7, 0, 1 },
 	effects = { 0.8, 0, 1 },
@@ -55,7 +62,17 @@ Profiles.Settings = {
 	scenery = { true },
 	graphics = { 0, 0, 5 }, -- 0 is automatic; see the client's Gfx
 	hints = { true },
+	camera = { 0, 0, 2 }, -- chase, close, wide
+	topMark = { true }, -- the fastest you have been this run, on the speedometer
+	weather = { "Live", skies },
+	steering = { "Slide", { Slide = true, Buttons = true } }, -- touch screens
+	touchScale = { 1, 0.75, 1.35 },
 } :: { [string]: { any } }
+-- Where somebody has moved their touch controls to, in design pixels from where they start.
+for _, name in { "Steer", "Jump", "Tuck", "Brake", "Tricks" } do
+	Profiles.Settings["at" .. name .. "X"] = { 0, -500, 500 }
+	Profiles.Settings["at" .. name .. "Y"] = { 0, -340, 340 }
+end
 
 -- A new save. Whatever costs nothing is owned from the start, and `seed` picks a first look.
 local function fresh(seed: number): Data
@@ -98,19 +115,23 @@ local function clean(raw: any, seed: number): Data
 	data.xp = whole(raw.xp, 0, 1e9)
 	data.tutorialDone = raw.tutorialDone == true
 	for id in if type(raw.owned) == "table" then raw.owned else {} do
-		if Catalog.Items[id] then
+		id = Catalog.current(id)
+		if id then
 			data.owned[id] = true
 		end
 	end
-	for slot, id in if type(raw.equipped) == "table" then raw.equipped else {} do
-		local item = Catalog.Items[id]
-		if item and item.slot == slot and data.owned[id] then
-			data.equipped[slot] = id
+	for _, id in if type(raw.equipped) == "table" then raw.equipped else {} do
+		id = Catalog.current(id)
+		if id and data.owned[id] then
+			data.equipped[Catalog.Items[id].slot] = id
 		end
 	end
-	for id, dye in if type(raw.dyes) == "table" then raw.dyes else {} do
-		if type(dye) == "table" then
-			Profiles.applyDye(data, id, dye[1], dye[2])
+	-- Colours are places in a list, and the list changed along with the wardrobe
+	if raw.v == VERSION then
+		for id, dye in if type(raw.dyes) == "table" then raw.dyes else {} do
+			if type(dye) == "table" then
+				Profiles.applyDye(data, id, dye[1], dye[2])
+			end
 		end
 	end
 	for id, ms in if type(raw.best) == "table" then raw.best else {} do
@@ -167,6 +188,11 @@ function Profiles.applySetting(data: Data, name: any, value: any): boolean
 			return false
 		end
 		data.settings[name] = math.clamp(math.round(value * 100) / 100, spec[2], spec[3])
+	elseif type(value) == "string" then
+		if not spec[2][value] then
+			return false
+		end
+		data.settings[name] = value
 	else
 		data.settings[name] = value
 	end

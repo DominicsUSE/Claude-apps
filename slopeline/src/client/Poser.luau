@@ -40,7 +40,7 @@ local At = Body.At
 -- nose: chest leaning toward the nose. look, dip: where the eyes point. All in degrees.
 -- L, R: from shoulder to wrist, in the chest's own space. Arms are 1.86 long.
 local STANCES: { [string]: { [string]: any } } = {
-	idle = { hip = V(0, 2.9, 0.03), yaw = 14, bow = 4, twist = 26, curl = 7, nose = 0, look = 62, dip = 4, L = V(-0.3, -1.68, -0.16), R = V(0.3, -1.68, -0.14) },
+	idle = { hip = V(0, 2.9, 0.03), yaw = 14, bow = 4, twist = 26, curl = 7, nose = 0, look = 62, dip = 4, L = V(-0.25, -1.78, -0.14), R = V(0.25, -1.78, -0.1) },
 	roll = { hip = V(-0.02, 2.5, 0.16), yaw = 28, bow = 16, twist = 42, curl = 26, nose = 3, look = 84, dip = 5, L = V(-0.86, -1.18, -0.5), R = V(0.86, -1.12, -0.34) },
 	push = { hip = V(-0.42, 2.36, -0.16), yaw = 62, bow = 18, twist = 66, curl = 34, nose = 4, look = 88, dip = 4, L = V(-0.42, -1.4, -0.3), R = V(0.42, -1.4, 0) },
 	tuck = { hip = V(0.12, 1.86, 0.34), yaw = 54, bow = 44, twist = 74, curl = 72, nose = 6, look = 90, dip = 0, L = V(0.36, -1.5, 0.46), R = V(-0.36, -1.44, 0.5) },
@@ -53,6 +53,42 @@ local STANCES: { [string]: { [string]: any } } = {
 }
 local NUMBERS = { "yaw", "bow", "twist", "curl", "nose", "look", "dip" }
 local SPOTS = { "hip", "L", "R" }
+
+
+-- How somebody rides: what their style adds to each stance above. `stand`: feet nearer together
+-- or further apart. `toe`: front foot turned further toward the nose, in degrees. `sway`: weight
+-- rolled from rail to rail on the straights.
+local STYLES: { [string]: { [string]: any } } = {
+	Easy = {
+		stand = 0.96, toe = 0, sway = 0.03,
+		roll = { hip = V(0, 0.1, -0.03), curl = -5, L = V(0.26, -0.26, 0.1), R = V(-0.22, -0.24, 0.12) },
+		air = { L = V(0.2, -0.3, 0), R = V(-0.1, -0.36, 0) },
+	},
+	Low = {
+		stand = 1.1, toe = 8, sway = 0,
+		idle = { hip = V(0, -0.1, 0.04), curl = 6 },
+		roll = { hip = V(-0.06, -0.36, 0.12), bow = 9, twist = 6, curl = 13, L = V(0.34, 0.22, -0.34), R = V(-0.3, 0.16, -0.42) },
+		push = { hip = V(0, -0.1, 0), curl = 8 },
+		tuck = { hip = V(0, -0.1, 0.04), curl = 4 },
+		air = { hip = V(0, -0.14, 0.06), curl = 8, R = V(0, -0.3, -0.1) },
+	},
+	Surf = {
+		stand = 1.05, toe = -6, sway = 0.1,
+		idle = { hip = V(0.05, -0.03, 0), nose = -3 },
+		roll = { hip = V(0.1, -0.12, 0.05), yaw = -10, twist = -8, nose = -7, curl = -6, L = V(-0.62, 0.62, 0.1), R = V(0.56, 0.5, 0.3) },
+		brake = { L = V(-0.1, 0.4, 0), R = V(0.1, 0.4, 0) },
+		air = { nose = -6, L = V(-0.1, 0.6, 0), R = V(0.1, 0.5, 0.1) },
+		cheer = { nose = -5, L = V(-0.5, -0.3, 0) },
+	},
+	Square = {
+		stand = 0.9, toe = 26, sway = 0.02,
+		idle = { yaw = 16, twist = 16 },
+		roll = { hip = V(-0.06, 0.02, -0.06), yaw = 24, twist = 26, curl = 3, L = V(0.12, 0.2, -0.16), R = V(-0.1, 0.2, -0.36) },
+		tuck = { yaw = 8, twist = 6 },
+		air = { yaw = 18, twist = 24, L = V(0.24, -0.1, -0.2), R = V(-0.2, -0.16, -0.3) },
+	},
+}
+local NOTHING = {}
 
 local rigs: { [Player]: any } = {}
 
@@ -72,6 +108,12 @@ function Poser.rig(model: Model, board: Model?): any?
 	for k, value in STANCES.idle do
 		rig.v[k] = value
 	end
+	local function dressed()
+		local worn = Catalog.unpack(model:GetAttribute("Wear") or "")
+		rig.style = STYLES[(Catalog.worn(worn, "Stance") :: any).style] or STYLES.Easy
+	end
+	dressed()
+	model:GetAttributeChangedSignal("Wear"):Connect(dressed) -- goes with the model
 	rig.foot = { L = CFrame.new(-0.95, DECK, 0), R = CFrame.new(0.95, DECK, 0) }
 	if board then
 		local root = board:FindFirstChild("Root")
@@ -181,12 +223,14 @@ function Poser.pose(rig: any, stance: string, steer: number, trick: string?, x: 
 	end
 	rig.land *= math.exp(-5.5 * dt)
 
+	local style = rig.style
+	local more = style[stance] or NOTHING
 	local rate = 1 - math.exp(-(if stance == "bail" then 9 elseif stance == "air" then 14 else 9) * dt)
 	for _, k in NUMBERS do
-		v[k] += (want[k] - v[k]) * rate
+		v[k] += (want[k] + (more[k] or 0) - v[k]) * rate
 	end
 	for _, k in SPOTS do
-		v[k] = v[k]:Lerp(want[k], rate)
+		v[k] = v[k]:Lerp(want[k] + (more[k] or Vector3.zero), rate)
 	end
 	rig.steer += (steer - rig.steer) * (1 - math.exp(-8 * dt))
 	local fast = math.clamp(speed / 90, 0, 1)
@@ -224,6 +268,13 @@ function Poser.pose(rig: any, stance: string, steer: number, trick: string?, x: 
 		local hold = (if stance == "tuck" then 0.02 else 0.1) * fast
 		L += V(0, hold * math.noise(t * 3.4, 4), hold * math.noise(t * 2.6, 6))
 		R += V(0, hold * math.noise(t * 3.1, 7), hold * math.noise(t * 2.9, 8))
+		-- Rolling the weight from rail to rail while nothing else is asked of it
+		if stance == "roll" then
+			local roll = sin(t * 1.5) * style.sway * (1 - math.min(math.abs(steer) * 2, 1))
+			hip += V(roll * 0.4, -math.abs(roll) * 0.4, roll)
+			nose += roll * 30
+			curl -= roll * 40
+		end
 	end
 
 	-- Turning: lower, shoulders first, the inside hand reaching for the road
@@ -276,8 +327,8 @@ function Poser.pose(rig: any, stance: string, steer: number, trick: string?, x: 
 	end
 
 	-- Feet
-	local on = rig.feet
-	local lf = CFrame.new(-on, DECK + lift, 0.02) * A(0, rad(24), 0)
+	local on = rig.feet * style.stand
+	local lf = CFrame.new(-on, DECK + lift, 0.02) * A(0, rad(24 + style.toe), 0)
 	local rf = CFrame.new(on, DECK + lift, 0.02) * A(0, rad(5), 0)
 	if stance == "show" or stance == "sit" then
 		lf = CFrame.new(-0.42, DECK, 0.02) * A(0, rad(20), 0)
@@ -394,7 +445,7 @@ function Poser.pose(rig: any, stance: string, steer: number, trick: string?, x: 
 		local name = if side < 0 then "Left" else "Right"
 		local shoulder = waist + chest * (At[name .. "Shoulder"] - At.Waist)
 		local target = shoulder + chest * hand
-		local pole = chest * V(side * 0.7, -0.35, 0.75)
+		local pole = chest * (if stance == "idle" or stance == "show" then V(side * 0.3, -0.2, 1) else V(side * 0.7, -0.35, 0.75)) -- hanging arms bend back, not out
 		if stance == "cheer" then
 			pole = chest * V(side, -0.1, 0.15)
 		elseif stance == "tuck" then
@@ -437,6 +488,7 @@ function Poser.pose(rig: any, stance: string, steer: number, trick: string?, x: 
 	---- the face
 	local dress = Wardrobe.of(rig.model)
 	if dress then
+		Wardrobe.bend(dress)
 		local mood = rig.mood or (if stance == "bail" then "strain" elseif stance == "cheer" then "joy" elseif stance == "idle" or stance == "show" or stance == "sit" then "easy" elseif rig.land > 0.55 then "strain" else "set")
 		Wardrobe.face(dress, mood, speed, dt, t)
 	end
@@ -487,6 +539,9 @@ local function step(dt: number)
 		elseif character and State.scene ~= "ride" then
 			-- On foot Roblox's own walk cycle has the joints; the face is still ours.
 			local dress = Wardrobe.of(character)
+			if dress then
+				Wardrobe.bend(dress)
+			end
 			if dress and dress.level == 0 and root then
 				Wardrobe.face(dress, "easy", root.AssemblyLinearVelocity.Magnitude, dt, t)
 			end

@@ -1,5 +1,5 @@
 -- Two real clients against the real server: menu, lobby, race, results,
--- garage, goals, settings, quitting mid-run, and a save that never loads.
+-- wardrobe, goals, settings, quitting mid-run, and a save that never loads.
 local process = require("@lune/process")
 local G = require("./session")
 local Mock = G.Mock
@@ -21,16 +21,16 @@ check(ok and #Mock.errors == 0, "summit is ready")
 errors("boot")
 local a = G.join("Ada", 101)
 local b = G.join("Bo", 202)
-check(G.waitFor("menu", function() return G.button(a, "Drop in") ~= nil and G.button(b, "Drop in") ~= nil or #Mock.errors > 0 end, 20), "both clients reach the menu")
+check(G.waitFor("menu", function() return G.button(a, "PLAY") ~= nil and G.button(b, "PLAY") ~= nil or #Mock.errors > 0 end, 20), "both clients reach the menu")
 errors("client start")
 check(G.waitFor("courses", function() return RS:GetAttribute("Ready_Neon") end, 200), "all three courses are built")
 errors("course build")
 
 G.autopilot(a, { tricks = true, lat = -6 })
 G.autopilot(b, { lat = 8 })
-G.click(a, "Drop in")
-check(G.says(a, "Pick a descent"), "course select opens")
-errors("course select")
+G.click(a, "PLAY")
+check(G.button(a, "Find a race") ~= nil and G.button(a, "CourseNeon") ~= nil, "the play page opens")
+errors("play page")
 local course = process.args[1] or "Neon"
 a.nav("play", course, "Race")
 b.nav("play", course, "Race")
@@ -48,7 +48,7 @@ errors("first seconds")
 a.mod("State").fire("Pause")
 Mock.run(0.4, 1 / 60)
 check(G.says(a, "The clock is still running."), "pause says the race goes on")
-G.click(a, "Keep riding")
+G.click(a, "Resume")
 check(a.mod("Ride").phase == "live" and a.mod("Input").enabled, "resume gives control back")
 errors("pause")
 local done = G.waitFor("results", function() return (a.mod("State").scene == "results" and b.mod("State").scene == "results") or #Mock.errors > 0 end, 320)
@@ -58,15 +58,15 @@ local ra, rb = a.mod("State"), b.mod("State")
 print("  profile", a.name, ra.profile.bolts, "bolts", ra.profile.xp, "xp best", ra.profile.best[course], "|", b.name, rb.profile.bolts, rb.profile.best[course])
 check(ra.profile.best[course] and math.abs(ra.profile.best[course] / 1000 - 100) < 60, "server recorded a sane time")
 check(ra.profile.bolts > 0, "bolts were paid")
-Mock.run(3, 1 / 30)
-check(G.button(a, "Race again") ~= nil, "results offer another race")
+Mock.run(6, 1 / 30)
+check(G.button(b, "Race again") ~= nil and G.button(a, "Race again") ~= nil, "results offer another race")
 errors("results")
-G.click(a, "Back to summit")
+G.click(a, "Back to lobby")
 Mock.run(2, 1 / 30)
-check(ra.scene == "menu" and G.button(a, "Drop in") ~= nil, "back at the summit menu")
+check(ra.scene == "menu" and G.button(a, "PLAY") ~= nil, "back at the menu")
 errors("leave")
-for _, s in { "Garage", "Goals", "Times", "Settings" } do
-	G.click(a, s)
+for button, s in { CHARACTER = "Character", SKATEBOARD = "Skateboard", COURSES = "Courses", SHOP = "Shop", Goals = "Goals", Times = "Times", SETTINGS = "Settings" } do
+	G.click(a, button)
 	Mock.run(1, 1 / 30)
 	errors(s)
 	check(a.mod("UI/Router").name == s, s .. " opens")
@@ -92,7 +92,7 @@ check(not a.ask("Buy", { id = dear.id }), "cannot buy without bolts")
 check(not a.ask("Equip", { id = dear.id }), "cannot wear what you do not own")
 
 -- Nonsense from a tampered client
-for _, junk in { { "Join", 5 }, { "Join", { course = "Moon", mode = "Race" } }, { "Join", { course = "Neon", mode = {} } }, { "Trick", { ids = "x" } }, { "Trick", { ids = { "Kickflip" }, clean = true } }, { "Settings", { sensitivity = 0 / 0, hudScale = 1e9, bolts = 99 } }, { "Claim", { id = "nope" } }, { "Watch", { id = {} } }, { "Buy", nil }, { "Nope", {} }, { 7, 7 }, { "Times", { course = {} } } } do
+for _, junk in { { "Join", 5 }, { "Join", { course = "Moon", mode = "Race" } }, { "Join", { course = "Neon", mode = {} } }, { "Join", { course = "Neon", mode = "Race", weather = {} } }, { "Wear", { id = {} } }, { "Dye", { id = 4 } }, { "Trick", { ids = "x" } }, { "Trick", { ids = { "Kickflip" }, clean = true } }, { "Settings", { sensitivity = 0 / 0, hudScale = 1e9, bolts = 99 } }, { "Claim", { id = "nope" } }, { "Watch", { id = {} } }, { "Buy", nil }, { "Nope", {} }, { 7, 7 }, { "Times", { course = {} } } } do
 	local fine = pcall(a.ask, junk[1], junk[2])
 	Mock.run(0.4, 1 / 30)
 	check(fine, "junk request handled: " .. tostring(junk[1]))
@@ -122,7 +122,7 @@ errors("disconnect mid-run")
 
 Mock.storeFail = true
 local z = G.join("Cy", 303)
-check(G.waitFor("menu", function() return G.button(z, "Drop in") ~= nil end, 60), "menu still opens when saves are down")
+check(G.waitFor("menu", function() return G.button(z, "PLAY") ~= nil end, 60), "menu still opens when saves are down")
 check(z.mod("State").profile and z.mod("State").profile.notice ~= nil, "and it says progress will not be kept")
 errors("save outage")
 print(if fails == 0 then "ALL PASS" else fails .. " FAILED")

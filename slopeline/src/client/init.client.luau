@@ -16,6 +16,7 @@ local me = Players.LocalPlayer
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Net = require(Shared:WaitForChild("Net"))
 local Courses = require(Shared:WaitForChild("Courses"))
+local Rules = require(Shared:WaitForChild("Rules"))
 
 local State = require(script.State)
 local Input = require(script.Input)
@@ -26,6 +27,7 @@ local Foliage = require(script.Foliage)
 local Lamps = require(script.Lamps)
 local Ride = require(script.Ride)
 local CameraRig = require(script.CameraRig)
+local Showroom = require(script.Showroom)
 local Poser = require(script.Poser)
 local Wardrobe = require(script.Wardrobe)
 local Dynamics = require(script.Dynamics)
@@ -37,6 +39,7 @@ local UI = script.UI
 local Stage = require(UI.Stage)
 local Router = require(UI.Router)
 local Hud = require(UI.Hud)
+local Intro = require(UI.Intro)
 local Overlay = require(UI.Overlay)
 local Touch = require(UI.Touch)
 local Kit = require(UI.Kit)
@@ -84,7 +87,7 @@ local function summitButton(on: boolean)
 	if on then
 		local compact = Stage.compact
 		local w, h = if compact then 128 else 160, if compact then 48 else 58
-		summit = Kit.button(Stage.layer("hud"), 0, 0, w, h, { kind = "primary", text = "Menu", on = function()
+		summit = Kit.button(Stage.layer("hud"), 0, 0, w, h, { text = "Menu", size = if compact then 24 else 30, on = function()
 			nav.home()
 		end })
 		summit.hit.Position = UDim2.new(1, -(w + (if compact then 34 else 40)), 0, if compact then 12 else 26)
@@ -118,7 +121,10 @@ function nav.open(name: string, args: any?)
 end
 
 function nav.home()
-	if State.run then
+	if State.run and State.scene == "ride" then
+		nav.resume()
+		return
+	elseif State.run and results then
 		-- Leaving results through "Change course" and then backing out.
 		Router.show("Results", results)
 		return
@@ -133,9 +139,18 @@ function nav.walk()
 end
 
 function nav.play(course: string, mode: string)
-	local ok, err = State.ask("Join", { course = course, mode = mode })
+	local ok, err = State.ask("Join", { course = course, mode = mode, weather = State.setting("weather") })
 	if not ok then
 		Overlay.toast(err or "Could not join. Try again.", "bad")
+	end
+end
+
+-- From the pause menu. A race goes on without you, so this one lines up for the next.
+function nav.restart()
+	local run = State.run
+	if run then
+		Router.close()
+		nav.play(run.course, run.mode)
 	end
 end
 
@@ -273,6 +288,7 @@ function on.Start(run)
 	task.wait(0.15)
 	if trip == mine then
 		Overlay.curtain(false)
+		Intro.open()
 	end
 end
 
@@ -302,10 +318,10 @@ function on.Finish(e)
 	Hud.freeze(e.ms)
 	Input.enabled = false
 	Audio.fanfare(if e.field > 1 then e.place else 1)
-	if Router.name == "Pause" or Router.name == "Settings" then
+	if Router.name == "Pause" or Router.name == "Settings" or Router.name == "Controls" then
 		Router.close()
 	end
-	Hud.say("Finish", nil, Kit.Hi, 1.8)
+	Hud.say(if e.field > 1 then `{Rules.ordinal(e.place):upper()} PLACE` else "FINISH", nil, Kit.Hi, 1.8, Rules.time(e.ms))
 end
 
 function on.Results(r)
@@ -370,6 +386,7 @@ Router.init()
 Mood.init()
 Audio.init()
 Ride.init()
+Showroom.init()
 CameraRig.init()
 Wardrobe.init()
 Poser.init()
@@ -382,6 +399,7 @@ Lamps.init()
 Gfx.init()
 Fx.init()
 Hud.init()
+Intro.init()
 Overlay.init()
 Touch.init()
 
@@ -405,6 +423,12 @@ State.on("Pause", function()
 	end
 end)
 
+State.on("Camera", function()
+	if State.scene == "ride" or State.scene == "watch" then
+		Overlay.toast(`Camera: {CameraRig.cycle():lower()}`)
+	end
+end)
+
 State.on("Resize", function()
 	if State.scene == "walk" then
 		summitButton(true)
@@ -418,10 +442,10 @@ ProximityPromptService.PromptTriggered:Connect(function(prompt, player)
 	local course = prompt.Name:match("^Course_(%w+)$")
 	if course and Courses.ById[course] then
 		scene("menu")
-		Router.show("Courses", { course = course })
+		Router.show("Play", { course = course })
 	elseif prompt.Name == "Garage" then
 		scene("menu")
-		Router.show("Garage")
+		Router.show("Skateboard")
 	end
 end)
 
