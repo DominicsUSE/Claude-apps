@@ -5,6 +5,7 @@ local Shared = game:GetService("ReplicatedStorage").Shared
 local Track = require(Shared.Track)
 local Land = require(Shared.Land)
 local Terrain = require(script.Parent.Terrain)
+local Alpine = require(script.Parent.World.Alpine)
 local Arena = require(script.Parent.World.Arena)
 local Common = require(script.Parent.World.Common)
 local Horizon = require(script.Parent.World.Horizon)
@@ -52,7 +53,13 @@ function CourseWorld.build(course: any, parent: Instance)
 		function() buildSigns(course, look, folder) end,
 		function() buildZones(course, look, folder) end,
 		function() buildSupports(course, look, folder, ground) end,
-		function() scenery(course, look, folder, ground, rng) end,
+		function()
+			if course.def.theme == "Alpine" then
+				Alpine.build(course, look, folder, ground)
+			else
+				scenery(course, look, folder, ground, rng)
+			end
+		end,
 		function() landmarks(course, look, folder, ground) end,
 		function() backdrop(course, look, folder, rng) end,
 		function() buildPaint(course, look, folder) end,
