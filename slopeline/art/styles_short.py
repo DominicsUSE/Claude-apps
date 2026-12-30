@@ -3,7 +3,7 @@
 Clipped hair has no locks. `Nap` is a thin layer of even height, laid out from the hairline inward so
 that its edge is one clean line, with the strand map laid small and short along the way hair grows.
 """
-import os
+import copy, os
 import numpy as np
 from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates, maximum_filter
 from scipy.spatial import Delaunay, cKDTree
@@ -134,6 +134,34 @@ def swell(phi, el):
         most[(np.abs(np.abs(P.ravel()) - 88) < 24) & (E.ravel() < 14)] = 0  # that is the ear
         _swell["grid"] = gaussian_filter(maximum_filter(np.minimum(most, .035).reshape(P.shape), 3), 1.2, mode=("wrap", "nearest"))
     return map_coordinates(_swell["grid"], [(np.asarray(phi) + 180) / 5, (np.asarray(el) + 50) / 5], order=1, mode="nearest")
+
+
+def seen(under, swollen=True, brow=False):
+    """What presses on the hair, minding two things: under its edge there is room for the skin of every head, and
+    a cap worn backwards shows the hair above the brow through its opening."""
+    if under is None:
+        return None
+    room, bare = under.room, under.bare
+    more = (lambda p: (room(p) if callable(room) else room) + 1.6 * swell(*polar(p)[:2])) if swollen else room
+    hole = lambda p: (np.abs(p[:, 0]) < .37) & (p[:, 2] < -.22) & (p[:, 1] < 6.13)
+    look = (lambda p: hole(p) | bare(p) if bare else hole(p)) if brow else bare
+    return Fit(under.rim, more, under.spring, under.wall, under.keep, look)
+
+
+class Pressed(Style):
+    """A style that lies well under a hat. brow: it may be seen through the opening of a backwards cap."""
+    brow = False
+
+    def mesh(self, near, far, under=None, **kw):
+        return super().mesh(near, far, seen(under, brow=self.brow), **kw)
+
+
+def fits(open_, hat=None, lid=None, near=1900, far=420, bare=(4400, 900)):
+    """The same hair for every kind of hat, or what each is given of its own."""
+    hat = hat or open_
+    back = copy.copy(hat)
+    back.brow = True
+    return {"open": dict(hair=open_, budget=bare), "cap": dict(hair=hat, budget=(near, far)), "hat": dict(hair=back, budget=(near, far)), "lid": dict(hair=lid or hat, budget=(near, far))}
 
 
 class Nap:
@@ -271,8 +299,10 @@ class Nap:
     def _norm(x):
         return x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
 
+    brow = False
+
     def mesh(self, near, far, under=None):
-        return [self._level(many, under) for many in (near, far)]
+        return [self._level(many, seen(under, False, self.brow)) for many in (near, far)]
 
 
 def buzz():
@@ -286,8 +316,7 @@ def buzz():
     def tone(phi, el, into):
         fade = np.interp(height(phi, el), [.012, .022, .034], [1.3, 1.1, .96])  # skin shimmers through where it is shortest
         return fade * np.interp(into, [0, .02, .08], [1.12, 1.06, 1])
-    made = Nap(height, line, tone)
-    return {"open": dict(hair=made, budget=(1800, 300)), "cap": dict(hair=made, budget=(1100, 200)), "hat": dict(hair=made, budget=(1100, 200))}
+    return fits(Nap(height, line, tone), near=1100, far=200, bare=(1800, 300))
 
 
 # ------------------------------------------------------------------ long on top, clipped at the sides
@@ -327,7 +356,7 @@ def reaching(vol, locks):
     return vol
 
 
-class Shorn(Style):
+class Shorn(Pressed):
     """Locks over a volume that is clipped in places: there the strand map is laid as on a buzz cut."""
 
     def _dress(self, v, f, n, under):
@@ -367,8 +396,8 @@ def undercut():
     """Shaved at the sides and behind; the long top is parted on the left and thrown over to the right.
     Under a hat the top lies flat and only the longest locks come out, down the right temple."""
     edge = [(-46, 28), (-56, 41), (-75, 50), (-100, 53), (-122, 49), (-140, 45), (-160, 42), (180, 39), (150, 37), (125, 35), (105, 31), (90, 24), (76, 13), (66, 3), (58, 2), (50, 8), (0, 14), (-36, 14)]
-    nap = lambda phi, el: np.interp(el, [-45, -20, 10, 40], [.009, .012, .014, .016])
-    top = lambda: Mixed([(0, 90, .11), (-62, 68, .09), (0, 62, .125), (60, 66, .12), (-22, 42, .115), (20, 42, .12), (50, 34, .10), (64, 8, .056), (62, 18, .065), (80, 26, .078), (92, 45, .095), (180, 64, .08), (170, 48, .055), (145, 45, .07), (-150, 55, .045), (-125, 60, .055), (-100, 66, .07), (-54, 48, .06), (0, 30, .05), (30, 30, .045), (52, 14, .035)],
+    nap = lambda phi, el: np.interp(el, [-45, -20, 10, 40], [.009, .015, .016, .017])
+    top = lambda: Mixed([(0, 90, .11), (-62, 68, .09), (0, 62, .125), (60, 66, .12), (-22, 42, .115), (20, 42, .12), (50, 34, .10), (64, 8, .056), (62, 18, .065), (80, 26, .078), (92, 45, .095), (180, 64, .08), (170, 48, .048), (145, 45, .066), (-150, 55, .034), (-125, 60, .046), (-100, 66, .07), (-54, 48, .06), (0, 30, .05), (30, 30, .045), (52, 14, .035)],
                         edge, nap, over=[(-46, 14), (-110, 14), (-150, 11), (170, 8), (130, 5), (60, 5), (0, 5)], soft=.045, seed=6)
     # One fan from the front of the parting to the crown: over to the right, then back, then down behind
     fan = rows(((-44, 30, .018), (-26, 45, .155), (18, 53, .19), (57, 33, .15), (74, -8, .062)),
@@ -377,10 +406,9 @@ def undercut():
                ((-72, 53, .018), (-72, 77, .13), (110, 69, .14), (110, 46, .115), (111, 19, .070)),
                ((-84, 57, .018), (-118, 78, .105), (140, 71, .115), (132, 52, .10), (130, 25, .058)))
     behind = rows(((-84, 57, .018), (-118, 78, .105), (140, 71, .115), (132, 52, .10), (130, 25, .058)),
-                  ((-97, 58, .018), (-133, 73, .082), (166, 66, .092), (155, 49, .078), (151, 27, .046)),
-                  ((-108, 57, .018), (-141, 66, .058), (-174, 58, .066), (178, 44, .058), (174, 28, .034)),
-                  ((-115, 54, .018), (-138, 57, .045), (-157, 50, .046), (-166, 41, .036), (-169, 31, .026)),
-                  ((-118, 50, .016), (-131, 50, .026), (-142, 46, .028), (-148, 40, .026), (-151, 33, .022)))
+                  ((-97, 58, .018), (-133, 73, .078), (166, 66, .086), (155, 49, .072), (151, 27, .044)),
+                  ((-108, 57, .018), (-141, 66, .048), (-174, 58, .056), (178, 44, .046), (174, 28, .030)),
+                  ((-115, 54, .018), (-138, 57, .034), (-157, 50, .034), (-166, 41, .027), (-169, 31, .018)))
     front = rows(((-44, 30, .02), (-27, 43, .155), (16, 51, .185), (54, 35, .15), (68, 1, .060)),
                  ((-25, 29, .02), (-10, 40, .15), (22, 45, .18), (52, 28, .13), (65, -10, .046)),
                  ((0, 29, .02), (10, 37, .12), (31, 38, .145), (52, 21, .105), (62, 0, .046)),
@@ -392,14 +420,15 @@ def undercut():
     fat = dict(taper=(.45, .85, 1.05, 1.05, 1, .78, .28), bed=.34, m=9, rib=.16)
     ends = np.array([1, 1, 1, 1, .95, .8, .55])  # a lock thins out before it stops, or it looks sawn off
     p = combed(fan, 15, .185, .076 * ends, 42, jitter=.016, length=(.80, 1.06), roll=16, vary=.24, ends=(.0, 1), **fat)
-    p += combed(behind, 12, .17, .056 * ends, 45, jitter=.011, length=(.90, 1.08), roll=8, vary=.18, **fat)
+    p += combed(behind[:3], 9, .17, .056 * ends, 45, jitter=.011, length=(.90, 1.08), roll=8, vary=.18, **fat)
+    p += combed(behind[2:], 5, .14, .030 * ends, 47, jitter=.009, length=(.84, 1.04), roll=5, vary=.18, **dict(fat, bed=.5))
     p += combed(front, 8, .18, .070 * ends, 43, jitter=.014, length=(.80, 1.05), roll=14, tone=1.02, vary=.22, **fat)
     proud = [g + np.outer(np.array([0, .5, 1, 1, 1, .8]) * .024, [0, 0, 0, 1]) for g in fan[:4]]
     p += combed(proud, 5, .10, .040 * ends, 44, jitter=.014, length=(.84, 1.02), roll=10, tone=1.06, vary=.08, **dict(fat, bed=.3))
     flat = [l for l in combed(fan, 14, .185, .06, 42, length=(.5, .6), **fat) + combed(behind, 10, .17, .05, 45, length=(.9, 1), **fat)]
     out = combed(fringe, 8, .115, .038, 46, jitter=.010, length=(.84, 1.06), roll=8, vary=.2, tone=1.03, **dict(fat, taper=(.6, .9, 1.05, 1.05, 1, .8, .34)))
     make = lambda locks: Shorn(reaching(top(), locks), locks, size=SIZE, fill=.02, knit=.010)
-    return {"open": dict(hair=make(p)), "cap": dict(hair=make(flat + out), budget=(1900, 420)), "hat": dict(hair=make(flat + out), budget=(1900, 420)), "lid": dict(hair=make(flat), budget=(1500, 350))}
+    return fits(make(p), make(flat + out), make(flat))
 
 
 # ------------------------------------------------------------------ combed
@@ -408,7 +437,7 @@ class Parting:
     """A line where hair falls to either side, down to the skin. line: (phi, el) from the brow back; wide: half its
     width at the skin along it."""
 
-    def __init__(self, line, wide=(.017, .0162, .0155, .012, -.02), slope=.42):
+    def __init__(self, line, wide=(.015, .016, .0155, .005, -.012, -.02), slope=.42):
         d = spline(dirs(*np.array(line, float).T), 160)
         self.wide, self.slope, self.tree = np.interp(np.linspace(0, 1, 160), np.linspace(0, 1, len(wide)), wide), slope, cKDTree(d / np.linalg.norm(d, axis=1, keepdims=True))
 
@@ -452,4 +481,4 @@ def sidepart():
     # Out of place: one lock that fell on the brow with a thin one beside it, and one that will not lie down at the crown
     for path, wide in [(((-6, 38, .105), (3, 37, .125), (9, 31, .095), (13, 24, .040), (15, 18, .016)), .05), (((5, 40, .125), (13, 37, .135), (17, 30, .085), (19, 25, .035)), .035), (((-140, 80, .085), (-170, 73, .100), (178, 64, .104), (172, 55, .100)), .045)]:
         p.append(lock(spline(guide(*path)[:, :3], 9), wide, .026, taper=(.4, .9, 1, .9, .7, .32), bed=.2, rib=.1, tone=1.05))
-    return Style(reaching(vol, p), p, size=SIZE, fill=.014, cut=Parting([(-26, 25), (-27, 33), (-30, 46), (-38, 60), (-58, 72), (-100, 79)]))
+    return fits(Pressed(reaching(vol, p), p, size=SIZE, fill=.014, cut=Parting([(-26, 25), (-27, 33), (-30, 46), (-38, 60), (-58, 72), (-100, 79)])))
