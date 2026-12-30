@@ -90,7 +90,15 @@ def fin(kit, **kw):
     F = g.form()
     head = [q for q in F.f if F.w[list(q)].mean(0)[h.BONES.index("Head")] > 0.3]
     tri = np.array([(q[0], q[1], q[2]) for q in head] + [(q[0], q[2], q[3]) for q in head if len(q) > 3])
-    return finish(kit, [(F.v, tri)], **kw)
+    finish(kit, [(F.v, tri)], **kw)
+    for p in kit:  # a part may bring its own light version, for when it is seen from afar
+        if hasattr(p, "light"):
+            v, f, n, tone = p.light
+            w = np.zeros((len(v), len(h.BONES)))
+            w[:, h.BONES.index("Head")] = 1
+            tone = tone * mk.shade(v, n, [(v, f), (F.v, tri)], 12, .35, .5, .012)
+            p.levels[1] = (v, f, n, np.repeat(tone[:, None], 3, 1), w)
+    return kit
 
 
 def show_head(name, kit, level=0, dyes=None, extra=(), lower=5.0, hair=True, prefix="gear", near=False, when=None):
@@ -128,163 +136,344 @@ def wave(phi, *terms):
     return sum(a * np.cos(phi * k + s) for k, a, s in terms)
 
 
-def rows(rings, tones, near, far, kit, role="main", mat="Fabric", caps=(False, False), **kw):
-    v, f = loft(rings, True, caps)
-    t = np.concatenate([np.broadcast_to(np.asarray(x, float), (len(rings[0]),)) for x in tones] + [np.asarray(tones[0 if not k else -1]).reshape(-1)[:1] for k, on_ in enumerate(caps) if on_])
-    return kit.add(v, f, "Head", role, mat, near, far, tone=t, **kw)
+ALL_OF = 10 ** 6  # triangles: drawn at its final count, never thinned
+
+
+def grid(P, columns, rows_, closed=False, e=.004):
+    """A mesh over a surface P(a, t), with the normals of the surface and not of the triangles.
+    rows_: for each row, a value of t for every column."""
+    a, t = np.asarray(columns, float), np.asarray(rows_, float)
+    a = np.broadcast_to(a, t.shape)
+    v = P(a, t)
+    n = np.cross(P(a, t + e) - P(a, t - e), P(a + e, t) - P(a - e, t))
+    n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
+    m, k = t.shape
+    i, j = np.meshgrid(np.arange(m - 1), np.arange(k if closed else k - 1), indexing="ij")
+    p, q, r, s = i * k + j, i * k + (j + 1) % k, (i + 1) * k + (j + 1) % k, (i + 1) * k + j
+    f = np.concatenate([np.stack([p, q, r], -1).reshape(-1, 3), np.stack([p, r, s], -1).reshape(-1, 3)])
+    v, n = v.reshape(-1, 3), n.reshape(-1, 3)
+    if (n * (v - AT)).sum() < 0:
+        n = -n
+    return v, facing(v, f, n), n
+
+
+def facing(v, f, n):
+    """The triangles, turned to the side the normals are on."""
+    way = np.einsum("ij,ij->i", np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), n[f].sum(1))
+    return f if way.sum() > 0 else f[:, ::-1]
+
+
+def swept(line, out, side, section, caps=False):
+    """A section carried along a line. section: (along side, along out) for every point of it."""
+    rings = [np.asarray(line) + np.asarray(side) * a + np.asarray(out) * b for a, b in section]
+    v, f = loft(rings, False)
+    if caps:
+        k, m = len(line), len(rings)
+        f = np.r_[f, [(0, i * k, (i + 1) * k) for i in range(1, m - 1)], [(k - 1, (i + 1) * k + k - 1, i * k + k - 1) for i in range(1, m - 1)]]
+    n = mk.normals(v, f)
+    if (n[:len(rings[0])] * out).sum() + (n[len(rings[0]):2 * len(rings[0])] * out).sum() < 0:
+        f, n = f[:, ::-1], -n
+    return v, f, n
+
+
+def unit(v):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+
+
+THREAD = .62  # how dark a line of stitching is on its cloth
+
+
+def threads(kit, lines, role="main", width=.007, far=0):
+    """Lines of stitching. lines: (points, normals), lifted clear of the cloth."""
+    m = [ribbon(np.asarray(p) + np.asarray(n) * .0045, n, width) for p, n in lines]
+    kit.add(*cat(*m), "Head", role, "Fabric", ALL_OF, far, tone=np.full(sum(len(x[0]) for x in m), THREAD))
 
 
 def Beanie():
+    """Rib knit. Every rib is two faces with a rounded back drawn by their normals and a sharp valley
+    between it and the next; towards the crown every second valley closes, the way ribs are taken in."""
     kit = Kit()
-    ribs = 27
-    n = ribs * 2
-    a = np.arange(n) / n * 2 * np.pi
-    peak = np.arange(n) % 2 == 0
-    rib = np.where(peak, 0.011, -0.007)
-    knit = np.where(peak, 1.0, 0.6)
-    slack = lambda th: 0.5 - 0.5 * np.cos(np.clip(th / (np.pi / 2), 0, 1) * np.pi)
-    back = 0.5 - 0.5 * np.cos(a)
-    rings, tones = [], []
-    # Folded cuff: from inside the edge, round it, up the outside and back in at the top
-    drop_ = -0.05 - 0.01 * np.sin(a) ** 2 + wave(a, (2, 0.006, 1), (3, 0.005, 2))
-    for th, off, tn in ((0.05, 0.026, 0.45), (-0.012, 0.03, 0.6), (-0.02, 0.066, 0.95), (0.12, 0.083, 1), (0.27, 0.085, 1), (0.355, 0.078, 0.95), (0.35, 0.05, 0.55)):
-        rings.append(on(a, th + drop_, off + rib * (off > 0.04) * 1.15))
-        tones.append(tn * knit)
-    # Crown: more cloth than head, so it stands up and sinks a little to the back
-    for k, th in enumerate((0.36, 0.52, 0.72, 0.94, 1.15, 1.33, 1.46)):
-        s = slack(th)
-        off = 0.058 + 0.018 * np.sin(np.clip((th - 0.34) / 0.5, 0, 1) * np.pi) + 0.085 * s + 0.03 * s * back
-        off = off + wave(a, (2, 0.012, 0.6 + k * 0.5), (3, 0.010, 2.0 - k * 0.35), (5, 0.005, k * 0.9)) * np.sin(np.clip(th / 1.5, 0, 1) * np.pi)
-        p = on(a, th, off + rib * np.clip(1.2 - s, 0.35, 1))
-        p = p + np.array([0, -0.012, 0.045]) * s
-        rings.append(p)
-        tones.append(knit * (0.94 if k else 0.7) + (0.12 * s))
-    top = rings[-1].mean(0)
-    rings.append(top + (rings[-1] - top) * 0.35 - UP * 0.008)
-    tones.append(0.8 * knit)
-    rows(rings, tones, 1700, 230, kit, caps=(False, True))
-    # Woven tab, folded over the cuff
-    phi = 0.62
-    q = np.stack([on(np.full(2, phi + d), np.array([0.06, 0.2]) - 0.03, 0.104) for d in (-0.075, 0.075)])
-    out = way(phi, 0.1)
-    mid = q.reshape(-1, 3).mean(0)
-    side_ = (q[1] - q[0]).mean(0)
-    up_ = (q[:, 1] - q[:, 0]).mean(0)
-    line = [mid - up_ * 0.5, mid - up_ * 0.42 + out * 0.004, mid + up_ * 0.42 + out * 0.004, mid + up_ * 0.5]
-    v, f = band(np.array(line), out, np.linalg.norm(side_), 0.012, [(-1, -1), (-1, 1), (1, 1), (1, -1)])
-    v, f, m = flat(v, f, 50)
-    kit.add(v, f, "Head", "second", "Fabric", 60, 0, n=m)
+    ribs = 26
+    a = (np.arange(ribs)[:, None] + np.array([0, .5, 1])).ravel() / ribs * 2 * np.pi  # valley, back, valley
+    crest = np.tile([0.0, 1, 0], ribs)
+    lean = np.tile([-1.0, 0, 1], ribs)
+    odd = np.repeat(np.arange(ribs) % 2, 3)
+    shut = np.where((odd == 0) & (lean == 1) | (odd == 1) & (lean == -1), 1.0, 0.0)  # valleys that close
+
+    def wool(a, crest, shut, th, off, deep, close):
+        c = np.cos(th)
+        d = deep * np.clip(c * 1.7, .2, 1)
+        return on(a, th, off - d * (1 - crest) * (1 - shut * close) + d * .25)
+    uneven = lambda a, k: wave(a, (2, .010, 1.0 + k), (3, .008, 2.2 - k), (5, .004, 3 * k))
+    # Cuff: up the inside, round the edge, up the outside and rolled in again at the top. (up, out, tone)
+    cuff = [(.07, .012, .45), (-.03, .016, .55), (-.068, .040, .8), (-.03, .074, .97), (.10, .088, 1), (.26, .086, 1), (.375, .072, .95), (.405, .046, .7), (.36, .030, .4)]
+
+    def turned(a, crest, shut, up, out):
+        fold = (up > .2) * wave(a, (2, .022, .4), (3, .016, 2.0)) + (up < 0) * wave(a, (2, .008, 1), (3, .006, 2)) - .012 * np.sin(a) ** 2 * (up < 0)
+        return wool(a, crest, shut, up + fold, out + (out > .06) * wave(a, (1, .004, 2), (4, .005, 1)), .019 if out > .035 else .004, 0)
+    # Crown: more cloth than head. It stands up a little, falls to the back and folds over itself there
+    crown = [.355, .47, .60, .72, .83, .95, 1.09, 1.23, 1.37, 1.49]
+
+    def fallen(a, crest, shut, th):
+        rear = .5 - .5 * np.cos(a)
+        s = .5 - .5 * np.cos(np.clip(th / (np.pi / 2), 0, 1) * np.pi)
+        off = .040 + .030 * np.sin(np.clip((th - .33) / .8, 0, 1) * np.pi) + .070 * s + uneven(a, th) * np.sin(np.clip((th - .3) / 1.2, 0, 1) * np.pi)
+        g = lambda at, wide: np.exp(-((th - at) / wide) ** 2)
+        over = np.exp(-(np.angle(np.exp(1j * (a - np.pi * 1.06))) / 1.15) ** 2)
+        off = off + over * (.050 * g(.70 + .05 * np.sin(a * 2), .17) - .034 * g(1.0 + .06 * np.sin(a * 2 + 1), .10) + .02 * g(1.25, .15))
+        side = np.exp(-(np.angle(np.exp(1j * (a - 1.5))) / .55) ** 2)
+        off = off + side * (.016 * g(.62, .10) - .018 * g(.80, .08))
+        p = wool(a, crest, shut, th, off, .018, np.clip((th - .95) / .25, 0, 1))
+        return p + (UP * -.012 - FORE * .052) * s[..., None] if np.ndim(s) else p + (UP * -.012 - FORE * .052) * s
+
+    def knit(a, crest, shut, lean, cuff, crown):
+        """Rings of a tube with this many columns, as (points, normals, tones)."""
+        out = []
+        for rings in ([(turned(a, crest, shut, u, o), t, 0) for u, o, t in cuff], [(fallen(a, crest, shut, th), .62 if k == 0 else 1, th) for k, th in enumerate(crown)]):
+            p = np.stack([r[0] for r in rings])
+            smooth_ = np.stack([np.stack([np.convolve(np.r_[q[-6:], q, q[:6]], np.ones(7) / 7, "same")[6:-6] for q in ring.T], 1) for ring in p])
+            du = np.gradient(smooth_, axis=0)
+            da = np.roll(smooth_, -3, 1) - np.roll(smooth_, 3, 1)
+            n = unit(np.cross(da, du))
+            if len(crown) and (n[2:-2] * (p[2:-2] - AT)).sum() < 0:
+                n = -n
+            tilt = np.stack([lean * (1 - shut * np.clip((r[2] - .95) / .25, 0, 1)) for r in rings])
+            n = unit(n + unit(da) * tilt[..., None] * 1.05)
+            t = np.stack([r[1] * (1 - .42 * (1 - crest) * (1 - shut * np.clip((r[2] - .95) / .25, 0, 1))) for r in rings])
+            out.append((p, n, t))
+        return out
+
+    def tube(p, n, t, pairs):
+        """pairs: which columns stand side by side; two valleys on one spot are not joined."""
+        m, k, _ = p.shape
+        f = []
+        for i in range(m - 1):
+            for x, y in pairs:
+                f += [(i * k + x, i * k + y, (i + 1) * k + y), (i * k + x, (i + 1) * k + y, (i + 1) * k + x)]
+        v, n = p.reshape(-1, 3), n.reshape(-1, 3)
+        return v, facing(v, np.array(f), n), n, t.ravel()
+
+    def body(a, crest, shut, lean, pairs, cuff, crown):
+        parts = []
+        for k, (p, n, t) in enumerate(knit(a, crest, shut, lean, cuff, crown)):
+            v, f, n, t = tube(p, n, t, pairs)
+            if k:  # drawn together at the top, a little sunk
+                last = np.arange(len(v) - len(a), len(v))
+                mid = v[last].mean(0) - UP * .006
+                f = np.r_[f, facing(np.r_[v, [mid]], np.array([(last[x], last[y], len(v)) for x, y in pairs]), np.r_[n, [UP]])]
+                v, n, t = np.r_[v, [mid]], np.r_[n, [UP]], np.r_[t, .55]
+            parts.append((v, f, n, t))
+        k = len(parts[0][0])
+        return np.r_[parts[0][0], parts[1][0]], np.r_[parts[0][1], parts[1][1] + k], np.r_[parts[0][2], parts[1][2]], np.r_[parts[0][3], parts[1][3]]
+    near = [(3 * i + j, 3 * i + j + 1) for i in range(ribs) for j in (0, 1)]
+    v, f, n, t = body(a, crest, shut, lean, near, cuff, crown)
+    p = kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 0, tone=t, n=n)
+    m = 20
+    b = np.arange(m) / m * 2 * np.pi
+    p.light = body(b, np.full(m, .6), np.zeros(m), np.zeros(m), [(i, (i + 1) % m) for i in range(m)], [cuff[k] for k in (1, 3, 5, 7)], [crown[k] for k in (0, 2, 4, 6, 8)])
+
+    # Woven label, sewn to the cuff across one rib: it lies on the backs and dips into the valleys
+    c_, w, h_, pitch = 2.5 / ribs * 2 * np.pi, .36, .16, 2 * np.pi / ribs
+    x, y = np.meshgrid(np.array([-1, -.92, -pitch / w, -pitch / w / 2, 0, pitch / w / 2, pitch / w, .92, 1]), np.array([-1, -.88, 0, .88, 1]))
+    rim_ = (np.abs(x) == 1) | (np.abs(y) == 1)
+
+    def lay(x, y, o):
+        q = c_ + x * w / 2
+        rib = np.abs(np.asarray(x) * w / 2 / pitch)
+        low = 1 - np.abs(1 - 2 * np.abs(rib - np.round(rib)))  # 0 on a back, 1 in a valley
+        return on(q, .185 + y * h_ / 2, .0905 + o - .010 * low ** 1.5 + wave(q, (1, .004, 2), (4, .005, 1)))
+    p = lay(x, y, np.where(rim_, -.0005, .0045))
+    v, f = loft(list(p), False)
+    n = mk.normals(v, f)
+    if (n @ way(c_, .1)).sum() < 0:
+        f, n = f[:, ::-1], -n
+    kit.add(v, f, "Head", "second", "Fabric", ALL_OF, 0, n=n, tone=np.where(rim_, .75, 1).ravel())
+    s = np.array([-.84, -pitch / w, 0, pitch / w, .84])
+    q = [lay(s, np.full(5, k), .0045) for k in (-.72, .72)] + [lay(np.full(3, k), np.linspace(-.72, .72, 3), .0045) for k in (-.84, .84)]
+    threads(kit, [(l, np.broadcast_to(way(c_, .1), l.shape)) for l in q], "second", .005)
     return kit
 
 
 def cap(turn=0.0):
-    """Six-panel cap. turn: where the peak points."""
+    """Six-panel cap. turn: where the peak points. a: the way round it, 0 at the peak; t: up from the hem."""
     kit = Kit()
-    n, m = 96, 26
-    a = np.arange(n) / n * 2 * np.pi
-    b = a - turn  # 0 at the peak
-    seam = np.abs(((b / (2 * np.pi) * 6) % 1) - 0)
-    seam = np.minimum(seam, 1 - seam) * 6  # in columns-ish units: 0 on a seam
-    front = np.clip((np.cos(b) - 0.2) / 0.8, 0, 1)
-    stiff = np.where(turn == 0, 1.0, 0.75)
-    rings, tones = [], []
-    ths = np.r_[-0.015, 0.03, np.linspace(0.08, 1.5, m)]
-    for th in ths:
-        s = np.clip(th / 1.5, 0, 1)
-        off = 0.052 + 0.035 * np.sin(s * np.pi) + 0.05 * s + stiff * front * 0.05 * np.sin(np.clip(s * 1.25, 0, 1) * np.pi)
-        off = off + 0.007 * np.clip(seam, 0, 0.6) / 0.6 * np.cos(s * np.pi / 2) ** 0.5
-        off = off + (1 - front) * wave(a, (2, 0.006, s * 3), (3, 0.005, 2 + s * 4)) * np.sin(s * np.pi)
-        rings.append(on(a, th, off))
-        tones.append(np.where(seam < 0.12, 0.8, 1.0) * np.ones(n))
-    v, f = loft(rings, True, (False, True))
-    tone = np.r_[np.concatenate(tones), 1]
-    nrm = mk.normals(v, f)
-    # The gap over the strap at the back
-    bb = np.r_[np.tile(b, len(ths)), 0]
-    tt = np.r_[np.repeat(ths, n), 1.5]
-    away = np.angle(np.exp(1j * (bb - np.pi)))
-    hole = lambda grow: np.maximum(np.hypot(away / (0.46 + grow), np.clip(tt - 0.13, 0, 9) / (0.27 + grow)) - 1, -(tt - 0.13) * 9)
-    s = np.minimum(1e9, hole(0))
-    v2, f2, n2 = trim((v, f, nrm), -s)
-    t2 = tone[cKDTree(v).query(v2)[1]]
-    kit.add(v2, f2, "Head", "main", "Fabric", 720, 130, tone=t2, n=n2, hem=dict(thick=0.016, deep=0.05))
-    # Peak
-    U = 17
-    u = np.linspace(-1, 1, U)
-    wide = 58 * D
-    ahead = np.cos(turn) * np.array([0, 0, -1.0]) + np.sin(turn) * LEFT
-    ahead = ahead + np.array([0, -0.16 if turn == 0 else -0.42, 0])
-    ahead /= np.linalg.norm(ahead)
-    root = on(u * wide + turn, 0.03, 0.05)
-    ext = 0.385 * np.clip(1 - np.abs(u) ** 2.4, 0, 1) ** 0.62
-    vs = np.linspace(0, 1, 7)
-    x = root[:, 0:1]
-    top_ = np.stack([root + ahead * (ext * t)[:, None] + np.array([0, -1.0, 0]) * (0.085 * (np.abs(u) ** 1.7) * t + 0.012 * t ** 2)[:, None] + np.array([1.0, 0, 0]) * x * 0.10 * t for t in vs])
-    lipd = np.array([0, -0.02, 0])
+    back = turn != 0
+    W, H = .43, .43  # the opening behind: half its width and its height, as angles
 
-    def sheet_(p, down_):
-        w = p.shape[0]
-        fs = []
-        for i in range(w - 1):
-            for j in range(U - 1):
-                q0, q1, q2, q3 = i * U + j, i * U + j + 1, (i + 1) * U + j + 1, (i + 1) * U + j
-                fs += [(q0, q1, q2), (q0, q2, q3)]
-        fs = np.array(fs)
-        v_ = p.reshape(-1, 3)
-        if (mk.normals(v_, fs)[:, 1].mean() > 0) == down_:
-            fs = fs[:, ::-1]
-        return v_, fs
-    v1, f1 = sheet_(top_, False)
-    kit.add(v1, f1, "Head", "main", "Fabric", 150, 40)
-    v1, f1 = sheet_(top_ + lipd, True)
-    kit.add(v1, f1, "Head", "main", "Fabric", 100, 30, tone=np.full(len(v1), 0.82))
-    rim_ = top_[-1]
-    e = loft([rim_, rim_ + ahead * 0.007 + lipd * 0.5, rim_ + lipd], False)
-    nn = mk.normals(*e)
-    if (nn @ ahead).mean() < 0:
-        e = (e[0], e[1][:, ::-1])
-    kit.add(*e, "Head", "main", "Fabric", 70, 0, tone=np.full(len(e[0]), 0.9))
-    rows_ = []
-    for t in (0.34, 0.5, 0.66, 0.82, 0.94):
-        i = t * 6
-        k = int(i)
-        line = top_[k] * (1 - i + k) + top_[min(k + 1, 6)] * (i - k)
-        rows_.append(ribbon(line[2:-2] if t < 0.9 else line[1:-1], (0, 1, 0), 0.006, 0.0045))
-    kit.add(*cat(*rows_), "Head", "main", "Fabric", 150, 0, tone=np.full(sum(len(r[0]) for r in rows_), 0.66))
-    # Double stitching beside the panel seams, button, eyelets
+    def P(a, t, off=0.0):
+        """The cloth. The two front panels are stiffened and stand up square, the rest follows the head."""
+        a, t = np.broadcast_arrays(np.asarray(a, float), np.asarray(t, float))
+        d = way(a + turn, t)
+        r = radius(d.reshape(-1, 3)).reshape(a.shape)
+        foot = radius(way(a + turn, np.zeros_like(a)).reshape(-1, 3)).reshape(a.shape) + .05
+        fore = np.clip((np.cos(a) - .15) / .7, 0, 1)
+        fore = fore * fore * (3 - 2 * fore)
+        k = 2.3 + .3 * fore - .12 * np.clip(-np.cos(a), 0, 1)
+        top = .522
+        c, s = np.maximum(np.cos(t), 1e-6), np.maximum(np.sin(t), 0)
+        form = ((c / foot) ** k + (s / top) ** k) ** (-1 / k)
+        form = np.where(t <= 0, foot / np.maximum(c, .2), form)
+        u = np.clip(t / 1.5, 0, 1)
+        form = form + fore * .022 * np.sin(np.clip(u * 1.7, 0, 1) * np.pi)
+        lie = (1 - fore) * np.sin(u * np.pi) * (.006 * np.cos(2 * a + 1 + 4 * u) + .006 * np.cos(3 * a + 2 - 5 * u) + .004 * np.cos(7 * a - 3 * u))
+        r = np.maximum(form + lie, r + .04)
+        # Panels are drawn in where they are sewn together
+        away = np.abs((a / (np.pi / 3) + .5) % 1 - .5) * np.pi / 3 * np.maximum(c, .05) * r
+        r = r - .008 * np.exp(-(away / .014) ** 2) * np.clip((1.5 - t) * 3, 0, 1)
+        return AT + d * (r + off)[..., None]
+
+    def N(a, t, e=.012):
+        a, t = np.broadcast_arrays(np.asarray(a, float), np.asarray(t, float))
+        n = unit(np.cross(P(a, t + e) - P(a, t - e), P(a + e, t) - P(a - e, t)))
+        return n * np.sign((n * way(a + turn, t)).sum(-1, keepdims=True))
+
+    arch = lambda d: H * np.clip(1 - np.abs(np.clip(d / W, -1, 1)) ** 2.3, 0, 1) ** (1 / 2.3)
+    foot_ = -.022
+    # Columns: one in every seam, one under each line of thread beside it, the arch evenly round
+    seam, beside, cols = np.pi / 3, .045, []
+    for k in range(-2, 3):
+        cols += [k * seam - beside, k * seam, k * seam + beside]
+    for k in (-2, -1, 0, 1):
+        cols += [k * seam + seam * x for x in ((.24, .5, .76) if k in (-1, 0) else (.27, .5, .73))]
+    side = W * np.array([1, .96, .82, .6, .34, .1, 0])
+    cols += [s * (np.pi - d) for s in (-1, 1) for d in side if s > 0 or d] + [s * (2 * seam + x) for s in (-1, 1) for x in (.25, .43)]
+    cols = np.array(sorted(cols))
+    low = np.where(np.pi - np.abs(cols) < W, np.maximum(arch(np.pi - np.abs(cols)), foot_), foot_)
+    steps = np.array([0, .10, .23, .37, .51, .65, .79, .91, 1])
+    ts = low + (1.47 - low) * steps[:, None]
+    v, f, n = grid(P, cols, ts, True)
+    n = N(np.broadcast_to(cols, ts.shape), ts).reshape(-1, 3)
+    away = np.abs((cols / seam + .5) % 1 - .5) * seam
+    tone = np.broadcast_to(np.where(away < .01, .72, 1), ts.shape).ravel()
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 170, tone=tone, n=n)
+    # The hem turns in to the head, where the sweatband meets the hair
+    hem = cols[np.pi - np.abs(cols) >= W - 1e-6]
+    h_ = np.full(len(hem), foot_)
+    inner = lambda t, off: on(hem + turn, t, off)
+    edge = P(hem, h_)
+    v, f = loft([edge, inner(foot_ - .016, .036), inner(foot_ - .002, .012)], False)
+    if (mk.normals(v, f) @ UP).sum() > 0:
+        f = f[:, ::-1]
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 60, tone=np.repeat([.95, .8, .6], len(hem)))
+    v, f = loft([inner(foot_ - .002, .012), inner(.2, .02)], False)
+    if (mk.normals(v, f) * (v - AT)).sum() > 0:
+        f = f[:, ::-1]
+    kit.add(v, f, "Head", "second", "Fabric", ALL_OF, 0, tone=np.full(len(v), .8))
+
+    # Peak: bent over the brow, two layers with a rounded edge between them
+    U = 17
+    u = np.sin(np.linspace(-1, 1, U) * np.pi / 2 * .86) / np.sin(np.pi / 2 * .86)
+    wide = 61 * D
+    ahead = unit(np.array([0, -.30 if back else -.13, 1.0 if back else -1.0]))
+    root = P(u * wide, .06 + .05 * (1 - u ** 2), -.004 - .016 * u ** 12)
+    long_ = .37 * np.clip(1 - np.abs(u) ** 2.6, 0, 1) ** .78
+    bend = (.11 if back else .035) * np.abs(u) ** 2
+
+    def Q(t):
+        t = np.reshape(t, (-1, 1)) * np.ones(U)
+        return root + ahead * (long_ * t)[..., None] + np.array([0, -1.0, 0]) * (bend * t + .016 * t ** 2)[..., None] + np.array([1.0, 0, 0]) * (root[:, 0] * .07 * t)[..., None]
+    lay = Q(np.linspace(0, 1, 4))
+    sheet = lambda p: loft(list(p), False)
+    v, f = sheet(lay)
+    n = mk.normals(v, f)
+    if n[:, 1].sum() < 0:
+        f, n = f[:, ::-1], -n
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 48, n=n)
+    up = n.reshape(4, U, 3)
+    thick = .024
+    v, f = sheet((lay - up * thick)[[0, 2, 3]])
+    if mk.normals(v, f)[:, 1].sum() > 0:
+        f = f[:, ::-1]
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 28, tone=np.full(len(v), .8))
+    e = lay[-1]
+    out = unit(np.gradient(e, axis=0))
+    out = np.cross(out, up[-1])
+    out *= np.sign((out @ ahead).sum())
+    v, f, n = swept(e, up[-1], out, [(0, 0), (.008, -.006), (.007, -thick + .004), (0, -thick)])
+    if (n * np.tile(out, (4, 1))).sum() < 0:
+        f, n = f[:, ::-1], -n
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 30, tone=np.full(len(v), .95), n=n)
+    lines = []
+    for d in (.026, .070, .114, .158, .202, .246):
+        ok = np.flatnonzero(long_ > d + .012)
+        t = 1 - d / np.maximum(long_, 1e-3)
+        p = np.stack([Q(t[i])[0][i] for i in ok])
+        lines.append((p, np.stack([up[-1][i] for i in ok])))
+    threads(kit, lines, width=.006)
+
+    # Twin rows of thread beside every seam, eyelets, button
     lines, spots, ways = [], [], []
-    for k in range(6):
-        for d in (-0.035, 0.035):
-            p0 = turn + k * np.pi / 3
-            if k == 3 and False:
-                continue
-            ths_ = np.linspace(0.42 if k == 3 else 0.05, 1.42, 7)
-            i = np.array([np.argmin(np.hypot(np.angle(np.exp(1j * (bb - k * np.pi / 3 - d / np.maximum(np.cos(t), 0.12)))) * np.cos(t), tt - t)) for t in ths_])
-            q = v[i]
-            lines.append(ribbon(q + nrm[i] * 0.0075, nrm[i], 0.006))
-        i = np.argmin(np.hypot(np.angle(np.exp(1j * (bb - (k + 0.5) * np.pi / 3))) * 0.6, tt - 0.86))
-        spots.append(v[i] + nrm[i] * 0.003)
-        ways.append(nrm[i])
-    kit.add(*cat(*lines), "Head", "main", "Fabric", 150, 0, tone=np.full(sum(len(r[0]) for r in lines), 0.68))
-    kit.add(*blobs(spots, ways, 0.017, 0.004, 6), "Head", "main", "Fabric", 60, 0, tone=np.full(42, 0.55))
-    k = len(v) - 1
-    t = np.arange(10) / 10 * 2 * np.pi
-    knob = lambda r, o: v[k] + UP * o + r * (np.cos(t)[:, None] * LEFT + np.sin(t)[:, None] * FORE)
-    kit.add(*loft([knob(0.042, -0.02), knob(0.042, 0.012), knob(0.028, 0.026)], True, (False, True)), "Head", "main", "Fabric", 60, 0, tone=np.r_[np.full(20, 0.8), np.ones(11)])
-    # Sweatband, seen from below and through the gap
-    aa = np.arange(32) / 32 * 2 * np.pi
-    v3, f3 = loft([on(aa, -0.01, 0.034), on(aa, 0.12, 0.034)], True)
-    kit.add(v3, f3[:, ::-1] if (mk.normals(v3, f3) * (v3 - AT)).sum() > 0 else f3, "Head", "second", "Fabric", 64, 0, tone=np.full(64, 0.8))
-    # Strap across the gap
-    bs = turn + np.pi + np.linspace(-0.62, 0.62, 11)
-    q = on(bs, 0.055, 0.052)
-    v4, f4 = band(q, q - AT - UP * ((q - AT) @ UP)[:, None], 0.072, 0.012, [(-1, 1), (1, 1), (1, -1), (-1, -1)])
-    kit.add(v4, f4, "Head", "main", "Fabric", 100, 0, tone=np.full(len(v4), 0.9))
-    q = on(turn + np.pi + np.linspace(0.12, 0.3, 3), 0.055, 0.067)
-    v5, f5 = band(q, q - AT, 0.09, 0.014, [(-1, -1), (-0.8, 1), (0.8, 1), (1, -1)])
-    v5, f5, n5 = flat(v5, f5, 40)
-    kit.add(v5, f5, "Head", "third", "Metal", 40, 0, n=n5, fixed="9A9DA1")
+    for k in range(-2, 4):
+        for d in (-beside, beside):
+            a = k * seam + d if k < 3 else np.pi + d * .955
+            t0 = foot_ if k < 3 else arch(d * .955) + .075
+            t = np.r_[t0 + .02, (t0 + (1.40 - t0) * np.linspace(0, 1, 9))[1:-1], 1.40]
+            lines.append((P(a, t), N(a, t)))
+        a = (k + .5) * seam
+        spots.append(P(a, .93))
+        ways.append(N(a, .93))
+    threads(kit, lines)
+    v, f = rings_(spots, ways, .026)
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 0, tone=np.tile(np.r_[np.full(7, .72), np.full(7, .9), .2], 6))
+    c0 = P(0.0, 1.5) * .5 + P(np.pi, 1.5) * .5
+    ang = np.arange(10) / 10 * 2 * np.pi
+    knob = lambda r, o: c0 + UP * o + r * (np.cos(ang)[:, None] * LEFT + np.sin(ang)[:, None] * FORE)
+    kit.add(*loft([knob(.052, -.012), knob(.05, .012), knob(.034, .026)], True, (False, True)), "Head", "main", "Fabric", ALL_OF, 12, tone=np.r_[np.full(10, .7), np.full(21, 1.0)])
+
+    # The opening: a band of cloth folded over its edge and sewn down
+    b = np.sin(np.linspace(-1, 1, 17) * np.pi / 2) * W
+    t = arch(b)
+    b, t = np.r_[-W, b, W], np.r_[foot_ - .012, np.maximum(t, .03), foot_ - .012]
+    p, q = P(np.pi + b, t), N(np.pi + b, t, .02)
+    run = unit(np.gradient(p, axis=0))
+    e = unit(np.cross(run, q))
+    mid = P(np.pi, .2)
+    e *= np.sign(((p - mid) * e).sum())
+    v, f, n = swept(p, q, e, [(.036, 0), (.034, .011), (.004, .014), (-.008, .003), (-.002, -.014), (.034, -.020)], True)
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 46, n=n, tone=np.repeat([.75, 1, 1, .85, .6, .5], len(p)))
+    threads(kit, [((p + e * .021 + q * .0105)[1:-1], q[1:-1])])
+    # What one sees of the inside through the opening
+    ok = np.pi - np.abs(cols) < W + .6
+    b = (cols[ok] % (2 * np.pi))
+    b, t = b[np.argsort(b)], low[ok][np.argsort(b)]
+    b, t = b[::2] if len(b) % 2 else b, t[::2] if len(t) % 2 else t
+    v, f = loft([P(np.pi + (b - np.pi) * 1.07, t + .045 + (1.25 - t) * x, -.012) for x in (0, .3, .65, 1)], False)
+    if (mk.normals(v, f) * (v - AT)).sum() > 0:
+        f = f[:, ::-1]
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 0, tone=np.full(len(v), .6))
+    # The strap runs behind the border at both ends, through a buckle
+    b = np.pi + np.linspace(-W - .13, W + .13, 13)
+    draw = .008 if back else -.004  # to the brow; behind it lies on the hair
+    lie = lambda b, t, o: P(b, t, o - draw * np.clip(np.cos((b - np.pi) * 3), 0, 1))
+    at, broad = (.092, .098) if back else (.020, .064)  # hair on its way out needs the room above it
+    q = lie(b, at, -.016)
+    flat_ = lambda q: unit((q - AT) - ((q - AT) @ UP)[:, None] * UP)
+    v, f = band(q, flat_(q), broad, .012, [(-1, -1), (-.96, .7), (.96, .7), (1, -1)], (False, False))
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 24, tone=np.full(len(v), .9))
+    seams = at - (broad - .024), at + (broad - .024)
+    lines = [(lie(b, t, -.0095), flat_(q)) for t in seams]
+    b = np.pi + np.linspace(-.13, .19, 5)
+    q = lie(b, at, -.003)
+    v, f = band(q, flat_(q), broad - .008, .012, [(-1, -1), (-.96, .7), (.96, .7), (1, -1)], (True, False))
+    v, f, n = flat(v, f, 50)
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 0, n=n)
+    threads(kit, lines + [(lie(np.full(4, np.pi - .105), np.linspace(*seams, 4), .0045), flat_(q)[:1].repeat(4, 0))], width=.005)
+    mid = lie(np.array([np.pi + .2 - .03, np.pi + .2 + .03]), at, -.004)
+    o = flat_(mid).mean(0)
+    kit.add(*buckle(mid.mean(0), unit(mid[1] - mid[0]), o, .07, broad + (.026 if back else .018), .011), "Head", "third", "Metal", ALL_OF, 12, fixed="9A9DA1")
     return kit
+
+
+def buckle(at, along, out, wide, high, thick=.014, bar=True):
+    """A rounded wire frame with a bar across its middle, lying on webbing that runs `along`."""
+    up = np.cross(out, along)
+    a = np.array([[-1, -.7], [-1, .7], [-.6, 1], [.6, 1], [1, .7], [1, -.7], [.6, -1], [-.6, -1]])
+    ring = lambda k, o: at + (a * [wide / 2 - k, high / 2 - k]) @ np.array([along, up]) + out * o
+    m = [loft([ring(-.002, -.006), ring(.0, thick), ring(.013, thick), ring(.015, -.006)], True)]
+    if bar:
+        m.append(band(np.array([at - up * high * .45, at + up * high * .45]) + out * (thick * .35), out, .013, thick, [(-1, -1), (-1, 1), (1, 1), (1, -1)], (False, False)))
+    v, f, n = flat(*cat(*m), 50)
+    return v, f
 
 
 def Cap():
@@ -296,100 +485,93 @@ def CapBack():
 
 
 def Bucket():
+    """Six pieces of cotton twill: a soft crown with a sewn-in top and a stitched brim, turned up behind."""
     kit = Kit()
-    n = 44
-    a = np.arange(n) / n * 2 * np.pi
-    base = on(a, 0.0, 0.055) - AT
-    fore = np.clip(np.cos(a), 0, 1)
-    limp = wave(a, (2, 0.012, 0.4), (3, 0.010, 1.9), (5, 0.006, 0.2))
 
-    def ring_(high, scale, dent=0.0):
-        return AT + base * np.reshape(scale, (-1, 1)) * (1 + np.reshape(dent, (-1, 1))) + UP * high
-    rings = [ring_(0.05, 0.93), ring_(-0.02, 0.96)]
-    tones = [0.45, 0.6]
-    out = base / np.linalg.norm(base, axis=1, keepdims=True)
-    fall = (0.215 - 0.05 * fore + limp * 1.4)[:, None]
-    brim = lambda t, down_=0.0: AT + base * 1.0 + out * (0.185 * t + limp[:, None] * 0.5 * t) - np.array([0, 1, 0]) * (fall * t ** 0.85 * 0.9 + fall * 0.1 * t ** 3 + down_) + UP * 0.0
-    rings += [brim(0.45, 0.018), brim(0.97, 0.018), brim(1.0, 0.004), brim(0.97, -0.006), brim(0.66, -0.004), brim(0.33, -0.002), brim(0.04, -0.004)]
-    tones += [0.72, 0.8, 0.95, 1, 1, 0.98, 0.78]
-    sag = lambda s, k: wave(a, (2, 0.014 * s, k), (3, 0.013 * s, 1 + 2 * k), (4, 0.008 * s, 3 - k))
-    for high, sc, dn, tn in ((0.02, 1.0, 0, 0.92), (0.11, 0.985, sag(1, 0.3), 1), (0.21, 0.955, sag(1.6, 1.0), 1), (0.31, 0.915, sag(1.5, 1.9), 1), (0.385, 0.87, sag(0.8, 2.3), 1), (0.408, 0.855, sag(0.5, 2.3), 0.8), (0.426, 0.825, sag(0.5, 2.3), 0.84), (0.462, 0.7, 0, 1), (0.492, 0.42, 0, 1), (0.494, 0.15, 0, 0.97)):
-        rings.append(ring_(high, sc, dn))
-        tones.append(tn)
-    rows(rings, tones, 1500, 220, kit, caps=(False, True))
+    def made(n, walls):
+        a = np.arange(n) / n * 2 * np.pi
+        rear = np.clip(-np.cos(a), 0, 1) ** 1.5
+        fore = np.clip(np.cos(a), 0, 1) ** 1.3
+        base = on(a, .0, .052)
+        flat_ = unit((base - AT) * [1, 0, 1])
+        limp = wave(a, (2, .5, .7), (3, .8, 1.9), (5, .45, .4)) * (1 - .85 * rear)
+        steep = np.radians(44 - 20 * fore - 50 * rear + 7 * limp)  # how far the brim hangs
+        wide = .255 - .012 * fore - .03 * rear + .008 * limp
+
+        def brim(t, under=0.0):
+            t = np.reshape(t, (-1, 1))
+            u = (wide * t)[..., None]
+            curl = steep * (1.18 - .32 * t)
+            return base + u * (flat_ * np.cos(curl)[..., None] + np.array([0, -1.0, 0]) * np.sin(curl)[..., None]) - UP * np.reshape(under, (-1, 1, 1))
+        # Crown: rings on the way up, the seam of the top standing proud
+        sag = lambda s, k: wave(a, (2, .012, k), (3, .012, 1 + 2 * k), (5, .007, 3 - 2 * k)) * s
+        ring_ = lambda high, scale, dent=0.0: AT + (base - AT) * np.reshape(scale * (1 + np.asarray(dent)), (-1, 1)) + UP * np.reshape(high, (-1, 1))
+        slope = -.045 * np.cos(a) + .008 * np.cos(2 * a + 1)  # the top lies flatter than the hat line
+        up = [ring_(h_ + slope * h_ / .4 * min(s_ / .9, 1), s_ * (1 + .012 * fore), sag(k_, i * .7)) for i, (h_, s_, k_) in enumerate(walls)]
+        return a, base, flat_, brim, ring_, sag, up
+    walls = [(-.01, 1.0, 0), (.09, .988, 1), (.19, .965, 1.9), (.28, .935, 1.7), (.355, .895, .8), (.378, .884, .6), (.390, .870, .6), (.388, .852, .6), (.418, .785, .6), (.458, .57, .5), (.474, .28, .3)]
+    n = 40
+    a, base, flat_, brim, ring_, sag, up = made(n, walls)
+    # Brim: an upper and an under cloth with a rounded edge
+    top, low = brim([-.03, .3, .65, .97]), brim([.0, .5, .97], .017)
+    edge = brim([1.0], .008)
+    inside = [on(a, .10, .014), on(a, -.02, .012), on(a, -.045, .035)]
+    under_ = [*inside, *low[1:], edge[0]]
+    v, f = loft(under_, True)
+    kit.add(*turned_to(v, f, -UP), "Head", "main", "Fabric", ALL_OF, 0, tone=np.repeat([.45, .6, .75, .82, .85, .95], n))
+    v, f = loft([edge[0], *top[::-1]], True)
+    kit.add(*turned_to(v, f, UP), "Head", "main", "Fabric", ALL_OF, 0, tone=np.repeat([.95, 1, 1, 1, .72], n))
+    v, f = loft(up, True, (False, True))
+    tn = [.72, 1, 1, 1, 1, .8, .95, .72, 1, 1, 1]
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 0, tone=np.r_[np.repeat(tn, n), 1])
+    loop = lambda p: np.r_[p, p[:1]]
     lines = []
-    for t in (0.2, 0.4, 0.6, 0.8, 0.93):
-        q = brim(t, -0.008)
-        q = np.r_[q, q[:1]][::2]
-        lines.append(ribbon(q, UP, 0.006))
-    kit.add(*cat(*lines), "Head", "main", "Fabric", 240, 0, tone=np.full(sum(len(r[0]) for r in lines), 0.68))
-    # Side seams and brass eyelets
+    for t in (.14, .31, .48, .65, .82, .95):
+        p, q = brim([t])[0], brim([t + .03])[0] - brim([t - .03])[0]
+        o = unit(np.cross(np.roll(p, -1, 0) - np.roll(p, 1, 0), q))
+        lines.append((loop(p), loop(o * np.sign((o @ UP).sum()))))
+    wall = unit(up[4] - AT - UP * ((up[4] - AT) @ UP)[:, None])
+    lines.append((loop(up[4] * .9 + up[3] * .1), loop(wall)))
+    # Side seams, sewn twice, and brass eyelets
     spots, ways = [], []
-    for s in (-1, 1):
-        for d in (-0.13, 0.13):
-            i = int(round((s * np.pi / 2 + d) % (2 * np.pi) / (2 * np.pi) * n)) % n
-            p = ring_(0.145, 0.976, sag(1.2, 0.5))[i]
-            o = out[i]
-            spots.append(p + o * 0.004)
-            ways.append(o)
-    kit.add(*blobs(spots, ways, 0.017, 0.004, 7), "Head", "third", "Metal", 40, 0, fixed="8E8B80")
+    for s in (n // 4, 3 * n // 4):
+        lines.append((np.stack([u[s] for u in up[:5]]), np.stack([wall[s]] * 5)))
+        for d in (-3, 3):
+            spots.append(up[2][s + d] * .7 + up[1][s + d] * .3)
+            ways.append(wall[s + d])
+    threads(kit, lines, width=.0065)
+    kit.add(*rings_(spots, ways, .021), "Head", "third", "Metal", ALL_OF, 0, fixed="8E8B80")
+    # Seen from afar
+    m = 24
+    a, base, flat_, brim, ring_, sag, up = made(m, [(.0, 1.0, 0), *[walls[k] for k in (2, 4, 7, 9)]])
+    top, edge, low = brim([0, .97]), brim([1.0], .008), brim([.5], .032)
+    v, f = loft([on(a, -.02, .012), low[0], edge[0], top[1], *up], True, (False, True))
+    kit[2].light = (v, f, mk.normals(v, f), np.r_[np.repeat([.6, .8, .95, 1, .72, 1, 1, .85, 1], m), 1])
     return kit
+
+
+def turned_to(v, f, way_):
+    return (v, f) if (mk.normals(v, f) @ way_).sum() > 0 else (v, f[:, ::-1])
+
+
+def rings_(spots, ways, r, sides=7):
+    """Eyelets: a raised ring round a hole."""
+    ang = np.arange(sides) / sides * 2 * np.pi
+    out = []
+    for p, q in zip(spots, ways):
+        x = unit(np.cross(q, UP + FORE * .1))
+        y = np.cross(q, x)
+        c_ = lambda r, o: p + q * o + r * (np.cos(ang)[:, None] * x + np.sin(ang)[:, None] * y)
+        v, f = loft([c_(r, 0), c_(r * .68, .009)], True, (False, True))
+        v[-1] -= q * .01
+        out.append((v, f))
+    return cat(*out)
 
 
 def slot2(a, b, ha, hb, r):
     """Rounded box in the plane."""
     x, y = np.abs(a) - ha + r, np.abs(b) - hb + r
     return np.hypot(np.maximum(x, 0), np.maximum(y, 0)) + np.minimum(np.maximum(x, y), 0) - r
-
-
-def polar(q, about=None):
-    d = q - (AT if about is None else about)
-    r = np.linalg.norm(d, axis=1)
-    return np.arctan2(d @ LEFT, d @ FORE), np.arcsin(np.clip(d @ UP / np.maximum(r, 1e-6), -1, 1)), r
-
-
-def vents(q, holes, size=0.55):
-    """holes: (phi, th, half length, half width, tilt) in degrees and studs; negative inside a hole."""
-    ph, th, _ = polar(q)
-    out = np.full(len(q), 9.0)
-    for p, t, ln, wd, tilt in holes:
-        a = np.angle(np.exp(1j * (ph - p * D))) * np.cos(t * D) * size
-        b = (th - t * D) * size
-        k, s = np.cos(tilt * D), np.sin(tilt * D)
-        out = np.minimum(out, slot2(a * k + b * s, b * k - a * s, wd, ln, wd * 0.95))
-    return out
-
-
-def straps(kit, front, back, join, chin, width=0.05, sides=(-1, 1)):
-    """Webbing from the shell to a point below the ear and on under the chin. Points for the left side."""
-    F = face_block()
-    vs = []
-    under = []
-    for s in sides:
-        m = np.array([-s, 1, 1.0])
-        for line in (front, back):
-            p, nn = settle(F, curve(np.array([*line, join]) * [1, 1, 1], 7), 0.012)
-            vs.append(band(p * m, nn * m, width * 0.8, 0.012, [(-1, -0.6), (-1, 1), (1, 1), (1, -0.6)], (False, False)))
-        p, nn = settle(F, curve([join, *chin], 7), 0.014)
-        vs.append(band(p * m, nn * m, width * 0.8, 0.012, [(-1, -0.6), (-1, 1), (1, 1), (1, -0.6)], (False, False)))
-        under.append((p, nn))
-    v, f = cat(*vs)
-    kit.add(v, f, "Head", "third", "Fabric", 330, 0, fixed="2A2C30")
-    # Slider where the webbing meets
-    p, nn = settle(F, np.array([join]), 0.022)
-    for s in sides:
-        m = np.array([-s, 1, 1.0])
-        line = np.array([p[0] + [0, 0.035, 0.004], p[0] - [0, 0.035, -0.0]])
-        kit.add(*_boxy(line * m, nn[0] * m, 0.062, 0.018), "Head", "third", "SmoothPlastic", 30, 0, fixed="1D1F22")
-    # Buckle beside the chin
-    q, qn = under[0]
-    line = q[[3, 4]]
-    kit.add(*_boxy(np.array([line[0], line.mean(0), line[1]]) * [1, 1, 1] + qn[3] * 0.012, qn[3], 0.075, 0.03), "Head", "third", "SmoothPlastic", 40, 0, fixed="1D1F22")
-
-
-def _boxy(line, up, width, thick):
-    v, f = band(line, up, width, thick, [(-1, -1), (-1, 0.5), (-0.8, 1), (0.8, 1), (1, 0.5), (1, -1)])
-    return v, f
 
 
 def shell(kit, solid, low, high, step, near, far, role="main", mat="SmoothPlastic", keep=None, **kw):
@@ -399,131 +581,412 @@ def shell(kit, solid, low, high, step, near, far, role="main", mat="SmoothPlasti
     return kit.add(m[0], m[1], "Head", role, mat, near, far, n=m[2], **kw)
 
 
+# ------------------------------------------------------------------ helmets
+
+class Husk:
+    """The outside of a helmet, looked at from a point within: a field, and where it lies in any direction."""
+
+    def __init__(self, field, middle):
+        self.field, self.middle = field, np.asarray(middle, float)
+
+    def cast(self, start, d, far=1.35):
+        """From start outwards along d (one of each per point), the outermost place on the shell."""
+        start, d = np.broadcast_arrays(np.asarray(start, float), unit(np.asarray(d, float)))
+        s, d = start.reshape(-1, 3), d.reshape(-1, 3)
+        r = np.linspace(far, .05, 53)
+        k = (self.field((s[:, None] + d[:, None] * r[None, :, None]).reshape(-1, 3)).reshape(len(s), -1) < 0).argmax(1)
+        lo, hi = r[k], r[np.maximum(k - 1, 0)]
+        for _ in range(12):
+            m = (lo + hi) / 2
+            got = self.field(s + d * m[:, None]) < 0
+            lo, hi = np.where(got, m, lo), np.where(got, hi, m)
+        return (s + d * lo[:, None]).reshape(start.shape)
+
+    def normal(self, p):
+        return unit(grad(self.field, np.reshape(p, (-1, 3)), .02)).reshape(np.shape(p))
+
+    def across(self, a, y, axis=-.12):
+        """Unrolled about an upright line: a studs round from the middle of the face, y studs up."""
+        a, y = np.broadcast_arrays(np.asarray(a, float), np.asarray(y, float))
+        w = a / .62
+        return self.cast(np.stack([0 * w, y, 0 * w + axis], -1), np.stack([-np.sin(w), 0 * w, -np.cos(w)], -1))
+
+    def hem(self, edge, n, low=-1.45):
+        """The loop where the shell ends: as high as edge(z) says."""
+        phi = np.arange(n) / n * 2 * np.pi
+        d = lambda t: np.stack([-np.sin(phi) * np.cos(t), np.sin(t), -np.cos(phi) * np.cos(t)], 1)
+        lo, hi = np.full(n, low), np.full(n, .75)
+        for _ in range(22):
+            m = (lo + hi) / 2
+            p = self.cast(self.middle, d(m))
+            up = p[:, 1] > edge(p[:, 2])
+            lo, hi = np.where(up, lo, m), np.where(up, m, hi)
+        return self.cast(self.middle, d(hi))
+
+    def skin(self, loops, size, ring=None):
+        """The shell as triangles of about one size, that keep to the loops: the first is the hem, the
+        others are holes. Even points are strewn between them and joined as neighbours on a ball."""
+        ball = [unit(q - self.middle) for q in loops]
+        own = np.concatenate([np.full(len(q), i) for i, q in enumerate(ball)])
+        fixed = np.concatenate(ball)
+        phi = lambda d: np.arctan2(-d[:, 0], -d[:, 2])
+        lat = lambda d: np.arcsin(np.clip(d[:, 1], -1, 1))
+        o = np.argsort(phi(ball[0]))
+        rim_ = lambda d: lat(d) - np.interp(phi(d), phi(ball[0])[o], lat(ball[0])[o], period=2 * np.pi)
+        m = 9000
+        k = np.arange(m) + .5
+        y, g_ = 1 - 2 * k / m, np.pi * (1 + 5 ** .5) * k
+        d = np.stack([np.cos(g_) * np.sqrt(1 - y * y), y, np.sin(g_) * np.sqrt(1 - y * y)], 1)
+        d = d[(d[:, 0] <= 0) & (rim_(d) > 0)]
+        for b in ball[1:]:  # not in a hole
+            c_ = unit(b.mean(0))
+            x = unit(np.cross(c_, [0, 1, 0.0]))
+            y = np.cross(x, c_)
+            pol = np.stack([(b @ x) / (b @ c_), (b @ y) / (b @ c_)], 1)
+            q = np.stack([(d @ x) / np.maximum(d @ c_, .05), (d @ y) / np.maximum(d @ c_, .05)], 1)
+            d = d[~(measure.points_in_poly(q, pol) & (d @ c_ > .05))]
+        gap = cKDTree(fixed).query(d)[0] / .8
+        extra = []
+        while True:
+            i = gap.argmax()
+            if gap[i] < size:
+                break
+            p = d[i]
+            both_ = [unit(p * [0, 1, 1])] if abs(p[0]) < size * .45 else [p, p * [-1, 1, 1]]
+            extra += both_
+            for p in both_:
+                gap = np.minimum(gap, np.linalg.norm(d - p, axis=1))
+            gap[i] = 0
+        d = np.concatenate([fixed, extra])
+        own = np.r_[own, np.full(len(extra), -1)]
+        from scipy.spatial import ConvexHull
+        f = ConvexHull(d).simplices
+        same = (own[f] == own[f[:, :1]]).all(1) & (own[f[:, 0]] >= 0)
+        inside = same & (own[f[:, 0]] == 0) & (rim_(unit(d[f].mean(1))) > .004)
+        f = f[~same | inside]
+        v = np.concatenate([np.concatenate(loops), self.cast(self.middle, np.array(extra))])
+        n = self.normal(v)
+        way = np.einsum("ij,ij->i", np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), n[f].sum(1))
+        f = np.where((way > 0)[:, None], f, f[:, ::-1])
+        return v, f, n
+
+    def edge(self, loop, hole=False):
+        """For every point of a loop: which way is out of the shell and which way is off its edge."""
+        n = self.normal(loop)
+        e = unit(np.cross(np.roll(loop, -1, 0) - np.roll(loop, 1, 0), n))
+        return n, e * np.sign(((loop.mean(0) - (loop if hole else self.middle)) * e).sum())
+
+
+def lipped(loop, n, e, section):
+    """A closed edge with this section, listed from the outside inwards: (off the edge, out of the shell)."""
+    v, f = loft([loop + e * a + n * b for a, b in section], True)
+    k = len(loop)
+    out = np.concatenate([np.repeat(n * (c_[0] - a[0]) - e * (c_[1] - a[1]), 2, 0) for a, c_ in zip(section, section[1:])])
+    if (np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]) * out).sum() < 0:
+        f = f[:, ::-1]
+    return v, f, mk.normals(v, f)
+
+
+def pill(husk, mid, across, up, wide, high):
+    """A slot with round ends on a shell. across, up: its axes at mid."""
+    long_ = wide - high
+    t = np.array([-1, -.33, .33, 1]) * np.pi / 2
+    end = np.stack([long_ + high * np.cos(t), high * np.sin(t)], 1)
+    side = np.array([[long_ * .33, high], [-long_ * .33, high]])
+    p = np.r_[end, side, -end, -side]
+    p = mid + p[:, :1] * across + p[:, 1:] * up
+    return husk.cast(husk.middle, p - husk.middle)
+
+
+def slots(kit, husk, loops, deep=.05, role="second", mat="Fabric", tone=.75, **kw):
+    """The walls of vents, and the padding at the bottom of them."""
+    walls, floors = [], []
+    for q in loops:
+        n, e = husk.edge(q, True)
+        n = np.broadcast_to(unit(n.mean(0)), n.shape)
+        c_ = q.mean(0)
+        walls.append(lipped(q, n, e, [(0, 0), (.004, -.007), (.007, -deep - .004)]))
+        low = q + e * .005 - n * deep
+        k = len(q)
+        v = np.r_[low, [low.mean(0)]]
+        f = np.array([(i, (i + 1) % k, k) for i in range(k)])
+        floors.append((v, facing(v, f, np.r_[n, n[:1]])))
+    v, f = cat(*[(a, b) for a, b, _ in walls])
+    kit.add(v, f, "Head", "main", "SmoothPlastic", ALL_OF, 0, n=np.concatenate([c for _, _, c in walls]), tone=np.tile(np.repeat([1, .8, .5], len(loops[0])), len(loops)))
+    v, f = cat(*floors)
+    kit.add(v, f, "Head", role, mat, ALL_OF, 0, tone=np.full(len(v), tone), **kw)
+
+
+# A strap has to lie on eight different jaws: these are lines pulled tight round the widest of them,
+# measured on heads.made. (x, y, z), the rider's right side. Under the chin they run through the corner
+# of the throat, the one place where all eight are within .03 of each other.
+JOIN = (.330, 5.266, -.228)
+CHEEK = [(.379, 5.60, -.405), (.386, 5.47, -.338), (.372, 5.36, -.282)]
+CHIN = [(.312, 5.175, -.242), (.298, 5.103, -.272), (.256, 5.034, -.307), (.170, 4.977, -.337), (.075, 4.932, -.360), (0, 4.923, -.365)]
+
+
+def root(husk, hem, z, deep=.075):
+    """Where webbing leaves the padding above the hem, at this z on the rider's right."""
+    q = hem[np.argmin(np.abs(hem[:, 2] - z) + (hem[:, 0] < .1))]
+    return q - husk.normal(q[None])[0] * deep + [0, .08, 0]
+
+
+def straps(kit, front=None, behind=None):
+    """Webbing down both cheeks from the shell (front and behind are where it leaves it), through a
+    slider under the ear, and as one padded band under the chin, with a buckle at the jaw. With no
+    front it is the strap of a full helmet, that comes out of the cheek padding."""
+    flip = np.array([-1.0, 1, 1])
+    bands = []
+    for s in (1, -1):
+        for line, k in (([front, *CHEEK, JOIN], 8), ([behind, JOIN], 4)) if front is not None else (([CHEEK[-1], JOIN], 2),):
+            q = curve(line, k) if len(line) > 2 else np.linspace(*np.array(line, float), k)
+            o = unit(q * [1, 0, 0] + [.02, -.01, -.03 if k == 8 else .08])
+            m = flip if s < 0 else np.ones(3)
+            bands.append(band(q * m, o * m, .062, .013, [(-1, -1), (-1, 1), (1, 1), (1, -1)], (False, False)))
+    half = curve([JOIN, *CHIN], 9)
+    loop = np.r_[half, half[-2::-1] * flip]
+    out = unit(loop - [0, 5.25, -.24] + np.array([0, 0, -.24]) * np.clip(1 - np.abs(loop[:, :1]) / .3, 0, 1))
+    v, f = cat(*bands)
+    v, f, n = flat(v, f, 50)
+    kit.add(v, f, "Head", "third", "Fabric", ALL_OF, 60, n=n, fixed="2A2C30")
+    v, f = band(loop - out * .008, out, np.r_[.05, np.full(15, .078), .05], np.r_[.02, np.full(15, .034), .02], [(-1, -.7), (-1, .3), (-.8, 1), (.8, 1), (1, .3), (1, -.7)], (False, False))
+    kit.add(v, f, "Head", "third", "Fabric", ALL_OF, 40, fixed="2A2C30")
+    # Sliders, and the buckle: two halves with the clips showing between them
+    bits = []
+    for m in (np.ones(3), flip) if front is not None else ():
+        p, o = np.array(JOIN), unit(np.array([1, -.12, -.1]))
+        d = unit(np.array([-.05, -1, -.45]))
+        bits.append(_boxy(np.array([p - d * .036, p + d * .030]) * m + o * m * .006, o * m, .078, .024))
+    p, o = loop[4] * .5 + loop[3] * .5, unit(out[3] + out[4])
+    d = unit(loop[4] - loop[3])
+    line = lambda a, b, lift=.016: np.array([p + d * a, p + d * b]) + o * lift
+    bits += [_boxy(line(-.055, .005), o, .092, .034), _boxy(line(.018, .058), o, .092, .032), _boxy(line(-.01, .03, .012), o, .066, .026)]
+    v, f = cat(*bits)
+    v, f, n = flat(v, f, 40)
+    kit.add(v, f, "Head", "third", "SmoothPlastic", ALL_OF, 0, n=n, fixed="1D1F22")
+
+
+def _boxy(line, up, width, thick):
+    return band(line, up, width, thick, [(-1, -1), (-1, .5), (-.8, 1), (.8, 1), (1, .5), (1, -1)])
+
+
 def SkateLid():
+    """A round shell with a rolled edge, a dozen slots, and foam that fills it out to the head."""
     kit = Kit()
     S = skull_block()
-    edge = PchipInterpolator([-1.2, -0.72, -0.5, -0.3, -0.15, 0.05, 0.3, 0.8], [5.87, 5.855, 5.78, 5.65, 5.55, 5.46, 5.39, 5.35])
-    holes = [(s * 13, 30, 0.085, 0.032, 0) for s in (-1, 1)] + [(s * 17, 58, 0.07, 0.03, 0) for s in (-1, 1)] + [(s * 58, 44, 0.075, 0.03, s * 12) for s in (-1, 1)] + \
-            [(s * 104, 46, 0.065, 0.028, 0) for s in (-1, 1)] + [(s * 158, 36, 0.07, 0.03, 0) for s in (-1, 1)] + [(s * 150, 62, 0.055, 0.028, 0) for s in (-1, 1)]
-    low, high = (-0.62, 5.2, -0.95), (0.62, 6.4, 0.58)
-    out = lambda q: S(q) - 0.15 + 0.012 * np.exp(-((q[:, 1] - edge(q[:, 2]) - 0.012) / 0.02) ** 2)
-
-    def solid(q):
-        s = S(q)
-        d = smax(np.maximum(out(q), 0.085 - s), edge(q[:, 2]) - q[:, 1], 0.02)
-        return smax(d, -vents(q, holes), 0.014)
-    shell(kit, solid, low, high, 0.0145, 1000, 170, keep=lambda v: 0.092 - S(v))
-    # Foam under the shell: its edge shows below, and it is the floor of the vents
-    foam = lambda q: smax(np.maximum(S(q) - 0.088, 0.045 - S(q)), edge(q[:, 2]) - 0.026 - q[:, 1], 0.02)
-    shell(kit, foam, low, high, 0.02, 260, 50, "second", "Fabric", keep=lambda v: np.where(S(v) < 0.07, v[:, 1] - edge(v[:, 2]) - 0.05, -1), tone=None)
-    F = face_block()
-    straps(kit, [(-0.42, 5.80, -0.44), (-0.40, 5.5, -0.35)], [(-0.42, 5.58, 0.12), (-0.38, 5.34, -0.05)], (-0.31, 5.2, -0.24), [(-0.24, 5.08, -0.38), (-0.1, 5.0, -0.48), (0.0, 4.98, -0.5)])
-    # Rivets that hold the webbing
-    p, nn = settle(lambda q: S(q) - 0.15, np.array([[-0.5, 5.72, -0.4], [-0.5, 5.6, 0.1], [0.5, 5.72, -0.4], [0.5, 5.6, 0.1]]))
-    kit.add(*blobs(p, nn, 0.022, 0.01, 8), "Head", "third", "Metal", 40, 0, fixed="6E7277")
+    husk = Husk(lambda q: S(q) - .15 + .4 * np.clip(5.68 - q[:, 1], 0, .5) ** 1.6 * np.clip(q[:, 2] / .3, 0, 1), AT)  # drawn in at the nape
+    edge = PchipInterpolator([-1.2, -.72, -.52, -.36, -.22, -.06, .07, .2, .36, .8], [5.90, 5.885, 5.825, 5.725, 5.66, 5.645, 5.585, 5.48, 5.42, 5.40])
+    hem = husk.hem(edge, 40)
+    holes = []
+    for phi, th, ln, wd in ((14, 24, .085, .026), (17, 52, .075, .026), (58, 40, .075, .025), (64, 66, .055, .024), (112, 40, .075, .025), (160, 32, .085, .026), (160, 60, .07, .026)):
+        for s in (-1, 1):
+            m = husk.cast(AT, way(s * phi * D, th * D)[None])[0]
+            n = husk.normal(m[None])[0]
+            up = unit(np.array([0, 1, 0]) - n * n[1]) if th < 50 else unit(np.array([0, 0, 1.0]) - n * n[2])
+            holes.append(pill(husk, m, up, np.cross(n, up), ln, wd))
+    v, f, n = husk.skin([hem, *holes], .19)
+    p = kit.add(v, f, "Head", "main", "SmoothPlastic", ALL_OF, 0, n=n)
+    slots(kit, husk, holes)
+    n, e = husk.edge(hem)
+    v, f, m = lipped(hem, n, e, [(0, 0), (.012, .009), (.027, 0), (.020, -.036)])
+    kit.add(v, f, "Head", "main", "SmoothPlastic", ALL_OF, 0, n=m, tone=np.repeat([1, 1, .9, .7], len(hem)))
+    v, f, m = lipped(hem, n, e, [(.016, -.030), (.036, -.058), (.032, -.108), (-.02, -.139)])
+    kit.add(v, f, "Head", "second", "Fabric", ALL_OF, 60, n=m, tone=np.repeat([.7, 1, .95, .7], len(hem)))
+    straps(kit, root(husk, hem, -.47), root(husk, hem, .15))
+    q, m = settle(husk.field, np.array([[-.5, 5.86, -.42], [-.5, 5.66, .16], [.5, 5.86, -.42], [.5, 5.66, .16]]))
+    kit.add(*blobs(q, m, .024, .011, 8), "Head", "third", "Metal", ALL_OF, 0, fixed="6E7277")
+    small = husk.hem(edge, 20)
+    v, f, n = husk.skin([small], .36)
+    n2, e = husk.edge(small)
+    v2, f2, m = lipped(small, n2, e, [(0, 0), (.025, -.002), (.018, -.036)])
+    p.light = (np.r_[v, v2], np.r_[f, f2 + len(v)], np.r_[n, m], np.r_[np.ones(len(v)), np.repeat([1, .9, .7], 20)])
     return kit
 
 
+def lining(husk, loops, size, deep):
+    """The dark inside of a helmet: a coarse skin set in from the shell, seen from within."""
+    v, f, n = husk.skin(loops, size)
+    return v - n * deep, f[:, ::-1], -n
+
+
+def pads(spots, face, n=8):
+    """Cushions between shell and cheek: domes that rise from the shell towards the face."""
+    parts = []
+    for mid, up, along, high, long_ in spots:
+        a = np.arange(n) / n * 2 * np.pi
+        ring = lambda k, c_: mid * (1 - c_) + face(mid) * c_ + up * (np.sin(a) * high * k)[:, None] + along * (np.cos(a) * long_ * k)[:, None]
+        parts.append(turned_to(*loft([ring(1, 0), ring(.95, .6), ring(.62, .97)], True, (False, True)), face(mid) - mid))
+    return cat(*parts)
+
+
 def FullFace():
+    """A road helmet: one shell with a chin bar, slots with mesh behind them, a visor on two pivots."""
     kit = Kit()
     S = skull_block()
-    mid = np.array([0, 5.3, -0.44])
+    mid = np.array([0, 5.31, -.43])
 
     def body(q):
-        """Outside of the whole helmet."""
-        d = S(q) - 0.165 + 0.3 * np.clip(5.52 - q[:, 1], 0, 0.7) ** 1.5 * np.clip((q[:, 2] + 0.55) / 0.4, 0, 1)
-        e = (q - mid) / [0.475, 0.37, 0.55]
-        r = np.linalg.norm(e, axis=1)
-        chin = (r - 1) * 0.42
-        tail = (np.linalg.norm((q - [0, 5.72, 0.02]) / [0.46, 0.4, 0.56], axis=1) - 1) * 0.42
-        return smin(smin(d, chin, 0.13), tail, 0.1)
-    B = Block(body, (-0.8, 4.75, -1.25), (0.8, 6.6, 0.85), 0.022)
-    edge = PchipInterpolator([-1.3, -0.95, -0.6, -0.2, 0.2, 0.5, 0.9], [5.08, 5.04, 5.0, 5.09, 5.2, 5.3, 5.36])
+        d = S(q) - .165 + .42 * np.clip(5.52 - q[:, 1], 0, .7) ** 1.5 * np.clip((q[:, 2] + .7) / .4, 0, 1)
+        e = (q - mid) / [.475, .36, .545]
+        chin = (np.linalg.norm(e, axis=1) - 1) * .42
+        tail = (np.linalg.norm((q - [0, 5.70, -.02]) / [.46, .42, .555], axis=1) - 1) * .42
+        return smin(smin(d, chin, .13), tail, .1)
+    husk = Husk(Block(body, (-.8, 4.75, -1.25), (.8, 6.6, .85), .022), (0, 5.55, -.2))
+    edge = PchipInterpolator([-1.3, -.92, -.6, -.2, .1, .32, .9], [5.09, 5.06, 5.035, 5.10, 5.20, 5.26, 5.27])
+    dark = dict(role="third", fixed="24262A")
 
-    def face(q):
-        """The opening unrolled: across, up."""
-        a = np.arctan2(-q[:, 0], -(q[:, 2] + 0.12))
-        return a * 0.62, q[:, 1] - 5.635 - 0.03 * np.cos(np.clip(a, -1.6, 1.6)) - 0.05 * np.abs(a) ** 2 * 0
-    port = lambda q, grow=0.0: np.where(q[:, 2] < -0.1, slot2(*face(q), 0.79 + grow, 0.195 + grow, 0.11 + grow), 9.0)
-    # Air: two slots in the chin bar each side of the middle, two in the brow, two at the back
-    def air(q):
-        a, b = face(q)
-        out = np.full(len(q), 9.0)
-        for s in (-1, 1):
-            k, m = np.cos(s * 0.12), np.sin(s * 0.12)
-            for x, y, w_, h_ in ((0.17, -0.335, 0.115, 0.022), (0.165, -0.405, 0.095, 0.02), (0.13, 0.335, 0.075, 0.018)):
-                u, v = a - s * x, b - y
-                out = np.minimum(out, np.where(q[:, 2] < -0.1, slot2(u * k + v * m, v * k - u * m, w_, h_, h_ * 0.95), 9))
-        return np.minimum(out, vents(q, [(s * 158, 30, 0.02, 0.085, 0) for s in (-1, 1)]))
-    low, high = (-0.72, 4.88, -1.12), (0.72, 6.5, 0.72)
+    def port(grow=0.0, k=4, sides=10):
+        """The opening for the face, unrolled: rounded corners, the upper edge bowed over the brow."""
+        w, u, r = .775 + grow, .195 + grow, .12 + grow
+        c_ = np.linspace(0, np.pi / 2, k)
+        arc = [np.stack([x * (w - r) + r * np.cos(c_ + t), y * (u - r) + r * np.sin(c_ + t)], 1) for x, y, t in ((1, 1, 0), (-1, 1, np.pi / 2), (-1, -1, np.pi), (1, -1, 1.5 * np.pi))]
+        side = lambda m, y: np.stack([np.linspace(1, -1, m + 2)[1:-1] * (w - r) * y, np.full(m, u * y)], 1)
+        p = np.r_[arc[0], side(sides, 1), arc[1], arc[2], side(sides, -1), arc[3]]
+        lift = 5.65 + .035 * np.cos(np.clip(p[:, 0] / .62, -1.6, 1.6))
+        return p[:, 0], p[:, 1] + lift
+    door = husk.across(*port())
+    hem = husk.hem(edge, 40, -1.3)
 
-    def solid(q):
-        d = B(q)
-        s = smax(np.maximum(d, -(d + 0.055)), edge(q[:, 2]) - q[:, 1], 0.025)
-        s = smax(s, -port(q), 0.016)
-        return smax(s, -air(q), 0.01)
-    shell(kit, solid, low, high, 0.016, 1280, 170, keep=lambda v: -0.048 - B(v))
-    # Dark lining: floor of the vents, cheek pads, neck roll
-    def lining(q):
-        d = B(q) + 0.05
-        s = np.maximum(d, -(d + 0.05))
-        s = smax(s, edge(q[:, 2]) - 0.018 - q[:, 1], 0.03)
-        return smax(s, -port(q, -0.03), 0.02)
-    shell(kit, lining, low, high, 0.024, 210, 40, "third", "Fabric", keep=lambda v: np.where(B(v) < -0.075, np.minimum(v[:, 1] - edge(v[:, 2]) - 0.12, port(v) - 0.12), -1), fixed="24262A")
-    # Rubber seal round the opening
-    seal = lambda q: smax(np.abs(B(q) - 0.001) - 0.0115, np.abs(port(q, 0.004)) - 0.018, 0.008)
-    shell(kit, seal, low, high, 0.0115, 170, 0, "third", "Rubber", keep=lambda v: -0.006 - B(v), fixed="191A1C")
-    # Visor: one curved sheet over the opening, reaching back to pivots at the temples
-    arm = lambda q: np.where(q[:, 2] < 0.05, slot2(np.abs(face(q)[0]) - 0.84, q[:, 1] - 5.655, 0.12, 0.06, 0.058), 9.0)
-    visor = lambda q: smax(np.abs(B(q) - 0.017) - 0.0105, smin(port(q, 0.036), arm(q), 0.05), 0.006)
-    shell(kit, visor, low, high, 0.0115, 220, 50, "third", "Glass", keep=lambda v: 0.018 - B(v), fixed="1C2126", alpha=0.35)
-    pivots = np.array([[-0.62, 5.655, -0.06], [0.62, 5.655, -0.06]])
-    p, nn = settle(B, pivots, 0.014)
+    def slot(a, y, wide, high, turn=0.0):
+        m = husk.across(a, y)
+        n = husk.normal(m[None])[0]
+        x = unit(husk.across(a + .02, y) - husk.across(a - .02, y))
+        up = np.cross(x, n) * (1 if np.cross(x, n)[1] > 0 else -1)
+        k, s = np.cos(turn), np.sin(turn)
+        return pill(husk, m, x * k + up * s, up * k - x * s, wide, high)
+    holes = []
+    for s in (-1, 1):
+        holes += [slot(s * .175, 5.315, .115, .023, s * .14), slot(s * .165, 5.245, .092, .021, s * .14), slot(s * .15, 6.03, .08, .02, -s * .12)]
+        m = husk.cast(AT, way(s * 157 * D, 33 * D)[None])[0]
+        n = husk.normal(m[None])[0]
+        up = unit(np.array([0, 1, 0]) - n * n[1])
+        holes.append(pill(husk, m, up, np.cross(n, up), .085, .022))
+    v, f, n = husk.skin([hem, door, *holes], .15)
+    p = kit.add(v, f, "Head", "main", "SmoothPlastic", ALL_OF, 0, n=n)
+    slots(kit, husk, holes, **dark)
+    n, e = husk.edge(hem)
+    v, f, m = lipped(hem, n, e, [(0, 0), (.012, .008), (.026, -.002), (.018, -.045)])
+    kit.add(v, f, "Head", "main", "SmoothPlastic", ALL_OF, 0, n=m, tone=np.repeat([1, 1, .9, .7], len(hem)))
+    # Dark cloth: the neck roll, and the lining with cushions at brow and cheeks
+    v, f, m = lipped(hem, n, e, [(.012, -.040), (.028, -.066), (.012, -.115), (-.10, -.135)])
+    kit.add(v, f, "Head", dark["role"], "Fabric", ALL_OF, 40, n=m, tone=np.repeat([.7, 1, .9, .6], len(hem)), fixed=dark["fixed"])
+    thin_ = hem[::2]
+    v, f, n = lining(husk, [thin_, husk.across(*port(0, 3, 8))], .42, .075)
+    kit.add(v, f, "Head", dark["role"], "Fabric", ALL_OF, 60, n=n, tone=np.full(len(v), .7), fixed=dark["fixed"])
+    n, e = husk.edge(door, True)
+    cheek = lambda q: np.array([np.sign(q[0]) * .375, q[1], q[2] + .02])
+    spots = [(husk.across(s * .84, 5.38) * [.87, 1, 1], unit(np.array([0, 1.0, -.15])), unit(np.array([0, .15, 1.0])), .17, .17) for s in (-1, 1)]
+    v, f = pads(spots, cheek)
+    kit.add(v, f, "Head", dark["role"], "Fabric", ALL_OF, 0, tone=np.full(len(v), .95), fixed=dark["fixed"])
+    top = np.linspace(-1.36, 1.36, 14)
+    rim_ = husk.across(top * .62, 5.862 + .02 * np.cos(top))
+    brow = [rim_ - husk.normal(rim_) * .05,
+            on(top, .02, .09), on(top, .0, .012), on(top, .16, .02)]
+    v, f = loft(brow, False)
+    v, f = turned_to(v, f, -UP)
+    kit.add(v, f, "Head", dark["role"], "Fabric", ALL_OF, 0, tone=np.full(len(v), .9), fixed=dark["fixed"])
+    straps(kit)
+    # Rubber round the opening: covers the cut edge of the shell
+    v, f, m = lipped(door, n, e, [(-.016, .002), (-.010, .012), (.010, .012), (.018, 0), (.026, -.088)])
+    kit.add(v, f, "Head", "third", "Rubber", ALL_OF, 54, n=m, fixed="191A1C")
+
+    # Visor: one curved sheet over the opening, that narrows to an arm on each side and turns on a pivot
+    a = np.array([-1.07, -1.05, -1.0, -.94, -.88, -.80, -.66, -.5, -.33, -.165, 0])
+    a = np.r_[a, -a[-2::-1]]
+    b = np.abs(a)
+    high = np.interp(b, [0, .74, .80, .88, .94, 1.0, 1.05, 1.07], [.236, .236, .222, .150, .092, .058, .04, .014])
+    y0 = 5.65 + .035 * np.cos(np.clip(a / .62, -1.6, 1.6))
+    sheet = np.stack([husk.across(a, y0 + high * t) for t in (1, .45, -.45, -1)])
+    m = husk.normal(sheet)
+    v, f = loft(list(sheet + m * .026), False)
+    f = facing(v, f, m.reshape(-1, 3))
+    kit.add(v, f, "Head", "third", "Glass", ALL_OF, 50, n=m.reshape(-1, 3), fixed="1C2126", alpha=.35)
+    around = np.r_[sheet[0], sheet[1:3, -1], sheet[3][::-1], sheet[2:0:-1, 0]]
+    m = husk.normal(around)
+    _, e = husk.edge(around, True)
+    v, f, n = lipped(around, m, -e if (e * (around - around.mean(0))).sum() < 0 else e, [(0, .026), (.004, .022), (.003, .010)])
+    kit.add(v, f, "Head", "third", "SmoothPlastic", ALL_OF, 0, n=n, fixed="1C2126")
     vs = []
-    for q0, n0 in zip(p, nn):
-        x = np.cross(n0, [0, 1, 0.0])
-        x /= np.linalg.norm(x)
+    for s in (-1, 1):
+        q = husk.across(s * 1.02, 5.652)
+        n0 = husk.normal(q[None])[0]
+        x = unit(np.cross(n0, [0, 1, 0.0]))
         y = np.cross(n0, x)
-        t = np.arange(10) / 10 * 2 * np.pi
-        disc = lambda r, o: q0 + n0 * o + r * (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y)
-        vs.append(loft([disc(0.07, -0.022), disc(0.07, 0.018), disc(0.06, 0.025), disc(0.03, 0.018)], True, (False, True)))
+        t = np.arange(12) / 12 * 2 * np.pi
+        disc = lambda r, o: q + n0 * o + r * (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y)
+        vs.append(loft([disc(.075, .0), disc(.072, .040), disc(.060, .048), disc(.036, .040)], True, (False, True)))
+        vs.append(_boxy(np.array([q - x * .036, q + x * .036]) + n0 * .044, n0, .016, .012))
     v, f = cat(*vs)
     v, f, m = flat(v, f, 40)
-    kit.add(v, f, "Head", "second", "SmoothPlastic", 160, 30, n=m)
+    kit.add(v, f, "Head", "second", "SmoothPlastic", ALL_OF, 40, n=m)
+    # From afar
+    small, gate = husk.hem(edge, 20, -1.3), husk.across(*port(0, 2, 5))
+    v, f, n = husk.skin([small, gate], .36)
+    n2, e = husk.edge(small)
+    v2, f2, m = lipped(small, n2, e, [(0, 0), (.025, -.002), (.016, -.05)])
+    p.light = (np.r_[v, v2], np.r_[f, f2 + len(v)], np.r_[n, m], np.r_[np.ones(len(v)), np.repeat([1, .9, .7], 20)])
     return kit
 
 
 def Aero():
+    """An open-face shell drawn out behind, with a short visor that wraps round to the temples."""
     kit = Kit()
     S = skull_block()
 
     def body(q):
-        d = S(q) - 0.15
-        tail = (np.linalg.norm((q - [0, 5.74, 0.06]) / [0.43, 0.36, 0.6], axis=1) - 1) * 0.4
-        return smin(d, tail, 0.12)
-    B = Block(body, (-0.8, 4.9, -1.15), (0.8, 6.6, 0.95), 0.022)
-    edge = PchipInterpolator([-1.2, -0.75, -0.55, -0.42, -0.3, -0.1, 0.1, 0.35, 0.7], [5.945, 5.94, 5.88, 5.66, 5.40, 5.30, 5.33, 5.42, 5.5])
-    air = lambda q: vents(q, [(s * 11, 34, 0.09, 0.02, 0) for s in (-1, 1)] + [(s * 160, 26, 0.02, 0.07, 0) for s in (-1, 1)])
-    low, high = (-0.68, 5.15, -1.0), (0.68, 6.45, 0.78)
-
-    def solid(q):
-        d = B(q)
-        s = smax(np.maximum(d, -(d + 0.05)), edge(q[:, 2]) - q[:, 1], 0.022)
-        return smax(s, -air(q), 0.012)
-    shell(kit, solid, low, high, 0.0155, 800, 150, keep=lambda v: -0.044 - B(v))
-    foam = lambda q: smax(np.maximum(B(q) + 0.046, -(B(q) + 0.1)), edge(q[:, 2]) - 0.02 - q[:, 1], 0.03)
-    shell(kit, foam, low, high, 0.022, 240, 40, "second", "Fabric", keep=lambda v: np.where(B(v) < -0.07, v[:, 1] - edge(v[:, 2]) - 0.08, -1))
-
-    def wrap(q):
-        a = np.arctan2(-q[:, 0], -(q[:, 2] + 0.12))
-        return a * 0.62, q[:, 1]
-    lens = lambda q: np.where(q[:, 2] < -0.1, slot2(wrap(q)[0], wrap(q)[1] - 5.75, 0.8, 0.24, 0.15), 9)
-    visor = lambda q: smax(np.abs(B(q) - 0.0165) - 0.0105, lens(q), 0.006)
-    shell(kit, visor, low, high, 0.012, 240, 50, "third", "Glass", keep=lambda v: 0.017 - B(v), fixed="20262B", alpha=0.35)
-    # Visor carrier along the brow, with the snaps that hold it
-    rail = lambda q: smax(np.abs(B(q) - 0.018) - 0.014, np.where(q[:, 2] < -0.05, slot2(wrap(q)[0], q[:, 1] - 5.985 + 0.03 * np.abs(wrap(q)[0]) ** 2, 0.86, 0.021, 0.02), 9), 0.01)
-    shell(kit, rail, low, high, 0.012, 180, 30, "third", "SmoothPlastic", keep=lambda v: 0.004 - B(v), fixed="1D1F22")
-    straps(kit, [(-0.42, 5.6, -0.42), (-0.38, 5.38, -0.35)], [(-0.42, 5.44, 0.02), (-0.37, 5.30, -0.08)], (-0.31, 5.2, -0.24), [(-0.24, 5.08, -0.38), (-0.1, 5.0, -0.48), (0.0, 4.98, -0.5)])
+        d = S(q) - .15 + .45 * np.clip(5.62 - q[:, 1], 0, .6) ** 1.5
+        tail = (np.linalg.norm((q - [0, 5.735, .02]) / [.42, .37, .60], axis=1) - 1) * .4
+        return smin(d, tail, .14)
+    husk = Husk(Block(body, (-.8, 4.9, -1.15), (.8, 6.6, .95), .022), (0, 5.72, -.15))
+    edge = PchipInterpolator([-1.2, -.76, -.62, -.50, -.40, -.30, -.18, -.02, .14, .3, .7], [5.955, 5.95, 5.915, 5.80, 5.62, 5.46, 5.375, 5.345, 5.365, 5.42, 5.47])
+    hem = husk.hem(edge, 40)
+    holes = []
+    for phi, th, ln, wd in ((12, 30, .09, .021), (24, 34, .075, .019), (150, 27, .08, .022)):
+        for s in (-1, 1):
+            m = husk.cast(AT, way(s * phi * D, th * D)[None])[0]
+            n = husk.normal(m[None])[0]
+            up = unit(np.array([0, 1, 0]) - n * n[1])
+            up = unit(up + np.cross(n, up) * (-s * .25 if phi < 90 else s * .5))
+            holes.append(pill(husk, m, up, np.cross(n, up), ln, wd))
+    v, f, n = husk.skin([hem, *holes], .165)
+    p = kit.add(v, f, "Head", "main", "SmoothPlastic", ALL_OF, 0, n=n)
+    slots(kit, husk, holes)
+    n, e = husk.edge(hem)
+    v, f, m = lipped(hem, n, e, [(0, 0), (.010, .008), (.025, .0), (.018, -.034)])
+    kit.add(v, f, "Head", "main", "SmoothPlastic", ALL_OF, 0, n=m, tone=np.repeat([1, 1, .9, .7], len(hem)))
+    # Foam from the shell to the head, whatever is between them there
+    deep = np.maximum(S(hem) - .012, .05)[:, None]
+    low = 1 - .7 * np.clip(hem[:, 2:] / .3, 0, 1)  # under the tail it stays within the lip
+    rings = [hem + e * .014 - n * .028, hem + e * .032 * low - n * .055, hem + e * .026 * low - n * (deep * .5 + .03), hem - e * .02 - n * deep, hem - e * .12 - n * (deep + .01)]
+    v, f = loft(rings, True)
+    v, f = turned_to(v, f, -UP)
+    kit.add(v, f, "Head", "second", "Fabric", ALL_OF, 60, tone=np.repeat([.7, 1, .95, .7, .5], len(hem)))
+    straps(kit, root(husk, hem, -.40), root(husk, hem, .02))
+    # Visor, under a carrier along the brow that is held by a snap at each temple
+    a = np.linspace(-1, 1, 19) * .80
+    b = np.abs(a)
+    line = 5.995 - .10 * (b / .8) ** 2.2
+    low = 5.50 + .26 * np.clip((b - .42) / .38, 0, 1) ** 2
+    sheet = np.stack([husk.across(a, line * (1 - t) + low * t) for t in (0, .33, .67, 1)])
+    m = husk.normal(sheet)
+    v, f = loft(list(sheet + m * .024), False)
+    f = facing(v, f, m.reshape(-1, 3))
+    kit.add(v, f, "Head", "third", "Glass", ALL_OF, 50, n=m.reshape(-1, 3), fixed="20262B", alpha=.35)
+    q, m = sheet[-1], m[-1]
+    v, f, n = swept(q, m, unit(np.cross(np.gradient(q, axis=0), m)), [(0, .012), (0, .024)])
+    kit.add(v, f, "Head", "third", "SmoothPlastic", ALL_OF, 0, n=n, fixed="20262B")
+    c_ = np.linspace(-1, 1, 21) * .84
+    q = husk.across(c_, 6.0 - .105 * (np.abs(c_) / .8) ** 2.2)
+    m = husk.normal(q)
+    v, f = band(q + m * .014, m, np.r_[.03, np.full(19, .046), .03], .034, [(-1, -1), (-.9, .6), (-.45, 1), (.45, 1), (.9, .6), (1, -1)], (True, True))
+    kit.add(v, f, "Head", "third", "SmoothPlastic", ALL_OF, 40, fixed="1D1F22")
+    q, m = q[[1, -2]], m[[1, -2]]
+    kit.add(*blobs(q + m * .03, m, .026, .012, 8), "Head", "third", "Metal", ALL_OF, 0, fixed="6E7277")
+    small = husk.hem(edge, 22)
+    v, f, n = husk.skin([small], .36)
+    n2, e = husk.edge(small)
+    v2, f2, m = lipped(small, n2, e, [(0, 0), (.025, -.002), (.018, -.036)])
+    p.light = (np.r_[v, v2], np.r_[f, f2 + len(v)], np.r_[n, m], np.r_[np.ones(len(v)), np.repeat([1, .9, .7], 22)])
     return kit
 
 
