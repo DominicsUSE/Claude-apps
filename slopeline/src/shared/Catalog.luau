@@ -192,12 +192,12 @@ local items: { any } = {
 
 	{ id = "BareHead", slot = "Headwear", name = "Nothing", blurb = "Let them see the hair.", price = 0, level = 1 },
 	{ id = "Beanie", slot = "Headwear", name = "Beanie", blurb = "Chunky rib, cuff turned up.", price = 0, level = 1, dye = { 17, 5 } },
-	{ id = "Cap", slot = "Headwear", name = "Cap", blurb = "Six panels, curved peak.", price = 0, level = 1, dye = { 13, 5 } },
+	{ id = "Cap", slot = "Headwear", name = "Cap", blurb = "Six panels, curved peak.", price = 0, level = 1, dye = { 13, 5 }, fit = "cap" },
 	{ id = "CapBack", slot = "Headwear", name = "Cap, backwards", blurb = "The same cap, the other way.", price = 0, level = 1, dye = { 9, 5 } },
 	{ id = "Bucket", slot = "Headwear", name = "Bucket hat", blurb = "Stitched brim, gone soft.", price = 160, level = 2, dye = { 5, 9 } },
-	{ id = "SkateLid", slot = "Headwear", name = "Skate helmet", blurb = "Round shell, foam liner, chin strap.", price = 0, level = 1, dye = { 6, 1 } },
-	{ id = "FullFace", slot = "Headwear", name = "Full-face helmet", blurb = "Vented chin bar and a tinted visor.", price = 700, level = 5, dye = { 6, 18 }, mask = true },
-	{ id = "Aero", slot = "Headwear", name = "Aero helmet", blurb = "Open face, short wrap visor, for somebody serious.", price = 1200, level = 8, dye = { 18, 1 }, mask = true },
+	{ id = "SkateLid", slot = "Headwear", name = "Skate helmet", blurb = "Round shell, foam liner, chin strap.", price = 0, level = 1, dye = { 6, 1 }, fit = "lid" },
+	{ id = "FullFace", slot = "Headwear", name = "Full-face helmet", blurb = "Vented chin bar and a tinted visor.", price = 700, level = 5, dye = { 6, 18 }, fit = "lid", mask = true },
+	{ id = "Aero", slot = "Headwear", name = "Aero helmet", blurb = "Open face, short wrap visor, for somebody serious.", price = 1200, level = 8, dye = { 18, 1 }, fit = "lid", mask = true },
 
 	{ id = "BareEyes", slot = "Eyewear", name = "Nothing", blurb = "Clear view.", price = 0, level = 1 },
 	{ id = "Shades", slot = "Eyewear", name = "Sunglasses", blurb = "Square acetate frames.", price = 0, level = 1, dye = { 1, 2 } },

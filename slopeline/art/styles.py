@@ -1,0 +1,169 @@
+"""The hairstyles. Each is a volume and the locks combed over it: see tress.py.
+
+Angles: phi 0 is the face, 90 the rider's right, 180 the back; el is the height, 90 the crown.
+"""
+import numpy as np
+from hair import G, LINE, around_head, guide, hairline, scalp, spline
+from tress import Fit, Style, TAPER, Volume, combed, lock
+
+
+def ring(el0, el1, up, count, wide, thick, seed, turn=0.0, line=LINE, phis=None, mid=.5, start=.02, end=.01, **kw):
+    """Locks all round the head, combed from elevation el0 down to el1 above the hairline."""
+    f = lambda x, p: x(p) if callable(x) else x
+    rows = []
+    for p in phis if phis is not None else np.arange(-180, 181, 20):
+        q = (p + 180) % 360 - 180
+        a, b = f(el0, q), hairline(q, line) + f(el1, q)
+        hgt = f(up, q)
+        rows.append(guide((p, a, f(start, q)), (p + turn * mid * .6, a + (b - a) * mid * .55, hgt), (p + turn * .8, a + (b - a) * (mid + .3), hgt * .85), (p + turn, b, f(end, q))))
+    return combed(rows, count, wide, thick, seed, **kw)
+
+
+def crop():
+    """A textured crop: tight tapered sides, choppy pieces pushed forward over the top, a broken fringe."""
+    vol = Volume([(0, 90, .105), (0, 62, .125), (0, 38, .10), (180, 70, .09), (180, 40, .05), (180, 0, .03), (180, -35, .014),
+                  (55, 58, .10), (-55, 58, .105), (62, 30, .045), (-62, 30, .048), (110, 40, .045), (-110, 40, .045), (120, 0, .022), (-120, 0, .022), (90, 8, .016), (-90, 8, .016)], soft=.045, seed=4)
+    short = dict(jitter=.012, m=6, bed=.55)
+    p = ring(lambda q: hairline(q) + np.interp(abs(q), [0, 60, 110, 180], [16, 24, 28, 42]), 1, lambda q: np.interp(abs(q), [0, 60, 110, 180], [.05, .022, .022, .03]), 46, .085, .018, 11, turn=8, length=(.86, 1.02), end=.006, taper=(.7, 1, 1.05, .95, .5), tone=.94, **short)
+    p += ring(lambda q: np.interp(abs(q), [0, 60, 110, 180], [64, 60, 56, 52]), lambda q: np.interp(abs(q), [0, 60, 110, 180], [12, 26, 26, 34]), lambda q: np.interp(abs(q), [0, 60, 110, 180], [.10, .06, .045, .05]), 34, .11, .028, 12, turn=14, length=(.8, 1.06), end=.03, phis=np.arange(40, 321, 20), taper=(.7, 1, 1.05, .9, .4), **short)
+    # Over the top everything leans forward and a little to the left
+    rows = lambda els, highs, bend: [guide(*[(c * (1.5 - .5 * k / (len(els) - 1)) + bend * k, e, u * (1 - abs(c) / 260)) for k, (e, u) in enumerate(zip(els, highs))]) for c in (-62, -40, -20, 0, 20, 40, 62)]
+    choppy = dict(roll=10, vary=.22, taper=(.5, .9, 1.05, 1, .8, .25), m=7, bed=.45)
+    p += combed(rows((84, 76, 66, 57), (.085, .115, .125, .10), 2), 15, .125, .042, 13, length=(.8, 1.08), jitter=.016, **choppy)
+    p += combed(rows((74, 64, 53, 43), (.10, .125, .125, .085), 2), 16, .12, .040, 17, length=(.8, 1.08), jitter=.016, tone=1.02, **choppy)
+    p += combed(rows((62, 51, 40, 31), (.11, .125, .105, .055), 2), 17, .115, .036, 19, length=(.84, 1.08), jitter=.014, tone=1.03, **choppy)
+    return Style(vol, p)
+
+
+# ------------------------------------------------------------------ tied back
+
+CAP_GAP = np.array([0, 5.61, .47])  # the middle of the opening at the back of a cap
+NAPE = np.array([0, 5.29, .335])  # where hair is tied to stay clear of the edge of a hat
+
+
+def pulled(T, seed=51, lift=1.0):
+    """Every lock of the head drawn back to one point, tight at the hairline and fuller behind."""
+    T = np.asarray(T, float)
+    away = T - scalp().at(180, np.degrees(np.arcsin(np.clip((T[1] - 5.68) / np.linalg.norm(T - [0, 5.68, -.19]), -1, 1))))
+    pre = T - away / np.linalg.norm(away) * .035
+    high = np.degrees(np.arctan2(T[1] - 5.68, T[2] + .19))  # elevation of the tie
+    k = lift
+    rows = []
+    for phi, el in [(0, 28), (14, 28.5), (28, 28), (40, 24), (50, 15), (57, 2), (64, -10), (84, 1), (97, 1), (108, -14), (118, -30), (135, -39), (155, -44), (180, -46)]:
+        # a great-circle-like sweep from the hairline to the tie
+        rows.append([(phi, el), (phi + (180 - phi) * .22, el + (max(high, 0) + 62 * np.cos(np.radians(phi / 2)) ** 2 - el) * (.42 if phi < 100 else .3)),
+                     (phi + (180 - phi) * .62, el + (high + 26 * np.cos(np.radians(phi / 2)) ** 2 - el) * .78)])
+    out = []
+    for s in (-1, 1):
+        g = [guide((s * a[0], a[1], .004), (s * b[0], b[1], .028 * k), (s * c[0], c[1], .045 * k), ("at", *(pre + [s * .03, 0, 0])), ("at", *T)) for a, b, c in rows]
+        out += combed(g, 26, .105, .030, seed + s, jitter=.006, length=(1, 1), vary=.12, m=11, taper=(.6, 1, 1.05, 1, .8, .55, .4), bed=.5, root=.88, tip=.85)
+    return out
+
+
+def tail(path, radius, count=9, seed=1, twist=.25, flat=.9, loose=.25):
+    """A bound length of hair. path: its middle line, radius: how fat it is along that. Locks wind
+    lazily round the middle and end at different lengths, so the tip is hair and not a cone."""
+    rng = np.random.default_rng(seed)
+    m = 14
+    C = spline(path, m)
+    u = np.linspace(0, 1, m)
+    r = np.interp(u, np.linspace(0, 1, len(radius)), radius)
+    t = np.gradient(C, axis=0)
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    x = np.array([1.0, 0, 0]) - t * t[:, :1]
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    y = np.cross(t, x)
+    out = [lock(C[:12], r[:12] * 1.7, r[:12] * 1.5 * flat, taper=(1, 1, 1, .9, .6), up=y[:12], tone=.9, rib=0, bed=.5)]
+    for i in range(count):
+        a = 2 * np.pi * (i + rng.uniform(-.2, .2)) / count + twist * 2 * np.pi * u * rng.uniform(.5, 1.3)
+        wob = 1 + loose * np.sin(u * rng.uniform(4, 7) + rng.uniform(0, 6.28)) * u
+        off = (x * np.cos(a)[:, None] + y * np.sin(a)[:, None] * flat)
+        end = rng.integers(m - 3, m + 1)
+        p = C + off * (r * .62 * wob)[:, None]
+        k = 2 * np.sin(np.pi / count) * 1.75
+        out.append(lock(p[:end], r[:end] * k, r[:end] * .62, taper=(.95, 1, 1.05, 1, .9, .62, .12), up=off[:end], tone=rng.uniform(.93, 1.08), root=.85, bed=.4, rib=.2))
+    return out
+
+
+def tucked(at, seed, wide=.15, high=.115, deep=.075):
+    """A tail folded up on itself and pinned flat against the nape, to go under a helmet."""
+    rng = np.random.default_rng(seed)
+    out = []
+    for i, lift in enumerate(np.linspace(-1, 1, 6)):
+        th = np.linspace(-1.25, 1.25, 9)
+        round_ = np.sqrt(max(1 - (lift * .85) ** 2, .05))
+        p = np.array(at) + np.stack([np.sin(th) * wide * round_, lift * high * .8 + .02 * np.sin(th * 2 + i), np.cos(th) * deep * round_ - .01], 1)
+        up = np.stack([np.sin(th) * .6, np.full(9, lift * .8), np.cos(th)], 1)
+        out.append(lock(p if i % 2 else p[::-1], .062, .042, taper=(.6, 1, 1.05, 1, .6), up=up if i % 2 else up[::-1], tone=rng.uniform(.94, 1.04), bed=.6, root=.9, tip=.9))
+    return out
+
+
+def links(path, n):
+    """The chain a tail swings on, for client/Strand."""
+    return [[round(float(x), 3) for x in p] for p in spline(path, n)]
+
+
+def tie(at, way, r, thick=.045):
+    """A cloth band wound round the hair, a little uneven."""
+    way = np.array(way, float) / np.linalg.norm(way)
+    a = np.cross(way, [1.0, 0, 0])
+    a /= np.linalg.norm(a)
+    b = np.cross(way, a)
+    th = np.linspace(0, 2 * np.pi, 25)
+    ring_ = np.array(at) + np.outer(np.cos(th), a) * r + np.outer(np.sin(th), b) * r + np.outer(np.sin(th * 2) * .004, way)
+    out = np.outer(np.cos(th), a) + np.outer(np.sin(th), b)
+    L = lock(ring_, thick, thick * .75, taper=(1, 1), up=out, rib=.25, root=1, tip=1, bed=.3)
+    L["u"] = L["u"] * 0 + 1
+    return Style(None, [L], size=.009, fill=0)
+
+
+def ponytail():
+    """Drawn back and tied high, with a full tail that swings. Under a cap it is tied lower and comes
+    out through the opening; under everything else it is tied at the nape, clear of the edge."""
+    flat = lambda k: Volume([(0, 90, .03 * k), (0, 35, .022), (180, 60, .045 * k), (180, 20, .04 * k), (180, -35, .016), (90, 40, .03 * k), (-90, 40, .03 * k), (110, 0, .02), (-110, 0, .02)], soft=.05, seed=9)
+    fall = dict(name="Tail", budget=(1200, 260))
+
+    def made(T, way, path, radius, seed, lift=1.0):
+        T, way = np.array(T, float), np.array(way, float) / np.linalg.norm(way)
+        return dict(hair=Style(flat(lift), pulled(T + way * .02, seed, lift)), tails=[
+            dict(fall, hair=Style(None, tail([T, *path], radius, seed=seed), size=.013, fill=.02), pivot=T, opts=dict(map="over_strands", chain=links([T, *path], 6))),
+            dict(name="Tie", role="tie", hair=tie(T, way, .058), budget=(200, 50), pivot=T, opts=dict(color="3A3F4A", chain=links([T, *path], 6), link=1))])
+    up = made((.005, 5.88, .47), (0, .35, 1), [(.015, 5.92, .58), (.03, 5.78, .72), (.03, 5.45, .75), (.0, 5.08, .69), (-.025, 4.78, .66)], (.05, .085, .118, .122, .105, .075, .035), 61)
+    cap = made(CAP_GAP + [0, .0, .03], (0, .1, 1), [(.012, 5.60, .60), (.025, 5.44, .70), (.025, 5.15, .70), (0, 4.85, .65), (-.02, 4.58, .64)], (.05, .085, .115, .118, .10, .072, .035), 62, .8)
+    low = made(NAPE + [0, 0, .045], (0, -.35, 1), [(.008, 5.24, .46), (.02, 5.08, .535), (.02, 4.85, .56), (0, 4.6, .565), (-.02, 4.36, .575)], (.045, .075, .098, .10, .09, .065, .03), 63, .7)
+    # Under a helmet the length is folded away: a small flat knot at the nape and nothing that swings
+    knot = tucked(NAPE + [0, 0, .015], 64)
+    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(NAPE + [0, 0, .02], 63, .7) + knot))}
+
+
+# ------------------------------------------------------------------ finished parts
+
+# What kinds of headwear there are, as far as hair can tell. Tailor picks the parts by these names.
+def _gap(p):
+    """Under a cap there is room for hair to gather where the opening is."""
+    d = np.linalg.norm((p - CAP_GAP) / [.13, .10, .16], axis=1)
+    return .02 + .2 * np.clip(1.25 - d, 0, 1)
+
+
+FITS = {"open": None, "cap": Fit(room=_gap, bare=lambda p: np.linalg.norm((p - CAP_GAP) / [.33, .19, .3], axis=1) < 1), "hat": Fit(), "lid": Fit()}
+
+ALL = {"Crop": crop, "Ponytail": ponytail}
+
+
+def build(name, only=None):
+    """A style as parts for the pack: one set for a bare head and one for each kind of headwear."""
+    import heads as H
+    made = ALL[name]()
+    if isinstance(made, Style):
+        made = {"open": dict(hair=made)}
+    parts = []
+    for fit, under in FITS.items():
+        if (only and fit not in only) or (fit == "lid" and fit not in made):  # helmets take what goes under a hat
+            continue
+        one = made.get(fit) or made["open"]
+        near, far = one["hair"].mesh(*one.get("budget", (4400, 900) if fit == "open" else (1900, 420)), under=under)
+        parts.append(H.lay(near, far, "hair", "SmoothPlastic", when=fit, map="over_strands"))
+        for t in one.get("tails", []):
+            near, far = t["hair"].mesh(*t.get("budget", (1300, 320)))
+            parts.append(H.lay(near, far, t.get("role", "hair"), "SmoothPlastic", when=fit, name=t["name"], pivot=[round(float(x), 4) for x in t["pivot"]], **t.get("opts", {"map": "over_strands"})))
+    return parts

@@ -1,0 +1,301 @@
+"""Hair as one solid thing.
+
+A style is a volume that sits on the scalp (how far the hair stands off the head, everywhere) and
+locks combed over it, each a flattened, ribbed, tapering tube along a path. The two are blended
+into one solid and that is meshed, so between two locks there is a groove and never a hole, and
+the edge at the hairline is one clean line that runs on under the skin.
+
+    s = Style(volume=Volume([(phi, el, height), ...]), locks=[...])
+    level0, level1 = s.mesh(4500, 1000)              # (v, f, n, tone, uv)
+    level0, level1 = s.mesh(2000, 500, under=fit)    # the same hair with something on the head
+"""
+import numpy as np
+from scipy.ndimage import map_coordinates, maximum_filter, minimum_filter
+from scipy.spatial import cKDTree
+import human as h
+import make as mk
+import heads as H
+from hair import CORE, LINE, comb, guide, hairline, polar, scalp, spline, smooth
+from heads import step
+
+STEP = .022  # studs between two samples along a lock
+GRAIN = (.26, 1.1)  # studs of hair across and along one repeat of the strand map
+DEEP = -.075  # hair runs this far under the largest head's skin, so it meets the smaller ones too
+
+
+# ------------------------------------------------------------------ volume
+
+class Volume:
+    """Height of the hair above the scalp, blended from heights at a few places."""
+
+    def __init__(self, points, line=LINE, soft=.07, kappa=14, wave=.8, seed=0, least=.008):
+        p = np.array(points, float)
+        a, e = np.radians(p[:, 0]), np.radians(p[:, 1])
+        w = np.stack([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)], 1)
+        ph, el = np.meshgrid(np.arange(-180, 181), np.arange(-90, 91), indexing="ij")
+        a, e = np.radians(ph), np.radians(el)
+        d = np.stack([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)], -1)
+        k = np.exp(kappa * (d @ w.T - 1)) + 1e-9
+        high = (k * p[:, 2]).sum(-1) / k.sum(-1)
+        th = np.linspace(-180, 180, 1441)
+        le = hairline(th, line, wave, seed)
+        rim = np.c_[np.sin(np.radians(th)) * np.cos(np.radians(le)), np.sin(np.radians(le)), -np.cos(np.radians(th)) * np.cos(np.radians(le))]
+        into = cKDTree(rim).query(d.reshape(-1, 3))[0].reshape(ph.shape) * .47
+        inside = el > hairline(ph, line, wave, seed)
+        x = np.clip(into / soft, 0, 1)
+        self.high = high
+        self.grid = np.where(inside, least + (high - least) * np.sqrt(np.clip(1 - (1 - x) ** 2, 0, 1)), np.interp(into, [0, .012, .05], [least, DEEP * .6, DEEP * 1.3]))
+        self.into = np.where(inside, into, -into)
+
+    def _read(self, g, phi, el):
+        return map_coordinates(g, [phi + 180, el + 90], order=1, mode="nearest")
+
+    def __call__(self, phi, el):
+        return self._read(self.grid, phi, el)
+
+    def full(self, phi, el):
+        return self._read(self.high, phi, el)
+
+
+# ------------------------------------------------------------------ locks
+
+TAPER = (.55, .9, 1, .98, .86, .56, .10)
+
+def lock(path, wide, thick, taper=TAPER, tone=1.0, up=None, roll=0.0, rib=.16, root=.8, tip=1.1, seed=0, bed=.35):
+    """One lock. path: points on the head or in space; wide, thick: full size of its section;
+    up: which way its back faces (worked out from the head when left out); rib: depth of its ridges;
+    bed: how far it is sunk into what it lies on, as a share of its thickness."""
+    p = np.asarray(path, float)
+    run = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
+    m = max(int(run / STEP) + 1, 6)
+    p = spline(p, m)
+    u = np.linspace(0, 1, m)
+    t = np.gradient(p, axis=0)
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+    if up is None:
+        d, n = scalp().gap(p)
+        away = p * [1, 0, 1] + [0, 0, .12]
+        away /= np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1e-6)
+        k = step(np.maximum(d - .18, (5.3 - p[:, 1]) * .8), 0, .14)[:, None]
+        n = n * (1 - k) + away * k
+    else:
+        up = np.asarray(up, float)
+        n = np.broadcast_to(up, p.shape).copy() if up.ndim == 1 else np.stack([np.interp(u, np.linspace(0, 1, len(up)), up[:, k]) for k in range(3)], 1)
+    n = smooth(n, 4)
+    n = n - (n * t).sum(1, keepdims=True) * t
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+    side = np.cross(t, n)
+    if np.any(roll):
+        a = np.radians(np.interp(u, np.linspace(0, 1, np.size(roll) + (np.size(roll) == 1)), np.r_[0, roll] if np.size(roll) == 1 else roll))[:, None]
+        n, side = n * np.cos(a) + side * np.sin(a), side * np.cos(a) - n * np.sin(a)
+    k = np.interp(u, np.linspace(0, 1, len(taper)), taper)
+    size = lambda x: np.interp(u, np.linspace(0, 1, np.size(x)), np.atleast_1d(x))
+    a = np.maximum(size(wide) * k / 2, .004)
+    b = np.maximum(size(thick) * np.maximum(k, .1) ** .7 / 2, .003)
+    p = p + n * (b * (1 - 2 * bed))[:, None]
+    rng = np.random.default_rng(int(abs(p[:3].sum()) * 1e5) % 2 ** 31 + seed)
+    tone = tone * np.interp(u, [0, .2, .7, 1], [root, .95, 1.0, tip])
+    return dict(p=p, t=t, n=n, s=side, a=a, b=b, tone=tone, u=u * run, rib=np.full(m, rib), beat=np.full(m, rng.uniform(1.1, 1.9)), ph=np.full(m, rng.uniform(0, 6.28)), off=np.full(m, rng.uniform(0, 1)))
+
+
+def combed(guides, count, wide, thick, seed=1, vary=.16, tone=1.0, **kw):
+    """Locks side by side between guides: hair.comb with lock() for every path."""
+    own = {k: kw.pop(k) for k in ("taper", "rib", "root", "tip", "bed", "up") if k in kw}
+    roll = kw.pop("roll", 0)
+    out = []
+
+    def make(path, rng, a_):
+        out.append(lock(path, np.array(wide) * rng.uniform(1 - vary, 1 + vary), np.array(thick) * rng.uniform(1 - vary, 1 + vary), tone=tone * rng.uniform(.93, 1.07), roll=roll * rng.uniform(-1, 1), **own))
+        return []
+    comb(guides, count, 1, 1, seed, make=make, vary=vary, **kw)
+    return out
+
+
+class Style:
+    def __init__(self, volume=None, locks=(), size=.013, knit=.014, fill=.03, low=None, high=None, cut=None):
+        self.volume, self.size, self.knit, self.fill, self.cut = volume, size, knit, fill, cut
+        self.locks = list(locks)
+        L = {k: np.concatenate([l[k] for l in self.locks]) for k in self.locks[0]} if self.locks else None
+        self.L = L
+        if L:
+            L["id"] = np.concatenate([np.full(len(l["p"]), i) for i, l in enumerate(self.locks)])
+            self.tree = cKDTree(L["p"])
+        box = [np.array([-.62, 5.05, -.80]), np.array([.62, 6.42, .50])] if volume else [np.full(3, 9.0), np.full(3, -9.0)]
+        if L:
+            r = np.maximum(L["a"], L["b"])[:, None] + .03
+            box = [np.minimum(box[0], (L["p"] - r).min(0)), np.maximum(box[1], (L["p"] + r).max(0))]
+        self.low, self.high = box[0] if low is None else np.array(low), box[1] if high is None else np.array(high)
+
+    def base(self, q):
+        """Distance to the volume alone."""
+        if self.volume is None:
+            return np.full(len(q), 9.0)
+        phi, el, _ = polar(q)
+        return np.maximum(scalp().near_gap(q)[0] - self.volume(phi, el), 5.06 - q[:, 1])
+
+    def _locks(self, q, K=20):
+        L = self.L
+        _, j = self.tree.query(q, k=min(K, len(L["p"])), workers=2)
+        r = q[:, None] - L["p"][j]
+        x, y, z = ((r * L[k][j]).sum(2) for k in "snt")
+        a, b = L["a"][j], L["b"][j]
+        y = y - b * L["rib"][j] * np.cos(np.pi * L["beat"][j] * x / a + L["ph"][j]) * np.clip(1.2 - np.abs(x / a), 0, 1)
+        k, g = np.hypot(x / a, y / b), np.hypot(x / a ** 2, y / b ** 2)
+        d = np.where(k < .05, -np.minimum(a, b) * (1 - k), k * (k - 1) / np.maximum(g, 1e-9))
+        return np.maximum(d, np.abs(z) - STEP * .75), j, x, z
+
+    def field(self, q, under=None):
+        shrink = 1.0
+        if under is not None:
+            q, shrink, wall = under.open_up(self, q)
+        a = self.base(q)
+        if self.L:
+            b = np.full(len(q), 9.0)
+            near = self.tree.query(q, distance_upper_bound=.22, workers=2)[0] < 9
+            if near.any():
+                b[near] = self._locks(q[near])[0].min(1)
+            e = np.clip(.5 + .5 * (a - b) / self.knit, 0, 1)
+            a = a * (1 - e) + b * e - self.knit * e * (1 - e)
+        if self.cut is not None:
+            a = np.maximum(a, self.cut(q))
+        a = a / shrink
+        return a if under is None else np.maximum(a, wall)
+
+    def mesh(self, near, far, under=None, soften=1):
+        import trimesh
+        v, f = self._solid(under)
+        if soften:
+            m = trimesh.Trimesh(v, f, process=False)
+            trimesh.smoothing.filter_taubin(m, iterations=soften * 2)
+            v = np.array(m.vertices)
+        g = scalp().near_gap(v)[0] if self.volume is not None else np.ones(len(v))
+        keep = (g[f] > DEEP * .75).any(1) | (v[f][:, :, 1] < 5.12).all(1)
+        if under is not None:
+            keep &= ~under.hides(v[f].mean(1))
+        f = f[keep]
+        ids, inv = np.unique(f.ravel(), return_inverse=True)
+        v, f = v[ids], inv.reshape(-1, 3)
+        n = mk.normals(v, f)
+        out = []
+        for many in (near, far):
+            a, b = mk.fewer(v, f, many)
+            nn, = mk.onto(v, f, a, n)
+            nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9)
+            out.append(self._dress(a, b, nn, under))
+        return out
+
+    def _solid(self, under):
+        """Marching cubes over the field. A coarse look first tells where the surface is, and only
+        that neighbourhood is worked out finely. Of a head of hair the biggest piece is kept, so no
+        speck floats beside it."""
+        import trimesh
+        from skimage import measure
+        size, C = self.size, 4
+        n = np.ceil((self.high - self.low + size * 6) / (size * C)).astype(int) + 1
+        low = self.low - size * 3
+        at = lambda shape, step_: np.stack(np.meshgrid(*[np.arange(k) * step_ + o for k, o in zip(shape, low)], indexing="ij"), -1).reshape(-1, 3)
+        many = lambda q: np.concatenate([self.field(q[k:k + 150000], under) for k in range(0, len(q), 150000)]) if len(q) else np.zeros(0)
+        rough = many(at(n, size * C)).reshape(n)
+        near = np.abs(rough) < size * C * 1.9
+        for ax in range(3):  # a sign that changes between neighbours is a surface too
+            d = np.diff(np.sign(rough), axis=ax) != 0
+            pad = [(0, 0)] * 3
+            pad[ax] = (0, 1)
+            near |= np.pad(d, pad)
+            pad[ax] = (1, 0)
+            near |= np.pad(d, pad)
+        fine = (n - 1) * C + 1
+        idx = np.stack(np.meshgrid(*[np.arange(k) for k in fine], indexing="ij"), -1)
+        close = near[tuple(((idx + C // 2) // C).reshape(-1, 3).T)]
+        d = map_coordinates(rough, (idx.reshape(-1, 3) / C).T, order=1)
+        d[close] = many(low + idx.reshape(-1, 3)[close] * size)
+        d = d.reshape(fine)
+        if self.fill:  # pits and slits narrower than this are closed, as combing would
+            r = max(int(round(self.fill / size)), 1)
+            ball = np.sum(np.stack(np.meshgrid(*[np.arange(-r, r + 1)] * 3)) ** 2, 0) <= r * r + 1
+            d = maximum_filter(minimum_filter(d, footprint=ball), footprint=ball)
+        for ax in range(3):  # closed at the edge of the box
+            i = [slice(None)] * 3
+            for i[ax] in (0, -1):
+                d[tuple(i)] = np.maximum(d[tuple(i)], size)
+        v, f, _, _ = measure.marching_cubes(d, 0, spacing=(size,) * 3)
+        v = v + low
+        if np.einsum("ij,ij->i", v[f[:, 0]], np.cross(v[f[:, 1]], v[f[:, 2]])).sum() < 0:
+            f = f[:, ::-1]
+        if self.volume is not None:
+            m = max(trimesh.Trimesh(v, f, process=False).split(only_watertight=False), key=lambda m: len(m.vertices))
+            v, f = np.array(m.vertices), np.array(m.faces)
+        return v, f
+
+    def _dress(self, v, f, n, under):
+        """Shades, and texture coordinates that run along the locks. Points on a border between two
+        locks are doubled, with the same normal, so the strands of each keep their own direction."""
+        sky = mk.shade(v, n, [(v, f), (scalp().v, scalp().f)], rays=26, reach=.42, deep=.34, lift=.008)
+        if not self.L:
+            return v, f, n, sky, None
+        at = v if under is None else under.open_up(self, v)[0]
+        mid = at[f].mean(1)
+        d, j, _, _ = self._locks(mid, 16)
+        own = self.L["id"][j[np.arange(len(j)), d.argmin(1)]]
+        # A triangle on its own among others follows them
+        e = np.sort(np.r_[f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]], 1)
+        key = e[:, 0] * len(v) + e[:, 1]
+        o = np.argsort(key, kind="stable")
+        same = key[o][:-1] == key[o][1:]
+        pair = np.stack([o[:-1][same] % len(f), o[1:][same] % len(f)], 1)
+        nb = np.full((len(f), 3), -1)
+        fill = np.zeros(len(f), int)
+        for a, b in np.r_[pair, pair[:, ::-1]]:
+            if fill[a] < 3:
+                nb[a, fill[a]] = b
+                fill[a] += 1
+        for _ in range(2):
+            x = np.where(nb >= 0, own[nb], -1)
+            two = np.where((x[:, 0] == x[:, 1]) | (x[:, 0] == x[:, 2]), x[:, 0], np.where(x[:, 1] == x[:, 2], x[:, 1], -1))
+            own = np.where((two >= 0) & (two != own) & ~(x == own[:, None]).any(1), two, own)
+        corner = np.stack([f.ravel(), np.repeat(own, 3)], 1)
+        ids, inv = np.unique(corner, axis=0, return_inverse=True)
+        inv = inv.ravel()
+        q, w = at[ids[:, 0]], ids[:, 1]
+        uv, tone = np.zeros((len(ids), 2)), np.ones(len(ids))
+        start = np.r_[0, np.cumsum([len(l["p"]) for l in self.locks])]
+        for i in np.unique(w):
+            k = np.flatnonzero(w == i)
+            l = self.locks[i]
+            r = q[k][:, None] - l["p"][None]
+            best = (r ** 2).sum(2).argmin(1)
+            r = r[np.arange(len(k)), best]
+            x, z = (r * l["s"][best]).sum(1), (r * l["t"][best]).sum(1)
+            uv[k] = np.c_[x / GRAIN[0] + l["off"][0], (l["u"][best] + z) / GRAIN[1] + l["off"][0] * 7 % 1]
+            tone[k] = l["tone"][best]
+        return v[ids[:, 0]], inv.reshape(-1, 3), n[ids[:, 0]], tone * sky[ids[:, 0]], uv
+
+
+# ------------------------------------------------------------------ under a hat
+
+class Fit:
+    """What something on the head does to the hair. rim(p): height above its lower edge, negative
+    below. room: how thick hair may be right under it, a number or a function of p. Hair under it is pressed flat and keeps its
+    locks; below the edge it springs back over `spring` studs. Hair more than `keep` above the edge is
+    left out, except where bare(p) says one can look in."""
+
+    def __init__(self, rim=h.above_hat, room=.02, spring=1.1, wall=None, keep=.09, bare=None):
+        self.rim, self.room, self.spring, self.wall, self.keep, self.bare = rim, room, spring, wall, keep, bare
+
+    def limit(self, p):
+        a = self.rim(p)
+        return (self.room(p) if callable(self.room) else self.room) + self.spring * np.maximum(-.015 - a, 0) ** 1.15
+
+    def open_up(self, style, q):
+        d, n = scalp().near_gap(q)
+        phi, el, _ = polar(q)
+        tall = np.maximum(style.volume.full(phi, el), 0) + .03 if style.volume is not None else np.full(len(q), .03)
+        r = np.maximum(tall / np.maximum(self.limit(q), .004), 1)
+        r = np.where(self.rim(q) < -.45, 1, r)
+        lift = np.maximum(d, 0) * (r - 1)
+        wall = np.full(len(q), -9.0) if self.wall is None else self.wall(q)
+        return q + n * np.minimum(lift, .4)[:, None], np.maximum(r * .7, 1), wall
+
+    def hides(self, p):
+        gone = self.rim(p) > self.keep
+        return gone & ~self.bare(p) if self.bare else gone

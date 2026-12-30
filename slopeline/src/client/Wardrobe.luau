@@ -16,8 +16,11 @@ local Board = require(Shared.Board)
 local Body = require(Shared.Body)
 local Catalog = require(Shared.Catalog)
 local Gfx = require(script.Parent.Gfx)
+local Paint = require(script.Parent.Paint)
 local Shapes = require(script.Parent.Shapes)
+local State = require(script.Parent.State)
 local Stock = require(script.Parent.Stock)
+local Strand = require(script.Parent.Strand)
 local Tailor = require(script.Parent.Tailor)
 
 local Wardrobe = {}
@@ -39,10 +42,10 @@ local function group(pieces: { any }): { any }
 	local out, index = {}, {}
 	for _, p in pieces do
 		local garment = p.garment or p.key:match("^[^/]+")
-		local id = `{garment}|{p.limb}|{p.color:ToHex()}|{p.material.Name}|{p.name}|{p.alpha}|{p.shine}|{p.deck}|{p.id}|{if p.garment then p.skin else p.fine}`
+		local id = `{garment}|{p.limb}|{p.color:ToHex()}|{p.material.Name}|{p.name}|{p.alpha}|{p.shine}|{p.deck}|{p.id}|{p.map}|{if p.garment then p.skin else p.fine}`
 		local g = index[id]
 		if not g then
-			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, shut = p.shut, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
+			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, chain = p.chain, link = p.link, loose = p.loose, roof = p.roof, bag = p.bag, map = p.map, shut = p.shut, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
 			index[id] = g
 			table.insert(out, g)
 		end
@@ -115,7 +118,13 @@ local function mesh(g: any, level: number): any
 			c.empty = true
 		else
 			local part, offset
-			if not (g.skin and Shapes.stiff) then
+			local hangs = g.chain and not g.link and level == 0
+			if hangs and not Shapes.stiff then
+				Strand.rig(shape, g.chain)
+				part, offset = Shapes.bake(shape)
+				shape.j = nil
+			end
+			if not part and not (g.skin and Shapes.stiff) then
 				part, offset = Shapes.bake(shape)
 			end
 			if part then
@@ -142,6 +151,18 @@ local function mesh(g: any, level: number): any
 	return c
 end
 
+-- Lays a painted map over a part, or a fresh copy of it. None yet: it comes when it is painted.
+local function mapped(p: BasePart, name: string)
+	local skin = Paint.skin(name)
+	if skin then
+		local old = p:FindFirstChildOfClass("SurfaceAppearance")
+		if old then
+			old:Destroy()
+		end
+		skin:Clone().Parent = p
+	end
+end
+
 local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Instance, tint: any?): any
 	p.Name = g.name or "Piece"
 	p.Color, p.Material = g.color, g.material
@@ -157,6 +178,9 @@ local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Insta
 	local weld = Instance.new("Weld")
 	weld.Part0, weld.Part1, weld.C0 = limb, p, at
 	weld.Parent = p
+	if g.map and not tint then
+		mapped(p, g.map)
+	end
 	p.Parent = into
 	return { part = p, weld = weld, at = at, g = g }
 end
@@ -307,6 +331,29 @@ local function tidy(list: { any }?)
 	end
 end
 
+-- Something that hangs from the head: finds or starts the chain that moves it. A band rides on a link.
+local function hang(d: any, w: any)
+	local g = w.g
+	local id = `{g.chain[1]}`
+	local h = d.hangs[id]
+	if not h then
+		h = { strand = Strand.new(g.chain, { loose = g.loose, roof = g.roof, bag = g.bag }), bones = {}, stiff = {}, bands = {} }
+		d.hangs[id] = h
+	end
+	local found = false
+	for _, b in w.part:GetChildren() do
+		if b:IsA("Bone") then
+			table.insert(h.bones, { bone = b, link = tonumber(string.match(b.Name, "%d+")), bind = CFrame.new(g.chain[tonumber(string.match(b.Name, "%d+"))]) })
+			found = true
+		end
+	end
+	if g.link then
+		table.insert(h.bands, w)
+	elseif not found then
+		table.insert(h.stiff, w)
+	end
+end
+
 -- Builds a look at one level of detail, then swaps it in all at once.
 local function build(d: any, level: number)
 	local look = d.look
@@ -365,10 +412,12 @@ local function build(d: any, level: number)
 	plain(d, without, d.model, list)
 	tidy(d.shown)
 	d.shown, d.level = list, level
-	d.named = {}
+	d.named, d.hangs = {}, {}
 	d.wheels, d.deck = {}, {}
 	for _, w in list do
-		if w.g.name then
+		if w.g.chain then
+			hang(d, w)
+		elseif w.g.name then
 			table.insert(d.named, w)
 		elseif w.g.wheel then
 			w.hub = CFrame.new(w.g.at * d.scale)
@@ -519,8 +568,33 @@ local MOODS = {
 	joy = { lid = 0.14, brow = 0.03, tilt = 0.06, mouth = "MouthOpen" },
 }
 
--- Eyes, brows, mouth and a loose tail of hair. `wind` is how fast the rider is going.
-function Wardrobe.face(d: any, mood: string, wind: number, dt: number, t: number)
+-- Tails and braids, one frame on.
+local function sway(d: any, dt: number, t: number)
+	local head = d.limbs.Head.CFrame
+	for _, h in d.hangs do
+		Strand.step(h.strand, d.limbs, dt, t, workspace.GlobalWind * 0.35)
+		local links = Strand.links(h.strand, head)
+		for _, b in h.bones do
+			b.bone.Transform = b.bind:Inverse() * links[b.link] * b.bind
+		end
+		if #h.stiff > 0 then
+			local whole = Strand.whole(h.strand, head)
+			for _, w in h.stiff do
+				w.weld.C0 = whole * w.at
+			end
+			for _, w in h.bands do
+				w.weld.C0 = whole * w.at
+			end
+		else
+			for _, w in h.bands do
+				w.weld.C0 = links[w.g.link] * w.at
+			end
+		end
+	end
+end
+
+-- Eyes, brows, mouth and hair that hangs.
+function Wardrobe.face(d: any, mood: string, dt: number, t: number)
 	if not d.named then
 		return
 	end
@@ -537,6 +611,7 @@ function Wardrobe.face(d: any, mood: string, wind: number, dt: number, t: number
 	if d.level ~= 0 then
 		return
 	end
+	sway(d, dt, t)
 	local rate = 1 - math.exp(-9 * dt)
 	d.lid += (want.lid - d.lid) * rate
 	d.brow += (want.brow - d.brow) * rate
@@ -553,9 +628,6 @@ function Wardrobe.face(d: any, mood: string, wind: number, dt: number, t: number
 		elseif name == "BrowLeft" or name == "BrowRight" then
 			local side = if name == "BrowLeft" then 1 else -1
 			w.weld.C0 = CFrame.new(pivot + Vector3.new(0, d.brow, 0)) * A(0, 0, side * d.tilt) * CFrame.new(-pivot) * w.at
-		elseif name == "Tie" or string.sub(name, 1, 4) == "Tail" then
-			local blow, own = math.clamp(wind / 90, 0, 1), pivot.X * 4 -- two tails do not swing as one
-			w.weld.C0 = CFrame.new(pivot) * A(-blow * 0.9 + math.sin(t * (3 + blow * 9) + own) * (0.05 + blow * 0.12), 0, math.sin(t * (2.3 + blow * 5) + own) * (0.05 + blow * 0.1)) * CFrame.new(-pivot) * w.at
 		end
 	end
 end
@@ -634,6 +706,17 @@ local function follow(player: Player)
 end
 
 function Wardrobe.init()
+	local function lay(name: string)
+		for _, d in dressed do
+			for _, w in d.shown or {} do
+				if w.g.map == name and not d.tint then
+					mapped(w.part, name)
+				end
+			end
+		end
+	end
+	State.on("Painted", lay)
+	State.on("Repainted", lay)
 	for _, player in Players:GetPlayers() do
 		follow(player)
 	end

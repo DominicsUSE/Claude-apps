@@ -489,20 +489,20 @@ def outward(v, f, c_):
 
 
 def lay(level0, level1, role, mat="SmoothPlastic", **opts):
-    """A part whose levels are given outright: each (v, f, n, tone)."""
+    """A part whose levels are given outright: each (v, f, n, tone) or (v, f, n, tone, uv)."""
     p = mk.Part(level0[0], level0[1], "Head", role=role, mat=mat, **opts)
     done = []
     for lev in (level0, level1):
         if lev is None:
             done.append(None)
             continue
-        v, f, n, tone = lev
+        v, f, n, tone, *uv = lev
         tone = np.asarray(tone, float)
         if tone.ndim == 1:
             tone = np.repeat(tone[:, None], 3, 1)
         w = np.zeros((len(v), len(h.BONES)))
         w[:, h.BONES.index("Head")] = 1
-        done.append((v, f, n, tone, w))
+        done.append((v, f, n, tone, w, *uv))
     p.levels = done
     return p
 
@@ -973,14 +973,16 @@ def stand(parts, dyes, x=0.0, level=0, mouth="MouthEasy", skip=(), shut=0.0):
         name = p.opts.get("name", "")
         if (name.startswith("Mouth") and name != mouth) or p.role in skip or p.levels[level] is None:
             continue
-        v, f, n, tone, _ = p.levels[level]
+        v, f, n, tone, _, *uv = p.levels[level]
         if name.startswith("Lid") and shut:
             a = p.opts["shut"] * (shut if shut is not True else 1)
             R = np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])
             v, n = (v - p.opts["pivot"]) @ R.T + p.opts["pivot"], n @ R.T
         o = st.mesh(name or p.role, v + [x, 0, 0], f)
         o.data.normals_split_custom_set_from_vertices((n / np.linalg.norm(n, axis=1, keepdims=True)).tolist())
-        st.paint(o, rgb(p.opts.get("color") or dyes[p.role]), {"skin": .55, "eye": .25, "iris": .5, "pupil": .4, "hair": .85}.get(p.role, .6), tone)
+        st.paint(o, rgb(p.opts.get("color") or dyes[p.role]), {"skin": .55, "eye": .25, "iris": .5, "pupil": .4, "hair": .7}.get(p.role, .6), tone)
+        if uv and uv[0] is not None:
+            st.strands(o, uv[0])
 
 
 def dyes(name):

@@ -1,0 +1,196 @@
+--!nonstrict
+--!optimize 2
+-- Long hair that hangs from a point of the head: tails and braids. A short chain is worked out for
+-- each, in a frame that moves with the head but does not turn, so speed itself cannot upset it. What
+-- pulls on the chain is its own shape, gravity once the head tips, the air rushing past, and every
+-- jolt of the head: a push, a landing, a turn. It never goes into the skull, the neck, the back or
+-- a bag, and under a hat it never rises through the brim.
+
+local Strand = {}
+
+local V = Vector3.new
+local GRAVITY = 62
+local STEP = 1 / 120
+local AIR = 1.05 -- how hard air drags hair along, per second
+local FIRM = { 420, 150, 80, 52, 40, 34 } -- how much each link wants its own shape: stiff at the tie
+local CALM = { 17, 9, 6.5, 5.5, 5, 5 } -- and how soon it stops swinging
+local JOLT = 520 -- the hardest shove of the head that is passed on
+
+-- What hair slides over, each an ellipsoid in the space of a limb
+local BODY = {
+	{ "Head", V(0, 0.2, -0.17), V(0.56, 0.62, 0.62) },
+	{ "Head", V(0, -0.42, 0.02), V(0.33, 0.5, 0.36) },
+	{ "UpperTorso", V(0, 0.02, 0.02), V(0.92, 0.74, 0.5) },
+	{ "UpperTorso", V(0, -0.9, 0.02), V(0.72, 0.8, 0.48) },
+}
+local BAG = { "UpperTorso", V(0, -0.22, 0.5), V(0.62, 0.86, 0.46) }
+
+-- chain: points along the hair from its tie, in the space of the head. loose: how freely it swings,
+-- 1 for a ponytail. roof: under a hat, a point and a normal that it stays below.
+function Strand.new(chain: { Vector3 }, opts: { loose: number?, roof: { Vector3 }?, bag: boolean?, thick: number? }?): any
+	local o = opts or {}
+	local s = { rest = chain, long = {}, p = {}, v = {}, turn = {}, seed = chain[1].X * 7 + chain[1].Y, loose = o.loose or 1, roof = o.roof, bag = o.bag, thick = o.thick or 0.07, fresh = true }
+	for k = 1, #chain - 1 do
+		s.long[k] = (chain[k + 1] - chain[k]).Magnitude
+		s.turn[k] = CFrame.identity
+	end
+	return s
+end
+
+local function outside(p: Vector3, limb: CFrame, mid: Vector3, size: Vector3, room: number): Vector3
+	local own = limb:PointToObjectSpace(p) - mid
+	local x, y, z = own.X / (size.X + room), own.Y / (size.Y + room), own.Z / (size.Z + room)
+	local r = math.sqrt(x * x + y * y + z * z)
+	if r >= 1 or r < 1e-4 then
+		return p
+	end
+	return limb * (own / r + mid)
+end
+
+-- One frame. `limbs`: the rider's parts by name. `gust`: the wind, in studs a second.
+function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: number, gust: Vector3?)
+	local head = limbs.Head.CFrame
+	local rest, p, v, long, n = s.rest, s.p, s.v, s.long, #s.long
+	local at = head * rest[1]
+	local turn = head.Rotation
+	if s.fresh or dt > 0.25 or (at - s.at).Magnitude > 400 * dt + 6 then -- just put on, or set down somewhere else
+		for k = 1, n do
+			p[k], v[k] = turn * (rest[k + 1] - rest[1]), Vector3.zero
+		end
+		s.fresh, s.at, s.speed = false, at, Vector3.zero
+		return
+	end
+	if dt <= 0 then
+		return
+	end
+	local speed = (at - s.at) / dt
+	speed = s.speed + (speed - s.speed) * (1 - math.exp(-28 * dt)) -- a frame that comes late is not a blow
+	local jolt = (s.speed - speed) / dt
+	if jolt.Magnitude > JOLT then
+		jolt = jolt.Unit * JOLT
+	end
+	s.at, s.speed = at, speed
+	local air = (gust or Vector3.zero) - speed
+	local rush = air.Magnitude
+	-- Rough air: hair flutters across the wind, more the faster one goes
+	local flap = math.min(rush, 130) * 0.42
+	local side = head.RightVector
+	local seed, rate = s.seed, 5 + math.min(rush, 120) * 0.09
+	local tip = turn * V(0, -1, 0)
+	local lean = V(0, -1, 0) - tip -- what gravity does beyond the hair's own hang
+	local roofAt, roofUp = nil, nil
+	if s.roof then
+		roofAt, roofUp = head * s.roof[1] - at, turn * s.roof[2]
+	end
+	local todo = math.clamp(math.ceil(dt / STEP), 1, 6)
+	local h = dt / todo
+	for _ = 1, todo do
+		local last = Vector3.zero
+		for k = 1, n do
+			local own = turn * (rest[k + 1] - rest[1])
+			local free = k / n
+			local beat = t * rate - k * 1.15 + seed
+			local a = (own - p[k]) * (FIRM[k] / s.loose) - v[k] * CALM[k] + jolt * (0.55 + 0.45 * free) + (lean * GRAVITY + (air - v[k]) * AIR + side * (math.sin(beat) + 0.5 * math.sin(beat * 2.3 + 1)) * flap + Vector3.yAxis * math.sin(beat * 1.37 + 2) * flap * 0.5) * free * s.loose
+			local was = p[k]
+			local to = was + (v[k] + a * h) * h
+			local way = to - last
+			to = last + (if way.Magnitude > 1e-4 then way.Unit else tip) * long[k]
+			-- Out of the head, the back and the brim, then back to its length from the link before it
+			local world = to + at
+			for _, b in BODY do
+				world = outside(world, limbs[b[1]].CFrame, b[2], b[3], s.thick)
+			end
+			if s.bag then
+				world = outside(world, limbs[BAG[1]].CFrame, BAG[2], BAG[3], s.thick)
+			end
+			to = world - at
+			if roofUp then
+				local over = (to - roofAt):Dot(roofUp) + s.thick
+				if over > 0 then
+					to -= roofUp * over
+				end
+			end
+			way = to - last
+			if way.Magnitude > 1e-4 then
+				to = last + way.Unit * long[k]
+			end
+			local pace = (to - was) / h
+			v[k] = if pace.Magnitude > 60 then pace.Unit * 60 else pace
+			p[k] = to
+			last = to
+		end
+	end
+	s.dt = dt
+end
+
+-- How a link has turned from the way it was made, in the space of the head.
+local function swing(from: Vector3, to: Vector3): CFrame
+	local axis = from:Cross(to)
+	local sin, cos = axis.Magnitude, from:Dot(to)
+	if sin < 1e-5 then
+		return CFrame.identity
+	end
+	return CFrame.fromAxisAngle(axis / sin, math.atan2(sin, cos))
+end
+
+-- Where each link is now, as a move from where it was made, in the space of the head.
+function Strand.links(s: any, head: CFrame): { CFrame }
+	local back = head.Rotation:Inverse()
+	local rest, p, out = s.rest, s.p, s.turn
+	local last = Vector3.zero
+	for k = 1, #s.long do
+		local now = back * p[k]
+		local base = rest[k]
+		out[k] = CFrame.new(rest[1] + last) * swing((rest[k + 1] - base).Unit, (now - last).Unit) * CFrame.new(-base)
+		last = now
+	end
+	return out
+end
+
+-- The whole tail as one stiff piece, for where a mesh may not bend: it points where most of it goes.
+function Strand.whole(s: any, head: CFrame): CFrame
+	local rest, n = s.rest, #s.long
+	local mid = math.max(n - 1, 1)
+	local now = head.Rotation:Inverse() * s.p[mid]
+	return CFrame.new(rest[1]) * swing((rest[mid + 1] - rest[1]).Unit, now.Unit) * CFrame.new(-rest[1])
+end
+
+-- Gives a shape bones along the chain, so that it bends in a curve. Vertices share the two nearest links.
+function Strand.rig(shape: any, chain: { Vector3 })
+	local n = #chain - 1
+	local rig = {}
+	for k = 1, n do
+		rig[k] = { index = k, name = "Link" .. k, bind = CFrame.new(chain[k]) }
+	end
+	local total, start = 0, {}
+	for k = 1, n do
+		start[k] = total
+		total += (chain[k + 1] - chain[k]).Magnitude
+	end
+	local which, much = table.create(#shape.p), table.create(#shape.p)
+	for i, p in shape.p do
+		local best, along = math.huge, 0
+		for k = 1, n do
+			local a, way = chain[k], chain[k + 1] - chain[k]
+			local x = math.clamp((p - a):Dot(way) / way:Dot(way), 0, 1)
+			local far = (p - a - way * x).Magnitude
+			if far < best then
+				best, along = far, k + x -- 1 at the tie, n + 1 at the tip
+			end
+		end
+		local mid = math.clamp(along - 0.5, 1, n) -- the middle of a link is all its own
+		local k = math.min(math.floor(mid), n)
+		local x = mid - k
+		x = x * x * (3 - 2 * x)
+		if x < 0.02 or k == n then
+			which[i], much[i] = { k }, { 1 }
+		elseif x > 0.98 then
+			which[i], much[i] = { k + 1 }, { 1 }
+		else
+			which[i], much[i] = { k, k + 1 }, { 1 - x, x }
+		end
+	end
+	shape.j, shape.w, shape.rig = which, much, rig
+end
+
+return Strand

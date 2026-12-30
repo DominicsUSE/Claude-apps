@@ -1,5 +1,5 @@
 -- Draws riders for looking at:  lune run tests/riders <outdir> <set>
---   wear: a row of outfits     pose: one rider in every stance     fall: meshes switched off     stiff: meshes that do not bend
+--   wear: a row of outfits     pose: one rider in every stance     ride: the same, at 60 studs a second     fall: meshes switched off     stiff: meshes that do not bend
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
@@ -53,7 +53,7 @@ elseif SET == "style" then
 		end
 	end
 else
-	for k, look in OUTFITS do add(look, BOARDS[(k - 1) % 5 + 1], CF.new((k - 1) * 4.4, 5000, 0) * CF.Angles(0, math.pi / 2 * 0.62, 0), if SET == "board" then "idle" else "idle") end
+	for k, look in OUTFITS do add(look, BOARDS[(k - 1) % 5 + 1], CF.new((k - 1) * 4.4, 5000, 0) * CF.Angles(0, math.pi / 2 * 0.62, 0), if SET == "ride" then "roll" else "idle") end
 end
 local Wardrobe_ = Wardrobe
 print("dressed", G.waitFor("dressed", function()
@@ -62,7 +62,15 @@ print("dressed", G.waitFor("dressed", function()
 end, 300))
 for _, r in rigs do
 	local e = r.extra
-	for k = 1, 60 do Poser.pose(r.rig, if e.hold then "roll" else r.stance, e.steer or 0, nil, 0, 60, 1 / 30, k / 30, 10) end
+	local root, home = r.model.PrimaryPart, nil
+	home = root.CFrame
+	for k = 1, 60 do
+		if SET == "ride" then -- on the move, so that hair blows: ends where it stands
+			root.CFrame = home * CF.new(0, 0, (60 - k) * 60 / 30)
+			Mock.solveJoints(r.model)
+		end
+		Poser.pose(r.rig, if e.hold then "roll" else r.stance, e.steer or 0, nil, 0, 60, 1 / 30, k / 30, 10)
+	end
 	if e.hold then for k = 1, math.max(math.floor(e.hold * 60), 1) do r.rig.push = r.rig.push if r.stance == "push" then r.rig.push = e.hold end Poser.pose(r.rig, r.stance, e.steer or 0, nil, 0, 60, 1 / 60, 2 + k / 60, 20) end end
 	if e.trick then for k = 0, 20 do Poser.pose(r.rig, r.stance, 0, e.trick, e.x * k / 20, 60, 1 / 60, 2 + k / 60, 0) end end
 	Mock.solveJoints(r.model)

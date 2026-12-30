@@ -63,11 +63,19 @@ function Tailor.rider(equipped: { [string]: string }, dyes: { [string]: { number
 
 	-- What shows and how it is worn. Parts of an item that name one of these need it to be true.
 	local when = {
-		open = not covered, hat = covered, -- hair
 		bare = not covered, helmet = covered, -- a goggle strap
 		short = bottom.short == true, ankle = not bottom.short,
 		arms = top.short == true, legs = bottom.short == true, hands = BARE[hands.id] == true,
 	}
+	-- Hair was cut once for a bare head and once for every kind of hat, which are in a second item. A
+	-- style that was not cut for this kind has the plain one, that fits under anything.
+	local locks = worn("Hair")
+	local cut = (locks.stock or locks.id) .. (if covered then "Under" else "")
+	local way = if covered then hat.fit or "hat" else "open"
+	if covered and not BARE[locks.id] and not Stock.ways(cut)[way] then
+		way = "hat"
+	end
+	when[way] = true
 	local base = { skin = skin, hair = hair, iris = (Catalog.colors(face, dyes)) }
 
 	local function take(item: any, own: { [string]: Color3 }?)
@@ -101,7 +109,7 @@ function Tailor.rider(equipped: { [string]: string }, dyes: { [string]: { number
 			end
 			fit, fitted = { bare = bare }, "Bare" .. table.concat(bare)
 		end
-		Stock.take(item.stock or item.id, { dyes = colors, when = when, build = build, face = face.stock or face.id, fit = fit, fitted = fitted }, list)
+		Stock.take(if item == locks then cut else item.stock or item.id, { dyes = colors, when = when, build = build, face = face.stock or face.id, fit = fit, fitted = fitted, slim = if item.slot == "Hair" then face.stock or face.id else nil, roof = way == "hat" and covered, bag = not BARE[bag.id] }, list)
 	end
 
 	take({ id = "Skin", slot = "Skin" })

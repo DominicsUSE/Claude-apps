@@ -16,6 +16,7 @@ import heads as H
 from heads import step
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.spatial import cKDTree
 
 CORE = np.array([0, 5.68, -0.19])  # the middle of the skull: hair is placed by angles seen from here
@@ -47,6 +48,7 @@ class Scalp:
         e = N.map @ e[:13380] > .5
         ear = e | (cKDTree(N.q[e]).query(N.q * [-1, 1, 1])[0] < .004)
         self.ear = (N.q[ear], N.f[ear[N.f].all(1)])
+        self.ear_ids = np.flatnonzero(ear)
         f = N.f[~ear[N.f].any(1)]
         # Close the holes the ears leave
         edge = {}
@@ -113,6 +115,22 @@ class Scalp:
         n /= np.linalg.norm(n, axis=1, keepdims=True)
         return (((p[:, None] - self.p[i]) * self.pn[i]).sum(2) * w).sum(1), n
 
+    def near_gap(self, p):
+        """The same read off a fine grid round the head: for the many points of a solid."""
+        low, size = np.array([-.8, 4.9, -1.05]), .02
+        if not hasattr(self, "grid"):
+            at = f"{os.environ['S']}/arttry/cache/gap.npy"
+            if not os.path.exists(at):
+                n = (np.array([.8, 6.75, .85]) - low) / size
+                q = np.stack(np.meshgrid(*[np.arange(int(k) + 1) * size + o for k, o in zip(n, low)], indexing="ij"), -1)
+                d, way = zip(*[self.gap(x) for x in np.array_split(q.reshape(-1, 3), 12)])
+                np.save(at, np.c_[np.concatenate(d), np.concatenate(way)].reshape(*q.shape[:3], 4).astype(np.float32))
+            self.grid = np.load(at)
+        x = ((p - low) / size).T
+        d, a, b, c_ = (map_coordinates(self.grid[..., k], x, order=1, mode="nearest") for k in range(4))
+        n = np.stack([a, b, c_], 1)
+        return d, n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+
     def at(self, phi, el, up=0.0):
         """A place on the head: phi 0 is the face, 90 the rider's right, 180 the back; el 90 the crown."""
         a, e = np.radians(phi), np.radians(el)
@@ -134,6 +152,46 @@ def polar(p):
     d = p - CORE
     r = np.linalg.norm(d, axis=1)
     return np.degrees(np.arctan2(d[:, 0], -d[:, 2])), np.degrees(np.arcsin(np.clip(d[:, 1] / r, -1, 1))), r
+
+
+# The eight heads share a skull but not a neck: some are a tenth of a stud slimmer at the nape than
+# the largest, which hair is cut on. How much, for every 15 degrees round and every 10 up.
+ROUND, UP = np.arange(-180, 181, 15), np.arange(-70, 41, 10)
+
+
+def slim(name):
+    at = f"{os.environ['S']}/arttry/cache/slim2-{name}.npy"
+    if not os.path.exists(at):
+        N, S_ = H.net(), scalp()
+        n = mk.normals(N.q, N.f)
+        q = N.map @ H.sculpt(name)[:13380]
+        # Nearest, not along the normals: the net slides over the skin from face to face
+        ear = np.zeros(N.n, bool)
+        ear[S_.ear_ids] = True
+        tree = BVHTree.FromPolygons(q.tolist(), N.f[~ear[N.f].any(1)].tolist())
+        out = np.zeros((len(ROUND), len(UP)))
+        for i, phi in enumerate(ROUND):
+            for j, el in enumerate(UP):
+                p = S_.at(phi, el)
+                way = S_.near_gap(p[None])[1][0]
+                hit = tree.ray_cast(Vector(p + way * .12), Vector(-way), .4)
+                out[i, j] = np.nan if hit[0] is None or hit[3] > .235 or (abs(abs(phi) - 90) < 20 and el < 10) else .12 - hit[3]
+        for row in out.T:  # behind the ears: from either side
+            ok = ~np.isnan(row)
+            row[:] = np.interp(ROUND, ROUND[ok], row[ok])
+        out = gaussian_filter(out, .6, mode=("wrap", "nearest"))
+        out *= np.interp(np.abs(ROUND), [45, 70], [0, 1])[:, None] * np.interp(UP, [20, 35], [1, 0])
+        np.save(at, np.clip(out, -.13, .03))
+    return np.load(at)
+
+
+def slimmed(v, name, grid=None):
+    """Moves hair in to the head it is worn on. client/Stock does the same."""
+    grid = slim(name) if grid is None else grid
+    phi, el, _ = polar(v)
+    d = map_coordinates(grid, [(phi + 180) / 15, (el - UP[0]) / 10], order=1, mode="nearest")
+    way = (v - CORE) * [1, .25, 1]
+    return v + way / np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-6) * d[:, None]
 
 
 # Hairline: elevation by angle from the face to the nape
@@ -936,6 +994,9 @@ def finish(p, near, far, solids=None, cull=True):
 
 
 def hair(name):
+    import styles
+    if name in styles.ALL:
+        return styles.build(name)
     s = STYLES[name]()
     parts = []
     for when in ("open", "hat"):
@@ -1137,7 +1198,22 @@ def look(names, path, angles=(0, 45, 90, 180), size=(420, 500), samples=10, zoom
     out.save(path)
 
 
+def pack_slim():
+    """The grids of slimmed() for client/Stock."""
+    rows = [f"\t{n} = {{ {', '.join(str(int(round(x * 1000))) for x in slim(n).ravel())} }}," for n in H.FACES]
+    text = "\n".join(["-- Written by art/hair.py. How far hair moves in to meet each head, in thousandths of a stud: for",
+                      "-- every 15 degrees round the skull, a row for every 10 degrees up it from `low`.", "return {",
+                      f"\tcore = {{ {', '.join(str(x) for x in CORE)} }},", f"\tround = {len(ROUND)}, wide = {len(UP)}, low = {UP[0]},", *rows, "}", ""])
+    open(f"{H.STOCK}/Slim.luau", "w").write(text)
+
+
 if __name__ == "__main__":
     st.clear()
+    pack_slim()
     for n in sys.argv[1:] or list(STYLES) + BEARDS:
-        mk.pack(n, beard(n) if n in BEARDS else hair(n), H.STOCK)
+        if n in BEARDS:
+            mk.pack(n, beard(n), H.STOCK)
+            continue
+        parts = hair(n)  # what goes under a hat has a file of its own: only half the riders need it
+        mk.pack(n, [p for p in parts if p.opts["when"] == "open"], H.STOCK)
+        mk.pack(n + "Under", [p for p in parts if p.opts["when"] != "open"], H.STOCK)

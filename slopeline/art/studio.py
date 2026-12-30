@@ -55,6 +55,58 @@ def paint(o, color, rough=0.8, colors=None, sheen=0.0, metal=0.0, clear=0.0):
     return o
 
 
+def strands(o, uv):
+    """Lays client/PaintHair's map over a painted mesh, the way the game does."""
+    at = os.path.join(os.environ["S"], "strands")
+    if not os.path.exists(at + "_n.png"):
+        from PIL import Image
+        rng, N = np.random.default_rng(5), 512
+
+        def noise(cx, cy, octaves):
+            out, gain = np.zeros((N, N)), .5
+            for _ in range(octaves):
+                g = rng.uniform(-1, 1, (cy, cx))
+                y, x = np.arange(N) / N * cy, np.arange(N) / N * cx
+                j, i = y.astype(int), x.astype(int)
+                fy, fx = (y - j)[:, None], (x - i)[None]
+                fy, fx = fy * fy * (3 - 2 * fy), fx * fx * (3 - 2 * fx)
+                at_ = lambda a, b: g[np.ix_((j + a) % cy, (i + b) % cx)]
+                out += gain * ((at_(0, 0) * (1 - fx) + at_(0, 1) * fx) * (1 - fy) + (at_(1, 0) * (1 - fx) + at_(1, 1) * fx) * fy)
+                cx, cy, gain = cx * 2, cy * 2, gain * .5
+            return out
+        smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
+        h = noise(12, 2, 2) * .6 + noise(40, 2, 2) * .9 + noise(96, 4, 1) * .5
+        dark, light = smooth(.02, -.55, h) * .42, smooth(.15, .7, h) * .03
+        deep = (dark > light)[..., None]
+        rgba = np.concatenate([np.where(deep, [.03, .024, .02], [1, .93, .84]), np.maximum(dark, light)[..., None]], 2)
+        Image.fromarray((rgba * 255).astype(np.uint8)).save(at + "_c.png")
+        dx, dy = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 2.2, (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 2.2
+        n = np.stack([-dx, dy, np.ones_like(h)], -1)
+        n /= np.linalg.norm(n, axis=-1, keepdims=True)
+        Image.fromarray(((n * .5 + .5) * 255).astype(np.uint8)).save(at + "_n.png")
+    layer = o.data.uv_layers.new(name="uv")
+    corner = np.empty(len(o.data.loops), int)
+    o.data.loops.foreach_get("vertex_index", corner)
+    layer.data.foreach_set("uv", (uv[corner] * [1, -1]).astype(np.float32).ravel())
+    n, l = o.data.materials[0].node_tree.nodes, o.data.materials[0].node_tree.links
+    b = n["Principled BSDF"]
+    c, m = n.new("ShaderNodeTexImage"), n.new("ShaderNodeTexImage")
+    c.image, m.image = (bpy.data.images.load(at + x, check_existing=True) for x in ("_c.png", "_n.png"))
+    m.image.colorspace_settings.name = "Non-Color"
+    c.image.alpha_mode = "CHANNEL_PACKED"
+    mix = n.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    old = b.inputs["Base Color"].links[0].from_socket
+    l.new(c.outputs[1], mix.inputs[0])
+    l.new(old, mix.inputs[6])
+    l.new(c.outputs[0], mix.inputs[7])
+    l.new(mix.outputs[2], b.inputs["Base Color"])
+    bump = n.new("ShaderNodeNormalMap")
+    bump.inputs["Strength"].default_value = .8
+    l.new(m.outputs[0], bump.inputs["Color"])
+    l.new(bump.outputs[0], b.inputs["Normal"])
+
+
 def lights():
     s = bpy.context.scene
     w = bpy.data.worlds.new("w")

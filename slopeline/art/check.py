@@ -2,6 +2,7 @@
 
     python check.py bare Ponytail Curls         front, rear, sides, three-quarters, top, game camera
     python check.py worn Ponytail               the same head under all seven hats
+    python check.py quick Ponytail cap Cap      a fast look while drawing: style, kind of fit, hat
     python check.py measure                     hair through hats, hats into heads, open edges, loose bits
 
 Pictures go to $S/check. The finished pieces are kept there too, until the script that made them changes.
@@ -33,7 +34,7 @@ def kept(name, make, *files):
 
 def hair(name):
     import hair as h
-    return kept(name, lambda: h.hair(name), "hair")
+    return kept(name, lambda: h.hair(name), "hair", "tress", "styles")
 
 
 def hat(name):
@@ -50,6 +51,17 @@ def eye(a, up, dist, to):
     return tuple(np.array(to) + [-np.sin(a) * dist, up, -np.cos(a) * dist])
 
 
+def fitted(parts, face):
+    """The hair moved in to this head's neck."""
+    import copy, hair as h
+    out = []
+    for p in parts:
+        q = copy.copy(p)
+        at = np.array([p.opts["pivot"]]) if p.opts.get("name") else None  # what hangs from a point moves with it
+        q.levels = [lev and (lev[0] + (h.slimmed(at, face) - at) if at is not None else h.slimmed(lev[0], face), *lev[1:]) for lev in p.levels]
+        out.append(q)
+    return out
+
 def head(face, who, worn=None, level=0, body=True):
     import human as h, studio as st, heads as H
     st.clear()
@@ -57,7 +69,7 @@ def head(face, who, worn=None, level=0, body=True):
     floor.location = (0, 2.4, 0)
     d = {**H.dyes(face), **DYES}
     H.stand(H.made(face), d, 0, level)
-    H.stand([p for p in hair(who) if p.opts["when"] == ("hat" if worn else "open")] if who else [], d, 0, level)
+    H.stand(fitted([p for p in hair(who) if p.opts["when"] == ("hat" if worn else "open")], face) if who else [], d, 0, level)
     if worn:
         H.stand([p for p in hat(worn)], d, 0, level)
     if body:
@@ -103,6 +115,19 @@ def bare(name, level=0):
     paste(shots("t" + name, VIEWS), 4, f"{OUT}/bare_{name}{'_far' if level else ''}.png")
 
 
+def quick(name, fit="open", worn=None):
+    """One quick look at a style that is being drawn, straight from styles.py."""
+    import hair as h, studio as st, heads as H, styles
+    parts = styles.build(name, [fit])
+    st.clear()
+    st.lights().location = (0, 2.4, 0)
+    face = h.SUITS.get(name, "Face1")
+    d = {**H.dyes(face), **DYES}
+    H.stand(H.made(face) + fitted(parts, face) + (hat(worn) if worn else []), d, 0, 0)
+    ims = shots(f"q{name}{worn or fit}", [VIEWS[k] for k in (0, 1, 2, 3, 4, 7)], (420, 460), 6)
+    paste(ims, 3, f"{OUT}/quick_{name}_{worn or fit}.png")
+
+
 def worn(name, hats=HATS, level=0):
     import hair as h
     rows = []
@@ -117,5 +142,7 @@ def worn(name, hats=HATS, level=0):
 if __name__ == "__main__":
     what, names = sys.argv[1], sys.argv[2:]
     os.makedirs(OUT, exist_ok=True)
+    if what == "quick":
+        sys.exit(quick(*names))
     for n in names or HAIR:
         {"bare": bare, "worn": worn}[what](n)

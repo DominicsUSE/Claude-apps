@@ -490,7 +490,7 @@ function Poser.pose(rig: any, stance: string, steer: number, trick: string?, x: 
 	if dress then
 		Wardrobe.bend(dress)
 		local mood = rig.mood or (if stance == "bail" then "strain" elseif stance == "cheer" then "joy" elseif stance == "idle" or stance == "show" or stance == "sit" then "easy" elseif rig.land > 0.55 then "strain" else "set")
-		Wardrobe.face(dress, mood, speed, dt, t)
+		Wardrobe.face(dress, mood, dt, t)
 	end
 end
 
@@ -543,7 +543,7 @@ local function step(dt: number)
 				Wardrobe.bend(dress)
 			end
 			if dress and dress.level == 0 and root then
-				Wardrobe.face(dress, "easy", root.AssemblyLinearVelocity.Magnitude, dt, t)
+				Wardrobe.face(dress, "easy", dt, t)
 			end
 		end
 	end

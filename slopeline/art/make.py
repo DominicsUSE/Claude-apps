@@ -371,13 +371,14 @@ def pack(name, parts, folder, extra=None):
     """parts: Part with .levels = [level0, level1] as returned by level(). Writes one ModuleScript.
 
     A chunk is one mesh of one level: positions (3 low planes, 3 high), normals (2 planes), tone
-    (1 or 3 planes), skin (a frame plane and a weight plane per influence), then faces as steps
+    (1 or 3 planes), skin (a frame plane and a weight plane per influence), texture coordinates
+    (2 low planes, 2 high; only where the chunk's record says how to scale them), then faces as steps
     back from the newest vertex (low plane, high plane). What sits on one limb is stored in that
     limb's own space without skin; cloth and skin stay in the pose they were cut in."""
     head, blob = [], bytearray()
     tris = [0, 0]
 
-    def put(row, frame, v, f, n, tone, w):
+    def put(row, frame, v, f, n, tone, w, uv=None):
         f = stroll(f)
         ids, inv = np.unique(f.ravel(), return_inverse=True)
         order, seq = np.full(len(ids), -1), []  # first used, first stored: small steps pack better
@@ -402,9 +403,16 @@ def pack(name, parts, folder, extra=None):
         back = np.r_[0, top[:-1]] - f
         assert back.min() >= 0 and len(v) < 65536
         nonlocal blob
-        blob += planes(np.round(v * UNIT).astype(np.int64)) + bytes_of(oct8(n)) + bytes_of(t8[:, :1] if grey else t8) + skin
+        step = 1 if uv is None else 2  # hair has no need of thousandths
+        blob += planes(np.round(v * UNIT / step).astype(np.int64) * step) + bytes_of(oct8(n)) + bytes_of(t8[:, :1] if grey else t8) + skin
+        more = []
+        if uv is not None:
+            uv = uv[ids]
+            lo, unit = np.floor(uv.min(0) * 512), max(1, float(np.ptp(uv, 0).max()) * 512 / 30000)
+            blob += planes(np.round((uv * 512 - lo) / unit).astype(np.int64))  # to a 512th of the map
+            more = [round(float(lo[0]) / 512, 6), round(float(lo[1]) / 512, 6), round(unit / 512, 8)]
         blob += (back & 255).astype(np.uint8).tobytes() + (back >> 8).astype(np.uint8).tobytes()
-        row.append([-1 if frame is None else FRAMES.index(frame), len(v), len(f) // 3, 1 if grey else 3, many])
+        row.append([-1 if frame is None else FRAMES.index(frame), len(v), len(f) // 3, 1 if grey else 3, many, *more])
 
     for p in parts:
         rec = {"role": p.role, "mat": p.mat, **p.opts, "lod": []}
@@ -413,12 +421,13 @@ def pack(name, parts, folder, extra=None):
         for k, lev in enumerate(p.levels):
             row = []
             if lev is not None and len(lev[1]):
-                v, f, n, tone, w = lev
+                v, f, n, tone, w = lev[:5]
+                uv = lev[5] if len(lev) > 5 else None
                 w = w / np.maximum(w.sum(1, keepdims=True), 1e-9)
                 hard = w[f].mean(1).argmax(1)
                 if fixed:
                     for b in np.unique(hard):
-                        put(row, h.BONES[b], v, f[hard == b], n, tone, w)
+                        put(row, h.BONES[b], v, f[hard == b], n, tone, w, uv)
                 else:
                     put(row, None, v, f, n, tone, w)
                 tris[k] += len(f)

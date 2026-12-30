@@ -16,13 +16,14 @@ local Body = require(Shared.Body)
 local Fits = require(script.Fits) :: any
 local Frames = require(script.Frames)
 local Shapes = require(script.Parent.Shapes)
+local Slim = require(script.Slim) :: any
 
 local Stock = {}
 
 local V = Vector3.new
 local readu8 = buffer.readu8
 
-export type Chunk = { frame: string?, at: number, points: number, faces: number, tones: number, skin: number }
+export type Chunk = { frame: string?, at: number, points: number, faces: number, tones: number, skin: number, uv: { number }? }
 
 -- Every bone by name, and in the order items count them. `bind`: where it stood when the clothes
 -- were cut. `pre`: takes that to where it is on a body at rest. `share`: how much of its joint's
@@ -47,7 +48,7 @@ Stock.rig = rig
 local open: { [string]: any } = {}
 
 local function chunkSize(c: any): number
-	return c[2] * (8 + c[4] + c[5] * 2) + c[3] * 6
+	return c[2] * (8 + c[4] + c[5] * 2 + (if c[6] then 4 else 0)) + c[3] * 6
 end
 
 -- An item, unpacked. Kept: a dozen riders share a few items.
@@ -69,7 +70,7 @@ function Stock.item(name: string): any?
 	for _, part in item.parts do
 		for _, level in part.lod do
 			for k, c in level do
-				level[k] = { frame = if c[1] < 0 then nil else rig[c[1] + 1].name, at = at, points = c[2], faces = c[3], tones = c[4], skin = c[5] }
+				level[k] = { frame = if c[1] < 0 then nil else rig[c[1] + 1].name, at = at, points = c[2], faces = c[3], tones = c[4], skin = c[5], uv = if c[6] then { c[6], c[7], c[8] } else nil }
 				at += chunkSize(c)
 			end
 		end
@@ -216,12 +217,29 @@ local function booted(p: Vector3): Vector3
 	return V(p.X * k, p.Y, ANKLE + (p.Z - ANKLE) * k)
 end
 
+-- Hair is cut on the largest of the heads. The others are slimmer at the nape, and hair moves in to
+-- meet them. Slim has how far, by angle round the skull and up it. art/hair.py: slimmed
+-- What hair tied at the nape stays below: just under the edge of a hat, and a brim that points back
+local ROOF = { V(0, 5.54, 0) - Body.Limbs.Head[1], V(0, 1, 0.43).Unit }
+local CORE = V(Slim.core[1], Slim.core[2], Slim.core[3])
+local function slimmer(face: string, p: Vector3): Vector3
+	local grid, wide = Slim[face], Slim.wide
+	local d = p - CORE
+	local x = math.clamp((math.deg(math.atan2(d.X, -d.Z)) + 180) / 15, 0, Slim.round - 1.001)
+	local y = math.clamp((math.deg(math.asin(math.clamp(d.Y / math.max(d.Magnitude, 1e-6), -1, 1))) - Slim.low) / 10, 0, wide - 1.001)
+	local i, j = math.floor(x), math.floor(y)
+	local at, u, v = i * wide + j + 1, x - i, y - j
+	local far = (grid[at] * (1 - v) + grid[at + 1] * v) * (1 - u) + (grid[at + wide] * (1 - v) + grid[at + wide + 1] * v) * u
+	local way = V(d.X, d.Y * 0.25, d.Z)
+	return if way.Magnitude > 1e-6 then way.Unit * (far / 1000) else Vector3.zero
+end
+
 ---------------------------------------------------------------- shapes
 
 local TRUNK = { LowerTorso = true, UpperTorso = true, ["Waist.1"] = true, ["LeftShoulder.1"] = true, ["RightShoulder.1"] = true }
 
 -- One chunk as a shape: in the space of its limb, or in the cutting pose with bones to it.
-local function shape(item: any, c: Chunk, build: any?, fit: Fit?): any
+local function shape(item: any, c: Chunk, build: any?, fit: Fit?, slim: string?): any
 	local data, at, n = item.data, c.at, c.points
 	local s = Shapes.new()
 	local p, nn, tones = s.p, s.n, table.create(n)
@@ -244,6 +262,9 @@ local function shape(item: any, c: Chunk, build: any?, fit: Fit?): any
 		if fit and fit.boots and c.frame and string.find(c.frame, "Foot") then
 			local ankle = V((on :: any).at.X, 0, 0)
 			at_ = booted(at_ - ankle) + ankle
+		end
+		if slim then
+			at_ += slimmer(slim, at_)
 		end
 		p[k + 1] = at_ - home
 		a, b = (a + readu8(data, normals + k)) % 256, (b + readu8(data, normals + n + k)) % 256
@@ -303,6 +324,18 @@ local function shape(item: any, c: Chunk, build: any?, fit: Fit?): any
 		end
 	end
 	local f, faces = s.f, skin + n * c.skin * 2
+	if c.uv then
+		local u0, v0, unit = c.uv[1], c.uv[2], c.uv[3]
+		local u, v = 0, 0
+		for k = 0, n - 1 do
+			local d = readu8(data, faces + k) + readu8(data, faces + n * 2 + k) * 256
+			u += if d % 2 == 0 then d / 2 else -(d + 1) / 2
+			d = readu8(data, faces + n + k) + readu8(data, faces + n * 3 + k) * 256
+			v += if d % 2 == 0 then d / 2 else -(d + 1) / 2
+			s.t[k + 1] = Vector2.new(u0 + u * unit, v0 + v * unit)
+		end
+		faces += n * 4
+	end
 	local top, m = 0, c.faces * 3
 	for k = 0, m - 1 do
 		local d = readu8(data, faces + k) + readu8(data, faces + m + k) * 256
@@ -381,7 +414,21 @@ export type Take = {
 	build: string?, -- body type
 	fit: Fit?, -- what else is worn that this has to give way to
 	fitted: string?, -- a name for that
+	slim: string?, -- the face that hair has to meet
+	roof: boolean?, -- hair is tied under the brim of a hat
+	bag: boolean?, -- and there is a bag on the back it falls on
 }
+
+-- Which ways of wearing an item it was made for: hair has one for each kind of hat.
+function Stock.ways(name: string): { [string]: boolean }
+	local item, out = Stock.item(name), {}
+	for _, part in if item then item.parts else {} do
+		if part.when then
+			out[part.when] = true
+		end
+	end
+	return out
+end
 
 -- The pieces of an item, as `Tailor` lists them. See Tailor.Piece.
 function Stock.take(name: string, take: Take, list: { any })
@@ -409,15 +456,31 @@ function Stock.take(name: string, take: Take, list: { any })
 			local skin = on == "Skin"
 			local soft = build ~= nil and not part.name
 			local home = if skin then nil else Body.Limbs[on][1]
+			-- What hangs from a point moves as a whole, with the point
+			local slide = if take.slim and part.pivot then slimmer(take.slim, V(part.pivot[1], part.pivot[2], part.pivot[3])) else Vector3.zero
+			local slim = if take.slim and not part.pivot then take.slim else nil
+			local chain = nil
+			if part.chain then
+				chain = {}
+				for k, q in part.chain do
+					chain[k] = V(q[1], q[2], q[3]) - (home :: Vector3) + slide
+				end
+			end
 			table.insert(list, {
 				limb = if skin then "LowerTorso" else on,
 				skin = skin,
 				garment = name,
-				key = `{name}/{index}/{on}{if soft then "/" .. (take.build :: string) else ""}{if take.fitted then "/" .. take.fitted else ""}`,
+				key = `{name}/{index}/{on}{if soft then "/" .. (take.build :: string) else ""}{if take.fitted then "/" .. take.fitted else ""}{if take.slim then "/" .. take.slim else ""}`,
 				color = if part.color then Color3.fromHex(part.color) else take.dyes[part.role] or take.dyes.main or Color3.new(1, 1, 1),
 				material = (Enum.Material :: any)[part.mat],
 				name = part.name,
-				pivot = if part.pivot then V(part.pivot[1], part.pivot[2], part.pivot[3]) - (home :: Vector3) else nil,
+				pivot = if part.pivot then V(part.pivot[1], part.pivot[2], part.pivot[3]) - (home :: Vector3) + slide else nil,
+				chain = chain,
+				link = part.link,
+				loose = part.loose,
+				roof = if part.chain and take.roof then ROOF else nil,
+				bag = part.chain ~= nil and take.bag,
+				map = part.map,
 				shut = part.shut,
 				alpha = part.alpha,
 				shine = part.shine,
@@ -425,7 +488,16 @@ function Stock.take(name: string, take: Take, list: { any })
 				coarse = levels[1] == nil,
 				make = function(level: number)
 					local c = levels[level + 1]
-					return if c then shape(item, c, if soft then build else nil, take.fit) else Shapes.new()
+					if not c then
+						return Shapes.new()
+					end
+					local s = shape(item, c, if soft then build else nil, take.fit, slim)
+					if slide ~= Vector3.zero then
+						for k, p in s.p do
+							s.p[k] = p + slide
+						end
+					end
+					return s
 				end,
 			})
 		end

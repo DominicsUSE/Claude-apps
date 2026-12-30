@@ -447,8 +447,8 @@ end
 
 Paint.blocks = { noise = noise, pebbles = pebbles, stroke = stroke, cracks = cracks, pack = pack, normals = normals, each = each, grey = grey, smooth = smooth, octave = octave }
 
--- Leaves and stone have files of their own. Each adds its recipes to the list.
-for _, more in { script.Parent.PaintLeaves, script.Parent.PaintStone } do
+-- Leaves, stone and hair have files of their own. Each adds its recipes to the list.
+for _, more in { script.Parent.PaintLeaves, script.Parent.PaintStone, script.Parent.PaintHair } do
 	require(more)(Paint.blocks, RECIPES)
 end
 
@@ -544,9 +544,7 @@ local function work()
 				local again = sets[name] ~= nil
 				if set then
 					sets[name] = set
-					if again then
-						State.fire("Repainted", name)
-					end
+					State.fire(if again then "Repainted" else "Painted", name)
 				elseif not again then
 					task.wait(5) -- out of memory for now; other things may let some go
 				end
