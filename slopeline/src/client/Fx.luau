@@ -64,7 +64,7 @@ local function air(st: any)
 				much *= Mood.shine
 			end
 			if drift.wind then
-				much *= math.clamp(Mood.sky.wind.Magnitude / 12, 0.4, 2)
+				much *= math.clamp(Mood.sky.wind.Magnitude / 12, 0.4, 2) * (1 + Mood.sky.snow * 2)
 			end
 			if math.abs(drift.box.Size.Z - long) > 8 then
 				drift.box.Size = Vector3.new(80, drift.high, long)

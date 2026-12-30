@@ -41,12 +41,12 @@ local ROSE = rgb(244, 196, 172)
 -- it is kept for eyes getting used to the dark.
 local SKIES: { [string]: Paint } = {
 	clear = {
-		bright = 3.5, shift = rgb(126, 88, 46), ambient = rgb(66, 66, 67), outdoor = rgb(144, 138, 130), diffuse = 0.4, specular = 0.6,
+		bright = 3.5, shift = rgb(126, 88, 46), ambient = rgb(72, 71, 70), outdoor = rgb(162, 152, 141), diffuse = 0.32, specular = 0.6,
 		exposure = 0, soft = 0.12, density = 0.17, offset = 0.12, haze = 0.8, glare = 0.2, air = rgb(214, 222, 232), decay = rgb(142, 170, 206),
 		cover = 0.3, thick = 0.25, puff = rgb(255, 255, 255), contrast = 0.05, saturation = -0.04, bloom = 0.15, rays = 0.03, water = rgb(66, 108, 118),
 	},
 	broken = {
-		bright = 3.3, shift = rgb(126, 88, 46), ambient = rgb(67, 67, 68), outdoor = rgb(146, 140, 132), diffuse = 0.4, specular = 0.6,
+		bright = 3.3, shift = rgb(126, 88, 46), ambient = rgb(73, 72, 71), outdoor = rgb(164, 154, 143), diffuse = 0.32, specular = 0.6,
 		exposure = 0, soft = 0.16, density = 0.2, offset = 0.12, haze = 1, glare = 0.2, air = rgb(220, 224, 228), decay = rgb(150, 172, 202),
 		cover = 0.42, thick = 0.4, puff = rgb(255, 255, 255), contrast = 0.05, saturation = -0.05, bloom = 0.15, rays = 0.03, water = rgb(66, 108, 118),
 	},
@@ -57,12 +57,12 @@ local SKIES: { [string]: Paint } = {
 		cover = 0.46, thick = 0.35, puff = rgb(255, 230, 208), contrast = 0.05, saturation = -0.03, bloom = 0.2, rays = 0.06, water = rgb(72, 100, 112),
 	},
 	grey = {
-		bright = 1.2, shift = rgb(0, 0, 0), ambient = rgb(83, 85, 89), outdoor = rgb(178, 179, 182), diffuse = 0.35, specular = 0.5,
-		exposure = 0.04, soft = 0.8, density = 0.3, offset = 0.08, haze = 1.7, glare = 0, air = rgb(198, 202, 208), decay = rgb(172, 180, 192),
+		bright = 1.5, shift = rgb(14, 10, 4), ambient = rgb(90, 90, 91), outdoor = rgb(198, 195, 190), diffuse = 0.35, specular = 0.5,
+		exposure = 0.06, soft = 0.8, density = 0.3, offset = 0.08, haze = 1.7, glare = 0, air = rgb(198, 202, 208), decay = rgb(172, 180, 192),
 		cover = 0.9, thick = 0.8, puff = rgb(214, 218, 224), contrast = 0.05, saturation = -0.1, bloom = 0.1, rays = 0, water = rgb(74, 98, 106),
 	},
 	snowing = {
-		bright = 0.85, shift = rgb(0, 0, 0), ambient = rgb(82, 84, 88), outdoor = rgb(168, 170, 174), diffuse = 0.35, specular = 0.4,
+		bright = 1, shift = rgb(8, 6, 2), ambient = rgb(86, 87, 88), outdoor = rgb(184, 182, 179), diffuse = 0.35, specular = 0.4,
 		exposure = 0.04, soft = 1, density = 0.48, offset = 0, haze = 2.4, glare = 0, air = rgb(208, 212, 218), decay = rgb(190, 196, 206),
 		cover = 0.95, thick = 0.9, puff = rgb(204, 208, 214), contrast = 0.03, saturation = -0.12, bloom = 0.1, rays = 0, water = rgb(80, 98, 104),
 	},
@@ -90,8 +90,8 @@ local ALONG: { [string]: { any } } = {
 		{ s = 3150, density = 0.95, warm = 1.1 },
 		{ s = 3340, exposure = 0.05, density = 0.8, haze = -0.15, contrast = 0.02 },
 		{ s = 4080, exposure = 0.05, density = 0.8, haze = -0.15, contrast = 0.02 },
-		{ s = 4300, density = 0.9, dark = 0.4 },
-		{ s = 5120, density = 0.9, dark = 0.4, fall = 0.9 },
+		{ s = 4300, density = 0.9, dark = 0.35 },
+		{ s = 5120, density = 0.9, dark = 0.35, fall = 0.9 },
 		{ s = 5450, exposure = 0.03, density = 0.9, fall = 0.8 },
 		{ s = 5700, density = 1.15, haze = 0.3, glare = 0.08, cool = 0.3, mist = 1, fall = 0.8 },
 		{ s = 6300, density = 1.15, haze = 0.3, glare = 0.08, cool = 0.3, mist = 1, fall = 0.7 },
@@ -131,6 +131,7 @@ Mood.share = 0 -- how much of its particles the preset, the roof and the player'
 Mood.shine = 1 -- 0..1, how much of the sun comes through
 Mood.high = false -- the place is on the mountain
 Mood.gloom = 1 -- 0..1, how much the lamps are wanted
+Mood.deep = 1 -- 0..1, how much a lamp under a roof has to do: all in the tunnel, little in the open gallery by day
 Mood.covered = false -- the camera is under a roof: no rain, and eyes open wider
 Mood.eye = 0 -- 0 in the open, 1 once used to the dark
 
@@ -237,13 +238,15 @@ local function mountain(sky: any, here: Paint): Paint
 	p.contrast += here.contrast
 	p.saturation += here.saturation
 	local c: Color3, w: Color3 = p.outdoor, p.shift
-	p.outdoor = Color3.new(c.R * (1 - 0.045 * here.cool), c.G * (1 - 0.01 * here.cool), math.min(c.B * (1 + 0.035 * here.cool), 1))
+	p.outdoor = Color3.new(c.R * (1 - 0.03 * here.cool), c.G * (1 - 0.01 * here.cool), math.min(c.B * (1 + 0.02 * here.cool), 1))
 	p.shift = Color3.new(math.min(w.R * here.warm, 1), math.min(w.G * here.warm, 1), math.min(w.B * here.warm, 1))
-	-- Under the roof only Ambient counts, so there it stands for the light off the walls.
-	p.ambient = p.ambient:Lerp(LAMPLIT, Mood.eye * here.dark)
+	-- Under a roof only Ambient counts, so there it stands for the light off the walls: lamplight
+	-- in the tunnel, mostly daylight in the open gallery.
+	p.ambient = p.ambient:Lerp(p.outdoor:Lerp(LAMPLIT, here.dark), Mood.eye)
 	p.exposure += Mood.eye * 0.38
 	Mood.shine = (1 - lid) * open
 	Mood.gloom = math.max(ramp(0.7, 1, sky.cloud), fall, fog, if late then 1 else 0)
+	Mood.deep = math.max(here.dark, Mood.gloom)
 	return p
 end
 
@@ -343,12 +346,12 @@ local function paint()
 	if here then
 		-- Mountain snow falls through a box that reaches as far ahead as the rider gets while it
 		-- falls, so a fast rider is in as much of it as one who stands still.
-		local reach = 60 + Mood.speed * 2
+		local reach = 60 + Mood.speed * 1.5
 		if math.abs(weather.Size.Z - reach) > 10 then
-			weather.Size = Vector3.new(96, 40, reach)
+			weather.Size = Vector3.new(64, 28, reach)
 		end
-		flakes.Rate = sky.snow ^ 1.4 * here.fall * share * reach * 4
-		flakes.Size = NumberSequence.new(0.17 + sky.snow * 0.1, 0.2 + sky.snow * 0.14)
+		flakes.Rate = sky.snow ^ 1.4 * here.fall * share * reach * 8
+		flakes.Size = NumberSequence.new(0.18 + sky.snow * 0.18)
 	else
 		flakes.Rate = sky.snow * (130 + sky.snow * 620) * share
 		flakes.Size = NumberSequence.new(0.2 + sky.snow * 0.12)
@@ -369,9 +372,9 @@ function Mood.set(name: string)
 	Mood.sky = Weather.at(place, workspace:GetServerTimeNow(), picked())
 	Mood.eye, Mood.s, Mood.speed = 0, 0, 0
 	Mood.high = ALONG[place] ~= nil
-	weather.Size = if Mood.high then Vector3.new(96, 40, 60) else Vector3.new(110, 1, 110)
+	weather.Size = if Mood.high then Vector3.new(64, 28, 60) else Vector3.new(110, 1, 110)
 	flakes.Speed = if Mood.high then NumberRange.new(4, 8) else NumberRange.new(9, 16)
-	flakes.Lifetime = if Mood.high then NumberRange.new(1.9, 2.9) else NumberRange.new(4, 6)
+	flakes.Lifetime = if Mood.high then NumberRange.new(1.5, 2.3) else NumberRange.new(4, 6)
 	flakes.SpreadAngle = Vector2.one * (if Mood.high then 40 else 24)
 	flakes.Transparency = if Mood.high then SOFTLY else NumberSequence.new(0.15)
 	-- Carried by the wind, and never falling faster than the drag allows.
@@ -497,7 +500,8 @@ function Mood.init()
 			paint()
 		end
 		if Mood.high then
-			weather.CFrame = CFrame.lookAlong(cf.Position, cf.LookVector) * CFrame.new(0, 6, -weather.Size.Z / 2 - 6)
+			-- Upwind of the rider, by as much as the flakes drift in the middle of their fall.
+			weather.CFrame = CFrame.lookAlong(cf.Position - Mood.sky.wind * 0.5, cf.LookVector) * CFrame.new(0, 5, -weather.Size.Z / 2 - 4)
 		else
 			weather.CFrame = CFrame.new(cf.Position + cf.LookVector * 34 + Vector3.new(0, 34, 0))
 		end

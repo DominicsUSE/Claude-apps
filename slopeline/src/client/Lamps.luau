@@ -15,6 +15,7 @@ type Lamp = { holder: Part, light: SpotLight, on: BasePart?, next: BasePart?, gl
 local pool: { Lamp } = {}
 local nextLook = 0
 local REACH, FULL = 230, 4.5
+local SEEN = 700 -- studs from which a lamp that is on or off looks any different
 -- By day on the mountain only the lamps under a roof burn, and those outside come on when the
 -- weather or the evening takes the light away.
 local INSIDE, OUTSIDE = { range = 44, full = 2.6 }, { range = 28, full = 2.2 }
@@ -22,12 +23,17 @@ local OFF = Color3.fromRGB(196, 192, 182)
 local under: { [BasePart]: boolean } = setmetatable({}, { __mode = "k" }) :: any
 local out: { [BasePart]: Color3 } = {} -- lamps switched off, and the colour they burn in
 
-local function roofed(lamp: BasePart): boolean
-	if under[lamp] == nil then
+-- Asked again until the lamp is near, because its roof may not have streamed in yet.
+local function roofed(lamp: BasePart, d: number): boolean
+	local known = under[lamp]
+	if known == nil then
 		local hit = workspace:Raycast(lamp.Position, Vector3.yAxis * 12)
-		under[lamp] = hit ~= nil and hit.Instance:HasTag("Wall")
+		known = hit ~= nil and hit.Instance:HasTag("Wall")
+		if known or d < REACH then
+			under[lamp] = known
+		end
 	end
-	return under[lamp]
+	return known
 end
 
 -- A lamp that is off is a pale glass, not a glowing one.
@@ -66,12 +72,15 @@ local function look()
 			switch(lamp, true)
 		end
 	end
+	if #pool == 0 and wanted then
+		return
+	end
 	local eye = workspace.CurrentCamera.CFrame
 	local found: { { any } } = {}
 	for _, lamp in CollectionService:GetTagged("Lamp") do
 		local to = (lamp :: BasePart).Position - eye.Position
 		local d = to.Magnitude
-		if not wanted and not roofed(lamp :: BasePart) then
+		if not wanted and d < SEEN and not roofed(lamp :: BasePart, d) then
 			switch(lamp :: BasePart, false)
 		elseif d < REACH then
 			-- One just ahead matters more than one just behind.
@@ -124,14 +133,14 @@ function Lamps.init()
 					if lamp then
 						l.holder.CFrame = CFrame.new(lamp.Position - Vector3.yAxis * 0.8)
 						l.light.Color = lamp.Color
-						l.kind = if not Mood.high then nil elseif roofed(lamp) then INSIDE else OUTSIDE
+						l.kind = if not Mood.high then nil elseif roofed(lamp, 0) then INSIDE else OUTSIDE
 						l.light.Range = if l.kind then l.kind.range else 48
 					end
 				end
 			elseif l.on then
 				l.glow = math.min(l.glow + dt * 3, 1)
 			end
-			l.light.Brightness = l.glow * (if l.kind then l.kind.full else FULL)
+			l.light.Brightness = l.glow * (if l.kind == INSIDE then INSIDE.full * Mood.deep elseif l.kind then l.kind.full else FULL)
 			l.light.Enabled = l.glow > 0
 			lit += if l.glow > 0 then 1 else 0
 		end
