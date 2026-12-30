@@ -93,6 +93,17 @@ local function grown(parent: Instance, kind: string, cf: CFrame, scale: number, 
 	return m
 end
 
+-- A place for one of the models in client/Alps, or for anything else the client grows. Put a few
+-- plain parts in what this returns: they carry the collisions, and are what shows where meshes
+-- are not allowed. `variant` picks one of the model's looks; left out, its position does.
+function Kit.model_of(parent: Instance, kind: string, cf: CFrame, scale: number?, snow: number?, variant: number?): Model
+	local m = grown(parent, kind, cf, scale or 1, snow)
+	if variant then
+		m:SetAttribute("Variant", variant)
+	end
+	return m
+end
+
 function Kit.pine(parent: Instance, at: Vector3, scale: number, rng: Random, snow: number)
 	local cf = CFrame.new(at) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)
 	local green = rgb(34, 74, 58):Lerp(rgb(58, 104, 66), rng:NextNumber())

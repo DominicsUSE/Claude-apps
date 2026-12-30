@@ -445,6 +445,13 @@ function RECIPES.leaf(size, rng, pause)
 	end)
 end
 
+Paint.blocks = { noise = noise, pebbles = pebbles, stroke = stroke, cracks = cracks, pack = pack, normals = normals, each = each, grey = grey, smooth = smooth, octave = octave }
+
+-- Leaves and stone have files of their own. Each adds its recipes to the list.
+for _, more in { script.Parent.PaintLeaves, script.Parent.PaintStone } do
+	require(more)(Paint.blocks, RECIPES)
+end
+
 Paint.Recipes = RECIPES
 
 -- The pixels alone, with no Roblox objects.
@@ -521,7 +528,7 @@ local function make(name: string, size: number): Set?
 	if not ok or not skin then
 		return nil
 	end
-	skin.AlphaMode = if name == "asphalt" then Enum.AlphaMode.Overlay else Enum.AlphaMode.Transparency
+	skin.AlphaMode = if name == "asphalt" or string.sub(name, 1, 5) == "over_" then Enum.AlphaMode.Overlay else Enum.AlphaMode.Transparency
 	skin.Name = name
 	return { size = size, maps = maps, skin = skin }
 end

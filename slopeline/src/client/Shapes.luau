@@ -11,8 +11,9 @@ local V, V2 = Vector3.new, Vector2.new
 local sin, cos, pi = math.sin, math.cos, math.pi
 
 -- f: three indices a face. c: a shade for every point, 0xRRGGBB with 200 as plain, and then the
--- texture coordinates in t are left out and worked out from where each face looks.
-export type Shape = { p: { Vector3 }, n: { Vector3 }, t: { Vector2 }, f: { number }, c: { number }?, j: { { number } }?, w: { { number } }?, rig: { any }? }
+-- texture coordinates in t may be left out: they are then worked out from where each face looks,
+-- `weave` repeats to a stud.
+export type Shape = { p: { Vector3 }, n: { Vector3 }, t: { Vector2 }, f: { number }, c: { number }?, weave: number?, j: { { number } }?, w: { { number } }?, rig: { any }? }
 
 Shapes.failed = false -- Roblox does not allow meshes made in the game
 Shapes.stiff = false -- ... or allows them but does not bend them
@@ -834,7 +835,8 @@ local function shaded(mesh: any, s: Shape, c: { number }): { number }
 		end
 	end
 	local uv: { { [number]: number } } = { {}, {}, {} }
-	local f = s.f
+	local f, weave = s.f, s.weave or WEAVE
+	local given = if s.t and #s.t == #s.p then s.t else nil
 	for k = 1, #f, 3 do
 		local a, b, d = f[k], f[k + 1], f[k + 2]
 		local id = mesh:AddTriangle(ps[a], ps[b], ps[d])
@@ -843,12 +845,12 @@ local function shaded(mesh: any, s: Shape, c: { number }): { number }
 		local n = s.n[a] + s.n[b] + s.n[d]
 		local x, y, z = math.abs(n.X), math.abs(n.Y), math.abs(n.Z)
 		local axis = if y > x and y > z then 2 elseif x > z then 1 else 3
-		local own, ids = uv[axis], { a, b, d }
+		local own, ids = uv[if given then 1 else axis], { a, b, d }
 		for q, point_ in ids do
 			local t = own[point_]
 			if not t then
 				local p = s.p[point_]
-				t = mesh:AddUV(if axis == 1 then V2(p.Z, p.Y) * WEAVE elseif axis == 2 then V2(p.X, p.Z) * WEAVE else V2(p.X, p.Y) * WEAVE)
+				t = mesh:AddUV(if given then given[point_] elseif axis == 1 then V2(p.Z, p.Y) * weave elseif axis == 2 then V2(p.X, p.Z) * weave else V2(p.X, p.Y) * weave)
 				own[point_] = t
 			end
 			ids[q] = t
