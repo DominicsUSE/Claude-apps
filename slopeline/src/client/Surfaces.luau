@@ -23,7 +23,7 @@ local Surfaces = {}
 
 local DS = Track.DS
 local GROUP = 72 -- studs of road in one mesh, or a little more
-local TILE = { asphalt = 14, line = 7, wear = 61, puddle = 47, runoff = 10 }
+local TILE = { asphalt = 9, line = 7, wear = 173, puddle = 47, runoff = 10 }
 
 export type Group = {
 	path: any,
@@ -36,14 +36,21 @@ export type Group = {
 	film: BasePart?,
 	parts: { BasePart },
 	flow: { any }?,
+	drawn: { BasePart }?, -- boxes of white paint that this stretch has drawn itself
 }
+-- What stands along one edge of the road, from one distance to another; `high` holds a height
+-- for the middle of every span.
+type Run = { kind: string, drain: number, s0: number, s1: number, high: { { number } } }
 
 local folder: Folder = nil :: any
 local course: any = nil
 local groups: { Group } = {}
 local swapped: { [string]: boolean } = {} -- spans whose boxes are hidden
 local boxes: { [string]: { BasePart } } = {}
+local signs: { [string]: { BasePart } } = {} -- the same for paint: arrows, words, grid boxes
 local tar: Color3?, chalk: Color3? = nil, nil
+local runs: { [any]: { [number]: { Run } } } = {} -- the edges of the alpine road, once the server has told
+local ground: any = nil -- how high the land lies at x, z
 local walls: { [BasePart]: { Texture } } = {}
 local building, trip = false, 0
 local nextLook, nextWall, nextFlow = 0, 0, 0
@@ -73,15 +80,34 @@ local function whole(group: Group): { { any } }
 	end)
 end
 
--- Paint: a line along each edge that is not over another road, and dashes down the middle.
+-- Is an edge of this span clear of any other road?
+local function clear(path: any, span: { number }, side: number, margin: number): boolean
+	local i, j = span[1], span[2]
+	return not (Road.covered(course, path, i, path.P[i] + path.R[i] * (side * path.half[i]), margin) or Road.covered(course, path, j, path.P[j] + path.R[j] * (side * path.half[j]), margin))
+end
+
+-- How sharply the road bends near a distance.
+local function bendAt(path: any, s: number): number
+	if path ~= course.main then
+		return 0
+	end
+	local most = 0
+	for ahead = -30, 90, 30 do
+		local k = course.curvature[(Track.split(path, math.clamp(s + ahead, 8, course.length - 8)))]
+		most = if math.abs(k) > math.abs(most) then k else most
+	end
+	return most
+end
+
+-- Paint: a line along each edge that is not over another road, and down the middle dashes, or on
+-- a pass road an unbroken line where nobody can see far enough to overtake.
 local function lines(group: Group, lift: number): any
 	local path, shape = group.path, nil
+	local alpine = course.def.theme == "Alpine"
 	for _, span in group.spans do
 		local i, j, n = span[1], span[2], span[3]
 		for side = -1, 1, 2 do
-			local a = path.P[i] + path.R[i] * (side * path.half[i])
-			local b = path.P[j] + path.R[j] * (side * path.half[j])
-			if not (Road.covered(course, path, i, a, 0.5) or Road.covered(course, path, j, b, 0.5)) then
+			if clear(path, span, side, 0.5) then
 				shape = Shapes.ribbon(rowsOf(path, i, j, function(h)
 					return side * (h - 1.6) - 0.3
 				end, function(h)
@@ -89,18 +115,445 @@ local function lines(group: Group, lift: number): any
 				end), 1, TILE.line, lift, 0, shape)
 			end
 		end
-		if n % 2 == 0 and path == course.main then
-			local s0, s1 = (i - 1) * DS, (j - 1) * DS
-			local mid, long = (s0 + s1) / 2, math.min((s1 - s0) * 0.7, 14) / 2
-			local rows = {}
-			for k = -2, 2 do
-				local s = mid + long * k / 2
-				table.insert(rows, { Track.point(path, s), -0.35, 0.35, s })
+		if path ~= course.main then
+			continue
+		end
+		local s0, s1 = (i - 1) * DS, (j - 1) * DS
+		if not alpine then
+			if n % 2 == 0 then
+				local mid, long = (s0 + s1) / 2, math.min((s1 - s0) * 0.7, 14) / 2
+				local rows = {}
+				for k = -2, 2 do
+					local s = mid + long * k / 2
+					table.insert(rows, { Track.point(path, s), -0.35, 0.35, s })
+				end
+				shape = Shapes.ribbon(rows, 1, TILE.line, lift, 0, shape)
 			end
-			shape = Shapes.ribbon(rows, 1, TILE.line, lift, 0, shape)
+		elseif math.abs(bendAt(path, (s0 + s1) / 2)) > 1 / 650 then
+			shape = Shapes.ribbon(rowsOf(path, i, j, function()
+				return -0.26
+			end, function()
+				return 0.26
+			end), 1, TILE.line, lift, 0, shape)
+		else
+			for k = s0 // 30, s1 // 30 do
+				local d0, d1 = math.max(k * 30, s0), math.min(k * 30 + 12, s1)
+				if d1 - d0 > 0.5 then
+					local rows = {}
+					for q = 0, 3 do
+						local s = d0 + (d1 - d0) * q / 3
+						table.insert(rows, { Track.point(path, s), -0.26, 0.26, s })
+					end
+					shape = Shapes.ribbon(rows, 1, TILE.line, lift, 0, shape)
+				end
+			end
 		end
 	end
 	return shape
+end
+
+-- An arrow as they are painted for people at speed, long drawn out: { right, on } from its middle.
+local AHEAD = { { -0.42, -6 }, { 0.42, -6 }, { 0.42, 1.2 }, { -0.42, 1.2 }, { -1.75, 1.2 }, { 1.75, 1.2 }, { 0, 7 }, { 0, 7 } }
+local TURN = { { -0.42, -6 }, { 0.42, -6 }, { 0.42, 0.9 }, { -0.42, 1.8 }, { -0.42, 1.8 }, { 0.42, 0.9 }, { 1.5, 2.9 }, { 1.5, 4.6 }, { 1.5, 0.9 }, { 4.1, 3.75 }, { 4.1, 3.75 }, { 1.5, 6.6 } }
+
+-- The marks the server set on this stretch as boxes, drawn on the true surface in worn paint.
+local function marks(group: Group, rows: { { any } }, lift: number, into: any): any
+	local list = {}
+	local function flat(p: Vector3): (Vector3, Vector3)
+		local near, best = rows[1][1], math.huge
+		for _, row in rows do
+			local d = (row[1].Position - p).Magnitude
+			if d < best then
+				near, best = row[1], d
+			end
+		end
+		return p - near.UpVector * ((p - near.Position):Dot(near.UpVector) - lift), near.UpVector
+	end
+	for _, key in group.keys do
+		for _, box in signs[key] or {} do
+			table.insert(list, box)
+			into = into or Shapes.new()
+			local kind = box:GetAttribute("Mark")
+			local x, z = box.Size.X / 2, box.Size.Z / 2
+			if kind == "" then
+				local outline = {}
+				local n = math.ceil(z / 2)
+				for k = 0, n - 1 do
+					local z0, z1 = -z + 2 * z * k / n, -z + 2 * z * (k + 1) / n
+					for _, q in { { -x, z0 }, { x, z0 }, { x, z1 }, { -x, z1 } } do
+						table.insert(outline, q)
+					end
+				end
+				Shapes.glyph(into, box.CFrame, outline, TILE.line, flat)
+			elseif kind == "0" then
+				Shapes.glyph(into, box.CFrame, AHEAD, TILE.line, flat)
+			elseif kind == "1" or kind == "-1" then
+				local outline = {}
+				for k, q in TURN do
+					outline[k] = { q[1] * tonumber(kind) :: number, q[2] }
+				end
+				Shapes.glyph(into, box.CFrame, outline, TILE.line, flat)
+			end
+		end
+	end
+	group.drawn = list
+	return into
+end
+
+-- Rows for a mark on the road from s0 to s1. `lat` says where its middle runs, `wide` its half
+-- width, `v0` to `v1` is what it shows of the sheet of wear, and a `fine` one thins out at its ends.
+local function mark(path: any, s0: number, s1: number, step: number, lat: (u: number) -> number, wide: number, v0: number, v1: number, fine: boolean?): { { any } }
+	local rows = {}
+	local n = math.max(math.ceil((s1 - s0) / step), 1)
+	for k = 0, n do
+		local u = k / n
+		local s, x = s0 + (s1 - s0) * u, lat(u)
+		local w = if fine then wide * math.min(0.2 + u * 5, 0.2 + (1 - u) * 5, 1) else wide
+		rows[k + 1] = { Track.point(path, s), x - w, x + w, v0 + (v1 - v0) * u }
+	end
+	return rows
+end
+
+local BITUMEN, RUBBER, CRACK, SPOT = { 0.728, 0.762 }, { 0.773, 0.837 }, { 0.852, 0.888 }, { 0.9, 0.99 } -- where they lie on the sheet
+local WEB, FRESH, WET, OIL, GRIT = 0, 1, 2, 3, 4 -- which fifth of the spots
+
+-- Everything years and weather did to this stretch: wheel tracks and dust, or salt in winter;
+-- seams of bitumen where strips of tarmac meet, repairs with sealed edges, a crack now and then,
+-- tyre marks before bends, meltwater from the banks. All placed by chance that belongs to the
+-- place, so nothing comes round again.
+local function worn(group: Group, rows: { { any } }, lift: number): any
+	local path, theme = group.path, course.def.theme
+	local first, last = rows[1][4], rows[#rows][4]
+	local shape = Shapes.new()
+	local cold = theme == "Alpine" and first < 3150 and not group.roofed
+	local base = {}
+	for k, row in rows do
+		base[k] = { row[1], row[2], row[3], row[4] / TILE.wear + (if path ~= course.main then 0.37 else 0) }
+	end
+	local u0 = if cold then 0.364 else 0.004
+	Shapes.wear(shape, base, u0, u0 + 0.352, lift, 4)
+	if theme == "Neon" then
+		return shape
+	end
+	local lot = Shapes.lot
+	local place = math.floor(first / 11)
+	local half = path.half[group.spans[1][1]]
+	local over = lift + 0.006
+	local function band(list: { { any } }, sheet: { number }, high: number?)
+		Shapes.wear(shape, list, sheet[1], sheet[2], over + (high or 0))
+	end
+	local function seal(s: number, x0: number, x1: number)
+		Shapes.seam(shape, Track.point(path, s), x0, x1, BITUMEN[1], BITUMEN[2], over + 0.004)
+	end
+	-- The seam between the two strips the road was laid in, a little off the painted middle
+	if lot(place // 20, 3) < 0.45 then
+		band(mark(path, first, last, 9, function(u)
+			return 0.95 + math.noise((first + (last - first) * u) / 23, 4.4) * 0.35
+		end, 0.075, first / 7, last / 7), BITUMEN)
+	end
+	-- Sealed cracks, mostly by the edges
+	for side = -1, 1, 2 do
+		if lot(place, side + 5) < 0.5 then
+			local s0 = first + lot(place, side + 6) * 30
+			local long = 14 + lot(place, side + 7) * 34
+			local x = side * (half - 4.4 - lot(place, side + 8) * 4)
+			band(mark(path, s0, math.min(s0 + long, last), 3, function(u)
+				return x + math.noise((s0 + long * u) / 5.3, x) * 1.5
+			end, 0.085, s0 / 9, (s0 + long) / 9, true), BITUMEN)
+		end
+	end
+	if lot(place, 10) < 0.42 then -- and one still open
+		local s0, x = first + lot(place, 11) * 40, (lot(place, 12) - 0.5) * half * 1.5
+		local v = lot(place, 13)
+		band(mark(path, s0, s0 + 22, 6, function(u)
+			return x + math.noise(u * 2, x) * 2.4
+		end, 0.55, v, v + 0.5), CRACK)
+	end
+	-- Repairs: a square of newer tarmac, its edges sealed
+	if lot(place, 20) < 0.55 then
+		local s0 = first + 6 + lot(place, 21) * 36
+		local long, wide = 6 + lot(place, 22) * 17, 1.9 + lot(place, 23) * 3.2
+		local x = (if lot(place, 24) < 0.5 then -1 else 1) * (half * 0.2 + lot(place, 25) * half * 0.45)
+		band(mark(path, s0, s0 + long, 5, function()
+			return x
+		end, wide, (FRESH + 0.12) / 5, (FRESH + 0.88) / 5), { SPOT[1] + 0.01, SPOT[2] - 0.01 })
+		for way = -1, 1, 2 do
+			band(mark(path, s0 - 0.1, s0 + long + 0.1, 6, function()
+				return x + way * wide
+			end, 0.1, s0 / 7, (s0 + long) / 7), BITUMEN, 0.004)
+		end
+		seal(s0, x - wide, x + wide)
+		seal(s0 + long, x - wide, x + wide)
+	end
+	-- Where one season's paving met the next, right across the road
+	if path == course.main and place % 3 == 0 and not group.roofed then
+		seal(first + 1, -half + 1.4, half - 1.4)
+	end
+	-- Rubber: two dark curved lines, sliding out before a bend
+	local bend = bendAt(path, last + 50)
+	local before = bendAt(path, first - 40)
+	local skids = if math.abs(bend) > 1 / 700 and math.abs(before) < 1 / 700 then 3 elseif math.abs(bend) > 1 / 620 then 1 else 0
+	for k = 1, skids do
+		local s0, long = first + lot(place, 30 + k) * 34, 26 + lot(place, 34 + k) * 40
+		local way = if bend > 0 then -1 else 1
+		local x = (lot(place, 38 + k) - 0.55) * half * 0.9
+		local gauge = 1.15 + lot(place, 42 + k) * 0.3
+		local swing = 1 + lot(place, 46 + k) * 4.5
+		for side = -1, 1, 2 do
+			band(mark(path, s0, s0 + long, 4, function(u)
+				return x + side * gauge + way * swing * u ^ 2.2
+			end, 0.32, 0, 1), RUBBER, 0.002 * k)
+		end
+	end
+	-- Oil, a web of cracks, grit
+	for k = 1, 3 do
+		if lot(place, 50 + k) < 0.34 then
+			local kind = if k == 1 then OIL elseif k == 2 then WEB else GRIT
+			local s0, x = first + lot(place, 54 + k) * 60, (lot(place, 58 + k) - 0.5) * half * 1.7
+			local size = 1.3 + lot(place, 62 + k) * (if k == 1 then 1 else 2.2)
+			band(mark(path, s0, s0 + size * 2.1, 4, function()
+				return x
+			end, size, (kind + 0.04) / 5, (kind + 0.96) / 5), SPOT, 0.003)
+		end
+	end
+	-- Meltwater creeping out from the snow at the edge
+	if theme == "Alpine" and not group.roofed and path == course.main and first < 4300 then
+		for side = -1, 1, 2 do
+			for k = 1, 3 do
+				if lot(place, side * 3 + 70 + k) < 0.55 then
+					local s0, long = first + lot(place, side * 3 + 80 + k) * 60, 9 + lot(place, side + 90 + k) * 24
+					local wide = 1.6 + lot(place, side + 96 + k) * 2.6
+					local x = side * (half - 0.7 - wide * 0.55)
+					band(mark(path, s0, s0 + long, 6, function(u)
+						return x - side * u * 1.6
+					end, wide, (WET + 0.02) / 5, (WET + 0.98) / 5), SPOT, 0.0015)
+				end
+			end
+		end
+	end
+	return shape
+end
+
+---------------------------------------------------------------- the edges of the pass road
+
+-- Reads the text the server wrote about a path: three letters for each edge of each span.
+local function learn(path: any, text: string)
+	local own: { [number]: { Run } } = { [-1] = {}, [1] = {} }
+	for n, span in Road.spans(course, path) do
+		local s0, s1 = (span[1] - 1) * DS, (span[2] - 1) * DS
+		for side = -1, 1, 2 do
+			local at = (n - 1) * 6 + (if side < 0 then 0 else 3)
+			local kind, drain, high = string.sub(text, at + 1, at + 1), tonumber(string.sub(text, at + 2, at + 2)) or 0, (string.byte(text, at + 3) - 48) / 8
+			if not clear(path, span, side, 0.5) then
+				kind, drain, high = "-", 0, 0
+			end
+			local list = own[side]
+			local run = list[#list]
+			if not run or run.kind ~= kind or run.drain ~= drain then
+				run = { kind = kind, drain = drain, s0 = s0, s1 = s1, high = {} }
+				table.insert(list, run)
+			end
+			run.s1 = s1
+			table.insert(run.high, { (s0 + s1) / 2, high })
+		end
+	end
+	runs[path] = own
+end
+
+-- How high a run is at a distance: even from span to span, and down to little at either end.
+local function heights(run: Run, fade: number, least: number): (s: number) -> number
+	local list = run.high
+	return function(s)
+		local a = list[1]
+		local h = list[#list][2]
+		for k, b in list do
+			if s <= b[1] then
+				local t = if b == a then 0 else (s - a[1]) / (b[1] - a[1])
+				h = a[2] + (b[2] - a[2]) * t
+				break
+			end
+			a = b
+		end
+		local u = math.clamp(math.min(s - run.s0, run.s1 - s) / fade, 0, 1)
+		return least + math.max(h - least, 0) * u * u * (3 - 2 * u)
+	end
+end
+
+local ROUGH, SNOWY, TURF = 0x857C6A, 0xDFE4E9, 0x787A55
+local AIR = { 0x96463C, 0xD8D3C6, 0xD8D3C6 }
+
+-- One mesh of each material for everything beside this stretch.
+local function beside(group: Group): { BasePart }
+	local path = group.path
+	local own = runs[path]
+	local out = {}
+	if not own then
+		return out
+	end
+	local steel, stone, cast, wood, white, cloth, snow, earth = Shapes.new(), Shapes.new(), Shapes.new(), Shapes.new(), Shapes.new(), Shapes.new(), Shapes.new(), Shapes.new()
+	local g0, g1 = (group.spans[1][1] - 1) * DS, (group.spans[#group.spans][2] - 1) * DS
+	local white_ = Land.snowy(course, group.at.Y)
+	local soil = if white_ then SNOWY elseif g0 < 4000 then ROUGH else TURF
+	for side = -1, 1, 2 do
+		local known: { [number]: any } = {}
+		local function at(s: number): any
+			local e = known[s]
+			if not e then
+				local cf = Track.point(path, s)
+				local right = cf.RightVector
+				e = { p = cf.Position + right * (side * Track.halfAt(path, s)), out = right * side, up = cf.UpVector, on = cf.LookVector, s = s }
+				known[s] = e
+			end
+			return e
+		end
+		local function land(e: any, x: number): number
+			local p = e.p + e.out * x
+			return (ground(p.X, p.Z)) - p.Y
+		end
+		for _, run in own[side] do
+			local a, b = math.max(run.s0, g0), math.min(run.s1, g1)
+			local netted = run.kind == "r" or run.kind == "c" -- walls with a fence for falling stones on top
+			local kind = string.upper(run.kind)
+			if b - a < 0.5 or kind == "-" then
+				continue
+			end
+			local first, final = a == run.s0, b == run.s1
+			local bend = math.abs(bendAt(path, (a + b) / 2)) > 1 / 700
+			local wall = kind == "R" or kind == "C"
+			local tall = heights(run, if wall then 9 else 7, if wall then 1.1 else 0)
+			local cold = a < 3300 and path == course.main and not group.roofed
+			if run.drain == 3 then
+				Shapes.apex(cast, at, a, b, side)
+			elseif run.drain > 0 then
+				Shapes.gutter(cast, steel, at, a, b, side, run.drain, if cold then 0.6 else 0.2)
+			end
+			if kind == "W" then
+				Shapes.beam(steel, white, at, a, b, side, bend or cold, first, final)
+			elseif kind == "T" then
+				Shapes.poles(wood, steel, white, at, a, b, side)
+			elseif kind == "P" or kind == "S" then
+				local function top(): number
+					return 2.55
+				end
+				-- Behind bales the wall steps back to make room for them
+				local function base(s: number): any
+					local e = at(s)
+					local room = if kind == "S" then math.clamp(math.min(s - run.s0, run.s1 - s) / 9, 0, 1) else 0
+					return { p = e.p + e.out * (room * room * (3 - 2 * room) * 1.6), out = e.out, up = e.up, on = e.on, s = s }
+				end
+				Shapes.masonry(stone, base, a, b, { x = 0.3, long = 1.7, high = 0.74, lean = 0.02, hue = 0x93918B, seed = side * 7 + 3, rough = 0.2, tall = top })
+				Shapes.masonry(stone, function(s)
+					local e = base(s)
+					return { p = e.p + e.out * 1.7, out = -e.out, up = e.up, on = e.on, s = s }
+				end, a, b, { x = 0, long = 2, high = 0.86, lean = 0.02, hue = 0x8E8C86, seed = side * 7 + 31, rough = 0.2, tall = top })
+				Shapes.coping(stone, base, a, b, 0.18, 1.86, 0.34, 3.4, top, 0, 0x95948F, side + 13)
+				if kind == "S" then
+					Shapes.bales(cloth, at, math.max(a, run.s0 + 8), math.min(b, run.s1 - 8), side)
+				end
+			elseif kind == "J" or kind == "A" then
+				Shapes.jersey(cast, white, at, a, b, side)
+				if kind == "A" then
+					Shapes.airfence(cloth, at, a, b, side, AIR)
+				end
+			elseif kind == "B" then
+				Shapes.railing(cast, steel, white, at, a, b, side)
+			elseif kind == "K" then
+				Shapes.step(cast, white, at, a, b, side)
+			elseif wall then
+				-- Weep holes let the hill's water out, and leave a stain under each
+				local function damp(s: number, y: number): number
+					local k = math.floor(s / 7.4 + 0.5)
+					local hole = 1.35 + (k % 2) * 1.1
+					local x = math.abs(s - k * 7.4) + math.noise(y, k) * 0.3
+					return math.clamp(1 - x / 0.85, 0, 1) * (if y < hole then 0.85 else 0) * Shapes.lot(k, side + 70)
+				end
+				if kind == "R" then
+					Shapes.masonry(stone, at, a, b, { x = 0.42, long = 1.95, high = 0.92, lean = 0.13, hue = 0x8C8D8D, seed = side * 5 + 1, rough = 0.26, tall = tall, damp = damp })
+					Shapes.coping(stone, at, a, b, 0.3, 1.9, 0.36, 3.1, tall, 0.13, 0x8E8E8B, side + 17)
+				else
+					Shapes.cast(cast, at, a, b, side, 0.4, 0.1, tall, damp)
+				end
+				for k = math.ceil(a / 7.4), math.floor(b / 7.4) do
+					local hole = 1.35 + (k % 2) * 1.1
+					if tall(k * 7.4) > hole + 0.6 then
+						Shapes.brick(cast, at(k * 7.4), 0.36 + hole * 0.13, 0.36 + hole * 0.13, hole, hole + 0.3, -0.15, 0.15, Shapes.ink(0x26282A, 0.7), "f")
+						Shapes.brick(cast, at(k * 7.4), 0.24 + hole * 0.13, 0.5 + hole * 0.13, hole - 0.09, hole, -0.2, 0.2, Shapes.ink(0x8A8A86, 0.9), "ftulr")
+					end
+				end
+				Shapes.backfill(if white_ then snow else earth, at, a, b, function(s)
+					return 1.5 + tall(s) * 0.13
+				end, tall, land, if white_ then SNOWY else TURF)
+				if netted then
+					Shapes.net(steel, at, a, b, side, 1.7, function(s)
+						return tall(s) + 0.25
+					end, 6.5)
+				end
+				if white_ then
+					Shapes.capping(snow, at, a, b, side, 0.36 + tall((a + b) / 2) * 0.12, 1.9 + tall((a + b) / 2) * 0.12, function(s)
+						return tall(s) + (if kind == "R" then 0.34 else 0)
+					end, 0.55)
+				end
+			elseif kind == "N" then
+				Shapes.plough(snow, at, a, b, side, tall, land, 0.12)
+			end
+			if white_ and cold and kind ~= "T" and kind ~= "K" then
+				for k = math.ceil(a / 53.3), math.ceil(b / 53.3) - 1 do
+					local s = k * 53.3
+					local x, y = 1.55, tall(s)
+					if wall then
+						x += y * 0.13
+					elseif kind == "P" then
+						x, y = 2.1, 0
+					elseif kind == "N" then
+						x = 1.5
+					end
+					Shapes.snowpole(white, at(s), x, y - 1.5, 8.6 + Shapes.lot(k, side) * 1.2, (Shapes.lot(k, side + 4) - 0.5) * 0.09)
+				end
+			end
+			if wall or kind == "N" or kind == "B" or kind == "K" or kind == "H" or group.roofed or path ~= course.main then
+				continue
+			end
+			if white_ and (kind == "W" or kind == "P") then
+				Shapes.capping(snow, at, a, b, side, if kind == "W" then 0.22 else 0.24, if kind == "W" then 0.98 else 1.8, function()
+					return if kind == "W" then 2.84 else 2.9
+				end, if kind == "W" then 0.24 else 0.4)
+			end
+			if kind == "T" then
+				continue -- paved, by the server
+			end
+			Shapes.verge(earth, at, a, b, side, if run.drain == 2 then 0.42 elseif run.drain > 0 then 0.1 elseif kind == "W" then 0 else 0.4, land, soil)
+			if kind == "W" then
+				-- Banked snow stops short where there is none left to speak of
+				local s = a
+				while s < b do
+					local e = s
+					while e < b and tall(math.min(e + 4, b)) > 0.12 do
+						e = math.min(e + 4, b)
+					end
+					if e > s then
+						Shapes.plough(snow, at, s, e, side, tall, land, 1.3)
+					end
+					s = math.max(e, s) + 4
+				end
+			end
+		end
+	end
+	for _, m in { { steel, "rail", Enum.Material.Metal, 0.3 }, { stone, "masonry", Enum.Material.Slate, 0.16 }, { cast, "concrete", Enum.Material.Concrete, 0.12 }, { wood, "timber", Enum.Material.Wood, 0.14 }, { white, "marker", Enum.Material.SmoothPlastic, 1 }, { cloth, "padding", Enum.Material.Fabric, 0.3 }, { snow, "bank", Enum.Material.Snow, 0.1 }, { earth, "verge", Enum.Material.Ground, 0.1 } } do
+		local shape: any = m[1]
+		if #shape.f > 0 then
+			shape.weave = m[4]
+			local part, offset = Shapes.bake(shape)
+			if part then
+				part.Name = m[2] :: string
+				part.CFrame = CFrame.new(offset)
+				part.Material = m[3] :: any
+				part.Color = Color3.new(1, 1, 1)
+				part.CastShadow = m[2] ~= "verge" and m[2] ~= "marker"
+				table.insert(out, part)
+			end
+		end
+	end
+	return out
 end
 
 ---------------------------------------------------------------- building and removing
@@ -126,6 +579,10 @@ local function drop(group: Group)
 		end
 		group.flow = nil
 	end
+	for _, p in group.drawn or {} do
+		p.Transparency = 0
+	end
+	group.drawn = nil
 	table.clear(group.parts)
 	if group.road then
 		Surfaces.live -= 1
@@ -162,38 +619,34 @@ local function tinted(box: Color3): Color3
 	return Color3.new(math.min(c.R / 0.68, 1), math.min(c.G / 0.68, 1), math.min(c.B / 0.68, 1))
 end
 
--- Snow, or sand and grit, lying along each edge: in over the tarmac by a wandering amount, heaped
--- behind the rail. Not where the edge is a bridge, a wall, or another road.
+-- Sand and grit lying along each edge of the coast road: in over the tarmac by a wandering
+-- amount, heaped behind the rail. Not where the edge is a bridge, a wall, or another road.
 local function banks(group: Group): { BasePart }
 	local out = {}
 	local path = group.path
-	if path ~= course.main or course.def.theme == "Neon" then
+	if path ~= course.main or course.def.theme ~= "Coastal" then
 		return out
 	end
 	for side = -1, 1, 2 do
 		local shape = nil
 		for _, span in group.spans do
-			local i, j = span[1], span[2]
-			local s = (i - 1) * DS
+			local s = (span[1] - 1) * DS
 			local bare = false
 			for _, zone in course.zones do
 				local kind = zone.kind
 				bare = bare or ((kind == "bridge" or kind == "boardwalk" or kind == "gallery" or kind == "tunnel" or kind == "town") and s > zone.s0 - 30 and s < zone.s1 + 10)
 			end
-			local a = path.P[i] + path.R[i] * (side * path.half[i])
-			local b = path.P[j] + path.R[j] * (side * path.half[j])
-			if not bare and not (Road.covered(course, path, i, a, 3) or Road.covered(course, path, j, b, 3)) then
-				shape = Shapes.bank(whole({ path = path, spans = { span } } :: any), side, if course.def.theme == "Alpine" then 0.95 else 0.3, if course.def.theme == "Alpine" then 2.6 else 1.6, 8, shape)
+			if not bare and clear(path, span, side, 3) then
+				shape = Shapes.bank(whole({ path = path, spans = { span } } :: any), side, 0.3, 1.6, 8, shape)
 			end
 		end
 		if shape then
 			local part, offset = Shapes.bake(shape)
 			if part then
-				local snow = Land.snowy(course, group.at.Y)
 				part.Name = "bank"
 				part.CFrame = CFrame.new(offset)
-				part.Material = if snow then Enum.Material.Snow else Enum.Material.Ground
-				part.Color = if snow then Color3.fromRGB(228, 235, 243) elseif course.def.theme == "Alpine" then Color3.fromRGB(116, 106, 88) else Color3.fromRGB(176, 152, 114)
+				part.Material = Enum.Material.Ground
+				part.Color = Color3.fromRGB(176, 152, 114)
 				part.CastShadow = false
 				table.insert(out, part)
 			end
@@ -202,11 +655,21 @@ local function banks(group: Group): { BasePart }
 	return out
 end
 
+-- The pass road was paved in lengths, and each has greyed in its own time.
+local function aged(group: Group): Color3
+	if course.def.theme ~= "Alpine" then
+		return tinted(tar :: Color3)
+	end
+	local s = (group.spans[1][1] - 1) * DS
+	local old = Shapes.lot(math.floor(s / 330), 1.7) * 0.8 + Shapes.lot(math.floor(s / 72), 2.9) * 0.2
+	return Color3.fromRGB(80, 80, 82):Lerp(Color3.fromRGB(104, 103, 100), old):Lerp(Color3.new(1, 1, 1), 0.34)
+end
+
 local function build(group: Group)
 	local mine = trip
 	local sink = if group.path ~= course.main then -0.1 else 0
 	local rows = whole(group)
-	local road = put(Shapes.ribbon(rows, 4, TILE.asphalt, sink, 4), "asphalt", tinted(tar :: Color3))
+	local road = put(Shapes.ribbon(rows, 4, TILE.asphalt, sink, 4), "asphalt", aged(group))
 	if not road then
 		return
 	end
@@ -218,12 +681,12 @@ local function build(group: Group)
 		end
 		return p
 	end
-	local paint = lines(group, sink + 0.06)
+	local paint = marks(group, rows, sink + 0.065, lines(group, sink + 0.06))
 	if paint then
 		add(put(paint, "line", chalk))
 	end
 	if Gfx.q.wear then
-		add(put(Shapes.ribbon(rows, 4, TILE.wear, sink + 0.04, 0), "wear"))
+		add(put(worn(group, rows, sink + 0.035), "wear"))
 	end
 	film = add(put(Shapes.ribbon(rows, 4, TILE.puddle, sink + 0.08, 0), "puddle"))
 	if film then
@@ -231,6 +694,9 @@ local function build(group: Group)
 	end
 	for _, bank in banks(group) do
 		add(bank)
+	end
+	for _, piece in beside(group) do
+		add(piece)
 	end
 	if mine ~= trip then -- the course changed while Roblox was working
 		for _, p in made do
@@ -245,6 +711,9 @@ local function build(group: Group)
 	Surfaces.live += 1
 	for _, key in group.keys do
 		hide(key, true)
+	end
+	for _, p in group.drawn or {} do
+		p.Transparency = 1
 	end
 end
 
@@ -399,7 +868,17 @@ end
 local function look(eye: Vector3)
 	local q = Gfx.q
 	local best: Group? = nil
-	local ready = q.road > 0 and tar ~= nil and chalk ~= nil and Paint.skin("asphalt") ~= nil and Paint.skin("line") ~= nil and Paint.skin("puddle") ~= nil
+	if course.def.theme == "Alpine" then
+		local told = workspace:FindFirstChild(course.id)
+		for k, path in course.paths do
+			local text = not runs[path] and told and told:GetAttribute(`Verge{k}`)
+			if text then
+				ground = ground or Land.forCourse(course, Land.Styles.Alpine)
+				learn(path, text)
+			end
+		end
+	end
+	local ready = q.road > 0 and tar ~= nil and chalk ~= nil and (course.def.theme ~= "Alpine" or runs[course.main] ~= nil) and Paint.skin("asphalt") ~= nil and Paint.skin("line") ~= nil and Paint.skin("puddle") ~= nil
 	if ready and q.wear then
 		ready = Paint.skin("wear") ~= nil
 	end
@@ -517,8 +996,9 @@ end
 function Surfaces.unload()
 	reset()
 	table.clear(groups)
+	table.clear(runs)
 	Surfaces.flowing = 0
-	course, tar, chalk = nil, nil, nil
+	course, tar, chalk, ground = nil, nil, nil, nil
 end
 
 function Surfaces.init()
@@ -531,6 +1011,11 @@ function Surfaces.init()
 		end
 		local key = p:GetAttribute("Span")
 		if type(key) ~= "string" then
+			return
+		end
+		if p:GetAttribute("Mark") then
+			signs[key] = signs[key] or {}
+			table.insert(signs[key], p)
 			return
 		end
 		local list = boxes[key] or {}
@@ -546,12 +1031,14 @@ function Surfaces.init()
 	CollectionService:GetInstanceAddedSignal("Road"):Connect(arrived)
 	CollectionService:GetInstanceRemovedSignal("Road"):Connect(function(p)
 		local key = p:GetAttribute("Span")
-		local list = boxes[key]
-		local k = list and table.find(list, p)
-		if k then
-			table.remove(list, k)
-			if #list == 0 then
-				boxes[key] = nil
+		for _, all in { boxes, signs } do
+			local list = all[key]
+			local k = list and table.find(list, p)
+			if k then
+				table.remove(list, k)
+				if #list == 0 then
+					all[key] = nil
+				end
 			end
 		end
 	end)
@@ -570,7 +1057,7 @@ function Surfaces.init()
 			if course and not tar then
 				for _, group in groups do
 					for _, p in boxes[group.keys[1]] or {} do
-						if p:GetAttribute("Patch") then
+						if p:GetAttribute("Patch") or p:GetAttribute("Edge") then
 							continue
 						elseif p.Size.Y > 3 then
 							tar = p.Color
