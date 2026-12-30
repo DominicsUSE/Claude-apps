@@ -1,5 +1,5 @@
 --!nonstrict
--- What moves of its own accord: gondolas on their cables, the train on its viaduct, and the few
+-- What moves of its own accord: gondolas on their cables, the train on its viaduct, falling water, and the few
 -- spectators near enough to the finish line to be real people rather than figures. Everything
 -- is worked out from the server's clock, so all riders see the same cabin in the same place.
 
@@ -22,6 +22,7 @@ local M = Enum.Material
 
 local SIGHT = 1100 -- studs at which a cabin or a train is worth moving
 local CLOSE = 170 -- and at which a spectator is worth dressing
+local WET = 620 -- and at which water is worth seeing fall
 local HIDDEN = CFrame.new(0, 21000, 0)
 local INK, GLASS, SNOW = rgb(40, 44, 50), rgb(54, 76, 96), rgb(232, 238, 245)
 local PAINT = { rgb(206, 226, 60), rgb(196, 52, 46), rgb(236, 232, 222), rgb(52, 110, 160) }
@@ -53,6 +54,7 @@ local folder: Folder = nil :: any
 local lines: { [Instance]: Line } = {}
 local course: any = nil
 local crowd: { any } = {}
+local waters: { [Instance]: { ParticleEmitter } } = {}
 local casting = false
 local nextLook = 0
 
@@ -116,6 +118,48 @@ local function gone(model: Instance)
 			p:Destroy()
 		end
 	end
+end
+
+-- Drops that run down a fall and the spray where it lands. The server's part is as wide and as tall as the fall.
+local function wet(place: Instance)
+	if not place:IsA("BasePart") then
+		return
+	end
+	local wide, tall = place.Size.X, place.Size.Y
+	local drops = Instance.new("ParticleEmitter")
+	drops.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	drops.Size = NumberSequence.new(0.5 + wide * 0.03, 0.9 + wide * 0.08)
+	drops.Squash = NumberSequence.new(2.4)
+	drops.Orientation = Enum.ParticleOrientation.VelocityParallel
+	drops.Color = ColorSequence.new(rgb(236, 243, 245))
+	drops.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.2, 0.45), NumberSequenceKeypoint.new(1, 0.9) })
+	drops.LightInfluence = 1
+	drops.EmissionDirection = Enum.NormalId.Bottom
+	drops.Speed = NumberRange.new(24, 34)
+	drops.Acceleration = V(0, -18, 0)
+	drops.Lifetime = NumberRange.new(0.5, 0.8)
+	drops.Rate = math.clamp(tall * wide / 24, 10, 60)
+	drops.Enabled = false
+	drops.Parent = place
+
+	local foot = Instance.new("Attachment")
+	foot.Position = V(0, -tall / 2, 0)
+	foot.Parent = place
+	local mist = Instance.new("ParticleEmitter")
+	mist.Texture = "rbxasset://textures/particles/smoke_main.dds"
+	mist.Size = NumberSequence.new(wide * 0.3, wide * 1.1)
+	mist.Color = ColorSequence.new(rgb(226, 234, 238))
+	mist.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.25, 0.8), NumberSequenceKeypoint.new(1, 1) })
+	mist.LightInfluence = 1
+	mist.SpreadAngle = Vector2.new(70, 70)
+	mist.Speed = NumberRange.new(2, 6)
+	mist.Lifetime = NumberRange.new(1.8, 3.2)
+	mist.Rotation = NumberRange.new(0, 360)
+	mist.RotSpeed = NumberRange.new(-14, 14)
+	mist.Rate = 7
+	mist.Enabled = false
+	mist.Parent = foot
+	waters[place] = { drops, mist }
 end
 
 local moved: { BasePart }, places: { CFrame } = {}, {}
@@ -240,6 +284,12 @@ local function step(dt: number)
 			end
 			line.awake = awake
 		end
+		for place, emitters in waters do
+			local on = Gfx.level >= 2 and ((place :: BasePart).Position - eye).Magnitude < WET
+			for _, e in emitters do
+				e.Enabled = on
+			end
+		end
 		if course then
 			local d = (Track.point(course.main, course.finishS - 10).Position - eye).Magnitude
 			if d < CLOSE and #crowd == 0 and not casting and Gfx.level >= 2 then
@@ -274,6 +324,13 @@ function Life.init()
 	end
 	CollectionService:GetInstanceAddedSignal("Line"):Connect(arrived)
 	CollectionService:GetInstanceRemovedSignal("Line"):Connect(gone)
+	for _, place in CollectionService:GetTagged("Falls") do
+		wet(place)
+	end
+	CollectionService:GetInstanceAddedSignal("Falls"):Connect(wet)
+	CollectionService:GetInstanceRemovedSignal("Falls"):Connect(function(place)
+		waters[place] = nil
+	end)
 	State.on("Graphics", dismiss)
 	RunService.PreRender:Connect(step)
 end
