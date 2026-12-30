@@ -193,7 +193,7 @@ def Beanie():
     """Rib knit. Every rib is two faces with a rounded back drawn by their normals and a sharp valley
     between it and the next; towards the crown every second valley closes, the way ribs are taken in."""
     kit = Kit()
-    ribs = 26
+    ribs = 30
     a = (np.arange(ribs)[:, None] + np.array([0, .5, 1])).ravel() / ribs * 2 * np.pi  # valley, back, valley
     crest = np.tile([0.0, 1, 0], ribs)
     lean = np.tile([-1.0, 0, 1], ribs)
@@ -355,7 +355,7 @@ def cap(turn=0.0):
     if (mk.normals(v, f) @ UP).sum() > 0:
         f = f[:, ::-1]
     kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 60, tone=np.repeat([.95, .8, .6], len(hem)))
-    v, f = loft([inner(foot_ - .002, .012), inner(.2, .02)], False)
+    v, f = loft([on(hem[1:-1] + turn, t, off) for t, off in ((foot_ - .002, .012), (.2, .02))], False)  # stops short of the opening
     if (mk.normals(v, f) * (v - AT)).sum() > 0:
         f = f[:, ::-1]
     kit.add(v, f, "Head", "second", "Fabric", ALL_OF, 0, tone=np.full(len(v), .8))
@@ -406,8 +406,10 @@ def cap(turn=0.0):
     for k in range(-2, 4):
         for d in (-beside, beside):
             a = k * seam + d if k < 3 else np.pi + d * .955
-            t0 = foot_ if k < 3 else arch(d * .955) + .075
-            t = np.r_[t0 + .02, (t0 + (1.40 - t0) * np.linspace(0, 1, 9))[1:-1], 1.40]
+            t0 = foot_ if k < 3 else arch(d * .955)
+            t = t0 + (1.47 - t0) * steps[1:-1]  # on the rows of the cloth, or it would dip under
+            t0 += .02 if k < 3 else .095
+            t = np.r_[t0, t[t > t0 + .03], 1.40]
             lines.append((P(a, t), N(a, t)))
         a = (k + .5) * seam
         spots.append(P(a, .93))
@@ -826,11 +828,13 @@ def FullFace():
     mid = np.array([0, 5.31, -.43])
 
     def body(q):
+        # Drawn in below the ears, but roomy at the nape, where long hair is folded up
         d = S(q) - .165 + .42 * np.clip(5.52 - q[:, 1], 0, .7) ** 1.5 * np.clip((q[:, 2] + .7) / .4, 0, 1)
         e = (q - mid) / [.475, .36, .545]
         chin = (np.linalg.norm(e, axis=1) - 1) * .42
         tail = (np.linalg.norm((q - [0, 5.70, -.02]) / [.46, .42, .555], axis=1) - 1) * .42
-        return smin(smin(d, chin, .13), tail, .1)
+        nape = (np.linalg.norm((q - [0, 5.36, 0]) / [.39, .33, .475], axis=1) - 1) * .42
+        return smin(smin(smin(d, chin, .13), tail, .1), nape, .08)
     husk = Husk(Block(body, (-.8, 4.75, -1.25), (.8, 6.6, .85), .022), (0, 5.55, -.2))
     edge = PchipInterpolator([-1.3, -.92, -.6, -.2, .1, .32, .9], [5.09, 5.06, 5.035, 5.10, 5.20, 5.26, 5.27])
     dark = dict(role="third", fixed="24262A")
@@ -887,7 +891,7 @@ def FullFace():
     kit.add(v, f, "Head", dark["role"], "Fabric", ALL_OF, 0, tone=np.full(len(v), .9), fixed=dark["fixed"])
     straps(kit)
     # Rubber round the opening: covers the cut edge of the shell
-    v, f, m = lipped(door, n, e, [(-.016, .002), (-.010, .012), (.010, .012), (.018, 0), (.026, -.088)])
+    v, f, m = lipped(door, n, e, [(-.016, .002), (-.010, .012), (.010, .012), (.018, 0), (.026, -.088), (-.03, -.10)])
     kit.add(v, f, "Head", "third", "Rubber", ALL_OF, 54, n=m, fixed="191A1C")
 
     # Visor: one curved sheet over the opening, that narrows to an arm on each side and turns on a pivot
