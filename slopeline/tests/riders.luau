@@ -75,6 +75,17 @@ for _, r in rigs do
 	if e.trick then for k = 0, 20 do Poser.pose(r.rig, r.stance, 0, e.trick, e.x * k / 20, 60, 1 / 60, 2 + k / 60, 0) end end
 	Mock.solveJoints(r.model)
 end
+local saved = {}
+local function map(content)
+	local d = Mock.contentData(content)
+	if not saved[d] then
+		saved[d] = `map{#saved + 1}.raw`
+		table.insert(saved, d)
+		fs.writeFile(`{OUT}/{saved[d]}`, d.pixels)
+	end
+	return saved[d]
+end
+Mock.run(6, 1 / 20) -- until the strands are painted
 local list, meshes, index, tris = {}, {}, {}, 0
 for _, p in folder:GetDescendants() do
 	if p:IsA("BasePart") and p.Transparency < 1 then
@@ -97,6 +108,11 @@ for _, p in folder:GetDescendants() do
 			e.mesh = index[d]
 			local o = raw[p].props._size
 			e.g = { p.Size.X / o.X, p.Size.Y / o.Y, p.Size.Z / o.Z }
+			local sa = p:FindFirstChildWhichIsA("SurfaceAppearance")
+			if sa then
+				e.maps, e.tint, e.over = {}, "ffffff", sa.AlphaMode.Name == "Overlay"
+				for k, c in raw[sa].props._maps do e.maps[k] = map(c) end
+			end
 		else
 			e.k = if p:FindFirstChildOfClass("SpecialMesh") then "Egg" else p.Shape.Name
 		end

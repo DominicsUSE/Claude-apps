@@ -17,10 +17,10 @@ return function(blocks: any, RECIPES: any)
 		local color = blocks.each(size, pause, function(at)
 			local h = readf(clump, at) * 0.6 + readf(strand, at) * 0.9 + readf(fine, at) * 0.5
 			writef(height, at, h)
-			local dark = blocks.smooth(0.02, -0.55, h) * 0.45
+			local dark = blocks.smooth(0.02, -0.6, h) * 0.36
 			local light = blocks.smooth(0.15, 0.7, h) * 0.03
 			if dark > light then
-				return blocks.pack(0.03, 0.024, 0.02, dark)
+				return blocks.pack(0.09, 0.055, 0.035, dark)
 			end
 			return blocks.pack(1, 0.93, 0.84, light)
 		end)

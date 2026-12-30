@@ -46,17 +46,24 @@ def pulled(T, seed=51, lift=1.0):
     T = np.asarray(T, float)
     away = T - scalp().at(180, np.degrees(np.arcsin(np.clip((T[1] - 5.68) / np.linalg.norm(T - [0, 5.68, -.19]), -1, 1))))
     pre = T - away / np.linalg.norm(away) * .035
-    high = np.degrees(np.arctan2(T[1] - 5.68, T[2] + .19))  # elevation of the tie
     k = lift
+    aim = (T - [0, 5.68, -.19]) / np.linalg.norm(T - [0, 5.68, -.19])
     rows = []
-    for phi, el in [(0, 28), (14, 28.5), (28, 28), (40, 24), (50, 15), (57, 2), (64, -10), (84, 1), (97, 1), (108, -14), (118, -30), (135, -39), (155, -44), (180, -46)]:
-        # a great-circle-like sweep from the hairline to the tie
-        rows.append([(phi, el), (phi + (180 - phi) * .22, el + (max(high, 0) + 62 * np.cos(np.radians(phi / 2)) ** 2 - el) * (.42 if phi < 100 else .3)),
-                     (phi + (180 - phi) * .62, el + (high + 26 * np.cos(np.radians(phi / 2)) ** 2 - el) * .78)])
+    for phi, el in [(3, 28), (14, 28.5), (28, 28), (40, 24), (50, 15), (57, 2), (64, -10), (84, 1), (97, 1), (108, -14), (118, -30), (135, -39), (155, -44), (177, -46)]:
+        # the shortest way over the skull from the hairline to the tie, with a little slack in it
+        a, e = np.radians(phi), np.radians(el)
+        d = np.array([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)])
+        w = np.arccos(np.clip(d @ aim, -1, 1))
+        row = [(phi, el)]
+        for t in (.3, .66):
+            q = (np.sin((1 - t) * w) * d + np.sin(t * w) * aim) / np.sin(w)
+            row.append((np.degrees(np.arctan2(q[0], -q[2])), np.degrees(np.arcsin(np.clip(q[1], -1, 1))) - 5 * np.sin(np.pi * t) * (phi > 40)))
+        rows.append(row)
     out = []
     for s in (-1, 1):
-        g = [guide((s * a[0], a[1], .004), (s * b[0], b[1], .028 * k), (s * c[0], c[1], .045 * k), ("at", *(pre + [s * .03, 0, 0])), ("at", *T)) for a, b, c in rows]
-        out += combed(g, 26, .105, .030, seed + s, jitter=.006, length=(1, 1), vary=.12, m=11, taper=(.6, 1, 1.05, 1, .8, .55, .4), bed=.5, root=.88, tip=.85)
+        g = [guide((s * a[0], a[1], .004), (s * b[0], b[1], .028 * k), (s * c[0], c[1], .045 * k), ("at", *(pre + [s * .015, 0, 0])), ("at", *T)) for a, b, c in rows]
+        thin = np.interp(np.linspace(0, 1, 11), [0, .1, .35, 1], [.25, .6, 1, 1])  # drawn flat at the hairline
+        out += combed(g, 26, .105, .030 * thin, seed + s, jitter=.006, length=(1, 1), vary=.12, m=11, taper=(.6, 1, 1.05, 1, .8, .55, .4), bed=.5, root=.88, tip=.85)
     return out
 
 
@@ -120,7 +127,7 @@ def tie(at, way, r, thick=.045):
 def ponytail():
     """Drawn back and tied high, with a full tail that swings. Under a cap it is tied lower and comes
     out through the opening; under everything else it is tied at the nape, clear of the edge."""
-    flat = lambda k: Volume([(0, 90, .03 * k), (0, 35, .022), (180, 60, .045 * k), (180, 20, .04 * k), (180, -35, .016), (90, 40, .03 * k), (-90, 40, .03 * k), (110, 0, .02), (-110, 0, .02)], soft=.05, seed=9)
+    flat = lambda k: Volume([(0, 90, .03 * k), (0, 35, .022), (180, 60, .045 * k), (180, 20, .04 * k), (180, -35, .016), (90, 40, .03 * k), (-90, 40, .03 * k), (110, 0, .02), (-110, 0, .02)], soft=.11, seed=9)
     fall = dict(name="Tail", budget=(1200, 260))
 
     def made(T, way, path, radius, seed, lift=1.0):
@@ -142,18 +149,31 @@ def ponytail():
 def _gap(p):
     """Under a cap there is room for hair to gather where the opening is."""
     d = np.linalg.norm((p - CAP_GAP) / [.13, .10, .16], axis=1)
-    return .02 + .2 * np.clip(1.25 - d, 0, 1)
+    return .02 + .2 * np.clip(1.25 - d, 0, 1) * np.clip((p[:, 1] - 5.545) / .03, 0, 1)
 
 
 FITS = {"open": None, "cap": Fit(room=_gap, bare=lambda p: np.linalg.norm((p - CAP_GAP) / [.33, .19, .3], axis=1) < 1), "hat": Fit(), "lid": Fit()}
 
+# Styles by name. Those with a file of their own are "file.function": it is read when it is needed.
 ALL = {"Crop": crop, "Ponytail": ponytail}
+FILES = {"Buzz": "short", "Undercut": "short", "SidePart": "short", "Messy": "long", "Waves": "long", "Curls": "curly", "Afro": "curly", "Bun": "tied", "BoxBraids": "braids", "TwinBraids": "braids"}
+
+
+def find(name):
+    """The function that draws a style, or None while it has not been made."""
+    if name in ALL:
+        return ALL[name]
+    import importlib
+    try:
+        return getattr(importlib.import_module("styles_" + FILES[name]), name.lower(), None)
+    except (KeyError, ModuleNotFoundError):
+        return None
 
 
 def build(name, only=None):
     """A style as parts for the pack: one set for a bare head and one for each kind of headwear."""
     import heads as H
-    made = ALL[name]()
+    made = find(name)()
     if isinstance(made, Style):
         made = {"open": dict(hair=made)}
     parts = []

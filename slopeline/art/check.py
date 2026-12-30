@@ -3,9 +3,9 @@
     python check.py bare Ponytail Curls         front, rear, sides, three-quarters, top, game camera
     python check.py worn Ponytail               the same head under all seven hats
     python check.py quick Ponytail cap Cap      a fast look while drawing: style, kind of fit, hat
-    python check.py measure                     hair through hats, hats into heads, open edges, loose bits
+    python check.py measure Ponytail            hair through hats, hats into heads, open edges, loose bits
 
-Pictures go to $S/check. The finished pieces are kept there too, until the script that made them changes.
+Pictures go to $CHECK, or $S/check. The finished pieces are kept there too, until the script that made them changes.
 """
 import hashlib, os, pickle, sys
 import numpy as np
@@ -13,6 +13,7 @@ import numpy as np
 ART = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("CHECK", f"{os.environ['S']}/check")
 HAIR = ["Buzz", "Crop", "Undercut", "SidePart", "Messy", "Curls", "Afro", "Waves", "Bun", "Ponytail", "BoxBraids", "TwinBraids"]
+FIT = {"Cap": "cap", "SkateLid": "lid", "Aero": "lid", "FullFace": "lid"}  # as in shared/Catalog; "hat" for the rest
 HATS = ["Cap", "CapBack", "Beanie", "Bucket", "SkateLid", "Aero", "FullFace"]
 
 
@@ -33,8 +34,18 @@ def kept(name, make, *files):
 
 
 def hair(name):
-    import hair as h
-    return kept(name, lambda: h.hair(name), "hair", "tress", "styles")
+    import hair as h, styles
+    own = "styles_" + styles.FILES.get(name, "")
+    return kept(name, lambda: h.hair(name), "hair", "tress", "styles", *([own] if os.path.exists(f"{ART}/{own}.py") else []))
+
+
+def cut(name, worn=None):
+    """The pieces of a style that show with this hat, chosen the way client/Tailor does."""
+    parts = hair(name)
+    way = FIT.get(worn, "hat") if worn else "open"
+    if way not in {p.opts["when"] for p in parts}:
+        way = "hat"
+    return [p for p in parts if p.opts["when"] == way]
 
 
 def hat(name):
@@ -69,7 +80,7 @@ def head(face, who, worn=None, level=0, body=True):
     floor.location = (0, 2.4, 0)
     d = {**H.dyes(face), **DYES}
     H.stand(H.made(face), d, 0, level)
-    H.stand(fitted([p for p in hair(who) if p.opts["when"] == ("hat" if worn else "open")], face) if who else [], d, 0, level)
+    H.stand(fitted(cut(who, worn), face) if who else [], d, 0, level)
     if worn:
         H.stand([p for p in hat(worn)], d, 0, level)
     if body:
@@ -99,6 +110,17 @@ def shots(tag, views, size=(360, 400), samples=8, zoom=128, at=(0, 5.42, -.1), d
     return ims
 
 
+def game(name, tag):
+    """The way it is seen in play: from behind and above, a dozen studs off."""
+    from PIL import Image
+    import studio as st
+    p = f"{OUT}/g{name}{tag}.png"
+    st.shoot(p, (2.6, 8.4, 9.2), (0, 5.4, -.1), 420, 460, 105, 8)
+    im = label(Image.open(p).convert("RGB"), "in play")
+    os.remove(p)
+    return im
+
+
 def paste(ims, cols, path):
     from PIL import Image
     w, h = ims[0].size
@@ -115,6 +137,91 @@ def bare(name, level=0):
     paste(shots("t" + name, VIEWS), 4, f"{OUT}/bare_{name}{'_far' if level else ''}.png")
 
 
+def welded(v, f):
+    """The mesh with points that share a place made one."""
+    _, ids, inv = np.unique(np.round(v * 4000).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    f = inv.ravel()[f]
+    return v[ids], f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
+
+
+def measure(name, hats=HATS):
+    """What a picture may hide. Every number in the last column has to be nought."""
+    import hair as h, human
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    bad = 0
+
+    def say(where, what, count, note=""):
+        nonlocal bad
+        if count:
+            bad += 1
+            print(f"  BAD {name:11}{where:10}{what}: {count} {note}", flush=True)
+
+    for worn in [None, *hats]:
+        where = worn or "bare"
+        lid = None
+        if worn:
+            v, f, o = [], [], 0
+            for p in hat(worn):
+                v.append(p.levels[0][0])
+                f.append(p.levels[0][1] + o)
+                o += len(v[-1])
+            v = np.concatenate(v)
+            lid = BVHTree.FromPolygons(v.tolist(), np.concatenate(f).tolist())
+        for p in cut(name, worn):
+            who = p.opts.get("name", "hair")
+            for level, lev in enumerate(p.levels):
+                if lev is None:
+                    continue
+                v, f = welded(lev[0], lev[1])
+                e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1)
+                e, many = np.unique(e, axis=0, return_counts=True)
+                rim = human.above_hat(v)
+                if p.role == "hair" and level == 0:
+                    edge = e[many == 1]
+                    if who == "hair":  # an edge that is buried in the skin is where hair grows out of it
+                        edge = edge[h.scalp().near_gap(v)[0][edge].max(1) > -.02]
+                    if worn and who == "hair":  # hair was left out where the hat hides it: only there may it be open
+                        edge = edge[rim[edge].min(1) < .03]
+                    say(where, f"{who}: open edges in sight", len(edge), v[edge[:3]].mean(1).round(2).tolist() if len(edge) else "")
+                    say(where, f"{who}: edges with three faces", int((many > 2).sum()) if (many > 2).sum() > len(e) * .002 else 0)
+                    import trimesh
+                    body = trimesh.Trimesh(v, f, process=False).split(only_watertight=False)
+                    if who == "hair" and worn is None:
+                        say(where, "loose bits beside the hair", len(body) - 1)
+                    size = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
+                    say(where, f"{who}: faces of no size", int((size < 1e-7).sum()))
+                if lid and level == 0:
+                    if who == "hair":
+                        # Hair outside a hat: from there one sees the hat between it and the skull
+                        q = v[f].mean(1)
+                        q = q[human.above_hat(q) > .01]
+                        out = []
+                        for x in q:
+                            way = x - h.CORE
+                            far = np.linalg.norm(way)
+                            hit = lid.ray_cast(Vector(x), Vector(-way / far), far)
+                            if hit[0] is not None and hit[3] > .012 and scalp_gap(hit[0]) > .004:
+                                if lid.ray_cast(Vector(x), Vector(way / far), .6)[0] is None:
+                                    out.append(x)
+                        say(where, "hair through the hat, faces", len(out), np.round(out[:3], 2).tolist())
+                    else:
+                        met = lid.overlap(BVHTree.FromPolygons(v.tolist(), f.tolist()))
+                        say(where, f"{who} cuts into the hat, faces", len({b for _, b in met}), v[f[sorted({b for _, b in met})[:3]]].mean(1).round(2).tolist() if met else "")
+        if worn and name == HAIR[0]:  # the hat against the head itself, once
+            v = np.concatenate([p.levels[0][0] for p in hat(worn)])
+            v = v[human.above_hat(v) > -.02]
+            d = np.array([scalp_gap(x) for x in v])
+            say(worn, "points of the hat inside the head", int((d < -.006).sum()), f"deepest {d.min():.3f}")
+    print(f"{name}: {'%d things to mend' % bad if bad else 'clean'}")
+    return bad
+
+
+def scalp_gap(x):
+    import hair as h
+    return h.scalp().near_gap(np.asarray(x, float)[None])[0][0]
+
+
 def quick(name, fit="open", worn=None):
     """One quick look at a style that is being drawn, straight from styles.py."""
     import hair as h, studio as st, heads as H, styles
@@ -124,8 +231,9 @@ def quick(name, fit="open", worn=None):
     face = h.SUITS.get(name, "Face1")
     d = {**H.dyes(face), **DYES}
     H.stand(H.made(face) + fitted(parts, face) + (hat(worn) if worn else []), d, 0, 0)
-    ims = shots(f"q{name}{worn or fit}", [VIEWS[k] for k in (0, 1, 2, 3, 4, 7)], (420, 460), 6)
-    paste(ims, 3, f"{OUT}/quick_{name}_{worn or fit}.png")
+    ims = shots(f"q{name}{worn or fit}", [VIEWS[k] for k in (0, 1, 2, 3, 4, 7)], (420, 460), 5)
+    ims = ims[:5] + [game(name, worn or fit)] + ims[5:]
+    paste(ims, 4, f"{OUT}/quick_{name}_{worn or fit}.png")
 
 
 def worn(name, hats=HATS, level=0):
@@ -144,5 +252,7 @@ if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     if what == "quick":
         sys.exit(quick(*names))
+    if what == "measure":
+        sys.exit(sum(measure(n) for n in names or HAIR) and 1)
     for n in names or HAIR:
         {"bare": bare, "worn": worn}[what](n)

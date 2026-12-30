@@ -76,9 +76,9 @@ def strands(o, uv):
             return out
         smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
         h = noise(12, 2, 2) * .6 + noise(40, 2, 2) * .9 + noise(96, 4, 1) * .5
-        dark, light = smooth(.02, -.55, h) * .42, smooth(.15, .7, h) * .03
+        dark, light = smooth(.02, -.6, h) * .36, smooth(.15, .7, h) * .03
         deep = (dark > light)[..., None]
-        rgba = np.concatenate([np.where(deep, [.03, .024, .02], [1, .93, .84]), np.maximum(dark, light)[..., None]], 2)
+        rgba = np.concatenate([np.where(deep, [.09, .055, .035], [1, .93, .84]), np.maximum(dark, light)[..., None]], 2)
         Image.fromarray((rgba * 255).astype(np.uint8)).save(at + "_c.png")
         dx, dy = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 2.2, (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 2.2
         n = np.stack([-dx, dy, np.ones_like(h)], -1)

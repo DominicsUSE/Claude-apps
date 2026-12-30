@@ -81,7 +81,7 @@ local function dump(name)
 				local o = raw[p].props._size
 				e.g = { p.Size.X / o.X, p.Size.Y / o.Y, p.Size.Z / o.Z }
 				local sa = p:FindFirstChildWhichIsA("SurfaceAppearance")
-				if sa then e.maps, e.tint, e.cut = maps(raw[sa].props._maps), (if sa.Color then sa.Color:ToHex() else "ffffff"), sa.AlphaMode.Name == "Transparency" e.skin = sa.Name end
+				if sa then e.maps, e.tint, e.cut = maps(raw[sa].props._maps), (if sa.Color then sa.Color:ToHex() else "ffffff"), sa.AlphaMode.Name == "Transparency" e.over = sa.AlphaMode.Name == "Overlay" e.skin = sa.Name end
 			else
 				e.k = if p.ClassName == "WedgePart" then "Wedge" elseif p.ClassName == "CornerWedgePart" then "Corner" elseif p.ClassName == "Part" then if p.Shape.Name == "CornerWedge" then "Corner" else p.Shape.Name else "Block"
 				for _, x in p:GetChildren() do

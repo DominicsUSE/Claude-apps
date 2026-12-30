@@ -995,7 +995,7 @@ def finish(p, near, far, solids=None, cull=True):
 
 def hair(name):
     import styles
-    if name in styles.ALL:
+    if styles.find(name):
         return styles.build(name)
     s = STYLES[name]()
     parts = []

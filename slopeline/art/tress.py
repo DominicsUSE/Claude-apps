@@ -173,6 +173,11 @@ class Style:
         if under is not None:
             keep &= ~under.hides(v[f].mean(1))
         f = f[keep]
+        if self.volume is not None:  # leaves inside the head behind
+            part = trimesh.graph.connected_component_labels(trimesh.graph.face_adjacency(f), node_count=len(f))
+            out = np.zeros(part.max() + 1)
+            np.maximum.at(out, part, g[f].max(1))
+            f = f[out[part] > .008]
         ids, inv = np.unique(f.ravel(), return_inverse=True)
         v, f = v[ids], inv.reshape(-1, 3)
         n = mk.normals(v, f)
