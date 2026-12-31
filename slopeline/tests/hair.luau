@@ -104,7 +104,7 @@ for _, style in styles do
 				end
 			end
 			swung[name] = math.max(swung[name] or 0, far)
-			if name ~= "stand" and far < 0.08 * free then -- a pinned knot barely gives fail(style, hat, name, "does not move", far) end
+			if name ~= "stand" and far < 0.08 * free then fail(style, hat, name, "does not move", far) end
 		end
 		m:Destroy()
 	end
