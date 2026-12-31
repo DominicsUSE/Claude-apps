@@ -115,7 +115,10 @@ local ALONG: { [string]: { any } } = {
 		{ s = 8450, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, low = 1, late = VALLEY_LATE },
 		{ s = 9720, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, low = 1, late = VALLEY_LATE },
 	},
-	Hub = { { s = 0, exposure = 0.03, density = 0.85, cool = 0.4, sun = Vector2.new(52, 38), late = Vector2.new(-50, 13) } },
+	-- From the summit one looks ten thousand studs down the valley, through the thin air of the heights.
+	-- By day the sun stands over the village, beside the view, and rakes along both ranges. In the evening it
+	-- comes in low over the eastern range: on the plaza, on the menu's rider and on the peaks behind them.
+	Hub = { { s = 0, exposure = 0.03, density = 0.55, haze = -0.35, cool = 0.6, sun = Vector2.new(150, 41), late = Vector2.new(78, 23) } },
 }
 -- Mountain flakes start in the middle of the air, so they fade in and out, and are never quite solid.
 local SOFTLY = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.15, 0.25), NumberSequenceKeypoint.new(0.85, 0.25), NumberSequenceKeypoint.new(1, 1) })
@@ -188,7 +191,7 @@ end
 
 -- Roblox places the sun from the hour and the latitude. This finds the pair that puts it where
 -- the picture wants it, by asking where it lands and stepping closer. True if it got there.
-local function aim(at: Vector2, morning: boolean): boolean
+local function aim(at: Vector2, eastern: boolean): boolean
 	local az, up = math.rad(at.X), math.rad(at.Y)
 	local want = Vector3.new(math.sin(az) * math.cos(up), math.sin(up), -math.cos(az) * math.cos(up))
 	if shone and shone:Dot(want) > 0.9999998 then
@@ -196,7 +199,7 @@ local function aim(at: Vector2, morning: boolean): boolean
 	end
 	local hour, latitude = Lighting.ClockTime, Lighting.GeographicLatitude
 	if not shone or shone:Dot(want) < 0.8 then
-		hour, latitude = if morning then 9.2 else 15.6, -30
+		hour, latitude = if eastern then 9.2 else 15.6, -30
 	end
 	for _ = 1, 14 do
 		local now = sunAt(hour, latitude)
@@ -254,7 +257,8 @@ local function mountain(sky: any, here: Paint): Paint
 	p = blend(p, SKIES.fog, fog * fog)
 	-- The morning goes on slowly while the weather drifts through its hours.
 	local later = math.clamp((sky.clock - 8.4) / 2.2, 0, 1)
-	if not aim(if late then here.late else here.sun + Vector2.new(6, 5) * later, not late) then
+	local at: Vector2 = if late then here.late else here.sun + Vector2.new(6, 5) * later
+	if not aim(at, at.X > 0) then
 		sunAt(sky.clock, 0)
 	end
 	local open = 1 - math.max(fall, fog) -- in thick weather every place looks alike

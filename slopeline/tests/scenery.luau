@@ -18,7 +18,7 @@ G.waitFor("built", function() return RS:GetAttribute("Ready_" .. id) end, 200)
 local a = G.join("Ada", 101)
 G.waitFor("menu", function() return G.button(a, "Drop in") end, 30)
 local State, Ride, Mood = a.mod("State"), a.mod("Ride"), a.mod("Mood")
-local Life, Peaks = a.mod("Life"), a.mod("Peaks")
+local Life = a.mod("Life")
 local Places, Weather, Track = a.C.require(G.shared.Places), a.C.require(G.shared.Weather), a.C.require(G.shared.Track)
 local course = a.C.require(G.shared.Courses).get(id)
 local V3 = a.C.env.Vector3
@@ -52,12 +52,12 @@ local why = {}
 for p, t in blocked do if not p:IsDescendantOf(a.mod("Showroom").folder or a.script) and not tostring(p:GetFullName()):find("Showroom") then table.insert(why, t) end end
 check(#why == 0, `clear between rider and camera {table.concat(why, ", ")}`)
 Mock.run(8, 1 / 20)
+local land = 0
+for _, p in WS.SlopelineSummit:GetChildren() do if p.Name == "Land" then land += 1 end end
 if Mock.meshApi then
-	check(Peaks.shown > 5, `{Peaks.shown} mountains grown round the village`)
+	check(land > 60 and WS.SlopelineSummit:GetAttribute("Stage") == "outlined", `{land} pieces of country stand round the village`)
 else
-	local plain = 0
-	for _, p in WS:GetDescendants() do if p:IsA("BasePart") and p.Parent.Name == "Massif" and p.Transparency < 1 then plain += 1 end end
-	check(Peaks.shown == 0 and plain > 50, `{plain} plain wedges stand in for the mountains`)
+	check(land > 300, `{land} plain wedges stand in for the country`)
 end
 check(Life.moving > 0, `{Life.moving} cabins on the village line`)
 
