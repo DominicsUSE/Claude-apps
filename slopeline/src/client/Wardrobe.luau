@@ -562,6 +562,12 @@ function Wardrobe.drop(model: Instance)
 	if d then
 		d.gone = true
 		dressed[model] = nil
+		-- Roblox may bring the very same model back: it leaves as the server made it.
+		tidy(d.shown)
+		d.shown = nil
+		for _, p in d.hide do
+			p.Transparency = 0
+		end
 	end
 end
 
@@ -671,6 +677,15 @@ local function look(dt: number)
 	local eye = camera.CFrame.Position
 	local zoom = math.tan(math.rad(camera.FieldOfView) / 2) / math.tan(math.rad(35))
 	local near = 26 + Gfx.q.near * 0.5
+	-- A rider who streamed out and in again need not be announced by CharacterAdded.
+	for _, player in Players:GetPlayers() do
+		local character = player.Character
+		local worn = character and character.Parent and character:GetAttribute("Wear")
+		local d = character and dressed[character]
+		if worn and (not d or d.look ~= worn) then
+			Wardrobe.wear(character, worn, { first = player == Players.LocalPlayer })
+		end
+	end
 	for model, d in dressed do
 		if not model.Parent then
 			if not d.keep then

@@ -1265,9 +1265,7 @@ function Surfaces.init()
 		local list = boxes[key] or {}
 		boxes[key] = list
 		table.insert(list, p)
-		if swapped[key] then
-			p.Transparency = 1
-		end
+		p.Transparency = if swapped[key] then 1 else 0 -- it may be one that comes back as we left it
 	end
 	for _, p in CollectionService:GetTagged("Road") do
 		arrived(p)

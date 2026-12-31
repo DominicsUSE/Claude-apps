@@ -67,7 +67,7 @@ local function crowd(body: Frame, x: number, y: number, w: number, h: number): (
 		end)
 		local key = {}
 		for _, player in players do
-			table.insert(key, player.UserId .. tostring(player.Character and player.Character:GetAttribute("Riding")))
+			table.insert(key, player.UserId .. tostring(player:GetAttribute("Riding")))
 		end
 		local now = table.concat(key, " ")
 		if now == shown then
@@ -83,7 +83,7 @@ local function crowd(body: Frame, x: number, y: number, w: number, h: number): (
 			local ly = (k - 1) * 46
 			Kit.avatar(list, 16, ly, 36, player.UserId, player.DisplayName)
 			Kit.text(list, player.DisplayName, 62, ly - 1, w - 78, 19, { color = if player == Players.LocalPlayer then Kit.Hi else Kit.Chalk })
-			local out = player.Character and player.Character:GetAttribute("Riding")
+			local out = player:GetAttribute("Riding") -- the character may be too far away to be here
 			Kit.text(list, if out then "On a course" else "In the village", 62, ly + 18, w - 78, 14, { font = Kit.Body, color = Kit.Grit })
 		end
 	end

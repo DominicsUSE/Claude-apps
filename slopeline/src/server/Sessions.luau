@@ -751,6 +751,11 @@ function Sessions.watch(player: Player, id: any): boolean
 	end
 	for other in rider.session.riders do
 		if other.UserId == id and other ~= player then
+			-- A rider touches nothing and is held up by their own client, which now looks elsewhere.
+			local own = Riders.root(player)
+			if own then
+				own.Anchored = true
+			end
 			player.ReplicationFocus = Riders.root(other)
 			return true
 		end

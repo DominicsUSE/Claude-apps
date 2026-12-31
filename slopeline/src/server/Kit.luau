@@ -473,11 +473,12 @@ function Kit.fan(parent: Instance, cf: CFrame, rng: Random, seated: boolean?)
 	piece("Hat", Vector3.new(1.2, 0.6, 1.2), Vector3.new(0, 5.95 + down, 0.05), HATS[rng:NextInteger(1, #HATS)], M.Fabric)
 end
 
-function Kit.model(parent: Instance, name: string, persistent: boolean?): Model
+-- `always`: true for what is loaded for everyone from the start, or another way of streaming.
+function Kit.model(parent: Instance, name: string, always: (boolean | Enum.ModelStreamingMode)?): Model
 	local m = Instance.new("Model")
 	m.Name = name
-	if persistent then
-		m.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	if always then
+		m.ModelStreamingMode = if always == true then Enum.ModelStreamingMode.Persistent else always
 	end
 	m.Parent = parent
 	return m

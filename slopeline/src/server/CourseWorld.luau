@@ -111,12 +111,9 @@ function CourseWorld.build(course: any, parent: Instance)
 		job()
 		task.wait()
 	end
-	if course.def.theme == "Alpine" then
-		for _, m in folder:GetDescendants() do
-			if m:IsA("Model") and m.ModelStreamingMode == Enum.ModelStreamingMode.Persistent then
-				m.ModelStreamingMode = Enum.ModelStreamingMode.PersistentPerPlayer
-				table.insert(sights, m)
-			end
+	for _, m in folder:GetDescendants() do
+		if m:IsA("Model") and m.ModelStreamingMode == Enum.ModelStreamingMode.PersistentPerPlayer then
+			table.insert(sights, m)
 		end
 	end
 	return folder, roadside

@@ -601,7 +601,12 @@ function Life.init()
 	end
 	CollectionService:GetInstanceAddedSignal("Falls"):Connect(wet)
 	CollectionService:GetInstanceRemovedSignal("Falls"):Connect(function(place)
-		waters[place] = nil
+		local made = waters[place]
+		if made then
+			made[1]:Destroy()
+			made[2].Parent:Destroy() -- the attachment at the foot, and the mist in it
+			waters[place] = nil
+		end
 	end)
 	State.on("Graphics", dismiss)
 	RunService.PreRender:Connect(step)

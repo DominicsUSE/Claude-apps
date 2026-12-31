@@ -491,6 +491,9 @@ function Foliage.init()
 					table.remove(fading, k)
 				end
 			end
+			if tree.level < tree.last then
+				boxes(tree, true) -- the same model may come back, still as we left it
+			end
 			takeBack(tree.shown)
 			counted(tree, -1)
 		end

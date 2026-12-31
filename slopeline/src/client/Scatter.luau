@@ -555,12 +555,19 @@ local function step()
 	move(parts, places)
 end
 
+local noted: { [string]: boolean } = {} -- by place: one that streamed out and in again is the same one
+
 -- Notes a tree, or something of BY, with the stretch of road it stands beside.
 local function root(model: Instance)
 	local kind, by, cf = UNDER[model.Name], BY[model.Name], model:GetAttribute("At")
 	if not alpine or not (kind or by) or typeof(cf) ~= "CFrame" or (model:GetAttribute("Scale") or 1) < 0.6 then
 		return
 	end
+	local id = `{model.Name} {cf.Position}`
+	if noted[id] then
+		return
+	end
+	noted[id] = true
 	local main = course.main
 	local function note(into: { [number]: { any } }, p: Vector3, what: any)
 		local best, i = 110, nil
@@ -637,6 +644,7 @@ function Scatter.unload()
 	course, ground, paint, alpine = nil, nil, nil, false
 	table.clear(feet)
 	table.clear(yards)
+	table.clear(noted)
 end
 
 function Scatter.init()

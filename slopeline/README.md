@@ -130,6 +130,8 @@ play the scripts inside the built place instead of those in `src/`; do that befo
 - `lune run tests/menus.luau`: every button on every page does something, and choices come back after rejoining.
 - `lune run tests/scenery.luau`: sections of each course, weathers, moving trains and the finish crowd.
 - `lune run tests/farland.luau`: the far country leaves out the ground the server lays.
+- `lune run tests/stream.luau`: what lies far behind a rider leaves their device and comes back later. Checks that
+  no road, plant or rider is missing, doubled or undressed then. Takes a course, `same` or `fresh`, and `watch`.
 - `lune run tests/summit.luau`: the view from the summit: how soon it stands, what it costs to draw, and
   that the village's ground runs into it. Add `3` for High, `bare` for no meshes.
 - `lune run tests/highland.luau`: that ground has no slits or steps, stays off the road and carries its posts.
