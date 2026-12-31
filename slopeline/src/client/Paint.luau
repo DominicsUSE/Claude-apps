@@ -520,8 +520,8 @@ local sets: { [string]: Set } = {}
 
 -- The far woods are laid out pixel by pixel, for how far off they stand, whatever the preset.
 local FIXED = { woods = 512 }
--- Spruces stand everywhere, and a whole crown is a sixteenth of their map: that needs more pixels.
-local FINE = { spruce = 256, spruce_snow = 256 }
+-- Spruces and larches stand everywhere, and a whole crown is a sixteenth of their map: that needs more pixels.
+local FINE = { spruce = 256, spruce_snow = 256, larch = 256, larch_bare = 256 }
 
 local function sizeOf(name: string): number
 	local whole = Gfx.q.texture
