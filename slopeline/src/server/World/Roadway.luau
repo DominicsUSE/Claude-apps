@@ -130,8 +130,8 @@ end
 local TARMAC = rgb(86, 87, 88) -- older than the coast's, greyed by salt and sun
 local STONE, CAST, GALV, LARCH = rgb(125, 127, 129), rgb(150, 148, 142), rgb(150, 156, 161), rgb(118, 100, 84)
 
--- Seen from far off, and on machines that cannot draw the real thing: a few plain boxes, all of
--- them hidden by the client where it has drawn the edge itself.
+-- Seen from far off, and on machines that cannot draw the real thing: a few plain boxes, hidden by
+-- the client where it has drawn the edge itself.
 local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, snow: boolean, open: boolean, i: number, n: number, side: number, edge: CFrame, el: number, bend: number, fall: number)
 	local kind, high = verge.kind, verge.high
 	local function box(w: number, h: number, x: number, y: number, color: Color3, material: Enum.Material, long: number?, shadow: boolean?): BasePart
@@ -180,11 +180,15 @@ local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, sno
 	elseif kind == "S" then
 		box(1.5, 3.1, 0.3, 1.5, rgb(156, 143, 98), M.Fabric)
 	end
-	if open then
-		local wide = if verge.kind == "T" then 11 else 6
-		local paved = kind == "T"
-		local top = if high > 0.8 and not paved then high * 0.7 else 0.1 - (if paved then 0 else 0.6)
-		box(wide, 5, 1 + wide / 2 + (if kind == "W" then 0.3 else 0), top - 2.5, if paved then rgb(128, 126, 122) elseif snow then Kit.Snow else rgb(112, 106, 90), if paved then M.Cobblestone elseif snow then M.Snow else M.Ground, el + bend * wide)
+	if open and kind == "T" then
+		-- The pavement of a village is no stand-in: it stays, up to the back of the drawn kerb and a
+		-- hair below the squares laid beside it. The lay-by on the pass has paving of its own.
+		local s = (i - 1) * DS
+		if side == 1 or s < 392 or s >= 416 then
+			part(bucket, V(11.6, 5, el + bend * 11.6), edge * CFrame.new(side * 6.2, -2.45, 0), rgb(128, 126, 122), M.Cobblestone, { shadow = false })
+		end
+	elseif open then
+		box(6, 5, 4 + (if kind == "W" then 0.3 else 0), (if high > 0.8 then high * 0.7 else -0.5) - 2.5, if snow then Kit.Snow else rgb(112, 106, 90), if snow then M.Snow else M.Ground, el + bend * 6)
 	end
 end
 
