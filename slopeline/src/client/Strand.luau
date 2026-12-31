@@ -16,20 +16,23 @@ local FIRM = { 420, 150, 80, 52, 40, 34 } -- how much each link wants its own sh
 local CALM = { 17, 9, 6.5, 5.5, 5, 5 } -- and how soon it stops swinging
 local JOLT = 520 -- the hardest shove of the head that is passed on
 
+local ROOM = 0.07 -- between the middle of a tail and what it slides over
+
 -- What hair slides over, each an ellipsoid in the space of a limb
 local BODY = {
 	{ "Head", V(0, 0.2, -0.17), V(0.56, 0.62, 0.62) },
 	{ "Head", V(0, -0.42, 0.02), V(0.33, 0.5, 0.36) },
-	{ "UpperTorso", V(0, 0.02, 0.02), V(0.92, 0.74, 0.5) },
+	{ "UpperTorso", V(0, 0.02, -0.05), V(0.92, 0.74, 0.59) }, -- deep enough for the broadest build
 	{ "UpperTorso", V(0, -0.9, 0.02), V(0.72, 0.8, 0.48) },
+	{ "UpperTorso", V(0, 0.5, 0.02), V(1.02, 0.45, 0.57) }, -- the shoulders, in a shirt
 }
 local BAG = { "UpperTorso", V(0, -0.22, 0.5), V(0.62, 0.86, 0.46) }
 
 -- chain: points along the hair from its tie, in the space of the head. loose: how freely it swings,
--- 1 for a ponytail. roof: under a hat, a point and a normal that it stays below.
+-- 1 for a ponytail. thick: room it needs over the shirt. roof: under a hat, a point and a normal that it stays below.
 function Strand.new(chain: { Vector3 }, opts: { loose: number?, roof: { Vector3 }?, bag: boolean?, thick: number? }?): any
 	local o = opts or {}
-	local s: any = { rest = chain, long = {}, p = {}, v = {}, turn = {}, seed = chain[1].X * 7 + chain[1].Y, loose = o.loose or 1, roof = o.roof, bag = o.bag, thick = o.thick or 0.07, fresh = true }
+	local s: any = { rest = chain, long = {}, p = {}, v = {}, turn = {}, seed = chain[1].X * 7 + chain[1].Y, loose = o.loose or 1, roof = o.roof, bag = o.bag, thick = o.thick or ROOM, fresh = true }
 	local n = #chain - 1
 	for k = 1, n do
 		s.long[k] = (chain[k + 1] - chain[k]).Magnitude
@@ -107,14 +110,14 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 			-- Out of the head, the back and the brim, then back to its length from the link before it
 			local world = to + at
 			for _, b in BODY do
-				world = outside(world, limbs[b[1]].CFrame, b[2], b[3], s.thick)
+				world = outside(world, limbs[b[1]].CFrame, b[2], b[3], if b[1] == "Head" then ROOM else s.thick)
 			end
 			if s.bag then
 				world = outside(world, limbs[BAG[1]].CFrame, BAG[2], BAG[3], s.thick)
 			end
 			to = world - at
 			if roofUp then
-				local over = (to - roofAt):Dot(roofUp) + s.thick
+				local over = (to - roofAt):Dot(roofUp) + ROOM
 				if over > 0 then
 					to -= roofUp * over
 				end

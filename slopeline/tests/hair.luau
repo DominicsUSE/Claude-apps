@@ -93,6 +93,9 @@ for _, style in styles do
 						local b = d.limbs.UpperTorso.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - V3.new(0, 0.02, 0.02)
 						e = V3.new(b.X / 0.92, b.Y / 0.74, b.Z / 0.5)
 						if e.Magnitude < 0.95 then fail(style, hat, name, "in the back", k, e.Magnitude) end
+						b -= V3.new(0, 0.48, 0.01)
+						e = V3.new(b.X, b.Y / 0.42, b.Z / 0.5)
+						if e.Magnitude < 0.86 then fail(style, hat, name, "in the shoulder", k, e.Magnitude) end -- a hard landing presses it in a little
 						if s.roof then
 							local over = (head.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - s.roof[1]):Dot(s.roof[2])
 							if over > 0.03 then fail(style, hat, name, "through the brim", k, over) end

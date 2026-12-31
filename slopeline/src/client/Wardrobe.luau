@@ -45,7 +45,7 @@ local function group(pieces: { any }): { any }
 		local id = `{garment}|{p.limb}|{p.color:ToHex()}|{p.material.Name}|{p.name}|{p.alpha}|{p.shine}|{p.deck}|{p.id}|{p.map}|{if p.garment then p.skin else p.fine}`
 		local g = index[id]
 		if not g then
-			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, chain = p.chain, link = p.link, loose = p.loose, roof = p.roof, bag = p.bag, map = p.map, shut = p.shut, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
+			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, chain = p.chain, link = p.link, loose = p.loose, thick = p.thick, roof = p.roof, bag = p.bag, map = p.map, shut = p.shut, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
 			index[id] = g
 			table.insert(out, g)
 		end
@@ -337,7 +337,7 @@ local function hang(d: any, w: any)
 	local id = `{g.chain[1]}`
 	local h = d.hangs[id]
 	if not h then
-		h = { strand = Strand.new(g.chain, { loose = g.loose, roof = g.roof, bag = g.bag }), bones = {}, stiff = {}, bands = {} }
+		h = { strand = Strand.new(g.chain, { loose = g.loose, thick = g.thick, roof = g.roof, bag = g.bag }), bones = {}, stiff = {}, bands = {} }
 		d.hangs[id] = h
 	end
 	local found = false

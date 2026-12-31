@@ -218,13 +218,13 @@ def twinbraids():
                     q((178.6, -36, .002), (160, -35, .010), (144, -35, .020), (129, -34, .042)),
                     q((178, -46, .000), (161, -43.5, .002), (146, -40.5, .008), (131, -37, .030))]
             locks += combed(even(rows), 24, .115, np.array([.014, .028, .036, .036, .034, .03]), 90 + s, jitter=.007, length=(1, 1), vary=.13, m=12, taper=(.6, .95, 1.05, 1, .85, .62, .5, .3), bed=.5, root=.9, tip=.9)
-            end_ = [(s * .458, 4.70, -.475), (s * .43, 4.48, -.578), (s * .405, 4.29, -.632)]
+            end_ = [(s * .465, 4.735, -.545), (s * .437, 4.51, -.655), (s * .41, 4.31, -.715)]
             if lid:
                 # It starts inside the hair, or one sees a cut end on the neck, and is as thick as shell and neck allow
-                body = [(s * .325, 5.50, .040), (s * .318, 5.43, .034), (s * .278, 5.34, .026), (s * (.243 + .004 * s), 5.24, .016), (s * (.262 + .004 * s), 5.13, .0), (s * .314, 5.045, -.04), (s * .367, 4.985, -.12), (s * .42, 4.93, -.22), (s * .450, 4.83, -.335), *end_]
+                body = [(s * .325, 5.50, .040), (s * .318, 5.43, .034), (s * .278, 5.34, .026), (s * (.243 + .004 * s), 5.24, .016), (s * (.262 + .004 * s), 5.13, .0), (s * .314, 5.055, -.05), (s * .372, 5.01, -.145), (s * .432, 4.965, -.26), (s * .460, 4.875, -.39), *end_]
                 size = (.030, .043, .049, .050, .055, .068, .080, .087, .090, .088, .078, .065)
             else:
-                body = [T + [-s * .045, .05, .01], T + [s * .012, -.045, -.004], (s * .43, 5.22, -.045), (s * .462, 5.05, -.14), (s * .475, 4.89, -.30), *end_]
+                body = [T + [-s * .045, .05, .01], T + [s * .012, -.045, -.004], (s * .435, 5.24, -.055), (s * .472, 5.095, -.18), (s * .487, 4.935, -.36), *end_]
                 size = (.05, .080, .090, .092, .090, .084, .076, .064)
             face = [(s * 1, .1, .2)] * 3 * lid + [(s * .8, .2, .6), (s * .9, 0, .5), (s * 1, .1, 0), (s * .9, .2, -.5), (s * .5, .3, -.9), (s * .25, 0, -1), (s * .2, 0, -1)]
             three = weave(body, size, face, pitch=2.15, phase=.4 * s, seed=5 + s)
@@ -236,8 +236,8 @@ def twinbraids():
             bones = [*top, *links([end - way * .10, end + way * .2], 2)]
             name = "Left" if s < 0 else "Right"
             at = (s * .294, 5.36, .022) if lid else body[0]  # where the neck of a head decides how far it moves in
-            tails += [dict(name="Tail" + name, hair=Style(None, three + brush, size=.010, fill=.012), budget=(1290, 290), pivot=at, opts=dict(map="over_strands", chain=bones, loose=.6)),
-                      dict(name="Tie" + name, role="tie", hair=tie(end, way, .053, .05), budget=(200, 50), pivot=at, opts=dict(color="C9574A", chain=bones, link=len(bones) - 1))]
+            tails += [dict(name="Tail" + name, hair=Style(None, three + brush, size=.010, fill=.012), budget=(1290, 290), pivot=at, opts=dict(map="over_strands", chain=bones, loose=.6, thick=.125)),
+                      dict(name="Tie" + name, role="tie", hair=tie(end, way, .053, .05), budget=(200, 50), pivot=at, opts=dict(color="C9574A", chain=bones, link=len(bones) - 1, thick=.125))]
         return locks, tails
 
     def made(lid=False):
@@ -728,8 +728,8 @@ def hanging(name, rows, chain, which, budget, loose=.5):
     """A bundle of braids and its beads on one chain."""
     pivot = np.array(chain[0], float)
     chain = links(chain, 6)
-    return [dict(name="Tail" + name, hair=Plaits(rows), budget=budget, pivot=pivot, opts=dict(map="over_strands", chain=chain, loose=loose)),
-            dict(name="Tie" + name, role="tie", hair=ends(rows, which), pivot=pivot, opts=dict(color=GOLD, chain=chain, link=len(chain) - 1))]
+    return [dict(name="Tail" + name, hair=Plaits(rows), budget=budget, pivot=pivot, opts=dict(map="over_strands", chain=chain, loose=loose, thick=.025)),
+            dict(name="Tie" + name, role="tie", hair=ends(rows, which), pivot=pivot, opts=dict(color=GOLD, chain=chain, link=len(chain) - 1, thick=.025))]
 
 
 def boxbraids():
