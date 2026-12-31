@@ -126,7 +126,7 @@ end
 
 -- What a prompt hangs on: a steel plate let into the ground, framed in its colour, that points the way in.
 local function pad(parent: Instance, cf: CFrame, wide: number, long: number, color: Color3): BasePart
-	part(parent, V(wide + 0.9, 0.5, long + 0.9), cf * CFrame.new(0, -0.1, 0), color, M.SmoothPlastic, { shadow = false })
+	part(parent, V(wide + 0.9, 0.5, long + 0.9), cf * CFrame.new(0, -0.18, 0), color, M.SmoothPlastic, { shadow = false })
 	local plate = part(parent, V(wide, 0.3, long), cf, hex("3E4246"), M.DiamondPlate, { shadow = false, name = "Pad" })
 	chevron(parent, cf * CFrame.new(0, 0, -0.4), 0.2, 3.6, color)
 	chevron(parent, cf * CFrame.new(0, 0, 1.6), 0.2, 3.6, color)

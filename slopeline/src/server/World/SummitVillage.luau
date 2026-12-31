@@ -142,7 +142,7 @@ return function(site: Site)
 
 	---------------------------------------------------------------- the street
 	local up = Kit.model(site.folder, "Street")
-	for along = 6, site.long - 16, 14 do
+	for along = 6, site.long - 2, 14 do
 		local slope = on(along, 0) * CFrame.Angles(math.atan(0.13), 0, 0)
 		part(up, V(17, 2, 15), slope * CFrame.new(0, -0.6, 0), SETTS, M.Cobblestone, { shadow = false })
 		for _, side in { -1, 1 } do -- what the plough has pushed aside
@@ -176,7 +176,7 @@ return function(site: Site)
 	porch(home, -2.6, 8.2, -17.2)
 	-- The church closes the street: its tower stands in line with it, and tells the time.
 	local head = on(site.long + 6, 0)
-	part(up, V(46, 3, 40), head * CFrame.new(0, -1.1, 0), SETTS, M.Cobblestone, { shadow = false })
+	part(up, V(46, 3, 40), head * CFrame.new(0, -1.3, -16), SETTS, M.Cobblestone, { shadow = false })
 	local yard = CFrame.new(head.Position) * O.Rotation * CFrame.new(15.4, 0.75, 14)
 	part(up, V(48, 26, 50), yard * CFrame.new(-1, -14, 7), hex("8E8A82"), M.Cobblestone) -- its yard is walled up where the hill falls away
 	part(up, V(47, 0.8, 49), yard * CFrame.new(-1, -1, 7), Kit.Snow, M.Snow, { shadow = false })
