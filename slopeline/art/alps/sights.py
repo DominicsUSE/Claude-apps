@@ -1680,19 +1680,17 @@ def KettleViaduct():
     return [[bay(seed, k) for k in range(3)] for seed in (3, 11, 19)], (240, 560, 1500)
 
 
-@model
-def KettleViaductPier():
-    """From where the arches spring down into the rock. It stands as deep as the gorge asks."""
+def storey(TOP, LOW, wide, batter, seeds, stone):
+    """One storey of the piers from TOP down to LOW."""
     def pier(seed, lod):
         b = Bag()
-        TOP, LOW = -29.0, -142.0
-        hx = lambda y: 5.3 + (TOP - y) / 26
-        hz = lambda y: 4.4 + (TOP - y) / 30
+        hx = lambda y: wide[0] + (TOP - y) / batter[0]
+        hz = lambda y: wide[1] + (TOP - y) / batter[1]
         for yaw, own, other in ((0, hx, hz), (180, hx, hz), (90, hz, hx), (270, hz, hx)):
             R = turn("y", yaw)
             place = lambda p, R=R, other=other: np.c_[p[:, 0], p[:, 1], other(p[:, 1]) + p[:, 2]] @ R.T
             if lod < 2:
-                masonry(b, lambda x, y, own=own: np.abs(x) < own(y), -own(LOW), own(LOW), LOW, TOP, course=3.4, long=5.8, z=0, proud=.3, joint=.14, seed=seed + yaw, colors=RAIL, place=place, plain=lod == 1, rough=.14, dark=.5, wear=lambda x, y: 1 - .22 * noise(np.array([[x, 0, 0]]), 3, seed)[0])
+                masonry(b, lambda x, y, own=own: np.abs(x) < own(y), -own(LOW), own(LOW), LOW, TOP, course=stone[0], long=stone[1], z=0, proud=.3, joint=.14, seed=seed + yaw, colors=RAIL, place=place, plain=lod == 1, rough=.14, dark=.5, wear=lambda x, y: 1 - .22 * noise(np.array([[x, 0, 0]]), 3, seed)[0])
             q = np.array([[[u * own(y), y, -.02 if lod < 2 else .3] for u in (-1, 1)] for y in (LOW, TOP)])
             v, f = grid(q)
             f = f if mk.normals(v, f)[:, 2].mean() > 0 else f[:, ::-1]
@@ -1700,7 +1698,19 @@ def KettleViaductPier():
         for y, grow, c in ((TOP - .5, .8, "A8A08D"), (TOP - 50, .9, "9A9282")):  # the impost, and an offset half way
             b.add(box((2 * hx(y) + 2 * grow, 1.5, 2 * hz(y) + 2 * grow), (0, y, 0), bevel=.2 if lod == 0 else 0), "Rock", tone=rgb(c), angle=20)
         return b.level([10, 0, 0][lod], .5, 10)
-    return [[pier(seed, k) for k in range(3)] for seed in (5, 8)], (240, 560, 1500)
+    return [[pier(seed, k) for k in range(3)] for seed in seeds], (240, 560, 1500)
+
+
+@model
+def KettleViaductPier():
+    """From where the arches spring down into the rock. It stands as deep as the gorge asks."""
+    return storey(-29.0, -142.0, (5.3, 4.4), (26, 30), (5, 8), (3.4, 5.8))
+
+
+@model
+def KettleViaductFoot():
+    """The lower storey, for the piers in the middle of the gorge. It starts where the upper one ends."""
+    return storey(-141.0, -255.0, (10.4, 8.9), (60, 60), (5,), (4.6, 7.8))
 
 
 @model
