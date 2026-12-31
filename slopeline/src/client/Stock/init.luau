@@ -280,7 +280,7 @@ end
 local TRUNK = { LowerTorso = true, UpperTorso = true, ["Waist.1"] = true, ["LeftShoulder.1"] = true, ["RightShoulder.1"] = true }
 
 -- One chunk as a shape: in the space of its limb, or in the cutting pose with bones to it.
-local function shape(item: any, c: Chunk, build: any?, fit: Fit?, slim: string?, flat: string?, near: boolean?): any
+local function shape(item: any, c: Chunk, build: any?, fit: Fit?, slim: string?, flat: string?, near: boolean?, sheer: boolean?): any
 	local data, at, n = item.data, c.at, c.points
 	local s = Shapes.new()
 	local p, nn, tones = s.p, s.n, table.create(n)
@@ -296,6 +296,12 @@ local function shape(item: any, c: Chunk, build: any?, fit: Fit?, slim: string?,
 		y += if d % 2 == 0 then d / 2 else -(d + 1) / 2
 		d = readu8(data, at + n * 2 + k) + readu8(data, at + n * 5 + k) * 256
 		z += if d % 2 == 0 then d / 2 else -(d + 1) / 2
+		t = (t + readu8(data, tone + k)) % 256
+		if c.tones == 1 then
+			t2, t3 = t, t
+		else
+			t2, t3 = (t2 + readu8(data, tone + n + k)) % 256, (t3 + readu8(data, tone + n * 2 + k)) % 256
+		end
 		local at_ = V(x, y, z) / Frames.unit
 		if build then
 			at_ += if on then on.back * push(build, on.turn * (at_ - on.at) + on.from) else push(build, at_)
@@ -305,7 +311,7 @@ local function shape(item: any, c: Chunk, build: any?, fit: Fit?, slim: string?,
 			at_ = booted(at_ - ankle) + ankle
 		end
 		if slim then
-			at_ += if near then nearer(slim, at_) else slimmer(slim, at_)
+			at_ += if near then nearer(slim, at_) elseif sheer then slimmer(slim, at_):Lerp(nearer(slim, at_), math.min(t2 / 200, 1)) else slimmer(slim, at_)
 		elseif flat then
 			at_ = laid(flat, at_)
 		end
@@ -317,13 +323,8 @@ local function shape(item: any, c: Chunk, build: any?, fit: Fit?, slim: string?,
 			u, v = (1 - math.abs(v)) * (if u >= 0 then 1 else -1), (1 - math.abs(u)) * (if v >= 0 then 1 else -1)
 		end
 		nn[k + 1] = V(u, v, w).Unit
-		t = (t + readu8(data, tone + k)) % 256
-		if c.tones == 1 then
-			tones[k + 1] = t * 0x10101
-		else
-			t2, t3 = (t2 + readu8(data, tone + n + k)) % 256, (t3 + readu8(data, tone + n * 2 + k)) % 256
-			tones[k + 1] = t * 65536 + t2 * 256 + t3
-		end
+		-- Hairs at an edge go from the hair onto the skin: the second of their shades says how far
+		tones[k + 1] = if sheer then t * 0x10101 else t * 65536 + t2 * 256 + t3
 	end
 	s.c = tones
 	local skin = tone + n * c.tones
@@ -565,7 +566,7 @@ function Stock.take(name: string, take: Take, list: { any })
 					if not c then
 						return Shapes.new()
 					end
-					local s = shape(item, c, if soft then build else nil, take.fit, slim, flat, part.near)
+					local s = shape(item, c, if soft then build else nil, take.fit, slim, flat, part.near, part.map == "wisps")
 					if part.near then
 						thin(s, take.dyes.skin, take.dyes[part.role])
 					end

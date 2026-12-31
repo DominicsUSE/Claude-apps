@@ -158,6 +158,15 @@ local function mesh(g: any, level: number): any
 	return c
 end
 
+-- Single hairs are nothing but their map: without it they do not show, and it has to bring the colour.
+local SHEER = "wisps"
+local function cover(g: any, p: BasePart)
+	Paint.dress(p, g.map, if g.map == SHEER then g.color else nil)
+	if g.map == SHEER and p:FindFirstChildWhichIsA("SurfaceAppearance") then
+		p.Transparency = 0
+	end
+end
+
 local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Instance, tint: any?): any
 	p.Name = g.name or "Piece"
 	p.Color, p.Material = g.color, g.material
@@ -173,8 +182,11 @@ local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Insta
 	local weld = Instance.new("Weld")
 	weld.Part0, weld.Part1, weld.C0 = limb, p, at
 	weld.Parent = p
+	if g.map == SHEER then
+		p.Transparency = 1
+	end
 	if g.map and not tint then
-		Paint.dress(p, g.map) -- no map yet: it comes when it is painted
+		cover(g, p) -- no map yet: it comes when it is painted
 	end
 	p.Parent = into
 	return { part = p, weld = weld, at = at, g = g }
@@ -751,7 +763,7 @@ function Wardrobe.init()
 		for _, d in dressed do
 			for _, w in d.shown or {} do
 				if w.g.map == name and not d.tint then
-					Paint.dress(w.part, name)
+					cover(w.g, w.part)
 				end
 			end
 		end

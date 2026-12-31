@@ -206,15 +206,15 @@ def bun():
     T, way = np.array([.005, 6.165, .055]), np.array([.03, .95, .29])
     way = way / np.linalg.norm(way)
     close = Drawn([(0, 90, .05), (0, 62, .036), (0, 38, .026), (180, 60, .05), (180, 20, .036), (180, -35, .014), (90, 40, .036), (-90, 40, .034), (110, 0, .02), (-110, 0, .02)], soft=.13, wave=1.5, seed=21)
-    top = dict(hair=Style(close, raised(T + way * .02, way, 71, uneven=.05), fill=.016, trim=towards(T, .03)), budget=(2950, 620),
+    top = dict(hair=Style(close, raised(T + way * .02, way, 71, uneven=.05), fill=.016, trim=towards(T, .03)), budget=(2950, 620), wisps=True,
                tails=[dict(name="TailBun", hair=Coil(T + way * .130, way, .142, .108, 7, first=(1, 0, .3), lean=(.018, .012), rope=.120, ply=4), budget=(1450, 280), pivot=T, still=True),
                      dict(name="Tie", role="tie", hair=tie(T + way * .012, way, .078, .046), budget=(200, 50), pivot=T, opts=dict(color=band)),
                      dict(name="TailFine", hair=Fine(strays(T, 6)), pivot=T, still=True)])
     # In the opening of a cap: its lowest turn rests on the edge of the cloth all round, so that one sees no way in
     way2 = np.array([0, .16, 1.0])
-    cap = dict(hair=Style(flat(.8), pulled(scalp().at(180, -6, .02), 62, .5), trim=True), budget=(1700, 420), tails=[
+    cap = dict(hair=Style(flat(.8), pulled(scalp().at(180, -6, .02), 62, .5), trim=True), budget=(1700, 420), wisps=True, tails=[
         dict(name="TailBun", hair=Coil(CAP_GAP + [.004, -.005, -.050], way2, .100, .088, 8, first=(0, 1, 0), rope=.090), budget=(1400, 260), pivot=CAP_GAP, still=True)])
     way3 = np.array([0, -.30, 1.0])
-    low = dict(hair=Fronted(flat(.7), swept(NAPE + [0, -.030, -.035], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1140, 220), tails=tucked(9, (.006, -.036, -.030), way3, .086, .076, .076, budget=(760, 190)))
-    lid = dict(hair=Style(flat(.7), swept(NAPE + [0, -.030, -.03], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1240, 240), tails=tucked(10, when="nape"))
+    low = dict(hair=Fronted(flat(.7), swept(NAPE + [0, -.030, -.035], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1140, 220), wisps=True, tails=tucked(9, (.006, -.036, -.030), way3, .086, .076, .076, budget=(760, 190)))
+    lid = dict(hair=Style(flat(.7), swept(NAPE + [0, -.030, -.03], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1240, 240), wisps=True, tails=tucked(10, when="nape"))
     return {"open": top, "cap": cap, "hat": low, "lid": lid}

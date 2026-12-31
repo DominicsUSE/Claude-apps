@@ -110,7 +110,8 @@ for _, p in folder:GetDescendants() do
 			e.g = { p.Size.X / o.X, p.Size.Y / o.Y, p.Size.Z / o.Z }
 			local sa = p:FindFirstChildWhichIsA("SurfaceAppearance")
 			if sa then
-				e.maps, e.tint, e.over = {}, "ffffff", sa.AlphaMode.Name == "Overlay"
+				e.maps, e.tint, e.over = {}, if sa.Color then sa.Color:ToHex() else "ffffff", sa.AlphaMode.Name == "Overlay"
+				e.blend = sa.Name == "wisps"
 				for k, c in raw[sa].props._maps do e.maps[k] = map(c) end
 			end
 		else
