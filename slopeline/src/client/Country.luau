@@ -1324,6 +1324,26 @@ local function build()
 			busy -= 1
 		end)
 	end
+	-- Trees need their painted sheet: without it none at all, rather than cards with nothing on them.
+	local function wooded(): boolean
+		for _ = 1, 300 do -- asked for with the land, it is there by now
+			sheet = sheet or Paint.skin("woods")
+			if sheet or Paint.failed or not Gfx.q.meshes then
+				break
+			end
+			task.wait(0.2)
+		end
+		return sheet ~= nil
+	end
+	-- Whoever stands in the village sees no land round the pass road, so its houses and trees go before that.
+	while busy > 0 and summit.left > 0 do
+		task.wait(0.1)
+	end
+	places()
+	if Gfx.q.meshes and wooded() then
+		slopes(dense)
+		summit.folder:SetAttribute("Stage", "done")
+	end
 	while busy > 0 do
 		task.wait(0.1)
 	end
@@ -1345,25 +1365,16 @@ local function build()
 	table.clear(patches)
 	table.clear(pages)
 	table.clear(begun)
-	stage("places")
-	places()
 	falls()
 	stage("no woods")
-	while not Gfx.q.meshes do -- until the player, or Auto, turns it up
-		task.wait(1)
-	end
-	stage("woods")
-	for _ = 1, 300 do -- asked for with the land, it is there by now
-		while not Gfx.q.meshes do
+	local late = not sheet
+	repeat
+		while not Gfx.q.meshes do -- until the player, or Auto, turns it up
 			task.wait(1)
 		end
-		sheet = Paint.skin("woods")
-		if sheet or Paint.failed then
-			break
-		end
-		task.wait(0.2)
-	end
-	if sheet then -- no trees at all, rather than cards with nothing on them
+	until wooded() or Gfx.q.meshes
+	stage("woods")
+	if late and sheet then
 		slopes(dense)
 	end
 	summit.folder:SetAttribute("Stage", "done")
