@@ -170,6 +170,17 @@ function Realm.far(x: number, z: number, step: number, lanes: { Vector3 }, groun
 	return math.min(y, low)
 end
 
+-- The same country seen from the summit village, which has real ground of its own as far as CROWN
+-- studs from the middle. Near that edge the ground dives under the far land, which itself lies low
+-- until there: so one runs into the other without a step. Told how far out a place is, this
+-- answers how far each of the two is lowered there: the far land, the village's ground.
+Realm.CROWN = 420
+function Realm.hem(d: number): (number, number)
+	local a, b = math.clamp((d - 330) / 70, 0, 1), math.clamp((d - 350) / 60, 0, 1)
+	-- Further in the village has cut into the hill, so there the far land lies deeper still.
+	return 16 * (1 - a * a * (3 - 2 * a)) + math.clamp((290 - d) / 90, 0, 1) * 60, 12 * b * b * (3 - 2 * b)
+end
+
 -- Snow lies above this height; the line wanders as the near terrain's does.
 function Realm.snowline(x: number, z: number): number
 	return 910 - Noise.fbm(x / 70, z / 70, 1.7, 2) * 170

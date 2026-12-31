@@ -13,6 +13,7 @@ local StandIns = require(script.Parent.World.StandIns)
 local summitVillage = require(script.Parent.World.SummitVillage)
 local Places = require(Shared.Places)
 local Noise = require(Shared.Noise)
+local Realm = require(Shared.Realm)
 local Terrain = require(script.Parent.Terrain)
 
 local Hub = {}
@@ -44,20 +45,28 @@ local function street(along: number): (number, number)
 	return 30 * math.sin(along / 95), math.max(along, 0) * 0.13
 end
 
+-- The summit as it lies in the country round it (Shared/Realm), with a level top for the village.
 function Hub.ground(x: number, z: number): (number, number)
 	local c = Hub.Centre
 	local dx, dz = x - c.X, z - c.Z
 	local d = math.sqrt(dx * dx + dz * dz)
 	local out = math.max(d - Hub.Radius - 6, 0)
-	-- Open to the view on -Z, sheltered by the ridge everywhere else.
+	-- Open to the view on -Z, sheltered by a crest everywhere else.
 	local facing = -dz / math.max(d, 1)
-	local rise = if facing > 0.25 then -1.1 * Track.smooth((facing - 0.25) / 0.4) else 0.95 * Track.smooth((0.25 - facing) / 0.6)
-	local h = c.Y - 1.4 + rise * out ^ 1.1 * 0.85
+	local h = c.Y - 1.4
 	if out > 0 then
+		local at = Places.Land:PointToObjectSpace(V(x, 0, z))
+		local land = Realm.height(at.X, at.Z)
+		local slope = math.max(math.abs(Realm.height(at.X + 6, at.Z) - land), math.abs(Realm.height(at.X, at.Z + 6) - land)) / 6
+		local wild = Realm.rough(at.X, at.Z, land, slope) - land
+		land += Places.Land.Position.Y
 		local wx, wz = Noise.warp(x, z, 150, 40)
-		h += Noise.fbm(wx / 90, wz / 90, 2.2, 4) * 28 * math.clamp(out / 70, 0, 1)
-		-- Crests on the sheltering ridge only; the view stays open.
-		h += Noise.ridge(wx / 170, wz / 170, 6.4, 4) * 62 * Track.smooth(out / 140) * math.max(rise, 0)
+		local crest = c.Y + 22 + Noise.fbm(wx / 90, wz / 90, 2.2, 4) * 28 + Noise.ridge(wx / 170, wz / 170, 6.4, 4) * 66
+		local lies = land + wild * (1 - Track.smooth((d - 230) / 90))
+		-- ... where the hill itself does not fall away yet
+		lies += math.max(crest - lies, 0) * Track.smooth((land - c.Y + 90) / 80) * Track.smooth((0.25 - facing) / 0.45) * Track.smooth(out / 110) * (1 - Track.smooth((out - 140) / 160))
+		h += (lies - h) * Track.smooth(out / 170)
+		h -= select(2, Realm.hem(d))
 	end
 	-- Level ground for the houses round the back and along the street.
 	if facing < 0.3 then
@@ -264,13 +273,10 @@ local function terrain()
 			chunks[(cx + a) * 65536 + cz + b] = { cx + a, cz + b }
 		end
 	end
-	local limit = 330
-	Terrain.fill(chunks, Hub.ground, function(x, y, z, slope, edge)
-		if slope > 1.2 then
-			return M.Rock
-		end
-		return M.Snow
-	end, limit)
+	Terrain.fill(chunks, Hub.ground, function(x, y, z, slope)
+		-- Snow lies on what is not too steep, and in the cracks and on the ledges of what is.
+		return if slope > 1.12 + Noise.fbm(x / 26, z / 26, 3.9, 2) * 0.55 then M.Rock else M.Snow
+	end, Realm.CROWN - Hub.Radius)
 end
 
 local function prompt(at: BasePart, action: string, object: string, id: string)
@@ -298,6 +304,7 @@ local function displayBoard(parent: Instance, equipped: { [string]: string }, cf
 end
 
 function Hub.build(parent: Instance): { [string]: any }
+	Realm.load()
 	local folder = Instance.new("Folder")
 	folder.Name = "Hub"
 	folder.Parent = parent
@@ -493,25 +500,6 @@ function Hub.build(parent: Instance): { [string]: any }
 
 	square(folder, O, rng)
 	summitVillage({ folder = folder, origin = O, ground = Hub.ground, street = street, long = STREET - 42 })
-
-	local far = Kit.model(folder, "Peaks", true)
-	local seed = 500
-	-- Four rings: the valley's own hills, then three ranges, each higher. Round the back only the
-	-- tallest look over the ridge.
-	for _, range in { { 9, 820, 1000, 760, 1050, 0.24, 560, "Foothill", 84 }, { 10, 1350, 1750, 1000, 1450, 0.5, 600, "Alp", 92 }, { 9, 2100, 2600, 1500, 2000, 0.56, 640, "Alp", 100 }, { 9, 3000, 3500, 1800, 2040, 0.68, 700, "Alp", 108 } } do
-		for k = 1, range[1] do
-			seed += 1
-			local a = math.rad(-90 + ((k - 0.5) / range[1] * 2 - 1) * range[9] + rng:NextNumber(-3, 3))
-			local d, w = rng:NextNumber(range[2], range[3]), rng:NextNumber(range[4], range[5])
-			local at = Hub.Centre + V(math.cos(a) * d, -range[7], math.sin(a) * d)
-			Kit.massif(far, CFrame.new(at) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0), V(w, w * range[6] * rng:NextNumber(0.85, 1.2), w * rng:NextNumber(0.85, 1)), range[8], seed, rgb(72, 82, 98):Lerp(rgb(104, 112, 126), rng:NextNumber()), Kit.Snow)
-		end
-	end
-	for k = 1, 5 do
-		local a = math.rad(k * 30)
-		local w = rng:NextNumber(1000, 1400)
-		Kit.massif(far, CFrame.new(Hub.Centre + V(math.cos(a) * 1150, -140, math.sin(a) * 1150)) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0), V(w, w * 0.52, w), "Alp", 560 + k, rgb(110, 120, 134), Kit.Snow)
-	end
 	terrain()
 	return out
 end

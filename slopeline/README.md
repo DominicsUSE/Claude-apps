@@ -36,7 +36,7 @@ device and follows the frame rate. Every number a preset sets is in `src/client/
 | `Weather`, `Mood` | Time of day, storms, low warm sun, mist, clouds, exposure that adapts under a roof |
 | `Lamps` | Moves a few real lights to the lamps nearest the camera |
 | `Alps` | The models of the mountain world: houses, cliffs, trees, walls, cable car, train. One packed file each, unpacked when first seen |
-| `Country`, `Hamlets` | The land, lakes, woods and villages from 1,000 studs beyond the road to the horizon |
+| `Country`, `Hamlets` | The land, lakes, woods and villages from 1,000 studs beyond the road to the horizon, and the same country again round the summit village, which stands on a shoulder of it (`Places.Land` says which) |
 | `Life` | Cable cars, trains and the people at the finish |
 
 What real Roblox Studio taught, and what the code keeps to:
@@ -122,6 +122,8 @@ play the scripts inside the built place instead of those in `src/`; do that befo
 - `lune run tests/menus.luau`: every button on every page does something, and choices come back after rejoining.
 - `lune run tests/scenery.luau`: sections of each course, weathers, moving trains and the finish crowd.
 - `lune run tests/farland.luau`: the far country leaves out the ground the server lays.
+- `lune run tests/summit.luau`: the view from the summit: how soon it stands, what it costs to draw, and
+  that the village's ground runs into it. Add `3` for High, `bare` for no meshes.
 - `lune run tests/highland.luau`: that ground has no slits or steps, stays off the road and carries its posts.
 - `lune run tests/alps.luau`: every packed model opens, closes and keeps to its size. `1/3` runs a third.
 - `lune run tests/hair.luau Bun`: hair that hangs, with every hat, thrown about by a ride: it keeps its

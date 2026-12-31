@@ -1,12 +1,15 @@
 -- Writes out what the graphics system has built around the camera, so it can be drawn and
 -- looked at:   lune run tests/look <outdir> <course> <preset 1-5> <rain 0-1> <seconds> [seconds...]
+-- HUB="x,y,z,tx,ty,tz" looks from one spot of the summit at another, measured from the middle of the
+-- plaza; several, with "/" between them, are drawn each time. HUB=menu looks through the menu's own camera.
+-- BARE=1 shows the game where Roblox does not allow meshes made in it.
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
 local G = require("./session")
 local Mock = G.Mock
 local raw = Mock.raw
-Mock.meshApi = true
+Mock.meshApi = process.env.BARE == nil
 local OUT, id, level, rain = process.args[1], process.args[2], tonumber(process.args[3]), tonumber(process.args[4])
 local W, L = Mock.service("Workspace"), Mock.service("Lighting")
 local RS = Mock.service("ReplicatedStorage")
@@ -66,10 +69,10 @@ local function map(content)
 	return `{id}_{saved[d]}.raw`
 end
 local function maps(set) local o = {} for k, c in set do o[k] = map(c) end return o end
-local function dump(name)
-	if hub then -- "x,y,z,tx,ty,tz" from the middle of the plaza
+local function dump(name, from)
+	if from and from ~= "menu" then
 		local n = {}
-		for w in string.gmatch(hub, "[^,]+") do table.insert(n, tonumber(w)) end
+		for w in string.gmatch(from, "[^,]+") do table.insert(n, tonumber(w)) end
 		local V3 = a.C.env.Vector3
 		local mid = a.C.require(G.shared.Places).Hub
 		Mock.camera.CFrame = a.C.env.CFrame.lookAt(mid + V3.new(n[1], n[2], n[3]), mid + V3.new(n[4], n[5], n[6]))
@@ -78,8 +81,12 @@ local function dump(name)
 	local parts, meshes, list, lamps = {}, {}, {}, {}
 	local index = {}
 	Mock.solveJoints(a.player.Character)
+	local room = W:FindFirstChild("SlopelineShowroom")
+	for _, m in if room then room:GetChildren() else {} do
+		if m:IsA("Model") then Mock.solveJoints(m) end
+	end
 	for _, p in W:GetDescendants() do
-		if p:IsA("BasePart") and p.Transparency < 1 and (p.CFrame.Position - eye).Magnitude - p.Size.Magnitude / 2 < (if p.Size.Magnitude > 250 then 3600 else 1500) and p.CFrame.Position.Y < 9000 then
+		if p:IsA("BasePart") and p.Transparency < 1 and (p.CFrame.Position - eye).Magnitude - p.Size.Magnitude / 2 < (if p.Size.Magnitude <= 250 then 1500 elseif hub then 3e4 else 3600) and p.CFrame.Position.Y < 9000 then
 			local e = { c = { p.CFrame:GetComponents() }, s = { p.Size.X, p.Size.Y, p.Size.Z }, dark = not p.CastShadow, h = p.Color:ToHex(), m = p.Material.Name, a = p.Transparency }
 			if raw[p].props._mesh then
 				local d = Mock.posed(p)
@@ -228,7 +235,10 @@ for k = 5, #process.args do
 	local t = tonumber(process.args[k])
 	Mock.run(t - t0, 1 / 30)
 	t0 = t
-	dump(`{id}_{level}_{KIND or math.floor(rain * 10)}_{t}`)
+	for n, from in if hub then string.split(hub, "/") else { false } do
+		dump(`{id}_{level}_{KIND or math.floor(rain * 10)}_{t}{if n > 1 then "_" .. n else ""}`, from)
+		Mock.run(1 / 30, 1 / 30) -- gives the menu its camera back
+	end
 end
 for _, e in Mock.errors do print("ERROR", e) end
 process.exit(0)

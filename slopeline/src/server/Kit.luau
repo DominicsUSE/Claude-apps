@@ -140,22 +140,16 @@ function Kit.rock(parent: Instance, at: Vector3, scale: number, rng: Random, col
 	end
 end
 
--- A mountain for the horizon. The wedges hold its place; the client grows a real massif from
--- the seed. `cf` is the middle of its foot.
--- `cf` may tilt with the valley.
-function Kit.massif(parent: Instance, cf: CFrame, size: Vector3, kind: string, seed: number, rock: Color3, cap: Color3?)
+-- An island or a headland for the horizon. The wedges hold its place; client/Peaks grows a real one
+-- from the seed. `cf` is the middle of its foot.
+function Kit.massif(parent: Instance, cf: CFrame, size: Vector3, seed: number, rock: Color3)
 	local m = Instance.new("Model")
 	m.Name = "Massif"
 	m.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 	m:SetAttribute("At", cf)
 	m:SetAttribute("Size", size)
 	m:SetAttribute("Seed", seed)
-	m:SetAttribute("Kind", kind)
-	local w = math.min(size.X, size.Z)
-	Kit.pyramid(m, w * 0.92, size.Y * 0.92, cf, rock, if cap then M.Rock else M.Grass, { shadow = false })
-	if cap then -- the same pyramid, smaller, lifted to share the peak
-		Kit.pyramid(m, w * 0.46, size.Y * 0.46, cf * CFrame.new(0, size.Y * 0.466, 0), cap, M.Snow, { shadow = false })
-	end
+	Kit.pyramid(m, math.min(size.X, size.Z) * 0.92, size.Y * 0.92, cf, rock, M.Grass, { shadow = false })
 	m:AddTag("Massif")
 	m.Parent = parent
 end
