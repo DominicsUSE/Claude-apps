@@ -234,12 +234,35 @@ local function slimmer(face: string, p: Vector3): Vector3
 	return if way.Magnitude > 1e-6 then way.Unit * (far / 1000) else Vector3.zero
 end
 
+-- Clipped hair is thinner than heads differ. It follows them all over, straight out from the middle of
+-- the skull: art/hair.py: neared
+local function nearer(face: string, p: Vector3): Vector3
+	local t = Slim.near
+	local grid, wide = t[face], t.wide
+	local d = p - CORE
+	local x = math.clamp((math.deg(math.atan2(d.X, -d.Z)) + 180) / 10, 0, t.round - 1.001)
+	local y = math.clamp((math.deg(math.asin(math.clamp(d.Y / math.max(d.Magnitude, 1e-6), -1, 1))) - t.low) / 10, 0, wide - 1.001)
+	local i, j = math.floor(x), math.floor(y)
+	local at, u, v = i * wide + j + 1, x - i, y - j
+	local far = (grid[at] * (1 - v) + grid[at + 1] * v) * (1 - u) + (grid[at + wide] * (1 - v) + grid[at + wide + 1] * v) * u
+	return if d.Magnitude > 1e-6 then d.Unit * (far / 1000) else Vector3.zero
+end
+
+-- And skin shows between it. Of the three shades such a point has, the first is its light and the second
+-- says how much of the skin the hair hides there.
+local function thin(s: any, skin: Color3, hair: Color3)
+	for k, c in s.c do
+		local mix, light = skin:Lerp(hair, math.min(c // 256 % 256 / 200, 1)), c // 65536
+		s.c[k] = math.min(math.round(mix.R * light), 200) * 65536 + math.min(math.round(mix.G * light), 200) * 256 + math.min(math.round(mix.B * light), 200)
+	end
+end
+
 ---------------------------------------------------------------- shapes
 
 local TRUNK = { LowerTorso = true, UpperTorso = true, ["Waist.1"] = true, ["LeftShoulder.1"] = true, ["RightShoulder.1"] = true }
 
 -- One chunk as a shape: in the space of its limb, or in the cutting pose with bones to it.
-local function shape(item: any, c: Chunk, build: any?, fit: Fit?, slim: string?): any
+local function shape(item: any, c: Chunk, build: any?, fit: Fit?, slim: string?, near: boolean?): any
 	local data, at, n = item.data, c.at, c.points
 	local s = Shapes.new()
 	local p, nn, tones = s.p, s.n, table.create(n)
@@ -264,7 +287,7 @@ local function shape(item: any, c: Chunk, build: any?, fit: Fit?, slim: string?)
 			at_ = booted(at_ - ankle) + ankle
 		end
 		if slim then
-			at_ += slimmer(slim, at_)
+			at_ += if near then nearer(slim, at_) else slimmer(slim, at_)
 		end
 		p[k + 1] = at_ - home
 		a, b = (a + readu8(data, normals + k)) % 256, (b + readu8(data, normals + n + k)) % 256
@@ -470,8 +493,9 @@ function Stock.take(name: string, take: Take, list: { any })
 				limb = if skin then "LowerTorso" else on,
 				skin = skin,
 				garment = name,
-				key = `{name}/{index}/{on}{if soft then "/" .. (take.build :: string) else ""}{if take.fitted then "/" .. take.fitted else ""}{if take.slim then "/" .. take.slim else ""}`,
-				color = if part.color then Color3.fromHex(part.color) else take.dyes[part.role] or take.dyes.main or Color3.new(1, 1, 1),
+				key = `{name}/{index}/{on}{if part.near then `/{take.dyes.skin:ToHex()}{take.dyes[part.role]:ToHex()}` else ""}{if soft then "/" .. (take.build :: string) else ""}{if take.fitted then "/" .. take.fitted else ""}{if take.slim then "/" .. take.slim else ""}`,
+				dye = if part.near then take.dyes[part.role] else nil,
+				color = if part.near then Color3.new(1, 1, 1) elseif part.color then Color3.fromHex(part.color) else take.dyes[part.role] or take.dyes.main or Color3.new(1, 1, 1),
 				-- Roblox's Fabric is a chunky knit at a fixed size, far too big for clothes. Plaster is matte
 				-- and plain, so the painted checks and folds show.
 				material = if part.mat == "Fabric" then Enum.Material.Plaster else (Enum.Material :: any)[part.mat],
@@ -494,7 +518,10 @@ function Stock.take(name: string, take: Take, list: { any })
 					if not c then
 						return Shapes.new()
 					end
-					local s = shape(item, c, if soft then build else nil, take.fit, slim)
+					local s = shape(item, c, if soft then build else nil, take.fit, slim, part.near)
+					if part.near then
+						thin(s, take.dyes.skin, take.dyes[part.role])
+					end
 					if slide ~= Vector3.zero then
 						for k, p in s.p do
 							s.p[k] = p + slide

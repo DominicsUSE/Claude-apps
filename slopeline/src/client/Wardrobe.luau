@@ -46,6 +46,7 @@ local function group(pieces: { any }): { any }
 		local g = index[id]
 		if not g then
 			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, chain = p.chain, link = p.link, loose = p.loose, thick = p.thick, roof = p.roof, bag = p.bag, map = p.map, shut = p.shut, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
+			g.dye = p.dye -- what a stand-in for it is coloured, where the mesh has its colours in itself
 			index[id] = g
 			table.insert(out, g)
 		end
@@ -205,6 +206,9 @@ local function plain(d: any, groups: { any }, into: Instance, list: { any })
 			mesh_.Parent = p
 		end
 		table.insert(list, part(g, d.limbs[limb], p, at, into, d.tint))
+		if g.dye and not d.tint then
+			p.Color = g.dye
+		end
 	end
 	local cloth, most = {}, {}
 	local function better(t: any, key: string, room: number, g: any, e: any)
