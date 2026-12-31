@@ -840,7 +840,7 @@ def boxbraids():
                 own = dict(pivot=start, bones=None, thick=.10)
                 line = [start, (s * .245, 5.0, .495), (s * .275, 4.90, .595), (s * .295, 4.80, .655)]
             else:
-                own = dict(pivot=scalp().at(s * 150, -42), bones=None, thick=.10)
+                own = dict(pivot=scalp().at(s * 150, -42), bones=None, thick=.12, loose=.45)
                 line = [(s * .235, 5.39, .11), (s * .30, 5.30, .40), (s * .305, 5.15, .465), (s * .305, 5.03, .50), (s * .298, 4.92, .55), (s * .29, 4.825, .605)]
             # They swing on a line that begins at their roots, or those would come off the head; then it
             # keeps clear of the neck, outside of them, by as much as a slim neck takes them in
@@ -862,7 +862,7 @@ def boxbraids():
 
     def tied(T, way, mid, seed, n=5, size=.050, band=.066, narrow=1.0):
         s = sheaf([T - way * .075, T + way * .03, *mid], size, n, ring * np.interp(np.arange(9), [0, 3], [narrow, 1]), seed)
-        one = hanging("Top", s, [T, *mid], ((0, .985, 1.05),), (1000, 230))
+        one = hanging("Top", s, [T, *mid], ((0, .985, 1.05),), (1000, 230), thick=.07)
         return one + [dict(name="TieBand", role="tie", hair=wrapped(T + way * .015, way, band), budget=(150, 50), pivot=T, opts=dict(color=CLOTH, chain=one[0]["opts"]["chain"], link=1))]
 
     T, way = scalp().at(*TIE, .085), unit(0, .42, 1.0)
