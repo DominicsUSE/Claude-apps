@@ -549,7 +549,7 @@ def clouds(b, t, near):
     """The leaves of a broadleaf at level `near`: every cloud a shell of sprays, fewer and larger further off."""
     rng = np.random.default_rng(t["seed"] + 31 * near)
     heart = t["mid"] - [0, (t["tall"] - t["clear"]) * .35, 0]
-    count, grow = ((t["cards"], .54), (max(t["cards"] // 3, 3), .92), (1, 1.12))[near]
+    count, grow = ((t["cards"], .54), (max(t["cards"] * 2 // 5, 3), .78), (1, 1.12))[near]
     for c, r in zip(t["puffs"], t["sizes"]):
         up = np.clip((c[1] - t["clear"]) / (t["tall"] - t["clear"]), 0, 1)
         out = min(np.hypot(*(c - t["mid"])[[0, 2]]) / t["radius"], 1)
@@ -559,8 +559,9 @@ def clouds(b, t, near):
             y = 1 - (k + .5) / count * 1.5 if count > 1 else .55  # the under side is left mostly open
             a = turn + k * 2.39996
             d = np.array([np.sin(a) * np.sqrt(max(1 - y * y, 0)), y, np.cos(a) * np.sqrt(max(1 - y * y, 0))])
-            at = c + d * r * [1, t["flat"], 1] * (rng.uniform(.5, 1.0) if near == 0 else .5 if near == 1 else 0)
-            way = unit(d + rng.normal(0, .4, 3)) if count > 1 else unit(unit(c - heart) + UP * .5 + rng.normal(0, .3, 3))
+            at = c + d * r * [1, t["flat"], 1] * (rng.uniform(.5, 1.0) if near == 0 else .6 if near == 1 else 0)
+            # Laid like shingles and leaning in a little at the top, so that few are seen on edge
+            way = unit((d + UP * .25 if count > 1 else unit(c - heart) + UP * .5) + rng.normal(0, .3, 3))
             size = r * grow * rng.uniform(.75, 1.2)
             spray(b, at, way, size, rng, t["tint"], c - UP * r * .5)
             # Light on what looks up, dark in under the cloud and in the heart of the tree
@@ -677,7 +678,7 @@ def birch(seed, tall, clear, wide, girth, boughs=32, tint=(1, 1, 1), lean=.02, f
         rg = np.random.default_rng(seed + 11 * level)
         keep = twigs if level == 0 else [x for k, x in enumerate(twigs) if k % (3 if level == 1 else 7) == 0] if level < 3 else []
         for at, way, size, u, t0 in keep:
-            size = size * (1, 1.4, 1.75)[level]
+            size = size * (1, 1.4, 1.75)[level] if way[1] < .8 else size * .85
             q = np.linspace(0, 1, (3, 3, 2)[level])[:, None]
             flat = way * [1, 0, 1]
             climb = way[1]
