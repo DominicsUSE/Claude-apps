@@ -209,7 +209,7 @@ class Combed(Style):
         self.lines, self.wide, self.afar = lines, wide, afar
 
     def mesh(self, near, far, under=None, **kw):
-        a, b = super().mesh(int(near * (.735 if under and self.lines else .93)), int(far * (.99 if under else .88 if self.afar else 1)), fronted(under), **kw)  # a cut adds some
+        a, b = super().mesh(int(near * (.735 if under and self.lines else .93)), int(far * (.99 if under else .87 if self.afar else 1)), fronted(under), **kw)  # a cut adds some
         return [parted(a, self.lines, self.wide), parted(b, self.lines, self.wide) if self.afar and under is None else b]
 
 
@@ -225,7 +225,7 @@ def twinbraids():
     line = LINE.copy()
     line[7:12, 1] = np.maximum(line[7:12, 1], (-11.5, -13.5, -14, -12, -9))
     vol = Parted([(0, 90, .05), (0, 40, .036), (30, 60, .062), (-30, 60, .06), (70, 45, .062), (-70, 45, .06), (90, 15, .045), (-90, 15, .045), (180, 60, .055), (180, 15, .05), (180, -35, .013),
-                  (125, 25, .066), (-125, 25, .064), (125, -10, .055), (-125, -10, .055), (118, -28, .05), (-118, -28, .05), (62, 0, .017), (-62, 0, .017), (69, -12, .010), (-69, -12, .010)], middle, near=.085, wave=.35, soft=.13, line=line, seed=12)
+                  (125, 25, .066), (-125, 25, .064), (125, -10, .055), (-125, -10, .055), (118, -28, .05), (-118, -28, .05), (62, 0, .017), (-62, 0, .017), (69, -12, .010), (-69, -12, .010)], middle, near=.085, deep=np.interp(back, [24, 135, 175, 231], [1, 1, .6, .4]), wave=.35, soft=.13, line=line, seed=12)
 
     def plaited(lid):
         """Hair combed to both sides, and the two plaits. Under a helmet they are woven from behind
@@ -441,7 +441,7 @@ class Plaits:
         """From afar: a three-sided rope that still wavers."""
         put, S, w = self._frame(row)
         rng = np.random.default_rng(row.get("seed", 0))
-        m = max(int(S / (np.median(w) * (7.5 if self.lying else 4.4))), 1 if row.get("free") else 2) + 1
+        m = max(int(S / (np.median(w) * (7.5 if self.lying else 4.6))), 1 if row.get("free") else 2) + 1
         at = np.linspace(0, S, m)
         way = np.where(np.arange(m) % 2, .22, -.22)
         P = np.concatenate([put(at, x + way, np.full(m, z))[0] for x, z in ((-.95, -.2), (0, .9), (.95, -.2))])
@@ -735,7 +735,7 @@ def hanging(name, rows, chain, which, budget, loose=.5, pivot=None, bones=6, thi
     drawn out to; None: it is taken as it is."""
     pivot = np.array(chain[0] if pivot is None else pivot, float)
     chain = links(chain, bones) if bones else [tuple(float(x) for x in p) for p in chain]
-    return [dict(name="Tail" + name, hair=Plaits(rows), budget=budget, pivot=pivot, opts=dict(map="over_strands", chain=chain, loose=loose, thick=thick)),
+    return [dict(name="Tail" + name, hair=Plaits(rows, 3.6), budget=budget, pivot=pivot, opts=dict(map="over_strands", chain=chain, loose=loose, thick=thick)),
             dict(name="Tie" + name, role="tie", hair=ends(rows, which), pivot=pivot, opts=dict(color=GOLD, chain=chain, link=len(chain) - 1, thick=thick))]
 
 
@@ -841,7 +841,7 @@ def boxbraids():
                      [(.060, 5.20, .245), (.066, 5.06, .305), (.070, 4.88, .445), (.070, 4.68, .580)]])
     SIDE = (((.425, 5.40, -.452), (.440, 5.20, -.472), (.434, 4.98, -.50), (.422, 4.76, -.545)), ((.452, 5.42, -.372), (.474, 5.22, -.378), (.480, 5.04, -.388), (.474, 4.88, -.41)))
 
-    def hangs(lines, free, s, seed, long=(.92, 1.0), root=((19, -.034), (22, -.012), (24, .010)), close=False):
+    def hangs(lines, free, s, seed, long=(.92, 1.0), root=((15, -.034), (19, -.006), (24, .014)), close=False):
         """The braid that a row goes on as: from under its last link, off the head and down. close:
         flat along the neck until it is out of the helmet, and in two, the part that moves with the
         head and the one that swings."""
@@ -854,7 +854,7 @@ def boxbraids():
             p = smooth(p + n * (np.minimum(d, np.interp(p[:, 1], [4.84, 5.0, 5.12, 5.22, 5.32], [.50, .25, .128, .072, .040])) - d)[:, None], 60)
         w = r * g.uniform(.94, 1.07) * np.interp(np.linspace(0, 1, 120), np.linspace(0, 1, 9), SLIM)
         if not close:
-            w = w * np.interp(np.arange(120), [0, 15, 30], [.30, .82, 1])  # it begins inside the last link of the row, or its strands stand out there like horns
+            w = w * np.interp(np.arange(120), [0, 5, 14], [.35, .80, 1])  # it begins inside the last link of the row, or its strands stand out there like horns
         one = lambda a, b, m: dict(path=spline(p[a:b], m), r=w[np.linspace(a, min(b, len(p)) - 1, 9).astype(int)], tone=tone, seed=seed)
         tone = g.uniform(.94, 1.06)
         if not close:
@@ -933,5 +933,5 @@ def boxbraids():
     first = [dict(w, path=w["path"][:4] - np.outer([0, 0, .5, 1], scalp().near_gap(w["path"][3:4])[1][0]) * .03, r=w["r"][:4], link=4.4) for w in upper(.85, .006, lambda phi: abs(phi) < 33)]
     hat = dict(hair=Cornrows(rows + first), tails=tails)
     rows, tails = lower("lid", True)
-    lid = dict(hair=Cornrows(rows), tails=tails)
+    lid = dict(hair=Cornrows(rows, 3.4), tails=tails)
     return {"open": bare, "cap": cap, "hat": hat, "lid": lid}
