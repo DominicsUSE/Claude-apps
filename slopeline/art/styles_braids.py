@@ -237,11 +237,11 @@ def twinbraids():
         return locks, tails
 
     # What the comb missed in front of the ears
-    loose = wisps([[(50, 12, .008), (55, 3, .024), (59, -10, .042), (62, -25, .044), (62, -40, .03)], [(-50, 12, .008), (-54, 4, .024), (-58, -8, .040), (-59, -20, .040), (-56, -32, .028)]], 13)
+    loose = wisps([[(49, 13, .008), (53, 4, .018), (59, -9, .024), (62, -22, .022), (62, -33, .010)], [(-49, 13, .008), (-53, 4, .018), (-59, -8, .024), (-62, -18, .020), (-62, -28, .008)]], 13)
 
     def made(lid=False):
         locks, tails = plaited(lid)
-        return dict(hair=Combed(vol, locks + loose, lines=[middle], wide=.0075, afar=True, fill=0), tails=tails)
+        return dict(hair=Combed(vol, locks + loose, lines=[middle], wide=.0075, afar=True, fill=0, trim=True), tails=tails)
     return {"open": made(), "lid": made(True)}
 
 

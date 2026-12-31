@@ -29,10 +29,19 @@ local BAG = { "UpperTorso", V(0, -0.22, 0.5), V(0.62, 0.86, 0.46) }
 -- 1 for a ponytail. roof: under a hat, a point and a normal that it stays below.
 function Strand.new(chain: { Vector3 }, opts: { loose: number?, roof: { Vector3 }?, bag: boolean?, thick: number? }?): any
 	local o = opts or {}
-	local s = { rest = chain, long = {}, p = {}, v = {}, turn = {}, seed = chain[1].X * 7 + chain[1].Y, loose = o.loose or 1, roof = o.roof, bag = o.bag, thick = o.thick or 0.07, fresh = true }
-	for k = 1, #chain - 1 do
+	local s: any = { rest = chain, long = {}, p = {}, v = {}, turn = {}, seed = chain[1].X * 7 + chain[1].Y, loose = o.loose or 1, roof = o.roof, bag = o.bag, thick = o.thick or 0.07, fresh = true }
+	local n = #chain - 1
+	for k = 1, n do
 		s.long[k] = (chain[k + 1] - chain[k]).Magnitude
 		s.turn[k] = CFrame.identity
+	end
+	-- A curtain of hair is as wide as the head. Turned hard at its top by a shoulder, its upper edge would
+	-- come out of the hair it hangs from: it gives way little there and more towards its end
+	if s.loose < 0.5 then
+		s.bend = {}
+		for k = 1, n do
+			s.bend[k] = 0.1 + 0.8 * ((k - 1) / math.max(n - 1, 1)) ^ 0.8
+		end
 	end
 	return s
 end
@@ -112,7 +121,15 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 			end
 			way = to - last
 			if way.Magnitude > 1e-4 then
-				to = last + way.Unit * long[k]
+				way = way.Unit
+				if s.bend then
+					local hang = (turn * (rest[k + 1] - rest[k])).Unit
+					local off = math.acos(math.clamp(way:Dot(hang), -1, 1))
+					if off > s.bend[k] then -- between the two, as far over as it may go
+						way = (hang * math.sin(off - s.bend[k]) + way * math.sin(s.bend[k])).Unit
+					end
+				end
+				to = last + way * long[k]
 			end
 			local pace = (to - was) / h
 			v[k] = if pace.Magnitude > 60 then pace.Unit * 60 else pace

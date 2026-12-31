@@ -8,7 +8,7 @@ import cloth
 import make as mk
 import studio as st
 from human import above_hat
-from hair import CORE, G, guide, polar, press, scalp, spline
+from hair import LINE, CORE, G, guide, polar, press, scalp, spline
 from styles import CAP_GAP, NAPE, links, tucked
 from tress import DEEP, Fit, Style, Volume, combed, lock
 
@@ -151,17 +151,19 @@ class Low(Fit):
         return self.room(p) + self.spring * np.maximum(-.045 - self.rim(p), 0) ** 1.15
 
 
-def opening(at, size, visor, room=0.0, brow=.03, wide=7):
+def opening(at, size, visor, room=0.0, brow=.03, wide=7, ear=0.0, close=.62):
     """Hair shows in the opening of a cap: where it is left standing, and how far it may swell there.
     brow: a fringe keeps this much more of its body as soon as it is clear of the rim. visor: at what
-    angle its ends are, where hair has to lie closer, over so many degrees (wide) to either side."""
+    angle its ends are, where hair has to lie closer (close), over so many degrees (wide) to either side. ear: how much further
+    than the rest hair stands off where it lies over the ears."""
     at, size = np.array(at), np.array(size)
     inside = lambda p, k: np.linalg.norm((p - at) / (size * k), axis=1)
 
     def left(p):
         under, front = np.maximum(-.015 - above_hat(p), 0), np.clip(-p[:, 2] / .15 - 2.3, 0, 1)
         ends = np.clip(2 - np.abs(np.abs(polar(p)[0]) - visor) / wide, 0, 1) * np.clip(4 - under / .06, 0, 1)
-        return .02 + room * np.clip(2 - 2 * inside(p, .6), 0, 1) + brow * np.clip((under - .01) / .04, 0, 1) * front - .62 * under ** 1.15 * ends
+        return .02 + room * np.clip(2 - 2 * inside(p, .6), 0, 1) + brow * np.clip((under - .01) / .04, 0, 1) * front - close * under ** 1.15 * ends \
+            + ear * np.clip(1.7 - np.abs(np.abs(polar(p)[0]) - 92) / 16, 0, 1) * np.clip(under / .09, 0, 1) ** 1.5
     return dict(bare=lambda p: inside(p, 1) < 1, room=left)
 
 BEHIND = opening(CAP_GAP, (.33, .19, .3), 57, .03)
@@ -169,11 +171,15 @@ BEFORE = opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=9)  # a cap worn bac
 
 # ------------------------------------------------------------------ Messy
 
+# Grown over the neck: cut there in a loose line of its own, for ends that hang free of it are thorns
+SHAG = np.r_[LINE[LINE[:, 0] < 108], [(112, -26), (124, -39), (138, -48), (155, -54), (180, -56)]]
+
+
 def messy():
     """Grown out: from a loose part it falls across the brow and over one ear, is pushed back behind the
     other, lies in layers down the back and turns out where it meets the neck."""
     vol = Volume([(0, 90, .09), (0, 70, .09), (0, 40, .055), (50, 50, .065), (-50, 50, .075), (180, 74, .09), (180, 50, .075), (180, 25, .065), (180, 0, .05), (180, -35, .025),
-                  (75, 40, .05), (70, 20, .04), (-70, 30, .05), (95, 20, .045), (-95, 15, .05), (125, 20, .055), (-125, 20, .055), (125, -20, .03), (-125, -20, .035), (62, 5, .018), (-62, 5, .018)], soft=.06, seed=6)
+                  (75, 40, .05), (70, 20, .04), (-70, 30, .05), (95, 20, .045), (-95, 15, .05), (125, 20, .055), (-125, 20, .055), (125, -20, .03), (-125, -20, .035), (62, 5, .018), (-62, 5, .018)], line=SHAG, wave=1.0, soft=.06, seed=6)
     # Underneath: it follows the neck, a few wide strands of unlike length that lean the same way
     neck = [([(108, 24, .05), (113, 2, .06), (118, -18, .05), (124, -31, .04), (132, -39, .03)], .21, .01),
             ([(132, 24, .06), (135, 0, .07), (141, -24, .055), (149, -41, .04), (161, -52, .03)], .27, .03, 4),
@@ -220,7 +226,7 @@ def messy():
             ([(-165, 84, .11), (-16, 68, .15), (-23, 50, .14), (-32, 32, .09), (-43, 14, .058), (-53, -4, .045)], .26, .02, 4),
             ([(-150, 84, .11), (-26, 68, .14), (-37, 48, .12), (-49, 28, .085), (-58, 9, .058), (-65, -15, .045)], .20, .0)]
     p += sheet(brow, 21, .16, .042, 28, .93) + clumps(aside + brow, .046, 25)
-    hair = Fine(vol, p, size=SIZE, fill=.04, knit=.018)
+    hair = Fine(vol, p, size=SIZE, fill=.04, knit=.018, trim=lambda phi, q: .4 * np.clip((124 - np.abs(phi)) / 10, 0, 1))
     return {"open": dict(hair=hair), "cap": dict(hair=Under(hair, Fit(spring=.7, **BEHIND))), "hat": dict(hair=Under(hair, Low(spring=.65, **BEFORE)))}
 
 # ------------------------------------------------------------------ Waves
@@ -345,6 +351,6 @@ def waves():
     # Under a helmet it is gathered low, folded up and pinned, so that nothing hangs out
     flat = Volume([(0, 90, .03), (12, 50, .012), (0, 35, .018), (180, 60, .035), (180, 20, .035), (180, -35, .016), (90, 40, .03), (-90, 40, .03), (110, 0, .024), (-110, 0, .024)], soft=.09, seed=9)
     return {"open": dict(hair=top, tails=lengths(), budget=(4000, 850)),
-            "cap": dict(hair=Under(top, Fit(spring=.65, **BEHIND)), tails=lengths(), budget=(2300, 500)),
-            "hat": dict(hair=Under(top, Low(spring=.9, **BEFORE)), tails=lengths(), budget=(2300, 500)),
-            "lid": dict(hair=Style(flat, gathered(47) + tucked(NAPE + [0, 0, .015], 48), size=SIZE))}
+            "cap": dict(hair=Under(top, Fit(spring=.7, soft=2.2, **opening(CAP_GAP, (.33, .19, .3), 57, .03, ear=.05))), tails=lengths(), budget=(2300, 500)),
+            "hat": dict(hair=Under(top, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, ear=.05, close=.4))), tails=lengths(), budget=(2300, 500)),
+            "lid": dict(hair=Style(flat, gathered(47), size=SIZE, apart=tucked(NAPE + [0, 0, .015], 48)))}

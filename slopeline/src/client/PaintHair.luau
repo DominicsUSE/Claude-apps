@@ -2,31 +2,27 @@
 --!optimize 2
 -- The map of hair strands. It is laid along each lock of a sculpted hairstyle: across the map runs
 -- a hand's width of strands, down it a length of them. The dye shows through; the map only darkens
--- the gaps and lights some strands, so it works for every colour.
+-- what lies between them, so it works for every colour. It has one colour all over and only its
+-- alpha varies: then it averages to the same shade from afar as from close by, at any scale.
 
 return function(blocks: any, RECIPES: any)
 	function RECIPES.over_strands(size, rng, pause)
 		-- Clumps, strands and single hairs, each nearly straight down the map
-		local clump = blocks.noise(size, 12, 2, 2, rng, pause)
-		local strand = blocks.noise(size, 40, 2, 2, rng, pause)
-		local fine = blocks.noise(size, 90, 3, 2, rng, pause)
+		local clump = blocks.noise(size, 5, 1, 2, rng, pause)
+		local strand = blocks.noise(size, 26, 2, 2, rng, pause)
+		local fine = blocks.noise(size, 80, 2, 2, rng, pause)
 		local height = blocks.each(size, pause, function()
 			return 0
 		end)
 		local readf, writef = buffer.readf32, buffer.writef32
 		local color = blocks.each(size, pause, function(at)
-			local h = readf(clump, at) * 0.35 + readf(strand, at) * 0.7 + readf(fine, at) * 1.1
+			local soft, h = readf(clump, at), readf(strand, at) * 0.45 + readf(fine, at) * 0.75
 			writef(height, at, h)
-			local dark = blocks.smooth(0.25, -1.1, h) * 0.34
-			local light = blocks.smooth(0.25, 1.1, h) * 0.1
-			if dark > light then
-				return blocks.pack(0.09, 0.055, 0.035, dark)
-			end
-			return blocks.pack(1, 0.93, 0.84, light)
+			return blocks.pack(0.1, 0.06, 0.04, 0.1 - soft * 0.1 - h * 0.13)
 		end)
 		local rough = blocks.each(size, pause, function(at)
-			return blocks.grey(0.66 - readf(height, at) * 0.14)
+			return blocks.grey(0.6 - readf(clump, at) * 0.1 - readf(height, at) * 0.08)
 		end)
-		return { ColorMap = color, NormalMap = blocks.normals(height, size, 2.2, pause), RoughnessMap = rough }
+		return { ColorMap = color, NormalMap = blocks.normals(height, size, 1.1, pause), RoughnessMap = rough }
 	end
 end

@@ -504,4 +504,4 @@ def sidepart():
     # Out of place: one lock that fell on the brow with a thin one beside it, and one that will not lie down at the crown
     for path, wide in [(((-6, 38, .105), (3, 37, .125), (9, 31, .095), (13, 24, .040), (15, 18, .016)), .05), (((5, 40, .125), (13, 37, .135), (17, 30, .085), (19, 25, .035)), .035), (((-140, 80, .085), (-170, 73, .100), (178, 64, .104), (172, 55, .100)), .045)]:
         p.append(lock(spline(guide(*path)[:, :3], 9), wide, .026, taper=(.4, .9, 1, .9, .7, .32), bed=.2, rib=.1, tone=1.05))
-    return fits(Pressed(reaching(vol, p), p, size=SIZE, fill=0, cut=Parting([(-26, 25), (-27, 33), (-30, 46), (-38, 60), (-58, 72), (-100, 79)])))
+    return fits(Pressed(reaching(vol, p), p, size=SIZE, fill=0, trim=lambda phi, q: .2 * np.clip((56 - np.abs(phi)) / 8, 0, 1), cut=Parting([(-26, 25), (-27, 33), (-30, 46), (-38, 60), (-58, 72), (-100, 79)])))
