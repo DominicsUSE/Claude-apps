@@ -135,8 +135,11 @@ local function pullAll()
 end
 
 -- Starts again with the kinds the preset calls for. Meshes take a moment to make; until
--- all are ready the simple ones stand in.
+-- all are ready the simple ones stand in. A later call takes over from one still at work.
+local restocked = 0
 local function restock()
+	restocked += 1
+	local turn = restocked
 	pullAll()
 	for kind, list in free do
 		for _, p in list do
@@ -151,6 +154,9 @@ local function restock()
 	end
 	local wild = Alps.item("Undergrowth")
 	for kind, m in MESHES do
+		if turn ~= restocked then
+			return
+		end
 		if not meshes[kind] and (alpine or not m.wild) then
 			local piece = if m.wild then wild.variants[m.wild][1][1] else nil
 			local part, offset = Shapes.bake(if piece then Alps.shape(wild, piece) else { p = table.clone(m.shape.p), n = m.shape.n, t = m.shape.t, f = m.shape.f })
@@ -186,7 +192,7 @@ local function restock()
 			skin:Clone().Parent = meshes[kind].part
 		end
 	end
-	if not Gfx.q.meshes or detailed then
+	if not Gfx.q.meshes or turn ~= restocked then
 		return
 	end
 	pullAll()
@@ -499,8 +505,11 @@ function Scatter.load(id: string)
 		for _, model in CollectionService:GetTagged("Grown") do
 			root(model)
 		end
-		if Gfx.q.meshes and not meshes.needles then
-			task.spawn(restock)
+		for kind, m in MESHES do
+			if m.wild and not meshes[kind] and Gfx.q.meshes then
+				task.spawn(restock) -- some may be there, from a visit cut short
+				break
+			end
 		end
 	end
 end
