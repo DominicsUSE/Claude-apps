@@ -400,6 +400,7 @@ def shape():
     _, _, lean = slope_of(nd.gaussian_filter(target, 6))
     rough = ridged(x + fbm(x, z, 500, 5, 2) * 160, z + fbm(x, z, 500, 9, 2) * 160, 760, 21, 5) - .3
     target = target + rough * 330 * smooth(lean / .7) * away + fbm(x, z, 260, 33, 4) * 45 * away
+    target = np.maximum(target, spurs(np.where(fixed, near, -1e4), .4 + fbm(x, z, 180, 19, 2) * .25))
     target[fixed] = near[fixed]
     hard = np.exp(fbm(x, z, 300, 55, 3) * .8)  # some rock gives way sooner
     target = glaciers(target, x, z, False)[0]
@@ -431,6 +432,19 @@ def shape():
     h, ice = glaciers(h, x, z, True)
     print("fine", round(time.time() - t0, 1), flush=True)
     np.savez(os.path.join(WORK, "shape.npz"), fixed=fixed, h=h, near=near, edge=edge, road=road, target=target, area=area, rocky=rocky, n=n, ice=ice)
+
+
+def spurs(rim, fall):
+    """Lets the hills by the road run on behind the last of the road's own land and come down
+    slowly there. Without this their tops stand cut off, as thin teeth against the sky."""
+    known = rim > -9e3
+    calm = nd.gaussian_filter(np.where(known, rim, 0), 1.5) / np.maximum(nd.gaussian_filter(known.astype(float), 1.5), 1e-6)
+    out = np.where(known, calm, -1e4)
+    for t in range(24):
+        drop = fall * STEP * (1 + t / 6)  # round on top, steeper lower down
+        out = np.maximum(out, nd.grey_dilation(out, footprint=[[0, 1, 0], [1, 1, 1], [0, 1, 0]]) - drop)
+        out = np.maximum(out, nd.grey_dilation(out, footprint=[[1, 0, 1], [0, 1, 0], [1, 0, 1]]) - drop * 2 ** .5)
+    return out
 
 
 def glaciers(h, x, z, settle):
@@ -596,7 +610,7 @@ def skin():
     leaf = mix(leaf, rgb("6E7C4E"), smooth((n1 * .7 + n2 * .6 - .15) / .2) * (1 - smooth((high - .7) / .2)) * .6)  # larch
 
     # Snow, as Land.snow has it: gone from sunny slopes first, kept by hollows, shed by steep rock.
-    season = high + n1 * .08 + n2 * .07 + n3 * .05 - sunny * .15 + np.clip(big[0] * .03 + big[1] * .012 + big[2] * .004, -.12, .16)
+    season = high + n1 * .08 + n2 * .07 + n3 * .05 - sunny * .15 + np.clip(big[0] * .03 + big[1] * .012 + big[2] * .004, -.12, .16) * (.35 + .65 * smooth((high - .4) / .2))
     steep = .92 + np.clip(high - .8, 0, 1) * .2 + np.clip(big[0] * .10 + big[1] * .03, -.35, .55) + n3 * .3
     # High up it also lies along the ledges that the weak beds make across a face.
     steep = steep + .5 * smooth((.45 - bed) / .3) * rocky * smooth((high - .6 + n2 * .15) / .15)
@@ -604,7 +618,7 @@ def skin():
     # It lies long in the couloirs, where avalanches have packed it between the ribs, and at their foot.
     packed = smooth((snowy - 2.6 + np.clip(big[1] * .12, -.8, .8)) / .8) * smooth((high - .52 + n2 * .1) / .16) * rocky * (1 - smooth((s - 2.4) / .5))
     cone = smooth((np.log1p(nd.gaussian_filter(e["lies"], 1.5) * 20) - 1.2) / 1.0) * smooth((high - .42) / .14)
-    snow = np.maximum(np.maximum(snow, packed), np.maximum(cone * .9, runs * smooth((high - .2 + n2 * .1) / .12) * (1 - smooth((s - .85) / .3)) * .95))
+    snow = np.maximum(np.maximum(snow, packed), np.maximum(cone * .9, runs * smooth((high - .36 + n2 * .1) / .1) * (1 - smooth((s - .85) / .3)) * .95))
     # Wind strips the crests: rock shows along them, and draws them against the sky.
     crest = smooth((-big[1] - 6) / 9) * smooth((s - .45) / .3) * smooth(.55 + n2 * 1.2)
     snow = np.clip(snow * (1 - crest * .8), 0, 1) * (1 - ice)
@@ -628,6 +642,8 @@ def skin():
     # Far off, air takes most of the contrast away. Some of it is given back.
     far = smooth((finer(np.minimum(nd.gaussian_filter(np.minimum(seen["seen"], 5000), 6), 5000)) - 500) / 2000)
     light = np.clip(light, .3, 1.4) ** (1 + far * .6) * (1 - far * (.06 + .3 * np.maximum(wood, rocky * .8) * (1 - snow)))
+    # The sun is strong: rock and stones have to be darker than they look, or they burn out beside snow.
+    light = light * (1 - .17 * (1 - whole) * (1 - wood))
     save = dict(col=np.clip(col, 0, 1), leaf=np.clip(leaf, 0, 1), light=light, snow=snow, wood=wood)
     np.savez(os.path.join(WORK, "skin.npz"), **{k: v.astype("f4") for k, v in save.items()})
 
