@@ -201,8 +201,9 @@ if process.env.AT then
 	local lead = tonumber(process.env.LEAD or "110") :: number
 	for w in string.gmatch(process.env.AT, "[^,]+") do
 		local s = tonumber(w) :: number
-		for _ = 1, 2 do -- the game may put the rider back: once more then
-			local st, from = Ride.st, math.max(s - lead, course.startS + 5)
+		local there = false
+		for k = 0, 3 do -- a rider who falls is put back to the last checkpoint: once more then, from nearer by
+			local st, from = Ride.st, math.max(s - math.max(lead * (1 - k * 0.3), 110), course.startS + 5)
 			local cf = Track.point(course.main, from, 0)
 			st.path, st.s, st.i, st.pos = course.main, from, (Track.split(course.main, from)), cf.Position
 			st.vel, st.yaw = cf.LookVector * 55, math.atan2(cf.LookVector.X, -cf.LookVector.Z)
@@ -212,9 +213,14 @@ if process.env.AT then
 				if Ride.st.s >= s then break end
 				Mock.run(0.5, 1 / 20)
 			end
-			if math.abs(Ride.st.s - s) < 160 then break end
+			there = math.abs(Ride.st.s - s) < 160
+			if there then break end
 		end
-		dump(`{id}_{level}_{KIND or math.floor(rain * 10)}_s{w}`)
+		if there then
+			dump(`{id}_{level}_{KIND or math.floor(rain * 10)}_s{w}`)
+		else
+			print("NO PICTURE at s=" .. w .. ": the rider stands at s=" .. math.floor(Ride.st.s))
+		end
 	end
 end
 local t0 = 0
