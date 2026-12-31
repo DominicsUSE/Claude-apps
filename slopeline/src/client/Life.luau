@@ -79,7 +79,7 @@ local TRAIN = { { "KettleLoco", 0, 12 }, { "KettleCar", 28.4, 17 }, { "KettleCar
 local PACE, REST = 24, 9 -- studs a second, and seconds it stays out of sight
 local BORE = 16 -- how far one can see into the tunnel at either end
 
-type Line = { points: { Vector3 }, long: { number }, total: number, apart: number, sag: number, kind: string, cars: { any }, mid: Vector3, reach: number, awake: boolean, round: any? }
+type Line = { points: { Vector3 }, long: { number }, total: number, apart: number, sag: number, kind: string, cars: { any }, mid: Vector3, reach: number, awake: boolean, round: any?, used: number? }
 
 local folder: Folder = nil :: any
 local lines: { [Instance]: Line } = {}
@@ -477,9 +477,10 @@ local function run(line: Line, now: number, eye: Vector3)
 			Life.moving += 1
 		end
 	end
-	for k = used + 1, #line.cars do
+	for k = used + 1, line.used or 0 do
 		set(line.cars[k], HIDDEN)
 	end
+	line.used = used
 end
 
 ---------------------------------------------------------------- people at the finish

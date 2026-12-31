@@ -155,6 +155,17 @@ end
 
 -- Under a roof: no rain and wider eyes.
 do
+	-- The Alpine galleries let daylight in at the side, so there the eyes stay as they are: hold the rider in the tunnel.
+	local function run(t)
+		for _ = 1, t * 10 do
+			if id == "Alpine" and not off then
+				local Track, st = a.C.require(G.shared.Track), Ride.st
+				st.path, st.s, st.i, st.pos = st.course.main, 1900, (Track.split(st.course.main, 1900)), Track.point(st.course.main, 1900, 0, 2).Position
+			end
+			Mock.run(0.1, 1 / 30)
+		end
+	end
+	run(3)
 	local e = L.ExposureCompensation
 	local roof = Mock.make("Part", "Roof") roof:AddTag("Wall")
 	Mock.raycast = function(from, dir) return if dir.Y > 30 then { Instance = roof, Position = from, Distance = 1 } else nil end

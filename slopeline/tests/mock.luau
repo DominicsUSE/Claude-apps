@@ -155,6 +155,7 @@ local DEFAULTS = {
 	Attachment = { CFrame = CF.new(), Position = V3.zero }, Bone = { CFrame = CF.new(), Transform = CF.new() },
 	ParticleEmitter = { Enabled = true, Rate = 20 },
 	Trail = { Enabled = true },
+	SurfaceAppearance = { Color = C3.new(1, 1, 1) },
 	PointLight = { Enabled = true },
 	Model = { WorldPivot = CF.new() },
 	Lighting = { ClockTime = 14 }, Players = { RespawnTime = 5, CharacterAutoLoads = true },
@@ -921,9 +922,18 @@ local function proxy(target, overrides)
 	})
 end
 
+-- Two numbers make a ramp in Roblox; the library here reads the first and forgets the other.
+local Ramp = setmetatable({
+	new = function(from, to)
+		if type(to) ~= "number" then return roblox.NumberSequence.new(from) end
+		return roblox.NumberSequence.new({ roblox.NumberSequenceKeypoint.new(0, from), roblox.NumberSequenceKeypoint.new(1, to) })
+	end,
+}, { __index = roblox.NumberSequence })
+
 function Mock.environment(side, player)
 	local env = {}
 	for _, k in { "Vector3", "Vector2", "CFrame", "Color3", "UDim", "UDim2", "Region3", "NumberRange", "NumberSequence", "ColorSequence", "NumberSequenceKeypoint", "ColorSequenceKeypoint", "Rect", "Font", "Enum", "PhysicalProperties" } do env[k] = roblox[k] end
+	env.NumberSequence = Ramp
 	env.CFrame = CFrameLib
 	env.Enum = EnumLib
 	env.Instance = Inst

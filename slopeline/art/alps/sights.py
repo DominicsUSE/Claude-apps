@@ -2038,7 +2038,7 @@ def layby(b, lod, about, s0, s1, out, deep, snow, seed):
     run(lambda x, h, z: P(s0 - z, x, h), 27.2, out - 1.5, -down)
     run(lambda x, h, z: P(s1 + z, x, h), 27.2, out - 1.5, down)
     for d in (s0 - .75, s1 + .75):  # a post ends the wall at the road
-        o = P(np.float64(d), 26.9, 0)
+        o = P(np.float64(d), 28.1, 0)
         b.add(box((2.9, deep + 3.6, 2.9), o + [0, 1.8 - deep / 2, 0], bevel=.2 if lod == 0 else 0), "Rock", tone=rgb("827D73"))
         b.add(box((3.5, .7, 3.5), o + [0, 3.9, 0], bevel=.14 if lod == 0 else 0), "Granite", tone=rgb("97938A"))
         if snow and lod < 2:

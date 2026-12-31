@@ -39,6 +39,7 @@ end
 -- How the wheel dust fades: over the pale alpine road it must stay a haze, not white balls.
 local THICK, THIN = line(0.55, 1), NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(0.4, 0.9), NumberSequenceKeypoint.new(1, 1) })
 local soft = false
+local dusted = 0 -- how far down the course the dust was last coloured
 
 local function emitter(texture: string, props: { [string]: any }): ParticleEmitter
 	local e = Instance.new("ParticleEmitter")
@@ -105,7 +106,10 @@ local function step()
 	dust.Rate = if not ground or speed < 34 then 0 elseif slide then (if alpine then 40 else 70) elseif alpine then 0 else speed * 0.12
 	local powder: Color3 = DUST[st.course.id] or DUST.Alpine
 	-- Snow at the top, plain road dust once the road is dry.
-	dust.Color = ColorSequence.new(if alpine then powder:Lerp(SPRING, math.clamp((st.s - 4500) / 2500, 0, 1)) else powder)
+	if alpine ~= soft or math.abs(st.s - dusted) > 50 then
+		dusted = st.s
+		dust.Color = ColorSequence.new(if alpine then powder:Lerp(SPRING, math.clamp((st.s - 4500) / 2500, 0, 1)) else powder)
+	end
 	if alpine ~= soft then
 		soft = alpine
 		dust.Transparency = if alpine then THIN else THICK

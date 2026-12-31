@@ -437,13 +437,14 @@ function Land.painter(theme: string, top: number, bottom: number): Painter
 			elseif (loose or 0) > 0.36 + grain * 0.3 then
 				return if noise(x / 9, z / 9, 14.2) > 0.18 then SLATE else GROUND
 			elseif steep > 0.7 + grain * 0.3 then
-				return if grain > 0.14 then ROCK elseif grain < -0.2 then GROUND else GRASS
+				return if grain > 0.14 then ROCK else GRASS
 			elseif hollow > 1.1 and steep < 0.45 and high < 0.5 then
 				return MUD
 			end
-			-- Turf: lush where it is damp, thin and dry on the backs, worn through here and there.
-			local turf = Noise.fbm(x / 120, z / 120, 27.3, 2) + math.clamp(hollow * 0.12, -0.2, 0.25) - high * 0.5
-			return if grain > 0.42 then GROUND elseif turf > -0.12 then LEAFY else GRASS
+			-- Turf: lush where it is damp or shaded, pale and dry on the backs and where it faces the sun.
+			local sunny = -(dx * 0.94 + dz * 0.34) / math.sqrt(1 + steep * steep)
+			local turf = Noise.fbm(x / 120, z / 120, 27.3, 2) + math.clamp(hollow * 0.12, -0.2, 0.25) - high * 0.5 - sunny * 0.55
+			return if turf + grain * 0.4 > -0.12 then LEAFY else GRASS
 		end
 	end
 	return function(x, y, z, slope, edge)

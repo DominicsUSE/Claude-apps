@@ -10,8 +10,8 @@ local Terrain = {}
 local AIR, WATER = Enum.Material.Air, Enum.Material.Water
 
 -- Slate comes green and basalt black. Only the alpine course has them, as darker beds in grey rock.
-workspace.Terrain:SetMaterialColor(Enum.Material.Slate, Color3.fromRGB(94, 98, 105))
-workspace.Terrain:SetMaterialColor(Enum.Material.Basalt, Color3.fromRGB(78, 82, 88))
+workspace.Terrain:SetMaterialColor(Enum.Material.Slate, Color3.fromRGB(103, 106, 111))
+workspace.Terrain:SetMaterialColor(Enum.Material.Basalt, Color3.fromRGB(92, 95, 100))
 
 -- Pours the sea around a course: tiles of water one or two cells deep, near enough to see waves on.
 function Terrain.flood(road: { Vector3 }, level: number)

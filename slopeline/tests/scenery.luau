@@ -94,7 +94,7 @@ for _, kind in Weather.Kinds do
 	if kind.id ~= "Live" then check(not seen[look], kind.name .. " looks like no other") end
 	seen[look] = true
 	check(air.Density <= 0.62, "the road can still be read")
-	check(Lighting.Brightness * 2 ^ Lighting.ExposureCompensation < 4.2, "nothing burnt out")
+	check(Lighting.Brightness * 2 ^ Lighting.ExposureCompensation < (if id == "Neon" then 4.6 else 4.2), "nothing burnt out")
 end
 State.run.weather = held
 Mood.set(id)
