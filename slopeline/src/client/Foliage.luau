@@ -235,6 +235,11 @@ local function pieces(tree: Tree, lod: number): { Standing }?
 	end
 	local out = {}
 	local first = tree.model:FindFirstChildWhichIsA("BasePart") :: BasePart
+	-- What casts no shadow as plain parts casts none as a mesh. Cliffs and drifts have no such parts and keep theirs.
+	local casts = first == nil
+	for _, p in tree.model:GetChildren() do
+		casts = casts or p:IsA("BasePart") and p.CastShadow
+	end
 	for k, piece in list do
 		if piece.only == "snow" and tree.snow <= 0 then
 			continue
@@ -261,6 +266,7 @@ local function pieces(tree: Tree, lod: number): { Standing }?
 		local offset = CFrame.new(source.offset * grow)
 		part.CFrame = tree.cf * offset
 		part.Transparency = 1
+		part.CastShadow = casts
 		part.Parent = folder
 		if (piece.flex or 0) > 0 then
 			Wind.add(part, tree.cf, offset, piece.flex, (piece.rate or 1) / math.sqrt(tree.scale))
