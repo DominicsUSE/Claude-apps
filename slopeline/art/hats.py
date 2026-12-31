@@ -832,9 +832,9 @@ def drawn_in(p, way_, least, face):
 def backed_off(ring, way_, least=.010, most=.12):
     """A ring of points moved along `way_` until it is clear of all eight heads, ears and all."""
     ring, way_ = np.array(ring, float), unit(np.broadcast_to(way_, np.shape(ring)))
-    go = np.zeros(len(ring))
+    go, least = np.zeros(len(ring)), np.broadcast_to(least, len(ring))
     for i in range(len(ring)):
-        inside = [t for t in np.arange(0, most, .006) if off_skin(ring[i] + way_[i] * t)[0] < least]
+        inside = [t for t in np.arange(0, most, .006) if off_skin(ring[i] + way_[i] * t)[0] < least[i]]
         go[i] = inside[-1] + .006 if inside else 0
     go = np.maximum(go, np.maximum(np.roll(go, 1), np.roll(go, -1)) * .75)  # an ear is thinner than the ring is fine
     return ring + way_ * go[:, None]
@@ -1112,7 +1112,7 @@ def Aero(faces=(None,)):
     S = skull_block()
 
     def body(q):
-        d = S(q) - .15 + .45 * np.clip(5.62 - q[:, 1], 0, .6) ** 1.5
+        d = S(q) - .154 + .28 * np.clip(5.62 - q[:, 1], 0, .6) ** 1.5  # the lobe of an ear needs room
         tail = (np.linalg.norm((q - [0, 5.735, .02]) / [.42, .37, .60], axis=1) - 1) * .4
         return smin(d, tail, .14)
     husk = Husk(Block(body, (-.8, 4.9, -1.15), (.8, 6.6, .95), .022), (0, 5.72, -.15))
@@ -1135,10 +1135,13 @@ def Aero(faces=(None,)):
     # Foam from the shell to the head, whatever is between them there
     deep = np.maximum(S(hem) - .012, .05)[:, None]
     low = 1 - .7 * np.clip(hem[:, 2:] / .3, 0, 1)  # under the tail it stays within the lip
-    rings = [hem + e * .014 - n * .028, hem + e * .032 * low - n * .055, clear(hem + e * .026 * low - n * (deep * .5 + .03), .022), clear(hem - e * .02 - n * deep, .008, .016), clear(hem - e * .12 - n * (deep + .01), .004)]
-    rings[1:] = [backed_off(q, n) for q in rings[1:]]  # it goes over the ears
-    for i in (3, 2, 1, 0):  # and does not fold over itself where they push it back
-        rings[i] += n * np.maximum(0, ((rings[i + 1] - rings[i]) * n).sum(1) + .004)[:, None]
+    rings = [hem + e * .014 - n * .028, hem + e * .032 * low - n * .055, clear(hem + e * .026 * low - n * (deep * .5 + .03), .022), clear(hem - e * .02 - n * deep, .008, .016), clear(hem - e * .20 - n * (deep + .02), .004, .010)]  # the last lies deep, so that no shell shows past it on a slim head
+    rings[1:] = [backed_off(q, n, np.where(hem[:, 1] < 5.6, .010, .003), .066) for q in rings[1:]]
+    for i in (4, 3, 2, 1):  # where an ear pushes it back it stays inside the shell, and does not fold over itself
+        out = ((rings[i] - hem) * n).sum(1)
+        rings[i] -= n * np.maximum(0, out + .028 + .003 * i)[:, None]
+    for i in (3, 2, 1):
+        rings[i] += n * np.maximum(0, ((rings[i + 1] - rings[i]) * n).sum(1) + .003)[:, None]
     v, f = loft(rings, True)
     v, f = turned_to(v, f, -UP)
     kit.add(v, f, "Head", "second", "Fabric", ALL_OF, 60, tone=np.repeat([.7, 1, .95, .7, .5], len(hem)))
