@@ -15,13 +15,13 @@ local FOAM, ICE, STILL = C(224, 233, 233), C(196, 214, 222), C(70, 86, 78)
 
 -- Down the cliffs: { along, side, how high, how far behind the road's edge from the foot up }.
 -- The water reaches a stone channel at the edge of the road and goes on below it.
-local FROZEN = { { 3556, 1, 60, 4.5, 5.6 }, { 3848, -1, 52, 5, 11.4 } }
-local RUNNING = { { 7716, 1, 116, 5, 16, 34 }, { 8172, -1, 110, 5, 18, 42 } }
+local FROZEN = { { 3500, 1, 46, 6.1, 9.8 }, { 3864, -1, 60, 4.5, 15.2 } }
+local RUNNING = { { 8092, -1, 112, 3.4, 15.7, 44.4 }, { 8236, -1, 92, 6.2, 14.2, 41.6 } }
 -- The fall across the gorge comes down in three steps: { along, out, foot, lip }
-local STEPS = { { 6130, 197.5, 94, 170 }, { 6127, 134.5, 12, 82 }, { 6130, 87.5, -48, 0 } }
--- The brook: { along, side, out }
-local BROOK = { { 6826, -1, 72 }, { 6852, -1, 40 }, { 6888, -1, 31 }, { 6924, -1, 21 }, { 6960, -1, 25 }, { 7000, -1, 17 }, { 7040, -1, 15 }, { 7078, -1, 17 }, { 7101, -1, 7 } }
-local BELOW = { { 7105, 1, 8 }, { 7106, 1, 40 }, { 7104, 1, 75 }, { 7100, 1, 110 } }
+local STEPS = { { 6130, 148.0, 94, 172 }, { 6126, 93.7, 12, 84 }, { 6130, 41.0, -56, 1 } }
+-- The brook, as art/alps/water.py prints it: { along, side, out }
+local BROOK = { { 6848, -1, 114 }, { 6888, -1, 95 }, { 6928, -1, 82 }, { 6968, -1, 73 }, { 7000, -1, 52 }, { 7032, -1, 29 }, { 7064, -1, 13 }, { 7104, -1, 4 } }
+local BELOW = { { 7104, 1, 4 }, { 7136, 1, 15 }, { 7168, 1, 28 }, { 7196, 1, 46 }, { 7224, 1, 71 }, { 7244, 1, 98 }, { 7256, 1, 130 } }
 
 return function(ctx: any)
 	local course, ground = ctx.course, ctx.ground
@@ -80,9 +80,9 @@ return function(ctx: any)
 	local pool = put("GorgePool", 6130, 1, 34, -84, 1)
 	part(pool, V(0.6, 20, 20), CFrame.new(at(6130, 1, 32, -84)) * CFrame.Angles(0, 0, math.pi / 2), STILL, M.Glass, { shape = "Cylinder", shadow = false })
 
-	local tarn = put("Tarn", 6816, -1, 99, 0, 1)
-	part(tarn, V(0.6, 32, 32), CFrame.new(at(6816, -1, 100, -2.3)) * CFrame.Angles(0, 0, math.pi / 2), STILL, M.Glass, { shape = "Cylinder", shadow = false })
-	ctx.claim(at(6816, -1, 99, 0), 30)
+	local tarn = put("Tarn", 6844, -1, 108, 0, 1)
+	part(tarn, V(0.6, 32, 32), CFrame.new(at(6844, -1, 108, -9.5)) * CFrame.Angles(0, 0, math.pi / 2), STILL, M.Glass, { shape = "Cylinder", shadow = false })
+	ctx.claim(at(6848, -1, 114, 0), 30)
 
 	local function brook(m: Model, line: { { number } })
 		local last: Vector3?
@@ -98,6 +98,6 @@ return function(ctx: any)
 			last = p
 		end
 	end
-	brook(put("Brook", 6956, -1, 36, 0, 1), BROOK)
-	brook(put("BrookBelow", 7104, 1, 60, 0, 1), BELOW)
+	brook(put("Brook", 6990, -1, 40, 0, 1), BROOK)
+	brook(put("BrookBelow", 7180, 1, 40, 0, 1), BELOW)
 end

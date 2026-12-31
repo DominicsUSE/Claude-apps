@@ -1,8 +1,6 @@
 """Finds where crags and outcrops belong on the alpine land: where a slope is steep enough, bent the right way and seen
 from the road. Prints the lines for AlpineRock.luau: { s, x, z, turn, tilt, size, variant }."""
-import sys
 import numpy as np
-from scipy.ndimage import gaussian_filter
 import geology as g
 import land
 
@@ -31,29 +29,33 @@ def lean(X, Z, r):
     return np.arctan2(k[:, 0], k[:, 1]), np.degrees(np.arctan(steep)), off, k[:, 2]
 
 
-def seen(X, Y, Z, reach=420):
-    """How large a spot looks from the road at best, riding downhill, and from where."""
+def seen(X, Y, Z, turn, reach=420):
+    """How large a spot looks from the road at best, riding downhill, and from where. Rock is worth nothing from behind,
+    where it is only a slab of snow or turf: a slope that falls away from the road beside it does not count."""
     s = np.arange(20, land.MAIN[-1, 1] * 4 - 20, 24.0)
     eye, ahead = land.point(s, 0, 8), land.point(s + 40) - land.point(s)
     ahead[:, 1] = 0
     ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
-    best, where, nearest = np.zeros(len(X)), np.zeros(len(X)), np.full(len(X), 1e9)
+    best, where, nearest, back = np.zeros(len(X)), np.zeros(len(X)), np.full(len(X), 1e9), np.zeros(len(X), bool)
+    up = np.stack([np.sin(turn), np.cos(turn)], 1)
     P = np.stack([X, Y, Z], 1)
     t = np.linspace(.04, .97, 40)
     for k in range(len(s)):
         d = P - eye[k]
         far = np.linalg.norm(d, axis=1)
         on = np.flatnonzero(far < reach)
-        at = far[on] < nearest[on]
-        nearest[on[at]], where[on[at]] = far[on[at]], s[k]
+        flat = np.linalg.norm(d[on][:, [0, 2]], axis=1)
+        faces = (d[on][:, [0, 2]] * up[on]).sum(1) / flat
+        at = flat < nearest[on]
+        nearest[on[at]], where[on[at]], back[on[at]] = flat[at], s[k], faces[at] < .1
         front = (d[on][:, [0, 2]] @ ahead[k][[0, 2]]) / far[on]
-        on = on[(front > .35) & (1 / far[on] > best[on])]
+        on = on[(front > .35) & (faces > .1) & (1 / far[on] > best[on])]
         if len(on) == 0:
             continue
         ray = eye[k] + d[on][:, None] * t[:, None]
         clear = (np.nan_to_num(land.ground(ray[..., 0], ray[..., 2]), nan=-1e4) < ray[..., 1]).all(1)
         best[on[clear]] = 1 / far[on[clear]]
-    return best, where
+    return best * ~(back & (nearest < 260)), where
 
 
 def choose(rows, apart, limit, tall=None):
@@ -81,6 +83,13 @@ def clear(x, z, turn, wide, front, back):
     return land.edge(x + a * np.cos(turn) + b * np.sin(turn), z - a * np.sin(turn) + b * np.cos(turn)).min()
 
 
+def falls(x, y, z, turn, steep, wide, back, most):
+    """Whether the land falls away behind a piece or past its ends, or is no longer built there: its hidden side would show."""
+    a, b = np.meshgrid(np.array([-.95, -.5, 0, .5, .95]) * wide, np.array([.25, .6, 1]) * back)
+    at = x + a * np.cos(turn) + b * np.sin(turn), z - a * np.sin(turn) + b * np.cos(turn)
+    return (land.ground(*at) < y + b * np.tan(np.radians(steep)) - most).any() or land.edge(*at).max() > 226
+
+
 def spots(shape, slope, base, sizes, off, variants, avoid=(), step=12.0):
     """shape: half as wide, how far it comes out downhill and goes in uphill, and how high it stands above its middle."""
     wide, front, back, tall = shape
@@ -88,12 +97,13 @@ def spots(shape, slope, base, sizes, off, variants, avoid=(), step=12.0):
     turn, steep, bent, y = lean(X, Z, wide * .7)
     ok = (steep > slope[0]) & (steep < slope[1]) & (bent < off * wide * .7) & (land.edge(X, Z) > 10)
     X, Z, turn, steep, bent, y = [a[ok] for a in (X, Z, turn, steep, bent, y)]
-    big, where = seen(X, y + wide * .2, Z)
+    big, where = seen(X, y + wide * .2, Z, turn)
     rows = []
     for k in np.flatnonzero((big > 0) & (where > 420)):
-        rough = [float(g.hashed(np.array(int(X[k])), np.array(int(Z[k])), seed=n)) for n in (4, 6)]
+        rough = [float(g.hashed(np.array([int(X[k])]), np.array([int(Z[k])]), seed=n)[0]) for n in (4, 6)]
         size = np.interp(1 / big[k], [40, 260], sizes) * (.86 + .3 * rough[0])
-        while size > sizes[0] * .8 and clear(X[k], Z[k], turn[k], wide * size, front * size, back * size) < 9:
+        while size > sizes[0] * .8 and (clear(X[k], Z[k], turn[k], wide * size, front * size, back * size) < 9 or
+                                        falls(X[k], y[k], Z[k], turn[k], np.clip(steep[k], base - 11, base + 11), wide * size, back * size, max(.2 * tall, 4.5) * size)):
             size *= .85
         if size < sizes[0] * .8 or any((X[k] - a) ** 2 + (Z[k] - b) ** 2 < r * r for a, b, r in avoid):
             continue
@@ -104,7 +114,7 @@ def spots(shape, slope, base, sizes, off, variants, avoid=(), step=12.0):
             continue
         # And its foot must stand on something, not over the edge of a cut.
         down = 1.1 * front * size
-        if (land.ground(X[k] + a * np.cos(turn[k]) - down * np.sin(turn[k]), Z[k] - a * np.sin(turn[k]) - down * np.cos(turn[k])) < y[k] - down * np.tan(np.radians(base)) - 9 * size).any():
+        if (land.ground(X[k] + a * np.cos(turn[k]) - down * np.sin(turn[k]), Z[k] - a * np.sin(turn[k]) - down * np.cos(turn[k])) < y[k] - down * np.tan(np.radians(np.clip(steep[k], base - 11, base + 11))) - 5 * size).any():
             continue
         # Below the road it must not stand up into the view over the valley.
         if y[k] < land.point(where[k])[1] - 2 and y[k] + tall * size > land.point(where[k])[1] + 1 and land.edge(X[k], Z[k]) < 90:
@@ -127,8 +137,9 @@ def show(name, rows):
 
 
 # Where faces made for one place stand: along the road, side, and how far out.
-FITTED = [(3292, 3600, 1, (20, 50, 80)), (3632, 4056, -1, (20, 50, 80)), (3296, 3596, -1, (110, 145, 180)), (4316, 4496, 1, (30, 60, 90)),
-          (4496, 5072, 1, (85, 115)), (7604, 7944, 1, (20, 50, 80)), (7600, 7960, -1, (130, 160, 190)), (7988, 8404, -1, (20, 50, 80)), (6050, 6214, 1, (60, 100, 140, 180, 220))]
+FITTED = [(3292, 3600, 1, (20, 50, 80)), (3632, 4056, -1, (20, 50, 80)), (3576, 3880, -1, (110, 150, 190)), (3296, 3596, -1, (110, 145, 180)), (4316, 4496, 1, (30, 60, 90)),
+          (4496, 5072, 1, (85, 115)), (7604, 7944, 1, (20, 50, 80)), (7600, 7960, -1, (130, 160, 190)), (7988, 8404, -1, (20, 50, 80)), (5820, 6040, 1, (90, 130, 170, 210)),
+          (6050, 6214, 1, (60, 100, 140, 180, 220))]
 
 
 def taken():
@@ -142,7 +153,7 @@ def taken():
 
 
 def crags():
-    return choose(spots((52, 26, 34, 48), (48, 72), 58, (.62, 1.5), .55, range(1, 5), taken()), 74, 90)
+    return choose(spots((52, 26, 34, 48), (48, 72), 58, (.62, 1.5), .55, range(1, 7), taken()), 74, 90)
 
 
 def outcrops(big):
