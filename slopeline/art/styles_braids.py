@@ -841,12 +841,13 @@ def boxbraids():
                      [(.060, 5.20, .245), (.066, 5.06, .305), (.070, 4.88, .445), (.070, 4.68, .580)]])
     SIDE = (((.425, 5.40, -.452), (.440, 5.20, -.472), (.434, 4.98, -.50), (.422, 4.76, -.545)), ((.452, 5.42, -.372), (.474, 5.22, -.378), (.480, 5.04, -.388), (.474, 4.88, -.41)))
 
-    def hangs(lines, free, s, seed, long=(.92, 1.0), root=((15, -.034), (19, -.006), (24, .014)), close=False):
+    def hangs(lines, free, s, seed, long=(.92, 1.0), under=None, close=False):
         """The braid that a row goes on as: from under its last link, off the head and down. close:
         flat along the neck until it is out of the helmet, and in two, the part that moves with the
         head and the one that swings."""
         g = np.random.default_rng(seed + 7)
-        root = [scalp().at(*lines[1][m], h) for m, h in root]
+        a = 15 if under is None else int(np.clip(np.argmax(above_hat(np.array([scalp().at(*q) for q in lines[1]])) < -.045), 15, 19))  # below the edge of a hat
+        root = [scalp().at(*lines[1][m], h) for m, h in ((a, -.034 if under is None else -.020), ((a + 23) // 2, -.006 if under is None else .008), (24, .014))]
         p = spline([*root, *(np.array(free) * [s, 1, 1] + np.outer([0, 0, .06, .10], [0, 0, close]))], 120)
         p = p[:int(120 * g.uniform(*long))]
         if close:
@@ -854,7 +855,7 @@ def boxbraids():
             p = smooth(p + n * (np.minimum(d, np.interp(p[:, 1], [4.84, 5.0, 5.12, 5.22, 5.32], [.50, .25, .128, .072, .040])) - d)[:, None], 60)
         w = r * g.uniform(.94, 1.07) * np.interp(np.linspace(0, 1, 120), np.linspace(0, 1, 9), SLIM)
         if not close:
-            w = w * np.interp(np.arange(120), [0, 5, 14], [.35, .80, 1])  # it begins inside the last link of the row, or its strands stand out there like horns
+            w = w * np.interp(np.arange(120) * 9 / (24 - a), [0, 5, 14], [.35 if under is None else .10, .80, 1])  # it begins inside the last link of the row, or its strands stand out there like horns
         one = lambda a, b, m: dict(path=spline(p[a:b], m), r=w[np.linspace(a, min(b, len(p)) - 1, 9).astype(int)], tone=tone, seed=seed)
         tone = g.uniform(.94, 1.06)
         if not close:
@@ -873,14 +874,14 @@ def boxbraids():
             if not helmet:
                 two = [temple(s, k) for k in (0, 1)]
                 rows += [scalped(l, seed + k, under) for k, l in enumerate(two)]
-                hang = [hangs(l, SIDE[k], s, seed + k) for k, l in enumerate(two)]
+                hang = [hangs(l, SIDE[k], s, seed + k, under=under) for k, l in enumerate(two)]
                 tails += hanging(name, hang, [(s * .43, 5.52, -.42), (s * .50, 5.36, -.42), (s * .52, 5.20, -.43), (s * .51, 5.04, -.45), (s * .49, 4.90, -.48), (s * .47, 4.74, -.54)], ((0, .98, 1.0),) if s > 0 else ((1, .98, 1.0),), (260, 60), pivot=scalp().at(s * 66, -8))
             back = [flow(s, k, helmet) for k in range(BACK)]
             rows += [scalped(l, seed + 5 + k, under) for k, l in enumerate(back)]
             foot = [abs(scalp().at(*l[1][-1])[0]) + .015 for l in back]
             which = ((1, .98, 1.0), (5, .98, 1.0)) if s > 0 else ((3, .98, 1.05),)
             long = ((.76, .85), (.92, .94)) if helmet else ((.70, .80), (.87, .90))  # short enough to stay off the shirt
-            hang = [hangs(l, [[np.interp(-foot[k], -FALL[:, 1, 0], FALL[:, i, j]) for j in range(3)] for i in range(4)], s, seed + 5 + k, long[any(k == w[0] for w in which)], close=helmet) for k, l in enumerate(back)]
+            hang = [hangs(l, [[np.interp(-foot[k], -FALL[:, 1, 0], FALL[:, i, j]) for j in range(3)] for i in range(4)], s, seed + 5 + k, long[any(k == w[0] for w in which)], under=under, close=helmet) for k, l in enumerate(back)]
             if helmet:
                 rows += [h[0] for h in hang]
                 hang = [h[1] for h in hang]
