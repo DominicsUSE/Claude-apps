@@ -13,6 +13,7 @@ local Net = require(Shared.Net)
 local Rules = require(Shared.Rules)
 local Track = require(Shared.Track)
 local Tricks = require(Shared.Tricks)
+local CourseWorld = require(script.Parent.CourseWorld)
 local Profiles = require(script.Parent.Profiles)
 local Riders = require(script.Parent.Riders)
 local Times = require(script.Parent.Times)
@@ -196,6 +197,7 @@ local function begin(session: Session)
 			best = if profile then profile.data.best[session.course.id] else nil,
 			bestSplits = if profile then profile.data.splits[session.course.id] else nil,
 		})
+		CourseWorld.visit(player, session.course.id)
 		task.spawn(function()
 			-- A dropped streaming request only means scenery arrives a moment late.
 			pcall(function()

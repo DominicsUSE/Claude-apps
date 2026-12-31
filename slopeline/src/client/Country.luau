@@ -82,11 +82,20 @@ local function stage(name: string)
 	folder:SetAttribute("Stage", name)
 end
 
-local since = 0
+-- Several threads draw side by side; together they get one slice of each frame.
+local frame, opened, since = 0, -1, 0
+RunService.Heartbeat:Connect(function()
+	frame += 1
+end)
 local function breathe()
-	if os.clock() - since > (if State.scene == "ride" then 0.002 else 0.006) then
+	while true do
+		if opened ~= frame then
+			opened, since = frame, os.clock()
+		end
+		if os.clock() - since < (if State.scene == "ride" then 0.002 else 0.006) then
+			return
+		end
 		task.wait()
-		since = os.clock()
 	end
 end
 
@@ -311,9 +320,9 @@ local function tile(set: Set, ox: number, oz: number, size: number, step: number
 	return s
 end
 
--- Makes a square and hands each part of it to `take`, with the skin it wears. False when there was
--- no room for it.
-local function lay(set: Set, x: number, z: number, size: number, step: number, inked: boolean, take: (BasePart, number) -> ()): boolean
+-- Makes a square and hands each part of it to `take`, with the skin it wears. What there was no
+-- room for is added to `missed`.
+local function lay(set: Set, x: number, z: number, size: number, step: number, inked: boolean, take: (BasePart, number) -> (), missed: { any })
 	local shape = tile(set, x, z, size, step, inked)
 	local low, high = math.huge, -math.huge
 	for _, p in shape.p do
@@ -321,15 +330,16 @@ local function lay(set: Set, x: number, z: number, size: number, step: number, i
 	end
 	if high - low > 2000 and size > 128 then
 		-- A mesh may be 2048 studs tall at most, so the sheerest squares go in four.
-		local half, all = size / 2, true
+		local half = size / 2
 		for k = 0, 3 do
-			all = lay(set, x + k % 2 * half, z + k // 2 * half, half, step, inked, take) and all
+			lay(set, x + k % 2 * half, z + k // 2 * half, half, step, inked, take, missed)
 		end
-		return all
+		return
 	end
 	local part, offset = Shapes.bake(shape, nil, inked)
 	if not part then
-		return false
+		table.insert(missed, { x, z, size, step })
+		return
 	end
 	part.Name = "Land"
 	part.Material = M.SmoothPlastic
@@ -337,19 +347,25 @@ local function lay(set: Set, x: number, z: number, size: number, step: number, i
 	part.CastShadow, part.DoubleSided = false, false
 	part.CFrame = set.at * CFrame.new(offset)
 	take(part, skinned(z, size))
-	return true
 end
 
 local painted: { any } = {} -- each skin as it is done; false when there was no room for it
 
 -- Shows as much of a block as is ready. Where something stands in for it, that goes all at once.
 local function settle(block: Block)
-	local whole = block.left == 0
+	local whole, worn = block.left == 0, true
 	for _, which in block.wears do
 		whole = whole and painted[which] ~= nil
+		worn = worn and painted[which]
 	end
 	if block.stand and not whole then
 		return
+	elseif block.stand and not worn then -- its colours are a better sight than finer land in grey
+		for _, part in block.parts do
+			part:Destroy()
+		end
+		table.clear(block.parts)
+		table.clear(block.wears)
 	end
 	for k, part in block.parts do
 		local skin = painted[block.wears[k]]
@@ -362,7 +378,7 @@ local function settle(block: Block)
 			part.Parent = block.set.folder
 		end
 	end
-	if block.stand then
+	if block.stand and worn then
 		block.stand:Destroy()
 		block.stand = nil
 	end
@@ -389,12 +405,10 @@ local function work()
 		table.insert(begun, block)
 		local again = {}
 		for _, t in block.squares do
-			if not lay(block.set, t[1], t[2], t[3], t[4], false, function(part, which)
+			lay(block.set, t[1], t[2], t[3], t[4], false, function(part, which)
 				table.insert(block.parts, part)
 				table.insert(block.wears, which)
-			end) then
-				table.insert(again, t)
-			end
+			end, again)
 		end
 		block.squares, block.left = again, #again
 		if #again > 0 then
@@ -412,6 +426,7 @@ local function plan(set: Set, from: number, first: (number, number) -> number)
 		for z = from, Z0 + NZ * G - 1, BLOCK do
 			table.insert(set.blocks, { set = set, x = x, z = z, squares = {}, first = first(x + TILE, z + TILE), left = 0, parts = {}, wears = {} })
 		end
+		breathe()
 	end
 	table.sort(set.blocks, function(a, b)
 		return a.first < b.first
@@ -422,6 +437,7 @@ end
 -- Cuts them into squares. `detail` says how fine the square of 1024 studs at a place is to be.
 local function divide(set: Set, detail: (number, number) -> number)
 	for _, block in set.blocks do
+		breathe()
 		local least = math.huge
 		for k = 0, 3 do
 			local x, z = block.x + k % 2 * TILE, block.z + k // 2 * TILE
@@ -530,16 +546,22 @@ end
 -- painted and the finer squares are made. False if there can be no meshes.
 local function outline(): boolean
 	local next, busy = 0, 3
+	local function sketch()
+		while next < #summit.blocks and not Shapes.failed do
+			next += 1
+			local block = summit.blocks[next]
+			local out, behind = seen(block.x, block.z, BLOCK)
+			lay(summit, block.x, block.z, BLOCK, if out < 3000 and not behind then 64 else 128, true, function(part)
+				part.Parent = block.stand or summit.folder -- one that is too tall comes in several
+				block.stand = block.stand or part
+			end, {}) -- the finer squares close what is missed here
+		end
+	end
 	for _ = 1, busy do
 		task.spawn(function()
-			while next < #summit.blocks and not Shapes.failed do
-				next += 1
-				local block = summit.blocks[next]
-				local out, behind = seen(block.x, block.z, BLOCK)
-				lay(summit, block.x, block.z, BLOCK, if out < 3000 and not behind then 64 else 128, true, function(part)
-					part.Parent = block.stand or summit.folder -- one that is too tall comes in several
-					block.stand = block.stand or part
-				end)
+			local ok, err = pcall(sketch)
+			if not ok then
+				warn("Slopeline country: " .. tostring(err))
 			end
 			busy -= 1
 		end)
@@ -897,6 +919,7 @@ end
 local function build()
 	stage("unpacking")
 	Realm.load()
+	task.wait() -- that was enough for one frame
 	summit.rise = function()
 		return function(x: number, z: number): number
 			local lake, y = Realm.lake(x, z), Realm.height(x, z)

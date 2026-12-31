@@ -24,6 +24,20 @@ local buildSupports, buildZones = Structures.buildSupports, Structures.buildZone
 
 local CourseWorld = {}
 
+-- What of the pass is to be seen from far off is always loaded, but only for those who are riding
+-- there. The summit looks out over the same land, laid anew, where all this would hang in the air.
+local sights: { Model } = {}
+
+function CourseWorld.visit(player: Player, id: string?)
+	for _, m in sights do
+		if id == "Alpine" then
+			m:AddPersistentPlayer(player)
+		else
+			m:RemovePersistentPlayer(player)
+		end
+	end
+end
+
 CourseWorld.home = Common.home
 CourseWorld.truss = Arena.truss
 CourseWorld.cableway = Landmarks.cableway
@@ -96,6 +110,14 @@ function CourseWorld.build(course: any, parent: Instance)
 	} do
 		job()
 		task.wait()
+	end
+	if course.def.theme == "Alpine" then
+		for _, m in folder:GetDescendants() do
+			if m:IsA("Model") and m.ModelStreamingMode == Enum.ModelStreamingMode.Persistent then
+				m.ModelStreamingMode = Enum.ModelStreamingMode.PersistentPerPlayer
+				table.insert(sights, m)
+			end
+		end
 	end
 	return folder, roadside
 end

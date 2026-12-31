@@ -64,6 +64,9 @@ local world = game:GetService("Workspace")
 world.StreamingEnabled = true
 world.StreamingMinRadius = 512
 world.StreamingTargetRadius = 1536
+-- What a rider has left behind goes. The summit looks out over the very land the pass stands on,
+-- drawn anew for the view, and the real ground of a finished run would stand in the middle of it.
+world.StreamOutBehavior = Enum.StreamOutBehavior.Opportunistic
 -- Riders follow the course by calculation, so a late chunk of scenery must not freeze them.
 world.StreamingIntegrityMode = Enum.StreamingIntegrityMode.Disabled
 world.FallenPartsDestroyHeight = -2000

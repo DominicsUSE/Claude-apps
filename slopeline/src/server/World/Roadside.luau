@@ -83,7 +83,8 @@ local function roadside(course: any, look: Look, bucket: Instance, ground: any, 
 					local out = (at - Track.point(course.main, s).Position) * V(1, 0, 1)
 					local to = at + out.Unit * (free - edge + (edge - 8) * 0.5)
 					local h, clear = ground(to.X, to.Z)
-					if clear > edge then -- not towards the shortcut
+					local lies = math.max(math.abs(ground(to.X + 5, to.Z) - h), math.abs(ground(to.X, to.Z + 5) - h)) <= 7
+					if clear > edge and lies then -- not towards the shortcut, nor into a cut face
 						at = V(to.X, h, to.Z)
 					end
 				end

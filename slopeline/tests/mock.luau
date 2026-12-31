@@ -452,6 +452,14 @@ function Methods.GetPlayerFromCharacter(self, ch) for _, p in Methods.GetPlayers
 function Methods.GetUserThumbnailAsync() return "rbxasset://textures/ui/GuiImagePlaceholder.png", true end
 function Methods.Kick(self, m) table.insert(Mock.warnings, "KICK " .. tostring(m)) end
 function Methods.RequestStreamAroundAsync() mtask.wait(0.1) end
+-- Whom a model is always loaded for. Roblox refuses it for any other way of streaming.
+function Methods.AddPersistentPlayer(self, p)
+	assert(self.ModelStreamingMode == roblox.Enum.ModelStreamingMode.PersistentPerPlayer, "AddPersistentPlayer: not PersistentPerPlayer")
+	raw[self].riders = raw[self].riders or {}
+	raw[self].riders[p] = true
+end
+function Methods.RemovePersistentPlayer(self, p) if raw[self].riders then raw[self].riders[p] = nil end end
+function Methods.GetPersistentPlayers(self) local out = {} for p in raw[self].riders or {} do table.insert(out, p) end return out end
 function Methods.LoadCharacter(self) Mock.spawnCharacter(self) end
 Methods.LoadCharacterAsync = Methods.LoadCharacter
 function Methods.ChangeState() end

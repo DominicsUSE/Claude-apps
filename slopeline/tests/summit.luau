@@ -50,11 +50,57 @@ local function land()
 	return list
 end
 
+-- Notes in `top` how high a triangle lies over each place of a grid round the village.
+local CELL, NEAR = 12, 520
+local V3, CF, mid = C.env.Vector3, C.env.CFrame, nil
+local function lay(top, a, b, c)
+	local x0, x1, z0, z1 = math.min(a.X, b.X, c.X), math.max(a.X, b.X, c.X), math.min(a.Z, b.Z, c.Z), math.max(a.Z, b.Z, c.Z)
+	x0, x1, z0, z1 = math.max(x0, mid.X - NEAR), math.min(x1, mid.X + NEAR), math.max(z0, mid.Z - NEAR), math.min(z1, mid.Z + NEAR)
+	local area = (b.X - a.X) * (c.Z - a.Z) - (c.X - a.X) * (b.Z - a.Z)
+	if math.abs(area) < 0.01 then return end -- the hem hangs straight down
+	for i = math.ceil(x0 / CELL), math.floor(x1 / CELL) do
+		for j = math.ceil(z0 / CELL), math.floor(z1 / CELL) do
+			local x, z = i * CELL, j * CELL
+			local u = ((b.X - x) * (c.Z - z) - (c.X - x) * (b.Z - z)) / area
+			local v = ((c.X - x) * (a.Z - z) - (a.X - x) * (c.Z - z)) / area
+			if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6 then
+				local key = i * 65536 + j
+				top[key] = math.max(top[key] or -math.huge, a.Y * u + b.Y * v + c.Y * (1 - u - v))
+			end
+		end
+	end
+end
+
 if bare then
 	run(function() return stage() == "wedges" end, 30)
-	local n, high = 0, -math.huge
-	for _, p in land() do n += 1 high = math.max(high, p.Position.Y) end
+	mid = Places.Hub
+	local n, top = 0, {}
+	for _, p in land() do
+		n += 1
+		local h = p.Size / 2
+		for _, x in { -h.X, h.X } do
+			lay(top, (p.CFrame * CF.new(x, -h.Y, -h.Z)).Position, (p.CFrame * CF.new(x, -h.Y, h.Z)).Position, (p.CFrame * CF.new(x, h.Y, h.Z)).Position)
+		end
+	end
 	check(stage() == "wedges" and n > 300 and n < 2500, `{n} wedges stand in for the land when meshes are not allowed`)
+	local S = Mock.environment("server")
+	local seen, over, least = 0, 0, math.huge
+	Mock.spawn(function()
+		S.require(shared.Realm).load()
+		local Hub = S.require(server.Hub)
+		for key, y in top do
+			local x, z = key // 65536 * CELL, key % 65536 * CELL
+			if z > mid.Z + NEAR then x, z = x + CELL, z - 65536 * CELL end
+			if (V3.new(x, 0, z) - V3.new(mid.X, 0, mid.Z)).Magnitude < 325 then
+				local room = (Hub.ground(x, z)) - y
+				seen += 1
+				least = math.min(least, room)
+				if room < 0.5 then over += 1 end
+			end
+		end
+	end)
+	run(function() return seen > 0 end, 30)
+	check(seen > 2000 and over == 0, string.format("they stay under the village's ground (%d of %d places too high, nearest %.1f studs)", over, seen, least))
 	for _, e in Mock.errors do check(false, e) end
 	print(if fails == 0 then "ALL PASS" else fails .. " FAILED")
 	process.exit(if fails == 0 then 0 else 1)
@@ -77,7 +123,6 @@ if level > 1 then
 end
 
 -- What a camera has to draw: every part whose box is not wholly outside the picture.
-local V3, CF = C.env.Vector3, C.env.CFrame
 local function cost(name, cam, fov)
 	local ty = math.tan(math.rad(fov) / 2)
 	local tx = ty * 16 / 9
@@ -109,7 +154,7 @@ local function cost(name, cam, fov)
 	for kind, n in by do table.insert(parts, `{kind} {n[1]}/{n[2]}`) end
 	check(draws <= (if level <= 2 then 70 else 110) and faces <= (if level <= 2 then 110000 else 220000), `{name}: {draws} draws, {faces} triangles ({table.concat(parts, ", ")})`)
 end
-local mid = Places.Hub
+mid = Places.Hub
 local s = Places.Showroom
 local eye = (s * CF.new(0, 3.85, -13.6)).Position
 cost("the menu", CF.lookAt(eye, (s * CF.new(0, 3.15, 0)).Position), 34)
@@ -125,28 +170,13 @@ Mock.spawn(function()
 	local Realm = S.require(shared.Realm)
 	Realm.load()
 	local Hub = S.require(server.Hub)
-	local CELL = 12
 	local top = {}
 	for _, p in land() do
 		local d = Mock.contentData(raw[p].props._mesh)
 		if (p.Position - mid).Magnitude - p.Size.Magnitude / 2 > 600 then continue end
 		for _, f in d.f do
 			local a, b, c = (p.CFrame * CF.new(d.v[f[1]])).Position, (p.CFrame * CF.new(d.v[f[2]])).Position, (p.CFrame * CF.new(d.v[f[3]])).Position
-			local x0, x1, z0, z1 = math.min(a.X, b.X, c.X), math.max(a.X, b.X, c.X), math.min(a.Z, b.Z, c.Z), math.max(a.Z, b.Z, c.Z)
-			if math.max(math.abs(x0 - mid.X), math.abs(z0 - mid.Z)) > 520 then continue end
-			local area = (b.X - a.X) * (c.Z - a.Z) - (c.X - a.X) * (b.Z - a.Z)
-			if math.abs(area) < 0.01 then continue end -- the hem hangs straight down
-			for i = math.ceil(x0 / CELL), math.floor(x1 / CELL) do
-				for j = math.ceil(z0 / CELL), math.floor(z1 / CELL) do
-					local x, z = i * CELL, j * CELL
-					local u = ((b.X - x) * (c.Z - z) - (c.X - x) * (b.Z - z)) / area
-					local v = ((c.X - x) * (a.Z - z) - (a.X - x) * (c.Z - z)) / area
-					if u >= -1e-6 and v >= -1e-6 and u + v <= 1 + 1e-6 then
-						local key = i * 65536 + j
-						top[key] = math.max(top[key] or -math.huge, a.Y * u + b.Y * v + c.Y * (1 - u - v))
-					end
-				end
-			end
+			lay(top, a, b, c)
 		end
 	end
 	for i = math.ceil((mid.X - 440) / CELL), math.floor((mid.X + 440) / CELL) do
