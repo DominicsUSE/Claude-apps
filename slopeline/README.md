@@ -75,6 +75,7 @@ prices and speeds are in `Catalog.luau` and `Config.luau`. Rebuild with
 These run in a stand-in for the Roblox engine, not in Studio. Put `PLACE=SLOPELINE.rbxl` in front to
 play the scripts inside the built place instead of those in `src/`; do that before handing a build out.
 
+- `lune run tests/place.luau`: the built place holds the scripts that are in `src/` now.
 - `lune run tests/ride.luau`: a bot rides every course and shortcut.
 - `lune run tests/world.luau`: builds the world and checks nothing blocks the road.
 - `lune run tests/edges.luau`: quitting, dying, watching and switching at awkward moments.

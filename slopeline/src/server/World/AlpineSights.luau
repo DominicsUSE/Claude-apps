@@ -120,6 +120,7 @@ local function cablecar(ctx: any)
 	end
 	table.insert(spots, 1, station(224, -94, spots[1], 1))
 	table.insert(spots, station(9128, -72, spots[#spots], 2))
+	ctx.ropeway = spots -- AlpineWoods keeps its lane clear
 	for k = 2, #spots - 1 do
 		local top = spots[k]
 		local way = flat(top - spots[k - 1]).Unit + flat(spots[k + 1] - top).Unit
@@ -127,8 +128,7 @@ local function cablecar(ctx: any)
 		local m = Kit.model_of(Kit.model(ctx.folder, "Mast", true), "KettlePylon", cf, 1, 0, if ctx.snowAt(top.Y - 60) > 0.4 then 1 else 2)
 		local h = ground(top.X, top.Z)
 		local tall = top.Y - h
-		local wide = math.min(3.4 + tall * 0.05, 10) -- the cabins pass 6.4 from the middle
-		part(m, V(wide, tall + 6, wide), cf * CFrame.new(0, -3 - (tall + 6) / 2, 0), STEEL, M.Metal).Transparency = 0.5
+		part(m, V(1.7 + tall * 0.025, tall + 6, 1.7 + tall * 0.025), cf * CFrame.new(0, -3 - (tall + 6) / 2, 0), STEEL, M.Metal) -- half as wide as the lattice, which one sees through
 		part(m, V(19.6, 0.8, 3.4), cf * CFrame.new(0, -1.9, 0), STEEL, M.Metal)
 		-- The legs spread on the way down, and each stands on a block of concrete.
 		local feet = Kit.model(ctx.folder, "Mast", true)
@@ -310,7 +310,7 @@ local function quarry(ctx: any)
 	part(crane, V(6.4, 2.4, 3.4), cf * CFrame.new(38.2, 7.5, 0), SLATE, M.Slate)
 	part(crane, V(6, 5, 5.4), cf * CFrame.new(-6.5, 3.4, 0), RUST, M.CorrodedMetal)
 	ctx.claim(cf.Position, 14)
-	for _, a in { { 4606, 97.5, 1 }, { 4622, 97.5, 2 }, { 4716, 97.5, 2 }, { 4790, 97.5, 1 }, { 4884, 97.5, 1 }, { 4898, 97.5, 2 }, { 5080, 36, 3 }, { 5132, 32.5, 2 } } do
+	for _, a in { { 4606, 97.5, 1 }, { 4622, 97.5, 2 }, { 4716, 97.5, 2 }, { 4790, 97.5, 1 }, { 4884, 97.5, 1 }, { 4898, 97.5, 2 }, { 5132, 32.5, 2 }, { 5152, 33, 3 } } do
 		local at = Track.point(course.main, a[1], a[2], 0)
 		local spot = CFrame.new(at.X, ground(at.X, at.Z) - 0.15, at.Z) * at.Rotation * CFrame.Angles(0, math.pi / 2, 0)
 		local stack = Kit.model_of(folder, "KettleSlabs", spot, 1, 0, a[3])

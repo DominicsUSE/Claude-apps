@@ -5,6 +5,7 @@ local Shared = game:GetService("ReplicatedStorage").Shared
 local Track = require(Shared.Track)
 local Land = require(Shared.Land)
 local Road = require(Shared.Road)
+local Config = require(Shared.Config)
 local Kit = require(script.Parent.Parent.Kit)
 local Common = require(script.Parent.Common)
 
@@ -130,8 +131,8 @@ end
 local TARMAC = rgb(86, 87, 88) -- older than the coast's, greyed by salt and sun
 local STONE, CAST, GALV, LARCH = rgb(125, 127, 129), rgb(150, 148, 142), rgb(150, 156, 161), rgb(118, 100, 84)
 
--- Seen from far off, and on machines that cannot draw the real thing: a few plain boxes, all of
--- them hidden by the client where it has drawn the edge itself.
+-- Seen from far off, and on machines that cannot draw the real thing: a few plain boxes, hidden by
+-- the client where it has drawn the edge itself.
 local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, snow: boolean, open: boolean, i: number, n: number, side: number, edge: CFrame, el: number, bend: number, fall: number)
 	local kind, high = verge.kind, verge.high
 	local function box(w: number, h: number, x: number, y: number, color: Color3, material: Enum.Material, long: number?, shadow: boolean?): BasePart
@@ -180,11 +181,15 @@ local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, sno
 	elseif kind == "S" then
 		box(1.5, 3.1, 0.3, 1.5, rgb(156, 143, 98), M.Fabric)
 	end
-	if open then
-		local wide = if verge.kind == "T" then 11 else 6
-		local paved = kind == "T"
-		local top = if high > 0.8 and not paved then high * 0.7 else 0.1 - (if paved then 0 else 0.6)
-		box(wide, 5, 1 + wide / 2 + (if kind == "W" then 0.3 else 0), top - 2.5, if paved then rgb(128, 126, 122) elseif snow then Kit.Snow else rgb(112, 106, 90), if paved then M.Cobblestone elseif snow then M.Snow else M.Ground, el + bend * wide)
+	if open and kind == "T" then
+		-- The pavement of a village is no stand-in: it stays, up to the back of the drawn kerb and a
+		-- hair below the squares laid beside it. The lay-by on the pass has paving of its own.
+		local s = (i - 1) * DS
+		if side == 1 or s < 392 or s >= 416 then
+			part(bucket, V(11.6, 5, el + bend * 11.6), edge * CFrame.new(side * 6.2, -2.45, 0), rgb(128, 126, 122), M.Cobblestone, { shadow = false })
+		end
+	elseif open then
+		box(6, 5, 4 + (if kind == "W" then 0.3 else 0), (if high > 0.8 then high * 0.7 else -0.5) - 2.5, if snow then Kit.Snow else rgb(112, 106, 90), if snow then M.Snow else M.Ground, el + bend * 6)
 	end
 end
 
@@ -234,6 +239,36 @@ local function shoulder(bucket: Instance, course: any, path: any, i: number, sid
 	part(bucket, V(wide, 5, el + bend * wide), edge * CFrame.new(side * (1 + wide / 2), if town then -2.4 else -3, 0), if town then rgb(150, 148, 146) else rgb(166, 142, 106), if town then M.Cobblestone else M.Ground, { shadow = false })
 	if town then -- kerbstone
 		part(bucket, V(0.7, 0.5, el), edge * CFrame.new(side * 2.4, 0.2, 0), rgb(120, 120, 122), M.Concrete, { shadow = false })
+	end
+end
+
+-- Where a side road parts from the pass road or comes back, riders are held apart a little before
+-- there is room for a barrier. A low kerb fills the strip that neither of them can ride on.
+local function islands(course: any, parent: Instance)
+	local main, own, WIDE = course.main, Config.Ride.RiderHalfWidth, 8.6
+	for _, branch in course.branches do
+		local mid = (branch.i0 + branch.i1) // 2
+		local side = math.sign((branch.P[mid] - main.P[mid]):Dot(main.R[mid]))
+		-- How wide it is, measured square to the pass road, which the side road leaves at an angle
+		local function strip(i: number): number
+			local apart = (branch.P[i] - main.P[i]):Dot(main.R[i]) * side
+			return apart - (main.half[i] - own) - (branch.half[i] - own) / branch.T[i]:Dot(main.T[i])
+		end
+		for way = -1, 1, 2 do
+			local function corner(width: number, out: number): Vector3
+				local i = mid
+				while strip(i + way) > width do
+					i += way
+				end
+				local s = (i - 1 + way * (strip(i) - width) / (strip(i) - strip(i + way))) * DS
+				return Track.point(main, s, side * (Track.halfAt(main, s) - own + out), -0.05).Position
+			end
+			local tip, a, b = corner(0, 0), corner(WIDE, 0), corner(WIDE, WIDE)
+			local along = (a - tip).Unit
+			local up = (b - a):Cross(along).Unit
+			local cf = CFrame.fromMatrix((tip + b) / 2, up, along:Cross(up), along)
+			part(Kit.model(parent, "Road"), V(1, WIDE, (a - tip).Magnitude), cf, rgb(214, 210, 200), M.Concrete, { shape = "Wedge", shadow = false })
+		end
 	end
 end
 
@@ -304,6 +339,9 @@ local function buildRoad(course: any, look: Look, parent: Instance)
 				end
 			end
 		end
+	end
+	if alpine then
+		islands(course, parent)
 	end
 end
 

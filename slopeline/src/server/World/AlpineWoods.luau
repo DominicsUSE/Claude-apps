@@ -110,20 +110,21 @@ return function(ctx: any)
 		return false
 	end
 
-	-- The cable car hangs on masts 78 studs left of the road. Its lane through the wood is kept low.
-	local masts: { Vector3 } = {}
-	for s = 200, course.finishS + 200, 470 do
-		table.insert(masts, Track.point(main, math.min(s, course.length - 1), -(Track.halfAt(main, math.min(s, course.length - 1)) + 78), 0).Position)
-	end
-	local function lane(p: Vector3): number
-		local best = math.huge
+	-- The lane of the cable car through the wood is kept low. How far a place is from its middle, and
+	-- how high the ropes hang there.
+	local masts: { Vector3 } = ctx.ropeway
+	local function lane(p: Vector3): (number, number)
+		local best, rope = math.huge, 0
 		for k = 1, #masts - 1 do
 			local a, b = masts[k], masts[k + 1]
 			local d = V(b.X - a.X, 0, b.Z - a.Z)
 			local t = math.clamp(((p.X - a.X) * d.X + (p.Z - a.Z) * d.Z) / d:Dot(d), 0, 1)
-			best = math.min(best, math.sqrt((p.X - a.X - d.X * t) ^ 2 + (p.Z - a.Z - d.Z * t) ^ 2))
+			local off = math.sqrt((p.X - a.X - d.X * t) ^ 2 + (p.Z - a.Z - d.Z * t) ^ 2)
+			if off < best then
+				best, rope = off, a.Y + (b.Y - a.Y) * t - 44 * t * (1 - t)
+			end
 		end
-		return best
+		return best, rope
 	end
 
 	-- Nothing within this of the road's edge: more on the inside of a bend, so it can be seen through.
@@ -432,8 +433,13 @@ return function(ctx: any)
 		end
 		-- In a stand they grow up close together and lose what is in the shade; some stand in twos, some with room.
 		local need = if full < 0.3 then reach * 1.1 elseif size[2] > 18 then 4.6 * scale * rng:NextNumber(0.6, 1.5) else reach * rng:NextNumber(0.38, 0.72)
-		if ctx.normal(at).Y < 0.6 or not ctx.free(at, need) or (size[1] * scale > 34 and lane(at) < 13 + reach * 0.5) then
+		if ctx.normal(at).Y < 0.6 or not ctx.free(at, need) then
 			return false
+		end
+		local off, rope = lane(at)
+		local tall = size[1] * scale
+		if (tall > 34 and off < 13 + reach * 0.5) or (at.Y + tall > rope - 16 and off < 14 + reach) then
+			return false -- the cabins pass here
 		end
 		ctx.claim(at, need)
 		-- The full side of a tree at the edge faces the light over the road.
