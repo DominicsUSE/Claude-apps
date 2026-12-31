@@ -135,9 +135,9 @@ class Layered(Fine):
             line = np.array(line)
             line = np.stack([np.convolve(np.pad(x, 2, mode="reflect", reflect_type="odd"), np.ones(5) / 5, "valid") for x in line.T], 1)
             up = scalp().gap(line)[1]
-            line = line + up * np.interp(t, [0, .25, .6, .85, 1], [-.024, .008, .014, .012 + lift * .5, lift])[:, None]
-            h = coil(line, wide, rng, pitch=5, amp=(0, .5, 1, .6), full=(.06, .60, .95, 1, .88, .68, .44, .16), wide=1, thick=.30, wind=.22, lean=.05 * rng.choice([-1, 1]), phase=.25, sides=4, rings=5.2)
-            h["ramp"] = .86, .94, 1.0, 1.08
+            line = line + up * np.interp(t, [0, .35, .65, .85, 1], [-.030, -.002, .004, .004 + lift * .14, .003 + lift * .34])[:, None]
+            h = coil(line, wide, rng, pitch=5, amp=(0, .5, 1, .6), full=(.04, .40, .84, 1, .92, .70, .40, .08), wide=1, thick=.28, wind=.22, lean=.05 * rng.choice([-1, 1]), phase=.25, sides=4, rings=6.4)
+            h["ramp"] = .96, .98, 1.0, 1.06
             bits.append(bundle(h, rng))
         base = np.r_[0, np.cumsum([len(b[0]) for b in bits])]
         v, n, tone, uv = (np.concatenate([b[k] for b in bits]) for k in (0, 2, 3, 4))
@@ -149,10 +149,10 @@ class Layered(Fine):
         v, n, tone, uv, f = v[ids], n[ids], tone[ids], uv[ids], inv.reshape(-1, 3)
         # What was there before is shaded already: it only takes the shade of what now lies over it
         old, (a, b, m, *_) = ids < base[1], bits[0]
-        sky = mk.shade(v, n, solids, rays=26, reach=.30, deep=.34, lift=.008)
+        sky = mk.shade(v, n, solids, rays=26, reach=.24, deep=.22, lift=.008)
         was = np.ones(len(v))
-        was[old] = np.maximum(mk.shade(v[old], n[old], [(a, b), solids[1]], rays=26, reach=.30, deep=.34, lift=.008), .05)
-        return [(v, f, n, tone * np.minimum(sky / was, 1), uv), afar]
+        was[old] = np.maximum(mk.shade(v[old], n[old], [(a, b), solids[1]], rays=26, reach=.24, deep=.22, lift=.008), .05)
+        return [(v, f, n, tone * np.clip(sky / was, .58, 1), uv), afar]  # fair hair lets light through: no gap in it is black
 
 
 def thinned(v, f, count, care, k):
@@ -340,7 +340,7 @@ def messy():
     # Down the back and over the crown single locks in five rows, none straight below another
     rng = np.random.default_rng(41)
     over = []
-    for e0, count, first, last, long, wide, lift in ((73, 5, 80, 258, 34, .058, .036), (55, 7, 98, 262, 35, .064, .042), (36, 7, 104, 254, 34, .062, .042), (17, 7, 110, 250, 33, .056, .036), (-2, 6, 120, 240, 30, .050, .026)):
+    for e0, count, first, last, long, wide, lift in ((73, 5, 80, 258, 44, .050, .036), (55, 7, 98, 262, 46, .054, .042), (36, 7, 104, 254, 45, .053, .042), (17, 7, 110, 250, 42, .048, .036), (-2, 6, 120, 240, 36, .044, .026)):
         for k in range(count):
             a, e = first + (k + .5 + rng.uniform(-.28, .28)) / count * (last - first), e0 + rng.uniform(-6, 6)
             drift, l = np.interp(e, [-20, 10, 45, 75], [-5, 0, 9, 12]) + rng.uniform(-9, 9), long * rng.uniform(.8, 1.2)
@@ -351,9 +351,9 @@ def messy():
                        ([(150, 82, .10), (34, 72, .115), (42, 53, .090), (52, 34, .050), (59, 16, .032), (64, 0, .020)], .16, .0)], .038, 32, (.96,), tight=.05)
     p += sheet(aside, 7, .14, .032, 31, .80, .93) + sheet(brow, 17, .15, .034, 28, .82, .90) + layer(aside + brow, .040, 25, (1.0, .94, 1.04))
     free = lambda phi, q: .05 + .35 * np.clip((124 - np.abs(phi)) / 10, 0, 1)
-    hair = Layered(vol, p, size=SIZE, fill=.017, knit=.007, trim=free, over=over)
-    hatted = Fine(vol, under, size=SIZE, fill=.020, knit=.007, trim=free)
-    return {"open": dict(hair=hair, budget=(4650, 899), wisps=dict(at=.012, budget=600)), "cap": dict(hair=Under(hatted, Fit(spring=.7, **BEHIND)), budget=(1900, 418), wisps=dict(at=.012)), "hat": dict(hair=Under(hatted, Low(spring=.65, **BEFORE)), budget=(1900, 410), wisps=dict(at=.012))}
+    hair = Layered(vol, p, size=SIZE, fill=.017, knit=.007, trim=free, over=over, flow=parted(180, -90))
+    hatted = Fine(vol, under, size=SIZE, fill=.020, knit=.007, trim=free, flow=parted(180, -90))
+    return {"open": dict(hair=hair, budget=(4300, 899), wisps=dict(at=.012, budget=600)), "cap": dict(hair=Under(hatted, Fit(spring=.7, **BEHIND)), budget=(1900, 418), wisps=dict(at=.012)), "hat": dict(hair=Under(hatted, Low(spring=.65, **BEFORE)), budget=(1900, 404), wisps=dict(at=.012))}
 
 # ------------------------------------------------------------------ Waves
 
@@ -482,6 +482,15 @@ def mane(x, tall=lambda el: 1.0):
     return locks, part, chains
 
 
+def parted(x, low=15):
+    """Where one strand map over the whole head may end: at x degrees, from the parting or the crown down to an elevation."""
+    def cut(a, b):
+        (p, el, _), q = polar(a), polar(b)[0]
+        p, q = ((k - x + 180) % 360 - 180 for k in (p, q))
+        return (np.abs(p) < 60) & (el > low) & (p * q < 0)
+    return cut
+
+
 def gathered(seed):
     """Every lock drawn back flat over the ears and down to the nape."""
     at, out = KNOT + [0, .01, .03], []
@@ -500,13 +509,13 @@ def waves():
 
     def made(tall=lambda el: 1.0):
         locks, part, chains = mane(9, tall)
-        return Curtain(Volume([(p, e, max(h * tall(e), .008)) for p, e, h in heights], soft=.09, seed=8), locks, size=SIZE, fill=.04, knit=.018, chains=chains, part=part)
+        return Curtain(Volume([(p, e, max(h * tall(e), .008)) for p, e, h in heights], soft=.09, seed=8), locks, size=SIZE, fill=.04, knit=.018, chains=chains, part=part, flow=parted(11))
     # Under a hat it has been pressed flat and falls straight down from the rim, with a body that comes back slowly
     low = made(lambda el: float(np.interp(el, [-30, -5, 20, 40], [.85, .72, .5, .45])))
     hang = dict(loose=.6, thick=.07, ears=True)
     # Under a helmet it is gathered low, folded up and pinned, so that nothing hangs out
     flat = Volume([(0, 90, .03), (12, 50, .012), (0, 35, .018), (180, 60, .035), (180, 20, .035), (180, -35, .016), (90, 40, .03), (-90, 40, .03), (110, 0, .024), (-110, 0, .024)], soft=.09, seed=9)
-    return {"open": dict(hair=made(), opts=hang, budget=(5600, 1199), wisps=dict(at=.02, budget=2400)),
-            "cap": dict(hair=Under(low, Fit(spring=.7, soft=2.2, **opening(CAP_GAP, (.33, .19, .3), 57, .03))), opts=hang, budget=(4300, 899), wisps=dict(at=.02, budget=2400)),
-            "hat": dict(hair=Under(low, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, close=.4))), opts=hang, budget=(4300, 899), wisps=dict(at=.02, budget=2400)),
+    return {"open": dict(hair=made(), opts=hang, budget=(5600, 1199), wisps=dict(at=.02, budget=2400, where=lambda p: np.abs(polar(p)[0]) < 47)),
+            "cap": dict(hair=Under(low, Fit(spring=.7, soft=2.2, **opening(CAP_GAP, (.33, .19, .3), 57, .03))), opts=hang, budget=(4300, 899)),
+            "hat": dict(hair=Under(low, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, close=.4))), opts=hang, budget=(4300, 899)),
             "lid": dict(hair=Style(flat, gathered(47), size=SIZE), budget=(1240, 240), wisps=True, tails=tucked(48, when="nape"))}

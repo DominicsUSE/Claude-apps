@@ -121,10 +121,11 @@ def combed(guides, count, wide, thick, seed=1, vary=.16, tone=1.0, **kw):
 
 
 class Style:
-    def __init__(self, volume=None, locks=(), size=.013, knit=.014, fill=.03, low=None, high=None, cut=None, trim=None, apart=()):
+    def __init__(self, volume=None, locks=(), size=.013, knit=.014, fill=.03, low=None, high=None, cut=None, trim=None, apart=(), flow=False):
         """trim: the locks end at the hairline in one clean line, or, where it is a function of phi and the place, that far above the skin they may cross it.
-        apart: locks that stand clear of the head, a knot or the way to a tie, which no hat presses."""
-        self.volume, self.size, self.knit, self.fill, self.cut, self.trim = volume, size, knit, fill, cut, trim
+        apart: locks that stand clear of the head, a knot or the way to a tie, which no hat presses.
+        flow: one strand map over all of it instead of one for every lock, for long sheets of many locks."""
+        self.volume, self.size, self.knit, self.fill, self.cut, self.trim, self.flow = volume, size, knit, fill, cut, trim, flow
         self.locks = list(locks)
         self.apart = Style(None, apart, size, knit, 0) if apart else None
         keys = [k for k in self.locks[0] if k != "free"] if self.locks else []
@@ -278,7 +279,7 @@ class Style:
         at = v if under is None else under.open_up(self, v)[0]
         mid = at[f].mean(1)
         d, j, _, _ = self._locks(mid, 16)
-        own = self.L["id"][j[np.arange(len(j)), d.argmin(1)]]
+        own, way = self.L["id"][j[np.arange(len(j)), d.argmin(1)]], self.L["t"][j[np.arange(len(j)), d.argmin(1)]]
         if self.apart:
             clear = v[f].mean(1)
             e, j, _, _ = self.apart._locks(clear, 16)
@@ -317,6 +318,9 @@ class Style:
             tone[k] = l["tone"][best]
         # The strands change at a border between two locks, the shade does not: it would show every triangle
         tone = np.bincount(ids[:, 0], tone, len(v)) / np.maximum(np.bincount(ids[:, 0], minlength=len(v)), 1)
+        if self.flow:
+            uv, point, g = strands(v, f, way, self.flow)
+            ids, inv = point[:, None], g.ravel()
         # Roots darker, tips lighter, and darkest where one lock lies against the next
         d, j, _, _ = self._locks(at, 16)
         i = self.L["id"][j]
@@ -328,6 +332,78 @@ class Style:
         tone = (tone ** 1.25 * (1 - .24 * deep))[ids[:, 0]] * 1.15  # as light on the whole as before
         shade = tone * sky[ids[:, 0]]
         return v[ids[:, 0]], inv.reshape(-1, 3), n[ids[:, 0]], (shade ** 4 + .50 ** 4) ** .25, uv  # never so dark that it reads as a hole
+
+
+def strands(v, f, way, cut=None, turn=.35, firm=1.5):
+    """Texture coordinates for hair that is one solid of many locks: one map over all of it, drawn so that its strands follow
+    the way of the hair on every face. Laid lock by lock the strands break off at each border, as in carved wood.
+    way: the direction on each face. turn: where it turns more sharply from one face to the next (as a cosine), at a parting or
+    round the tips, the map is cut, and between two places where cut(one, other) says so: hair that falls to all sides from
+    one parting goes full circle round it, which no map can without an end somewhere. For the same reason what faces the head has a map
+    of its own. firm: strands rather stand closer or wider than leave the way.
+    Answers the coordinates, the point each one belongs to, and the faces."""
+    from scipy.sparse import coo_matrix, identity
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.linalg import spsolve
+    F, unit = len(f), lambda x: x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    area, n = np.linalg.norm(n, axis=1) / 2, unit(n)
+    flat = lambda t: unit(t - n * (t * n).sum(1, keepdims=True))
+    t = flat(way)
+    # Faces side by side, and the frame of the edge between them, in which a direction goes over from one to the other
+    face, a, b = np.tile(np.arange(F), 3), np.r_[f[:, 0], f[:, 1], f[:, 2]], np.r_[f[:, 1], f[:, 2], f[:, 0]]
+    key = np.minimum(a, b) * len(v) + np.maximum(a, b)
+    o = np.argsort(key, kind="stable")
+    k = np.flatnonzero(key[o][:-1] == key[o][1:])
+    x, y = o[k], o[k + 1]
+    A, B, along = face[x], face[y], unit(v[b[x]] - v[a[x]])
+    sideA, sideB = np.cross(n[A], along), np.cross(n[B], along)
+    over = lambda t, i, side, other: along * (t[i] * along).sum(1, keepdims=True) + other * (t[i] * side).sum(1, keepdims=True)
+    for _ in range(12):
+        ab, ba = over(t, A, sideA, sideB), over(t, B, sideB, sideA)
+        like = np.maximum((ab * t[B]).sum(1), 0)[:, None] ** 2
+        s = t * 1.0
+        np.add.at(s, B, ab * like), np.add.at(s, A, ba * like)
+        t = flat(s)
+    kept = (over(t, A, sideA, sideB) * t[B]).sum(1) > turn
+    mid = v[f].mean(1)
+    if callable(cut):
+        kept &= ~cut(mid[A], mid[B])
+    m = n * 1.0
+    for _ in range(4):  # in the large, so that the line between the two sides runs smoothly
+        s = m * 1.0
+        np.add.at(s, B, m[A]), np.add.at(s, A, m[B])
+        m = unit(s)
+    inner = (m * unit(mid - np.c_[mid[:, 0] * 0, np.minimum(mid[:, 1], CORE[1]), mid[:, 0] * 0 + CORE[2] + .1])).sum(1) < -.4
+    for _ in range(2):  # no patches of a few faces
+        same = inner[A] == inner[B]
+        part = connected_components(coo_matrix((np.ones(same.sum()), (A[same], B[same])), (F, F)), directed=False)[1]
+        inner = inner ^ (np.bincount(part)[part] < 40)
+    kept &= inner[A] == inner[B]
+    corner = lambda i, p: i + F * (f[i] == p[:, None]).argmax(1)
+    i, j = np.r_[corner(A, a[x]), corner(A, b[x])][np.r_[kept, kept]], np.r_[corner(B, a[x]), corner(B, b[x])][np.r_[kept, kept]]
+    N, at = connected_components(coo_matrix((np.ones(len(i)), (i, j)), (3 * F, 3 * F)), directed=False)
+    g = at.reshape(3, F).T
+    # On each face the slope of a coordinate along two directions, by its three corners
+    p, q = v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]
+    pp, pq, qq = (p * p).sum(1), (p * q).sum(1), (q * q).sum(1)
+    det = np.maximum(pp * qq - pq ** 2, 1e-12)
+
+    def slope(d):
+        dp, dq = (d * p).sum(1), (d * q).sum(1)
+        x, y = (qq * dp - pq * dq) / det, (pp * dq - pq * dp) / det
+        return coo_matrix((np.r_[-x - y, x, y], (np.tile(np.arange(F), 3), np.r_[g[:, 0], g[:, 1], g[:, 2]])), (F, N)).tocsr()
+    w = np.sqrt(np.maximum(area, 1e-8) * (pp * qq > 0))
+    D, C = slope(t), slope(np.cross(n, t))
+    uv = np.zeros((N, 2))
+    for c, (one, none) in enumerate(((C, D), (D, C))):
+        M, H = one.multiply(w[:, None]).tocsr(), none.multiply(firm * w[:, None] if c == 0 else w[:, None]).tocsr()
+        uv[:, c] = spsolve((M.T @ M + H.T @ H + identity(N) * 1e-9).tocsc(), M.T @ w) / GRAIN[c]
+    sheet = connected_components(coo_matrix((np.ones(2 * F), (np.r_[g[:, 0], g[:, 1]], np.r_[g[:, 1], g[:, 2]])), (N, N)), directed=False)[1]
+    uv += np.random.default_rng(3).uniform(0, 1, (sheet.max() + 1, 2))[sheet]
+    point = np.zeros(N, int)
+    point[g.ravel()] = f.ravel()
+    return uv, point, g
 
 
 # ------------------------------------------------------------------ single hairs at an edge

@@ -463,7 +463,7 @@ def curls():
     drawn = combed(want, rng)
     drawn = filled(drawn, rng, 9, .082, [(a, e) for e in range(4, 72, 6) for a in range(-178, 180, 6) if e > np.interp(abs(a), [0, 40, 60, 80], [44, 38, 20, 4])], .13)
     hang = dict(ears=True, loose=.45, thick=.09)
-    out = {"open": dict(hair=Mop(drawn, layer(vol, 420), fused(vol, drawn), swings((5.62, 5.45, 5.28, 5.10))), opts=hang, budget=(None, 1520), wisps=dict(at=.012, budget=600, outer=((0, .035), (180, .045))))}
+    out = {"open": dict(hair=Mop(drawn, layer(vol, 420), fused(vol, drawn), swings((5.62, 5.45, 5.28, 5.10))), opts=hang, budget=(None, 1520), wisps=dict(at=.012, budget=1800, outer=((0, .045), (180, .055))))}
     for fit in ("hat", "cap", "lid"):
         out[fit] = beneath(fit, hang if fit != "lid" else {})
     return out
