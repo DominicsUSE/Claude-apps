@@ -33,8 +33,8 @@ def braid(F, line, wide, seed, count=5, thick=(.5, 1.5)):
     meet = .35 + .65 * np.abs(g.noise(H / 21, 0 * H, seed + 40))  # they come together where a ledge gathers them
     for k in range(count):
         swing = (k / max(count - 1, 1) - .5) * 1.7 + .55 * g.noise(H / 17, 0 * H + k * 5.1, seed + 41)
-        own = np.interp(g.noise(H / 13, 0 * H + k * 3.3, seed + 42), [-.5, .5], thick)
-        d = np.abs(F.S + .5 * g.noise(H / 4, F.S / 3, seed + 43) - line(H) - swing * wide * meet) / np.maximum(own * np.where(k == count // 2, 1.5, 1), .1)
+        own = np.interp(g.noise(H / 34, 0 * H + k * 3.3, seed + 42), [-.5, .5], thick)
+        d = np.abs(F.S + .4 * g.noise(H / 11, F.S / 3, seed + 43) - line(H) - swing * wide * meet) / np.maximum(own * np.where(k == count // 2, 1.5, 1), .1)
         out = np.minimum(out, np.where(g.noise(H / 26, 0 * H + k * 9.7, seed + 44) > -.28 - (k == count // 2), d, 9))
     return out
 
@@ -72,10 +72,16 @@ def depths(F, W, line, heights):
     return [round(float(map_coordinates(W, [[(line(np.array(float(h))) - F.s[0]) / F.du], [(h - F.h[0]) / F.dh]], order=1)[0]), 1) for h in heights]
 
 
+def shine(F, v):
+    """Falling water takes the light from everywhere: no fold of it has a dark side, or it would look like cloth."""
+    n = np.array([0, 1.0, 0]) - F.r[len(F.r) // 2]
+    return np.tile(n / np.linalg.norm(n), (len(v), 1))
+
+
 def sheet_of(F, W, on, tone, u0, u1, count, origin, alpha=None, mat="SmoothPlastic", limit=60):
     q = F.cut(W, tone, u0, u1, count, keep=on, near=1e5, soft=3)
     v, f, n, c = rock.creased(q[0] - origin, q[1], q[2], limit)
-    return rock.light(pack.piece(v, f, n, c, WATER, mat, alpha=alpha))
+    return rock.light(pack.piece(v, f, shine(F, v), c, WATER, mat, alpha=alpha))
 
 
 def threads(F, W, line, wide, spans, count, seed, origin, step=3.0, thick=1.0):
@@ -111,11 +117,7 @@ def threads(F, W, line, wide, spans, count, seed, origin, step=3.0, thick=1.0):
     face = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
     if (face @ out).sum() < 0:
         f = f[:, ::-1]
-    n = np.zeros_like(v)
-    for k in range(3):
-        np.add.at(n, f[:, k], np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]))
-    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
-    return pack.piece(v, f, n, FOAM * .96 * np.concatenate(C)[:, None], WATER, "SmoothPlastic", alpha=.15)
+    return pack.piece(v, f, shine(F, v), FOAM * .96 * np.concatenate(C)[:, None], WATER, "SmoothPlastic", alpha=.15)
 
 
 FALLS = ((94, 172), (12, 84), (-56, 1))  # the heights between which the fall across the gorge drops free
@@ -266,7 +268,7 @@ def cascade(F, at, top, wide, seed, frozen=False):
         for D, keep, tone, mat, alpha, color_ in pieces:
             q = F.cut(D, tone, F.s[0], F.s[-1], int(n * (1.4 if frozen else 1)), keep=keep, near=60, soft=1 if frozen else 2)
             v, f, nn, c = rock.creased(q[0] - origin, q[1], q[2], 40 if frozen else 60)
-            out.append(rock.light(pack.piece(v, f, nn, np.clip(c, 0, 1), color_, mat, alpha=alpha)))
+            out.append(rock.light(pack.piece(v, f, nn if frozen else shine(F, v), np.clip(c, 0, 1), color_, mat, alpha=alpha)))
         if near and not frozen:
             out.append(threads(F, W, line, lambda H: 0 * H + wide * .55, ((0, top * .52), (top * .48, top)), 64 if n > 600 else 24, seed + 20, origin, 3.5 if n > 600 else 7.0, .36))
         if near:

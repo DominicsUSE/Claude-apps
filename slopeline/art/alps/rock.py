@@ -165,7 +165,7 @@ class Face:
         if isinstance(land, Hill):
             D0 = H / land.rise
         there = D0 < far + 5
-        self.D0 = np.where(there, D0, np.where(there, D0, 0).max(1, keepdims=True) + 2)  # over a ridge there is no hill
+        self.D0 = np.where(there, D0, np.where(there, D0, 0).max(1, keepdims=True) + above)  # over a ridge there is no hill
         y = c[:, 1:2] + H
         self.y, self.B = y, y + dip * S + g.fbm(S / 80, y / 60, 2, 31) * 9
         # The line the rock is meant to keep: `wall` gives depth for (along, up, among the beds).

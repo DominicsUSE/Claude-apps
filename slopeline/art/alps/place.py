@@ -82,6 +82,13 @@ def clear(x, z, turn, wide, front, back):
     return land.edge(x + a * np.cos(turn) + b * np.sin(turn), z - a * np.sin(turn) + b * np.cos(turn)).min()
 
 
+def falls(x, y, z, turn, steep, wide, back, most):
+    """Whether the land falls away behind a piece or past its ends, where the hidden side of it would show."""
+    a, b = np.meshgrid(np.array([-.95, -.5, 0, .5, .95]) * wide, np.array([.25, .6, 1]) * back)
+    lies = land.ground(x + a * np.cos(turn) + b * np.sin(turn), z - a * np.sin(turn) + b * np.cos(turn))
+    return (lies < y + b * np.tan(np.radians(steep)) - most).any()
+
+
 def spots(shape, slope, base, sizes, off, variants, avoid=(), step=12.0):
     """shape: half as wide, how far it comes out downhill and goes in uphill, and how high it stands above its middle."""
     wide, front, back, tall = shape
@@ -94,7 +101,8 @@ def spots(shape, slope, base, sizes, off, variants, avoid=(), step=12.0):
     for k in np.flatnonzero((big > 0) & (where > 420)):
         rough = [float(g.hashed(np.array([int(X[k])]), np.array([int(Z[k])]), seed=n)[0]) for n in (4, 6)]
         size = np.interp(1 / big[k], [40, 260], sizes) * (.86 + .3 * rough[0])
-        while size > sizes[0] * .8 and clear(X[k], Z[k], turn[k], wide * size, front * size, back * size) < 9:
+        while size > sizes[0] * .8 and (clear(X[k], Z[k], turn[k], wide * size, front * size, back * size) < 9 or
+                                        falls(X[k], y[k], Z[k], turn[k], np.clip(steep[k], base - 11, base + 11), wide * size, back * size, max(.2 * tall, 4.5) * size)):
             size *= .85
         if size < sizes[0] * .8 or any((X[k] - a) ** 2 + (Z[k] - b) ** 2 < r * r for a, b, r in avoid):
             continue
