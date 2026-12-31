@@ -38,6 +38,8 @@ Mock.spawn(function()
 	State, Gfx, Country, Places = C.require(client.State), C.require(client.Gfx), C.require(client.Country), C.require(shared.Places)
 	State.scene = "menu"
 	Gfx.level, Gfx.q, Gfx.ready = level, Gfx.Presets[level], true
+	local real = State.setting -- the preset is one picked by hand
+	State.setting = function(key) return if key == "graphics" then level else real(key) end
 	Country.init()
 end)
 local function home() return W:FindFirstChild("SlopelineSummit") end
