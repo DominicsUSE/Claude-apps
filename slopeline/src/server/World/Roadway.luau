@@ -5,6 +5,7 @@ local Shared = game:GetService("ReplicatedStorage").Shared
 local Track = require(Shared.Track)
 local Land = require(Shared.Land)
 local Road = require(Shared.Road)
+local Config = require(Shared.Config)
 local Kit = require(script.Parent.Parent.Kit)
 local Common = require(script.Parent.Common)
 
@@ -241,6 +242,36 @@ local function shoulder(bucket: Instance, course: any, path: any, i: number, sid
 	end
 end
 
+-- Where a side road parts from the pass road or comes back, riders are held apart a little before
+-- there is room for a barrier. A low kerb fills the strip that neither of them can ride on.
+local function islands(course: any, parent: Instance)
+	local main, own, WIDE = course.main, Config.Ride.RiderHalfWidth, 8.6
+	for _, branch in course.branches do
+		local mid = (branch.i0 + branch.i1) // 2
+		local side = math.sign((branch.P[mid] - main.P[mid]):Dot(main.R[mid]))
+		-- How wide it is, measured square to the pass road, which the side road leaves at an angle
+		local function strip(i: number): number
+			local apart = (branch.P[i] - main.P[i]):Dot(main.R[i]) * side
+			return apart - (main.half[i] - own) - (branch.half[i] - own) / branch.T[i]:Dot(main.T[i])
+		end
+		for way = -1, 1, 2 do
+			local function corner(width: number, out: number): Vector3
+				local i = mid
+				while strip(i + way) > width do
+					i += way
+				end
+				local s = (i - 1 + way * (strip(i) - width) / (strip(i) - strip(i + way))) * DS
+				return Track.point(main, s, side * (Track.halfAt(main, s) - own + out), -0.05).Position
+			end
+			local tip, a, b = corner(0, 0), corner(WIDE, 0), corner(WIDE, WIDE)
+			local along = (a - tip).Unit
+			local up = (b - a):Cross(along).Unit
+			local cf = CFrame.fromMatrix((tip + b) / 2, up, along:Cross(up), along)
+			part(Kit.model(parent, "Road"), V(1, WIDE, (a - tip).Magnitude), cf, rgb(214, 210, 200), M.Concrete, { shape = "Wedge", shadow = false })
+		end
+	end
+end
+
 local function buildRoad(course: any, look: Look, parent: Instance)
 	local bucket: Model = nil :: any
 	local alpine = course.def.theme == "Alpine"
@@ -308,6 +339,9 @@ local function buildRoad(course: any, look: Look, parent: Instance)
 				end
 			end
 		end
+	end
+	if alpine then
+		islands(course, parent)
 	end
 end
 
