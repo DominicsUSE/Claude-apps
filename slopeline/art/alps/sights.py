@@ -258,11 +258,12 @@ def lathe(profile, sides=12, a0=0, a1=360):
 _font = {}
 
 
-def text(words, size, depth, wide=1.0):
+def text(words, size, depth, wide=1.0, round_=1, apart=1.0):
     """Raised letters in the plane z = 0, standing out toward +Z, middle at the origin."""
     import bpy
     c = bpy.data.curves.new("t", "FONT")
-    c.body, c.size, c.extrude, c.align_x, c.align_y, c.resolution_u = words, size, depth / 2, "CENTER", "CENTER", 1
+    c.body, c.size, c.extrude, c.align_x, c.align_y, c.resolution_u = words, size, depth / 2, "CENTER", "CENTER", round_
+    c.space_character = apart
     c.offset = size * .012
     o = bpy.data.objects.new("t", c)
     bpy.context.scene.collection.objects.link(o)
@@ -1666,6 +1667,10 @@ def KettleViaduct():
         for x in (-1.75, 1.75):
             if lod < 2:
                 b.add(box((.3, .55, ARCH), (x, .7, 0)), "Metal", tone=rgb("77706A"))
+        if lod == 0:  # the rack the engine climbs by
+            for x in (-.2, .2):
+                b.add(box((.12, .5, ARCH), (x, .74, 0)), "Metal", tone=rgb("625C56"))
+            b.add(box((.3, .3, ARCH), (0, .7, 0)), "Metal", tone=rgb("3E3A37"))
         if lod < 2:
             b.add(box((.6, 15.5, .6), (-6.1, 6.4, H)), "Metal", tone=rgb("5E655F"))
             b.add(beam((-6.1, 13.2, H), (.9, 13.6, H), .28), "Metal", tone=rgb("5E655F"))
@@ -1679,19 +1684,17 @@ def KettleViaduct():
     return [[bay(seed, k) for k in range(3)] for seed in (3, 11, 19)], (240, 560, 1500)
 
 
-@model
-def KettleViaductPier():
-    """From where the arches spring down into the rock. It stands as deep as the gorge asks."""
+def storey(TOP, LOW, wide, batter, seeds, stone):
+    """One storey of the piers from TOP down to LOW."""
     def pier(seed, lod):
         b = Bag()
-        TOP, LOW = -29.0, -142.0
-        hx = lambda y: 5.3 + (TOP - y) / 26
-        hz = lambda y: 4.4 + (TOP - y) / 30
+        hx = lambda y: wide[0] + (TOP - y) / batter[0]
+        hz = lambda y: wide[1] + (TOP - y) / batter[1]
         for yaw, own, other in ((0, hx, hz), (180, hx, hz), (90, hz, hx), (270, hz, hx)):
             R = turn("y", yaw)
             place = lambda p, R=R, other=other: np.c_[p[:, 0], p[:, 1], other(p[:, 1]) + p[:, 2]] @ R.T
             if lod < 2:
-                masonry(b, lambda x, y, own=own: np.abs(x) < own(y), -own(LOW), own(LOW), LOW, TOP, course=3.4, long=5.8, z=0, proud=.3, joint=.14, seed=seed + yaw, colors=RAIL, place=place, plain=lod == 1, rough=.14, dark=.5, wear=lambda x, y: 1 - .22 * noise(np.array([[x, 0, 0]]), 3, seed)[0])
+                masonry(b, lambda x, y, own=own: np.abs(x) < own(y), -own(LOW), own(LOW), LOW, TOP, course=stone[0], long=stone[1], z=0, proud=.3, joint=.14, seed=seed + yaw, colors=RAIL, place=place, plain=lod == 1, rough=.14, dark=.5, wear=lambda x, y: 1 - .22 * noise(np.array([[x, 0, 0]]), 3, seed)[0])
             q = np.array([[[u * own(y), y, -.02 if lod < 2 else .3] for u in (-1, 1)] for y in (LOW, TOP)])
             v, f = grid(q)
             f = f if mk.normals(v, f)[:, 2].mean() > 0 else f[:, ::-1]
@@ -1699,14 +1702,50 @@ def KettleViaductPier():
         for y, grow, c in ((TOP - .5, .8, "A8A08D"), (TOP - 50, .9, "9A9282")):  # the impost, and an offset half way
             b.add(box((2 * hx(y) + 2 * grow, 1.5, 2 * hz(y) + 2 * grow), (0, y, 0), bevel=.2 if lod == 0 else 0), "Rock", tone=rgb(c), angle=20)
         return b.level([10, 0, 0][lod], .5, 10)
-    return [[pier(seed, k) for k in range(3)] for seed in (5, 8)], (240, 560, 1500)
+    return [[pier(seed, k) for k in range(3)] for seed in seeds], (240, 560, 1500)
+
+
+@model
+def KettleViaductPier():
+    """From where the arches spring down into the rock. It stands as deep as the gorge asks."""
+    return storey(-29.0, -142.0, (5.3, 4.4), (26, 30), (5, 8), (3.4, 5.8))
+
+
+@model
+def KettleViaductFoot():
+    """The lower storey, for the piers in the middle of the gorge. It starts where the upper one ends."""
+    return storey(-141.0, -255.0, (10.4, 8.9), (60, 60), (5,), (4.6, 7.8))
+
+
+def knoll(b, lod, snowy):
+    """The hill the line comes out of: beds of rock with turf or snow on their ledges, flat against the portal."""
+    around, rows = [(54, 26), (26, 13), (13, 6)][lod]
+    P = np.zeros((rows + 1, around + 1, 3))
+    a = np.linspace(0, 2 * np.pi, around + 1)
+    rim = 1 + .55 * (noise(np.c_[np.cos(a), np.sin(a), 0 * a], .55, 31) - .5)
+    for i, t in enumerate(np.linspace(0, 1, rows + 1) ** .8):
+        x, z = 54 * t * rim * np.cos(a), -14 - 46 * t * rim * np.sin(a)
+        y = 24 - 38 * t ** 1.6 - 34 * max(t - .8, 0) / .2 + 9 * (noise(np.c_[x, 0 * a, z], 17, 32) - .5)
+        bed = (y + 40 + .12 * x) / 6.5
+        step = np.floor(bed) + smooth((bed % 1 - .5) / .34)
+        y += (step - bed) * 6.5 * .85
+        out = 1 + .1 * (noise(np.c_[x, y * 2, z], 5, 33) - .5)
+        P[i] = np.c_[x * out, y + 1.2 * (noise(np.c_[x, y, z], 4, 35) - .5), np.minimum(z * out, -4.7 + .5 * np.maximum(np.abs(x) - 17, 0))]
+    v, f = toward(grid(P), [0, 1, 0])
+    c = v[f]
+    n = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
+    ledge = n[:, 1] / (np.linalg.norm(n, axis=1) + 1e-9) > (.62 if snowy else .74)
+    grain = noise(v, 4, 34)[:, None]
+    b.add((v, f[ledge]), "Snow" if snowy else "Grass", tone=(rgb("E3E8EE") * (.94 + .08 * grain) if snowy else rgb("59683B") * (.74 + .46 * grain)), angle=60)
+    b.add((v, f[~ledge]), "Rock", tone=rgb("77756F") * (.55 + .8 * grain) * (.86 + .22 * noise(v * [.2, 1, .2], 2.4, 36))[:, None], angle=20)
 
 
 @model
 def KettleViaductMouth():
-    """Where the line leaves the hill. The train comes out toward +Z."""
-    def make(lod):
+    """Where the line leaves the hill. The train comes out toward +Z. In the meadow, and up in the snow."""
+    def make(lod, snowy):
         b = Bag()
+        knoll(b, lod, snowy)
         r, spring = 5.7, 7.0
         inside = lambda x, y: ~((np.abs(x) < r + .4) & (y < spring) & (y > -.4)) & (np.hypot(x, y - spring) > r + 1.3)
         if lod < 2:
@@ -1731,7 +1770,7 @@ def KettleViaductMouth():
         b.add(box((2 * r + .2, 33, 4), (0, -17, -2.1)), "Rock", tone=rgb("7C766A"))
         b.add(box((35.4, 1.3, 6.4), (0, 20.1, -2.4), bevel=.2 if lod == 0 else 0), "Rock", tone=rgb("A8A08D"))
         return b.level([10, 0, 0][lod], .5, 12)
-    return [[make(k) for k in range(3)]], (240, 560, 1500)
+    return [[make(k, snowy) for k in range(3)] for snowy in (False, True)], (240, 560, 1500)
 
 
 # ---------------------------------------------------------------- the cable car
@@ -2026,8 +2065,12 @@ def cross(b, at, tall, lod, seed=0):
 
 
 def heap(b, at, r, tall, count, seed, lod, tip=.16):
-    """Stones laid by hand into a cone."""
+    """Stones laid by hand into a cone. From far off the cone is all there is to see."""
     rnd = np.random.default_rng(seed)
+    if lod == 2:
+        v, f = put(lathe([(0, -1), (r, -1), (r, tall * .04), (r * .62, tall * .42), (r * tip * 1.2, tall), (0, tall)], 9), at)
+        b.add((v, f), "Rock", tone=STONE[1] * .8 * rnd.uniform(.8, 1.15, len(v))[:, None], angle=24)
+        return 0
     done = 0
     y = 0.0
     while y < tall:
@@ -2069,6 +2112,27 @@ def leaflet(b, at, lod, yaw=0, snow=False):
     b.take(m, at, turn("y", yaw))
 
 
+def telescope(b, at, lod, yaw=0, tip=-7):
+    """A coin telescope on its iron post. It looks along +X."""
+    m = Bag()
+    n = [14, 8, 5][lod]
+    enamel, iron, brass = rgb("41544B"), rgb("4B4F50"), rgb("9A8250")
+    m.add(lathe([(0, -.4), (1.0, -.4), (1.0, .12), (.55, .3), (.3, .55), (.24, 3.5), (.34, 3.7), (0, 3.7)][::-1], n), "Metal", tone=iron, angle=30)
+    m.add(box((.75, .75, .62), (0, 3.95, 0), bevel=.08 if lod == 0 else 0), "Metal", tone=enamel)
+    if lod < 2:
+        m.add(box((.3, .34, .08), (-.1, 3.98, .34)), "Metal", tone=brass)  # where the coin goes
+        for z in (-.42, .42):  # the fork that carries it
+            m.add(beam((0, 4.15, z), (0, 5.0, z), .12, .3), "Metal", tone=iron)
+    R = turn("z", -90 + tip)
+    body = [(0, -1.35), (.2, -1.35), (.22, -1.0), (.3, -.95), (.32, -.5), (.44, -.4), (.46, 1.3), (.56, 1.34), (.56, 1.85), (.46, 1.85), (.42, 1.6), (0, 1.55)]
+    m.add(put(lathe(body[::-1], n), (0, 5.0, 0), R), "Metal", tone=enamel, angle=30)
+    if lod == 0:
+        for y in (-.5, .2, 1.3):
+            m.add(put(lathe([(.47, y), (.5, y), (.5, y + .1), (.47, y + .1)][::-1], n), (0, 5.0, 0), R), "Metal", tone=brass, angle=30)
+        m.add(put(lathe([(0, 1.62), (.42, 1.62)], n), (0, 5.0, 0), R), "Glass", tone=rgb("2E3A44"))
+    b.take(m, at, turn("y", yaw))
+
+
 def viewpoint(about, out, deep, snow):
     """A lay-by over the valley with somewhere to sit and a table that names the peaks."""
     def view(lod):
@@ -2086,6 +2150,7 @@ def viewpoint(about, out, deep, snow):
         leaflet(b, at(about - 18.5, 33), lod, -20, snow)
         if snow:
             cross(b, at(about + 17.5, out - 5.5), 12.5, lod, 4)
+            telescope(b, at(about + 11.6, out - 3.9), lod, 160)
             if lod == 0:
                 for d, x, w in ((about - 14, 28.5, 4), (about + 10, 29, 5.5), (about + 1, 27.4, 3)):
                     heapsnow(b, at(d, x), w, .5, 3)
@@ -2106,7 +2171,7 @@ def viewpoint(about, out, deep, snow):
 
 @model
 def KettleViewGorge():
-    """At the lip of the gorge, before the bridge, with a memorial cross."""
+    """At the lip of the gorge, before the bridge, with a telescope and a memorial cross."""
     return viewpoint(5330.0, 42.5, 18, True)
 
 
@@ -2181,7 +2246,7 @@ def KettleCairn():
     """Stones carried up by everyone who crossed, with the snow of last night on them."""
     def cairn(lod):
         b = Bag()
-        heap(b, (0, -.3, 0), 5.2, 12.0, 0, 12, min(lod, 1))
+        heap(b, (0, -.3, 0), 5.2, 12.0, 0, 12, lod)
         if lod < 2:
             snowcap(b, [[-.9, 11.6, 0], [.9, 11.6, 0]], 1.8, .9, seed=2, sides=6, step=.7)
         if lod == 0:
@@ -2350,6 +2415,14 @@ def KettleSlabs():
     def stack(seed, lod):
         r = np.random.default_rng(seed)
         b = Bag()
+        if lod == 2:  # one block of the size and colour of the stack
+            if seed == 3:
+                v, f = slab([[-5.4, 0], [-3.4, 5.2], [3.4, 5.2], [5.4, 0]], -4.6, 4.6)
+                v = v[:, [2, 1, 0]]
+            else:
+                v, f = box((10.4, 5.2 if seed == 1 else 3.2, 4.1), (0, 3.1 if seed == 1 else 2.1, 0))
+            b.add(toward_out((v, f)), "Slate", tone=rgb("646A6F") * .95, angle=20)
+            return b.level(0)
         if seed == 3:  # standing slabs leaning on an A-frame
             for x in (-5, 0, 5):
                 for s_ in (-1, 1):
@@ -2409,7 +2482,8 @@ def KettleTinshed():
             c = rgb("8B8F8E") * (1 - streak[:, None]) + rgb("7D5038") * streak[:, None]
             m = toward((v, f), way)
             b.add(m, "CorrodedMetal", tone=c * (.86 + .2 * noise(v, 2.2, seed))[:, None], angle=15)
-            b.add((v - np.asarray(way) * .12, m[1][:, ::-1]), "CorrodedMetal", tone=rgb("4A3A30"), angle=15)
+            if lod < 2:
+                b.add((v - np.asarray(way) * .12, m[1][:, ::-1]), "CorrodedMetal", tone=rgb("4A3A30"), angle=15)
         sheet((-L, 0, W), (5.5, 0, 0), (0, H, 0), 1, (0, 0, 1))
         sheet((-.2, 0, W), (L + .2, 0, 0), (0, H, 0), 2, (0, 0, 1))
         sheet((-L, 0, -W), (2 * L, 0, 0), (0, B, 0), 3, (0, 0, -1))
@@ -2418,10 +2492,11 @@ def KettleTinshed():
             b.add(toward(fan(np.array([[x, H, -W], [x, H, W], [x, B, -W]])), [way, 0, 0]), "CorrodedMetal", tone=rgb("77695E"))
         sheet((-L - .7, B + .2, -W - .6), (2 * L + 1.4, 0, 0), (0, H - B - .1, 2 * W + 1.6), 9, (0, 1, .17))
         # The door hangs open; planks and a window beside it
-        b.add(put(box((3.2, 6.6, .25), (1.6, 3.3, 0)), (-3.5, 0, W + .1), turn("y", -64)), "WoodPlanks", tone=GREY_WOOD * .8)
         b.add(box((3.4, 6.8, .1), (-1.85, 3.4, W - .5)), "Wood", tone=.06)
-        b.add(box((3.4, 2.4, .3), (4.4, 4.6, W + .05)), "Wood", tone=GREY_WOOD * .7)
-        b.add(box((2.8, 1.8, .35), (4.4, 4.6, W + .06)), "Glass", tone=rgb("3E4A50"))
+        if lod < 2:
+            b.add(put(box((3.2, 6.6, .25), (1.6, 3.3, 0)), (-3.5, 0, W + .1), turn("y", -64)), "WoodPlanks", tone=GREY_WOOD * .8)
+            b.add(box((3.4, 2.4, .3), (4.4, 4.6, W + .05)), "Wood", tone=GREY_WOOD * .7)
+            b.add(box((2.8, 1.8, .35), (4.4, 4.6, W + .06)), "Glass", tone=rgb("3E4A50"))
         if lod == 0:
             b.add(tube([[-6, B - .2, -1.4], [-6, B + 3.6, -1.4]], .4, 8), "CorrodedMetal", tone=RUST)
             b.add(put(lathe([(.1, .7), (.9, .15), (.9, 0), (0, 0)][::-1], 8), (-6, B + 3.9, -1.4)), "CorrodedMetal", tone=RUST)
@@ -2433,6 +2508,88 @@ def KettleTinshed():
 
 
 # ---------------------------------------------------------------- the finish
+
+def printed(words, size, wide=1.0):
+    """The same letters without thickness, as ink on a board."""
+    v, f = text(words, size, .02, wide, 3, 1.06)
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    f = f[n[:, 2] > .5 * np.linalg.norm(n, axis=1)]
+    ids, f = np.unique(f, return_inverse=True)
+    return v[ids] * [1, 1, 0], f.reshape(-1, 3)
+
+
+def disc(r, n, x=0.0, y=0.0):
+    a = np.linspace(0, 2 * np.pi, n + 1)[:-1]
+    return fan(np.c_[x + r * np.cos(a), y + r * np.sin(a), 0 * a])
+
+
+def emblem(kind):
+    """A sponsor's mark, about two across, as shapes in ink (1) and in the board's own colour (0)."""
+    poly = lambda *q: (np.c_[np.array(q, float), np.zeros(len(q))], ears(np.array(q, float)))
+    spin = lambda m, a: put(m, (0, 0, 0), turn("z", a))
+    if kind == "peak":
+        return [(poly((-1.2, -.8), (-.3, .8), (.08, .2), (.36, .52), (1.2, -.8)), 1), (poly((-.62, .0), (-.3, .58), (.0, .1), (-.2, -.12), (-.34, .08), (-.5, -.1)), 0)]
+    if kind == "deck":
+        a = np.linspace(-np.pi / 2, np.pi / 2, 7)
+        ring = [(.95 + .32 * np.cos(t), .32 * np.sin(t)) for t in a] + [(-.95 - .32 * np.cos(t), -.32 * np.sin(t)) for t in a]
+        return [(spin(poly(*ring), 24), 1)] + [(spin(disc(.1, 8, x, 0), 24), 0) for x in (-.8, -.6, .6, .8)]
+    if kind == "drop":
+        a = np.radians(np.linspace(-215, 35, 13))
+        return [(poly(*[(.68 * np.cos(t), -.3 + .68 * np.sin(t)) for t in a], (0, 1.05)), 1), (poly((-.42, -.3), (-.3, -.62), (-.05, -.74), (-.22, -.5), (-.28, -.24)), 0)]
+    if kind == "gear":
+        q = [((1.0 if k % 4 < 2 else .78) * np.cos(t), (1.0 if k % 4 < 2 else .78) * np.sin(t)) for k, t in enumerate(np.linspace(0, 2 * np.pi, 41)[:-1])]
+        return [(fan(np.c_[np.array(q), np.zeros(40)]), 1), (disc(.5, 14), 0), (poly((-.3, .18), (-.22, -.24), (.16, -.24), (.24, .18)), 1)]
+    if kind == "flake":
+        arm = [((-.07, 0), (.07, 0), (.07, 1.0), (-.07, 1.0)), ((0, .5), (.34, .78), (.27, .87), (0, .66)), ((0, .5), (0, .66), (-.27, .87), (-.34, .78))]
+        return [(spin(poly(*q), a), 1) for a in range(0, 360, 60) for q in arm]
+    if kind == "bearing":
+        return [(disc(1.0, 20), 1), (disc(.8, 20), 0)] + [(disc(.16, 8, .62 * np.cos(t), .62 * np.sin(t)), 1) for t in np.linspace(0, 2 * np.pi, 10)[:-1]] + [(disc(.4, 14), 1), (disc(.24, 12), 0)]
+    if kind == "pine":
+        half = [(.1, -.95), (.1, -.62), (.8, -.62), (.3, -.1), (.6, -.1), (.22, .38), (.42, .38)]
+        return [(poly(*half, (0, 1.05), *[(-x, y) for x, y in half[::-1]]), 1)]
+    return [(poly((x - .55, -.85), (x - .2, -.85), (x + .55, .85), (x + .2, .85)), 1) for x in (-.6, 0, .6)]
+
+
+SPONSORS = [("KETTELPASS", "peak", "3C4B58", "E4DCC8"), ("HALDEN BOARDS", "deck", "D3CAB6", "2F3438"), ("NORTHFALL WAX", "drop", "3F5146", "E4DCC8"), ("OXBOW BEARINGS", "bearing", "34383C", "C2A66C"),
+            ("THIRD GEAR TEA", "gear", "78423A", "E9E0CB"), ("FROSTLINE", "flake", "9FADB4", "2A3640"), ("PINEGAP RADIO", "pine", "C6BCA4", "3D5146"), ("SLOPELINE", "slash", "2E4350", "D9B777")]
+
+
+@model
+def KettleBoards():
+    """Sixteen studs of the fence at the finish: a printed board in a frame of steel tube, stayed
+    from behind. The print looks to -Z, and the foot of the board is on y = 0."""
+    def boards(k, lod):
+        name, sign, ground, ink = SPONSORS[k]
+        b = Bag()
+        L, y0, y1 = 7.9, .3, 3.74
+        steel, tube_ = rgb("8D9396"), [6, 4, 3][lod]
+        nx, ny = [(14, 4), (4, 2), (1, 1)][lod]
+        # Cloth stretched in the frame, a little slack, splashed along its foot
+        P = np.array([[[x, y, -.05 * np.sin((x / L + 1) * np.pi * 2) * np.sin((y - y0) / (y1 - y0) * np.pi)] for x in np.linspace(-L + .1, L - .1, nx + 1)] for y in np.linspace(y0, y1, ny + 1)])
+        v, f = toward(grid(P), [0, 0, -1])
+        dirt = smooth((1.25 - v[:, 1] + .7 * (noise(v, 1.7, k) - .5)) / 1.1)[:, None] if lod < 2 else np.zeros((len(v), 1)) + .08
+        b.add((v, f), "SmoothPlastic", tone=(rgb(ground) * (1 - .3 * dirt) + rgb("6E675B") * .3 * dirt) * (.95 + .08 * noise(v, 3, k + 4))[:, None], angle=60)
+        b.add((v + [0, 0, .09], f[:, ::-1]), "SmoothPlastic", tone=rgb("8F8B82"), angle=60)
+        if lod < 2:
+            word, m = printed(name, 2.1), emblem(sign)
+            wide = np.ptp(word[0][:, 0])
+            fit = min(10.6 / wide, 1.12)
+            total = wide * fit + 3.2
+            face = turn("y", 180)
+            mid = (y0 + y1) / 2 + .08
+            b.add(put((word[0] * [fit, min(fit, 1) ** .4, 1], word[1]), (total / 2 - 3.2 - wide * fit / 2, mid, -.09), face), "SmoothPlastic", tone=rgb(ink), angle=5)
+            for q, (shape, inked) in enumerate(m):
+                b.add(put((shape[0] * [1.12, 1.12, 1], shape[1]), (total / 2 - 1.2, mid, -.09 - .006 * q), face), "SmoothPlastic", tone=rgb(ink if inked else ground), angle=5)
+        for y in (y0 - .06, y1 + .06) if lod < 2 else (y1 + .06,):
+            b.add(tube([[-L, y, .02], [L, y, .02]], .09 if y < 1 else .12, tube_), "Metal", tone=steel)
+        for x in (-L, 0, L):
+            b.add(box((.17, 4.6, .17), (x, 1.62, .2)), "Metal", tone=steel * .95)
+            if lod < 2:
+                b.add(beam((x, 3.2, .3), (x, .1, 2.0), .12), "Metal", tone=steel * .85)
+                b.add(box((.8, .5, .9), (x, .1, 2.0), bevel=.06 if lod == 0 else 0), "Concrete", tone=CAST * .9)
+        return b.level([3, 0, 0][lod], .7, 10)
+    return [[boards(k, lod) for lod in range(3)] for k in range(8)], (110, 320, 700)
+
 
 @model
 def KettleFinishArch():
