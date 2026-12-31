@@ -7,21 +7,21 @@ where they would. The result is cut into tiles that join without a seam, fine wh
 see them close and coarse where nobody can, and packed as src/client/Alps/Massif*.luau. The
 plain stand-ins for Low graphics are cut from the same country and written into Horizon.luau.
 
-    python peaks.py [stage]     shape, skin, sight, mesh: run from that stage on, the ones before from their files
+    python peaks.py [stage]     shape, detail, sight, skin, mesh, sheets: run from that stage on, the ones before from their files
 """
 import glob, os, subprocess, sys, time
 import numpy as np
 from numba import njit, prange
 from scipy import ndimage as nd, sparse
+from scipy.interpolate import LinearNDInterpolator
 from scipy.sparse.linalg import spsolve
-import scipy.sparse.csgraph
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GAME = os.path.normpath(os.path.join(HERE, "../.."))
 WORK = os.environ.get("ALPS_WORK", os.path.join("/tmp", "alps_peaks"))
 STEP = 12.0  # studs between points of the country
 X0, Z0, NX, NZ = -10400.0, -8800.0, 705, 1321
-SUN = np.array([.809, .509, .294])  # morning, from the east and a little behind the rider
+SUN = np.array([.79, .53, -.30])  # morning, from the east and a little ahead of the rider, as client/Mood.luau has it
 
 # x, z, height. The road runs from (-6000, 4200) at 1500 to (-5970, -4400) at 484, towards -Z.
 CRESTS = {
@@ -400,6 +400,7 @@ def shape():
     _, _, lean = slope_of(nd.gaussian_filter(target, 6))
     rough = ridged(x + fbm(x, z, 500, 5, 2) * 160, z + fbm(x, z, 500, 9, 2) * 160, 760, 21, 5) - .3
     target = target + rough * 330 * smooth(lean / .7) * away + fbm(x, z, 260, 33, 4) * 45 * away
+    target = np.maximum(target, spurs(np.where(fixed, near, -1e4), .4 + fbm(x, z, 180, 19, 2) * .25))
     target[fixed] = near[fixed]
     hard = np.exp(fbm(x, z, 300, 55, 3) * .8)  # some rock gives way sooner
     target = glaciers(target, x, z, False)[0]
@@ -430,7 +431,20 @@ def shape():
     slump(h, mix1(np.full(h.shape, .8), 1.5 + 1.6 * beds(h, x, z, n), rocky), fixed, STEP, 2)
     h, ice = glaciers(h, x, z, True)
     print("fine", round(time.time() - t0, 1), flush=True)
-    np.savez(os.path.join(WORK, "shape.npz"), h=h, near=near, edge=edge, road=road, target=target, area=area, rocky=rocky, n=n, ice=ice)
+    np.savez(os.path.join(WORK, "shape.npz"), fixed=fixed, h=h, near=near, edge=edge, road=road, target=target, area=area, rocky=rocky, n=n, ice=ice)
+
+
+def spurs(rim, fall):
+    """Lets the hills by the road run on behind the last of the road's own land and come down
+    slowly there. Without this their tops stand cut off, as thin teeth against the sky."""
+    known = rim > -9e3
+    calm = nd.gaussian_filter(np.where(known, rim, 0), 1.5) / np.maximum(nd.gaussian_filter(known.astype(float), 1.5), 1e-6)
+    out = np.where(known, calm, -1e4)
+    for t in range(24):
+        drop = fall * STEP * (1 + t / 6)  # round on top, steeper lower down
+        out = np.maximum(out, nd.grey_dilation(out, footprint=[[0, 1, 0], [1, 1, 1], [0, 1, 0]]) - drop)
+        out = np.maximum(out, nd.grey_dilation(out, footprint=[[1, 0, 1], [0, 1, 0], [1, 0, 1]]) - drop * 2 ** .5)
+    return out
 
 
 def glaciers(h, x, z, settle):
@@ -486,62 +500,152 @@ def crisp(a, by=.5):
     return smooth((a - .5) / by + .5)
 
 
-def skin():
+@njit(cache=True)
+def tumble(h, order, source, step, low, high, keep):
+    """Lets what `source` holds run downhill, fanning out over all lower neighbours. Below a slope of
+    `high` it starts to stay behind, below `low` a share of `1 - keep` stays with every step.
+    Gives how much passes each point and how much stays."""
+    nx, nz = h.shape
+    H, passing, rest = h.ravel(), source.ravel().copy(), np.zeros(h.size)
+    share, to = np.zeros(8), np.zeros(8, np.int64)
+    for c in range(len(order)):
+        k = order[c]
+        i, j = k // nz, k % nz
+        if passing[k] <= 0 or i == 0 or j == 0 or i == nx - 1 or j == nz - 1:
+            continue
+        total, worst, n = 0.0, 0.0, 0
+        for di in (-1, 0, 1):
+            for dj in (-1, 0, 1):
+                m = k + di * nz + dj
+                if H[m] < H[k]:
+                    s = (H[k] - H[m]) / (step * (1.41421356 if di and dj else 1.0))
+                    worst = max(worst, s)
+                    share[n], to[n] = s ** 1.6, m
+                    total += share[n]
+                    n += 1
+        t = min(max((worst - low) / (high - low), 0.0), 1.0)
+        go = passing[k] * (keep + (1 - keep) * t * t * (3 - 2 * t))
+        if n == 0:
+            go = 0.0
+        rest[k] = passing[k] - go
+        for q in range(n):
+            passing[to[q]] += go * share[q] / total
+    return passing.reshape(nx, nz), rest.reshape(nx, nz)
+
+
+HALF = STEP / 2  # studs between points of what the maps are painted from
+
+
+def finer(a, order=1):
+    """Something on the grid of the country, drawn twice as fine."""
+    return nd.zoom(a, ((2 * NX - 1) / NX, (2 * NZ - 1) / NZ), order=order, grid_mode=False)
+
+
+def detail():
+    """The same country twice as fine, for the maps only: runnels between ribs, broken ledges, and
+    where stones and snow come down."""
     d = np.load(os.path.join(WORK, "shape.npz"))
-    h, edge, area, rocky, ice = d["h"], d["edge"], d["area"], d["rocky"], d["ice"]
-    x, z = grid()
-    gx, gz, s = slope_of(nd.gaussian_filter(h, .6))
-    big = [nd.gaussian_filter(h, r) - h for r in (2, 5, 14)]  # how far below its surroundings, near and wide
-    sunny = -(gx * .94 + gz * .34) / np.sqrt(1 + s * s)
+    fixed, rocky = finer(d["fixed"].astype(float)) > .5, np.clip(finer(d["rocky"]), 0, 1)
+    x, z = np.meshgrid(X0 + np.arange(2 * NX - 1) * HALF, Z0 + np.arange(2 * NZ - 1) * HALF, indexing="ij")
+    was, n = finer(d["h"], 3), finer(d["n"])
+    away = smooth((finer(d["edge"]) - 226) / 120)
+    h = was + (ridged(x, z, 34, 231, 3) - .35) * 10 * rocky * away + fbm(x, z, 24, 241, 2) * 2.5 * away
+    seams = np.exp(1.7 * fbm(x, z, 26, 251, 2)) * (.25 + .75 * rocky)
+    for t in range(6):
+        order, rec, _ = drain(h, fixed, HALF * 1e-3, 200 + t)
+        carve(h, h, seams, fixed, order, rec, HALF, .06, .4, 0)
+        h = np.maximum(h, was - 18)
+        slump(h, mix1(np.full(h.shape, .8), 1.6 + 1.8 * beds(h, x, z, n), rocky), fixed, HALF, 2)
+    _, _, s = slope_of(nd.gaussian_filter(h, 1), HALF)
+    order = np.argsort(-h, axis=None)
+    high = smooth((h - 700) / 700)
+    snow, lies = tumble(h, order, high * smooth((s - .7) / .4), HALF, .35, .75, .93)
+    stones, scree = tumble(h, order, rocky * smooth((s - 1.0) / .4), HALF, .5, .95, .86)
+    np.savez(os.path.join(WORK, "detail.npz"), h=h.astype("f4"), snow=snow.astype("f4"), lies=lies.astype("f4"), stones=stones.astype("f4"), scree=scree.astype("f4"))
+
+
+def skin():
+    d, e, seen = np.load(os.path.join(WORK, "shape.npz")), np.load(os.path.join(WORK, "detail.npz")), np.load(os.path.join(WORK, "sight.npz"))
+    h = e["h"].astype(float)
+    edge, area, rocky, ice, strata = (finer(d[k]) for k in ("edge", "area", "rocky", "ice", "n"))
+    x, z = np.meshgrid(X0 + np.arange(2 * NX - 1) * HALF, Z0 + np.arange(2 * NZ - 1) * HALF, indexing="ij")
+    calm = nd.gaussian_filter(h, 1)
+    gx, gz, s = slope_of(calm, HALF)
+    wide = [nd.gaussian_filter(h, r) for r in (2, 5, 12, 30)]
+    big = [a - h for a in wide]  # how far below its surroundings, near and wide
+    ax, az, lean = slope_of(wide[2], HALF)  # how the mountainside as a whole lies
+    sunny = -(ax * .94 + az * .34) / np.sqrt(1 + lean * lean)
     high = (h - BOTTOM) / (TOP - BOTTOM)
-    n1, n2, n3 = fbm(x, z, 300, 101, 4), fbm(x, z, 70, 111, 3), fbm(x, z, 30, 121, 2)
+    n0, n1, n2, n3 = fbm(x, z, 640, 91, 3), fbm(x, z, 300, 101, 4), fbm(x, z, 70, 111, 3), fbm(x, z, 26, 121, 2)
     chain, horn = regions(x, z)
 
     # Rock: beds of a lighter and a darker stone, dipping; pale over the high valley, dark in the horn.
-    bed = np.clip(beds(h, x, z, d["n"]) * .75 + n3 * .3 + n2 * .25 + .05, 0, 1)
-    rock = mix(rgb("5F636A"), rgb("7C7F83"), bed)
-    rock = mix(rock, mix(rgb("77756F"), rgb("9A978E"), bed), chain * .9)
-    rock = mix(rock, mix(rgb("474B52"), rgb("63676D"), bed), horn * .9)
-    rock = mix(rock, rgb("8B8672"), np.clip(n2 * .9 + .05 - high * .3, 0, .4))
-    # Broken rock lies where it is steep enough to come down and not to hang.
-    scree = crisp(smooth(1 - np.abs(s - .68) / .3) * smooth((big[2] + 4) / 14) * smooth(.7 + n2 * 1.3) * smooth(rocky * 3 + .1), .6)
-    col = mix(rock, mix(rgb("73716C"), rgb("88857D"), np.clip(.5 + n3, 0, 1)), scree * .9)
+    bed = beds(h + n3 * 8, x, z, strata)
+    layer = np.clip(.5 + (bed - .5) * 1.1 + n2 * .5 + n3 * .25, 0, 1)
+    rock = mix(rgb("565A61"), rgb("83868A"), layer)
+    rock = mix(rock, mix(rgb("6B6A67"), rgb("A19E94"), layer), chain * .9)
+    rock = mix(rock, mix(rgb("3F434A"), rgb("696D72"), layer), horn * .9)
+    rock = mix(rock, rgb("8B8672"), np.clip(n1 * .9 + n2 * .4 - .05 - high * .3, 0, .45))
+    # Stones come down the gullies and lie in fans at the foot of the faces, paler than the rock.
+    scree = smooth((np.log1p(nd.gaussian_filter(e["scree"], 1.2) * 60) - .5 + n3 * .5) / 1.0) * (1 - smooth((s - .95) / .25))
+    col = mix(rock, mix(rgb("7F7C75"), rgb("98948A"), np.clip(.5 + n2 * .5 + n3 * .7, 0, 1)), scree * .85)
 
     # Turf wherever soil can lie: spring green low down, straw-coloured higher up.
-    turf = mix(mix(rgb("5F7046"), rgb("768150"), np.clip(.5 + n2, 0, 1)), rgb("8C855E"), smooth((high - .25) / .4))
-    soil = crisp((1 - smooth((s - .9 - n2 * .3 + rocky * .2) / .3)) * (1 - scree))
+    green = np.clip(.5 + n2 * .8 + n1 * .5, 0, 1)
+    turf = mix(mix(rgb("5C6D42"), rgb("78844F"), green), rgb("8C855E"), smooth((high - .2 + n2 * .1) / .45))
+    turf = mix(turf, rgb("5C5545"), np.clip(n3 * 1.3 - .25, 0, .4))
+    soil = crisp((1 - smooth((s - .86 - n2 * .25 - n3 * .25 + rocky * .25) / .3)) * (1 - scree))
+    col = mix(col, turf, soil)
 
-    # Spruce up to the tree line, thinning out at its edge, never in the runs of the big avalanches.
-    line = 1130 + 310 * smooth((z + 1700) / 3300) + n1 * 190 + sunny * 90 - 70 * chain
-    flow = nd.gaussian_filter(np.where(area > 45, np.minimum(np.sqrt(area), 30), 0), 1.1)
-    runs = smooth((flow - 5.5 - n1 * 5) / 2.5) * smooth((s - .4) / .2)
-    wood = smooth((line - h) / 150 + .25 + n3 * .5) * (1 - smooth((s - 1.12 - n2 * .3) / .25)) * (1 - runs) * smooth((n1 * 1.2 + n2 * .55 + .36 + s * .55) / .2) * (1 - scree * .8)
-    wood = crisp(wood * smooth((s - .12) / .15))  # flat ground is meadow and field
-    leaf = mix(rgb("26352B"), rgb("3D4C3B"), np.clip(.45 + n3 * 1.1 + n2 * .4, 0, 1))
-    leaf = mix(leaf, rgb("65724A"), smooth((n2 - .3) / .1) * (1 - smooth((high - .75) / .2)) * .5)  # larch
+    # Spruce up to the tree line. It thins out over a couple of hundred studs, climbs highest on ribs
+    # and sunny sides, and leaves out steep rock, fans of stones and the runs of the avalanches.
+    line = 1020 + 330 * smooth((z + 1500) / 3300) * smooth((x + 7150) / 350) + n0 * 140 + n1 * 80 + sunny * 60 - np.clip(big[3], -60, 60) * 1.1
+    snowy = np.log1p(e["snow"])
+    runs = smooth((np.log1p(nd.gaussian_filter(e["snow"], 3)) - 1.1 - n1 * 1.3) / .8) * smooth((lean - .25) / .15)
+    wood = smooth((line - h) / 260 + .5) * (1 - smooth((s - 1.18 - n3 * .5 - n2 * .3) / .4)) * (1 - runs) * (1 - scree * .85)
+    # Flat ground is meadow and field, and on the slopes there are clearings.
+    glade = smooth((n0 * .9 + n1 * .8 + n2 * .35 + .30 + lean * .55) / .3)
+    wood = np.clip(wood * smooth((lean - .10 + n2 * .05) / .14) * glade * 1.15, 0, 1)
+    leaf = mix(rgb("243228"), rgb("3E4D3A"), np.clip(.45 + n1 * .7 + n2 * .5, 0, 1))
+    leaf = mix(leaf, rgb("6E7C4E"), smooth((n1 * .7 + n2 * .6 - .15) / .2) * (1 - smooth((high - .7) / .2)) * .6)  # larch
 
     # Snow, as Land.snow has it: gone from sunny slopes first, kept by hollows, shed by steep rock.
-    season = high + n2 * .09 + n1 * .07 - sunny * .15 + np.clip(big[0] * .02 + big[1] * .006, -.08, .14) + n3 * .04
-    steep = .98 + np.clip(high - .8, 0, 1) * .22 + np.clip(big[0] * .07 + big[1] * .012, -.3, .5) + n3 * .25
+    season = high + n1 * .08 + n2 * .07 + n3 * .05 - sunny * .15 + np.clip(big[0] * .03 + big[1] * .012 + big[2] * .004, -.12, .16) * (.35 + .65 * smooth((high - .4) / .2))
+    steep = .92 + np.clip(high - .8, 0, 1) * .2 + np.clip(big[0] * .10 + big[1] * .03, -.35, .55) + n3 * .3
     # High up it also lies along the ledges that the weak beds make across a face.
-    steep = steep + .42 * smooth((.42 - beds(h, x, z, d["n"])) / .3) * rocky * smooth((high - .62 + n2 * .12) / .15)
-    snow = crisp(smooth((season - .36) / .13)) * (1 - smooth((s - steep) / .16))
-    # It lies long in the couloirs, where avalanches have packed it between the ribs.
-    gully = smooth((flow - 2.6) / 1.4) * smooth((high - .62 + n2 * .1) / .12) * rocky * (1 - smooth((s - 2.1) / .4))
-    snow = np.maximum(snow, crisp(gully))
-    white = mix(rgb("DCE4EB"), rgb("EEF2F6"), np.clip(.6 + n2 * .5, 0, 1))
+    steep = steep + .5 * smooth((.45 - bed) / .3) * rocky * smooth((high - .6 + n2 * .15) / .15)
+    snow = smooth((season - .37) / .16) * (1 - smooth((s - steep) / .3))
+    # It lies long in the couloirs, where avalanches have packed it between the ribs, and at their foot.
+    packed = smooth((snowy - 2.6 + np.clip(big[1] * .12, -.8, .8)) / .8) * smooth((high - .52 + n2 * .1) / .16) * rocky * (1 - smooth((s - 2.4) / .5))
+    cone = smooth((np.log1p(nd.gaussian_filter(e["lies"], 1.5) * 20) - 1.2) / 1.0) * smooth((high - .42) / .14)
+    snow = np.maximum(np.maximum(snow, packed), np.maximum(cone * .9, runs * smooth((high - .36 + n2 * .1) / .1) * (1 - smooth((s - .85) / .3)) * .95))
+    # Wind strips the crests: rock shows along them, and draws them against the sky.
+    crest = smooth((-big[1] - 6) / 9) * smooth((s - .45) / .3) * smooth(.55 + n2 * 1.2)
+    snow = np.clip(snow * (1 - crest * .8), 0, 1) * (1 - ice)
+
     # Ice shows blue-grey where a glacier is steep enough to break up, and is snowed over elsewhere.
-    bare = np.clip((s - .5) * 1.6 + n2 * 1.1 + (.95 - high) * 1.2, 0, 1)
+    bare = np.clip((lean - .45) * 1.6 + n2 * .9 + (.95 - high) * 1.2, 0, 1)
     split = smooth(.5 + 2.2 * perlin(h / 21 + n2 * 1.5, x / 260, 171))  # crevasses run across the fall of the ice
-    white = mix(white, mix(rgb("E6ECF1"), mix(rgb("7F99A7"), rgb("C3D3DB"), split), crisp(bare)), ice)
-    snow = np.maximum(snow, ice)
+    col = mix(col, mix(rgb("E3EAF0"), mix(rgb("7F99A7"), rgb("C3D3DB"), split), crisp(bare)), ice)
+    leaf = mix(leaf, rgb("AEB9BF"), smooth((high - .62 + n2 * .2 - sunny * .1) / .5) * .5)  # snow in the crowns
+    wood = wood * (1 - ice)
 
-    leaf = mix(leaf, white, snow * .34 * np.clip(.7 + n3, 0, 1))
-
-    # Folds are darker than backs.
-    fold = np.clip(big[0] * .018 + big[1] * .009 + big[2] * .0025, -.14, .32)[..., None]
-    np.savez(os.path.join(WORK, "skin.npz"), rock=np.clip(col * (1 - fold), 0, 1), turf=np.clip(turf * (1 - fold), 0, 1), soil=soil, white=np.clip(white * (1 - fold * .4), 0, 1),
-             leaf=np.clip(leaf * (1 - fold * .8), 0, 1), snow=snow, wood=wood * (1 - ice), ice=ice, rocky=smooth((s - .55) / .3))
+    # What the sun does to forms too fine for the mesh, hollows, and the shadows of other mountains.
+    face = lambda a, b: np.maximum((SUN[1] - a * SUN[0] - b * SUN[2]) / np.sqrt(1 + a * a + b * b), 0)
+    relief = np.clip((face(gx, gz) + .5) / (face(*slope_of(wide[1], HALF)[:2]) + .5), .6, 1.35)
+    fold = np.clip(big[0] * .03 + big[1] * .014 + big[2] * .004 + big[3] * .0008, -.14, .42)
+    whole = np.maximum(snow, ice)
+    light = (1 + (relief - 1) * (.95 - .45 * whole)) * (1 - fold * (1 - whole * .45)) * (1 + (face(ax, az) - .5) * .16)
+    # Woods hide the small forms. What is left are the ribs, bright, and the gullies between them.
+    light = light * (1 + wood * np.clip(-big[2] * .012 - big[3] * .004, -.3, .35))
+    light = light * (1 - finer(seen["shade"]) * smooth((edge - 230) / 300) * .36)
+    # Far off, air takes most of the contrast away. Some of it is given back.
+    far = smooth((finer(np.minimum(nd.gaussian_filter(np.minimum(seen["seen"], 5000), 6), 5000)) - 500) / 2000)
+    light = np.clip(light, .3, 1.4) ** (1 + far * .6) * (1 - far * (.06 + .3 * np.maximum(wood, rocky * .8) * (1 - snow)))
+    # The sun is strong: rock and stones have to be darker than they look, or they burn out beside snow.
+    light = light * (1 - .17 * (1 - whole) * (1 - wood))
+    save = dict(col=np.clip(col, 0, 1), leaf=np.clip(leaf, 0, 1), light=light, snow=snow, wood=wood)
+    np.savez(os.path.join(WORK, "skin.npz"), **{k: v.astype("f4") for k, v in save.items()})
 
 
 # ---------------------------------------------------------------- who sees what
@@ -643,7 +747,7 @@ def _turn(px, pz, a, b, c):
 
 
 @njit(cache=True)
-def _cost(px, pz, a, b, c, value, tall, edge, fine, room):
+def _cost(px, pz, a, b, c, value, tall, room):
     """The worst error in a triangle, where it is, and the sum of the squares over it."""
     area = _turn(px, pz, a, b, c)
     worst, wi, wj, total = 0.0, -1, -1, 0.0
@@ -656,16 +760,8 @@ def _cost(px, pz, a, b, c, value, tall, edge, fine, room):
             w = area - u - v
             if u < 0 or v < 0 or w < 0:
                 continue
-            e = 0.0
-            for k in range(value.shape[2]):
-                o = (u * value[px[a], pz[a], k] + v * value[px[b], pz[b], k] + w * value[px[c], pz[c], k]) / area - value[i, j, k]
-                if k == 0:
-                    e = max(abs(o) / tall[i, j], (o - room[i, j]) * 2 + 1)
-                elif k < 4:  # only which side of the border between two kinds of ground a point is on
-                    if (o + value[i, j, k] > .5) != (value[i, j, k] > .5):
-                        e = max(e, abs(o) / edge[i, j])
-                else:
-                    e = max(e, abs(o) / fine[i, j])
+            o = (u * value[px[a], pz[a]] + v * value[px[b], pz[b]] + w * value[px[c], pz[c]]) / area - value[i, j]
+            e = max(abs(o) / tall[i, j], (o - room[i, j]) * 2 + 1)
             total += e * e
             if e > worst and u < area and v < area and w < area:
                 worst, wi, wj = e, i, j
@@ -706,7 +802,7 @@ def _swap(tv, tn, t, k):
 
 
 @njit(cache=True)
-def _add(px, pz, tv, tn, err, spot, count, i, j, value, tall, edge, fine, room):
+def _add(px, pz, tv, tn, err, spot, count, i, j, value, tall, room):
     """Puts a point in, keeping triangles as round as can be (Delaunay)."""
     t = count[1] - 1
     walking = True
@@ -773,16 +869,16 @@ def _add(px, pz, tv, tn, err, spot, count, i, j, value, tall, edge, fine, room):
             m += 2
     for k in range(n):
         t = dirty[k]
-        err[t], spot[t, 0], spot[t, 1], _ = _cost(px, pz, tv[t, 0], tv[t, 1], tv[t, 2], value, tall, edge, fine, room)
+        err[t], spot[t, 0], spot[t, 1], _ = _cost(px, pz, tv[t, 0], tv[t, 1], tv[t, 2], value, tall, room)
 
 
 @njit(cache=True)
-def follow(value, tall, edge, fine, room, rim, most):
+def follow(value, tall, room, rim, most):
     """Triangles over the grid that stay within the errors allowed: the worst point is added again
-    and again (Garland and Heckbert), then edges are turned to lie along ridges and snow edges.
-    value: height, shares of snow, wood and soil, then colour. tall, edge, fine: how far off each
-    may be. room: how far up there is before something is hit. rim: border points that must be in it."""
-    ni, nj = value.shape[:2]
+    and again (Garland and Heckbert), then edges are turned to lie along ridges. tall: how far off
+    each point may be. room: how far up there is before something is hit. rim: border points that
+    must be in it."""
+    ni, nj = value.shape
     cap = most + len(rim) * 2 + 64
     tv, tn = np.full((cap, 3), -1, np.int64), np.full((cap, 3), -1, np.int64)
     err, spot = np.zeros(cap), np.zeros((cap, 2), np.int64)
@@ -793,14 +889,14 @@ def follow(value, tall, edge, fine, room, rim, most):
     tv[0], tn[0] = (0, 1, 2), (-1, 1, -1)
     tv[1], tn[1] = (0, 2, 3), (-1, -1, 0)
     for r in range(len(rim)):
-        _add(px, pz, tv, tn, err, spot, count, rim[r, 0], rim[r, 1], value, tall, edge, fine, room)
+        _add(px, pz, tv, tn, err, spot, count, rim[r, 0], rim[r, 1], value, tall, room)
     for t in range(count[1]):
-        err[t], spot[t, 0], spot[t, 1], _ = _cost(px, pz, tv[t, 0], tv[t, 1], tv[t, 2], value, tall, edge, fine, room)
+        err[t], spot[t, 0], spot[t, 1], _ = _cost(px, pz, tv[t, 0], tv[t, 1], tv[t, 2], value, tall, room)
     while count[1] < most:
         t = np.argmax(err[:count[1]])
         if err[t] <= 1 or spot[t, 0] < 0:
             break
-        _add(px, pz, tv, tn, err, spot, count, spot[t, 0], spot[t, 1], value, tall, edge, fine, room)
+        _add(px, pz, tv, tn, err, spot, count, spot[t, 0], spot[t, 1], value, tall, room)
     for _ in range(4):
         turned = 0
         for t in range(count[1]):
@@ -812,8 +908,8 @@ def follow(value, tall, edge, fine, room, rim, most):
                 thin = min(_turn(px, pz, a, b, e), _turn(px, pz, a, e, c)) * 6
                 if thin <= 0 or thin < (px[a] - px[e]) ** 2 + (pz[a] - pz[e]) ** 2:
                     continue
-                now = _cost(px, pz, a, b, c, value, tall, edge, fine, room)[3] + _cost(px, pz, e, c, b, value, tall, edge, fine, room)[3]
-                if _cost(px, pz, a, b, e, value, tall, edge, fine, room)[3] + _cost(px, pz, a, e, c, value, tall, edge, fine, room)[3] < now * .93:
+                now = _cost(px, pz, a, b, c, value, tall, room)[3] + _cost(px, pz, e, c, b, value, tall, room)[3]
+                if _cost(px, pz, a, b, e, value, tall, room)[3] + _cost(px, pz, a, e, c, value, tall, room)[3] < now * .93:
                     _swap(tv, tn, t, k)
                     turned += 1
                     break
@@ -822,16 +918,14 @@ def follow(value, tall, edge, fine, room, rim, most):
     return np.stack((px[:count[0]], pz[:count[0]]), 1), tv[:count[1]].copy()
 
 
-def rimmed(value, tall, edge, fine, room):
+def rimmed(value, tall, room):
     """Which points of a border line to keep: the same for both tiles it belongs to."""
     n = len(value)
     keep = [0, n - 1]
     while True:
         keep.sort()
-        at = np.stack([np.interp(np.arange(n), keep, value[keep, k]) for k in range(value.shape[1])], 1)
-        off = at - value
-        crossed = np.abs(off[:, 1:4]) * ((at[:, 1:4] > .5) != (value[:, 1:4] > .5)) / edge[:, None]
-        off = np.max([np.abs(off[:, 0]) / tall, (off[:, 0] - room) * 2 + 1, crossed.max(1), np.abs(off[:, 4:]).max(1) / fine], 0)
+        off = np.interp(np.arange(n), keep, value[keep]) - value
+        off = np.maximum(np.abs(off) / tall, (off - room) * 2 + 1)
         add = []
         for a, b in zip(keep[:-1], keep[1:]):
             if b - a > 1:
@@ -843,253 +937,260 @@ def rimmed(value, tall, edge, fine, room):
         keep += add
 
 
-def split(p, f, k):
-    """Cuts triangles where column k of their points crosses .5. Gives the points and both sides."""
-    up = p[:, k] > .5
-    n = up[f].sum(1)
-    whole = (n == 0) | (n == 3)
-    a_side, b_side = [f[n == 3]], [f[n == 0]]
-    g = f[~whole]
-    if len(g):
-        lone = up[g] == (n[~whole] == 1)[:, None]  # the corner that is alone on its side
-        turn = np.argmax(lone, 1)
-        g = np.take_along_axis(g, (turn[:, None] + np.arange(3)) % 3, 1)
-        ends = np.sort(np.r_[g[:, [0, 1]], g[:, [0, 2]]], 1)
-        ends, inv = np.unique(ends, axis=0, return_inverse=True)
-        a, b = p[ends[:, 0]], p[ends[:, 1]]
-        t = np.clip((.5 - a[:, k]) / (b[:, k] - a[:, k]), .06, .94)[:, None]
-        new = a + (b - a) * t
-        new[:, k] = .5
-        inv = inv.ravel() + len(p)
-        p = np.r_[p, new]
-        q, r = inv[:len(g)], inv[len(g):]
-        tip = np.c_[g[:, 0], q, r]
-        rest = np.r_[np.c_[q, g[:, 1], g[:, 2]], np.c_[q, g[:, 2], r]]
-        on = up[g[:, 0]]
-        a_side += [tip[on], rest[np.r_[~on, ~on]]]
-        b_side += [tip[~on], rest[np.r_[on, on]]]
-    return p, np.concatenate(a_side), np.concatenate(b_side)
-
-
-def facets(v, f, n, hard):
-    """Splits points where the ground breaks sharply, so that rock shows faces and edges. hard: which points may."""
-    w = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
-    u = w / np.maximum(np.linalg.norm(w, axis=1, keepdims=True), 1e-9)
-    m = len(f)
-    corner = np.arange(3 * m).reshape(m, 3)
-    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
-    c = np.concatenate([corner[:, [0, 1]], corner[:, [1, 2]], corner[:, [2, 0]]])
-    turn = e[:, 0] > e[:, 1]
-    e[turn], c[turn] = e[turn][:, ::-1], c[turn][:, ::-1]
-    order = np.lexsort((e[:, 1], e[:, 0]))
-    e, c = e[order], c[order]
-    same = np.nonzero((e[1:] == e[:-1]).all(1))[0]
-    way = facing(u)
-    flat = ((u[c[same, 0] // 3] * u[c[same + 1, 0] // 3]).sum(1) > CREASE) & (way[c[same, 0] // 3] == way[c[same + 1, 0] // 3])
-    a, b = c[same[flat]].ravel(), c[same[flat] + 1].ravel()
-    soft = ~hard[f.ravel()]
-    s = np.nonzero(soft)[0]
-    key = f.ravel()[s] * 3 + way[s // 3]
-    _, first, at = np.unique(key, return_index=True, return_inverse=True)
-    a, b = np.r_[a, s], np.r_[b, s[first][at.ravel()]]
-    _, group = sparse.csgraph.connected_components(sparse.csr_matrix((np.ones(len(a)), (a, b)), shape=(3 * m, 3 * m)), directed=False)
-    ids = np.zeros(group.max() + 1, int)
-    ids[group] = f.ravel()
-    total = np.zeros((len(ids), 3))
-    np.add.at(total, group, np.repeat(w, 3, 0))
-    total /= np.maximum(np.linalg.norm(total, axis=1, keepdims=True), 1e-9)
-    ways = np.zeros(len(ids), int)
-    ways[group] = np.repeat(way, 3)
-    return ids, group.reshape(m, 3), np.where(hard[ids][:, None], total, n[ids]), ways
-
-
-def facing(u):
-    """0 for ground that lies flat, 1 for faces that look east or west, 2 for north or south."""
-    return np.where(u[:, 1] > .8, 0, np.where(np.abs(u[:, 0]) > np.abs(u[:, 2]), 1, 2))
-
-
-CREASE = np.cos(np.radians(24))
-MOST = 9000  # triangles in one tile, before it is cut into snow, wood and bare ground
+MOST = 9000  # triangles in one tile
 REACH = (1500, 3300)  # how far away the first two levels are used
-TILES = (7, 11)
-TALL = (.0060, .0084, .0120)  # how far off, as a share of the distance, the ground may be, level by level
-HUE = (.18, .24, .32)  # and how far off its colour
-BLUR = (.5, 1.0, 1.9)  # cells the colours are averaged over
-PATCH = (1.0, 2.0, 3.4)  # and the outlines of snow and wood
-ISLAND = (16, 60, 160)  # patches and gaps of fewer cells are left out
+TILES = (12, 22)  # what can only be seen from beyond the first level is cut into pieces of two by two
+TALL = (.0045, .0070, .0105)  # how far off, as a share of the distance, the ground may be, level by level
+BLUR = (.6, 1.1, 1.9)  # cells its slopes are averaged over
 CANOPY = 34.0  # how high the woods stand
+SHEET, PAD = 256, 4  # points across a sheet of maps, and round each tile's part of it
+PARTS = (248, 120, 76, 56, 40)  # how many points across a tile may get, so that its share fills a sheet
+FINEST = .005  # studs between points of a map, as a share of the distance it is seen from
+DEEP = (.25, 1.45)  # the range of light that the maps hold
 
 
-def clean(a, least):
-    """Fills in patches and gaps too small to draw."""
-    on = a > .5
-    for side in (True, False):
-        ids, n = nd.label(on == side)
-        small = np.bincount(ids.ravel()) < least
-        small[0] = False
-        on = np.where(small[ids], not side, on)
-    return np.where(on == (a > .5), a, np.where(on, .75, .25))
+def lit(col, light):
+    """A colour in more or less light. Shade is cooler than sun."""
+    dim = 1 - light
+    return np.clip(col * np.stack([light - .08 * dim, light, light + .11 * dim], -1), 0, 1)
 
 
 def mesh():
-    from pack import pack, piece, tris
+    from pack import tris
     top, roof, edge = surface()
-    d, s = np.load(os.path.join(WORK, "skin.npz")), np.load(os.path.join(WORK, "sight.npz"))
-    dark = 1 - (s["shade"] * smooth((edge - 230) / 300))[..., None] * np.array([.40, .36, .28])
-    seen = s["seen"]
+    seen, s = np.load(os.path.join(WORK, "sight.npz"))["seen"], np.load(os.path.join(WORK, "skin.npz"))
     x, z = grid()
+    wood = nd.gaussian_filter(s["wood"], 1.6)[::2, ::2]
+    crowns = .85 + .25 * perlin(x / 31, z / 31, 301) + .2 * perlin(x / 90, z / 90, 302)
+    top = top + CANOPY * smooth((edge - 240) / 90) * smooth((wood - .25) / .5) * crowns
+    # Without its map a tile still has the colours of the country, one to a point.
+    white = mix(s["col"], rgb("EDF3F7"), s["snow"])
+    whole = nd.gaussian_filter(lit(mix(white, s["leaf"], s["wood"]), s["light"]), (1, 1, 0))[::2, ::2]
+    keen = 1 - .6 * smooth((top - nd.gaussian_filter(top, 4) - 4) / 22)  # crests are what stands against the sky
+    slopes = [slope_of(nd.gaussian_filter(top, r))[:2] for r in BLUR]
     X, Z = cuts(NX, TILES[0]), cuts(NZ, TILES[1])
-    tiles, total = {}, np.zeros(3, int)
-    looks = []
-    for r, wide, least in zip(BLUR, PATCH, ISLAND):
-        soft = lambda a: nd.gaussian_filter(a, (r, r) + (0,) * (a.ndim - 2))
-        whole = lambda a: nd.gaussian_filter(clean(nd.gaussian_filter(a, wide), least), .7)
-        gx, gz, _ = slope_of(nd.gaussian_filter(top, r + .2))
-        looks.append(dict(snow=whole(d["snow"]), wood=whole(d["wood"]), soil=whole(d["soil"]), rock=soft(d["rock"] * dark), turf=soft(d["turf"] * dark), white=soft(d["white"] * dark), leaf=soft(d["leaf"] * dark), gx=gx, gz=gz, rocky=soft(d["rocky"])))
-    stand = CANOPY * smooth((edge - 240) / 90) * (.8 + .5 * perlin(x / 31, z / 31, 301) + .35 * perlin(x / 90, z / 90, 302))
-    for a in range(TILES[0]):
-        for b in range(TILES[1]):
-            i0, i1, j0, j1 = X[a], X[a + 1] + 1, Z[b], Z[b + 1] + 1
-            cell = (slice(i0, i1), slice(j0, j1))
-            closest = seen[cell].min()
-            if closest > 1e8:
-                continue
-            first = sum(closest > r for r in REACH)
-
-            def cut(k, ease):
-                """The tile at level k, its inside coarser by `ease`. Its border never changes, so tiles always meet."""
-                look = looks[k]
-                view = np.maximum(np.where(seen > 1e8, 9000, seen), REACH[k - 1] if k else 260)[cell]
-                # Under the game's own land only height matters, and further off it may lie deeper.
-                buried = edge[cell] < 203
-                sink = (0, 14, 30)[k] * smooth((203 - edge[cell]) / 40)
-                here = top[cell] - sink
-                tall = np.where(buried, 9 + sink, np.where(edge[cell] < 250, np.minimum(view * TALL[k], 3), view * TALL[k]))
-                border = np.where(buried, 9, EDGE[k] * np.clip(view / 1000, 1, 5))
-                bare = (look["snow"][cell] < .5) & (look["wood"][cell] < .5) & (look["soil"][cell] < .5)
-                icy = d["ice"][cell] > .5
-                fine = np.where(buried | ~(bare | icy), 9, HUE[k] * np.clip(view / 1400, 1, 2.5))
-                value = np.concatenate([here[..., None], *(look[q][cell][..., None] for q in ("snow", "wood", "soil")), np.where(icy[..., None], look["white"][cell], look["rock"][cell])], -1)
-                room = roof[cell] - here
-                rim = set()
-                for side in ((slice(None), 0), (slice(None), -1), (0, slice(None)), (-1, slice(None))):
-                    for q in rimmed(value[side], tall[side], border[side], fine[side], room[side]):
-                        rim.add((q if side[0] == slice(None) else side[0] % value.shape[0], q if side[1] == slice(None) else side[1] % value.shape[1]))
-                corners = {(p, q) for p in (0, value.shape[0] - 1) for q in (0, value.shape[1] - 1)}
-                pts, f = follow(value, tall * ease, border * ease, fine * ease, room, np.array(sorted(rim - corners)).reshape(-1, 2), MOST)
-                return tile(np.c_[pts + [i0, j0], value[pts[:, 0], pts[:, 1], :4]].astype(float), f, (i0, i1 - 1, j0, j1 - 1), look, stand, piece)
-            levels, ease = [cut(k, 1) for k in range(first, 3)], 1
-            while weigh(levels) > ROOM:  # more than a module holds
-                ease *= 1.12
-                levels = [cut(k, ease) for k in range(first, 3)]
-            for k, level in enumerate(levels):
-                total[first + k] += tris(level)
-            tiles[a, b] = (first, levels, closest)
-            print(a, b, int(closest), [tris(q) for q in levels], round(ease, 2), flush=True)
-    print("triangles per level", total)
+    boxes = []
+    for a in range(0, TILES[0], 2):
+        for b in range(0, TILES[1], 2):
+            four = [(X[a + q], X[a + q + 1], Z[b + r], Z[b + r + 1]) for q in (0, 1) for r in (0, 1)]
+            near = [seen[i0:i1 + 1, j0:j1 + 1].min() for i0, i1, j0, j1 in four]
+            if min(near) > REACH[0]:
+                four, near = [(X[a], X[a + 2], Z[b], Z[b + 2])], [min(near)]
+            boxes += [([int(q) for q in box], far) for box, far in zip(four, near) if far < 1e8]
+    tiles, total = [], np.zeros(3, int)
+    for box, closest in boxes:
+        i0, i1, j0, j1 = box
+        cell = (slice(i0, i1 + 1), slice(j0, j1 + 1))
+        first = sum(closest > r for r in REACH)
+        levels = []
+        for k in range(first, 3):
+            view = np.maximum(np.where(seen > 1e8, 9000, seen), REACH[k - 1] if k else 260)[cell]
+            # Under the game's own land only height matters, and further off it may lie deeper.
+            sink = (0, 14, 30)[k] * smooth((203 - edge[cell]) / 40)
+            tall = np.where(edge[cell] < 203, 9 + sink, np.where(edge[cell] < 250, np.minimum(view * TALL[k], 3), view * TALL[k] * keen[cell]))
+            value, room = top[cell] - sink, roof[cell] - top[cell] + sink
+            rim = set()
+            for lo, hi in halves(X, i0, i1):
+                for j in (0, j1 - j0):
+                    rim |= {(lo + q, j) for q in rimmed(value[lo:hi + 1, j], tall[lo:hi + 1, j], room[lo:hi + 1, j])}
+            for lo, hi in halves(Z, j0, j1):
+                for i in (0, i1 - i0):
+                    rim |= {(i, lo + q) for q in rimmed(value[i, lo:hi + 1], tall[i, lo:hi + 1], room[i, lo:hi + 1])}
+            rim -= {(p, q) for p in (0, i1 - i0) for q in (0, j1 - j0)}
+            pts, f = follow(value, tall, room, np.array(sorted(rim)).reshape(-1, 2), MOST)
+            levels.append([shell(pts + [i0, j0], value[pts[:, 0], pts[:, 1]], f, box, slopes[k], whole)])
+            total[k] += len(f)
+        tiles.append(dict(box=box, first=first, levels=levels))
+        print(box, int(closest), [tris(q) for q in levels], flush=True)
+    print("triangles per level", total, len(tiles), "tiles")
     np.save(os.path.join(WORK, "tiles.npy"), np.array([tiles], dtype=object), allow_pickle=True)
-    plain(write(tiles, pack), top, roof, np.where(d["wood"][..., None] > .5, d["leaf"], np.where(d["snow"][..., None] > .5, d["white"], mix(d["rock"], d["turf"], d["soil"]))) * dark, d["snow"], d["wood"], seen)
 
 
-EDGE = (.30, .33, .36)  # how far a border between snow, wood and bare ground may be off, in shares of a cell or so
+def halves(lines, lo, hi):
+    """The parts of a border between the grid lines where tiles may meet, counted from its start."""
+    on = [int(q) for q in lines if lo <= q <= hi]
+    return [(a - lo, b - lo) for a, b in zip(on[:-1], on[1:])]
 
 
-def tile(p, f, box, look, stand, piece):
-    """Meshes of one tile. p: grid place, height, shares of snow, wood and soil."""
-    a, b, c = p[f[:, 0]], p[f[:, 1]], p[f[:, 2]]
+def shell(at, high, f, box, slope, colour):
+    """The mesh of one tile at one level. at: grid places."""
+    from pack import piece
+    a, b, c = at[f[:, 0]], at[f[:, 1]], at[f[:, 2]]
     down = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]) > 0
     f = np.where(down[:, None], f[:, ::-1], f)
-    p, trees, rest = split(p, f, 4)
-    p, white, rest = split(p, rest, 3)
-    p, grass, bare = split(p, rest, 5)
-    out = []
-    for f, colour, mat in ((bare, "rock", "Rock"), (grass, "turf", "Grass"), (white, "white", "Snow"), (trees, "leaf", "LeafyGrass")):
-        if not len(f):
-            continue
-        ids, f = np.unique(f.ravel(), return_inverse=True)
-        f, q = f.reshape(-1, 3), p[ids]
-        read = lambda a: nd.map_coordinates(a, q[:, :2].T, order=1)
-        v = np.c_[X0 + q[:, 0] * STEP, q[:, 2], Z0 + q[:, 1] * STEP]
-        n = np.c_[-read(look["gx"]), np.ones(len(q)), -read(look["gz"])]
-        n /= np.linalg.norm(n, axis=1, keepdims=True)
-        tone = np.stack([read(look[colour][..., k]) for k in range(3)], 1)
-        # Edges that only one triangle has: the border of the tile, or of this kind of ground.
-        e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
-        key = np.sort(e, 1)
-        _, inv, count = np.unique(key, axis=0, return_inverse=True, return_counts=True)
-        e = e[count[inv.ravel()] == 1]
-        on = lambda k, at: np.abs(q[e][:, :, k] - at).max(1) < 1e-6
-        outer = on(0, box[0]) | on(0, box[1]) | on(1, box[2]) | on(1, box[3])
-        drop = np.full(len(q), 45.0)
-        if colour == "leaf":
-            lift = read(stand)
-            lift[np.unique(e[~outer])] *= .6  # lower and younger at the edge
-            v[:, 1] += lift
-            tone = tone * (.82 + .3 * np.random.default_rng(7).random(len(q)))[:, None]
-            drop += lift
-            hang = np.ones(len(e), bool)  # the woods end in a wall of trunks and boughs
+    i, j = at.T
+    v = np.c_[X0 + i * STEP, high, Z0 + j * STEP]
+    n = np.c_[-slope[0][i, j], np.ones(len(at)), -slope[1][i, j]]
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    uv = np.c_[(i - box[0]) / (box[1] - box[0]), (j - box[2]) / (box[3] - box[2])]
+    tone = colour[i, j]
+    # A hem hangs from the border, so that no gap shows beside a tile of another level.
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    _, inv, count = np.unique(np.sort(e, 1), axis=0, return_inverse=True, return_counts=True)
+    e = e[count[inv.ravel()] == 1]
+    u, q = np.unique(e.ravel(), return_inverse=True)
+    q = q.reshape(-1, 2) + len(v)
+    f = np.r_[f, np.c_[e[:, 1], e[:, 0], q[:, 0]], np.c_[e[:, 1], q[:, 0], q[:, 1]]]
+    return piece(np.r_[v, v[u] - [0, 45, 0]], f, np.r_[n, n[u]], np.r_[tone, tone[u]], "FFFFFF", "Snow", uv=np.r_[uv, uv[u]], skin="map")
+
+
+def sheets():
+    """Puts the maps of all tiles together on sheets, fills modules with tiles and sheets, and packs them."""
+    from pack import pack
+    tiles = np.load(os.path.join(WORK, "tiles.npy"), allow_pickle=True)[0]
+    s = {k: v.astype(float) for k, v in np.load(os.path.join(WORK, "skin.npz")).items()}
+    rise = np.load(os.path.join(WORK, "detail.npz"))["h"].astype(float)
+    top, roof, edge = surface()
+    seen = np.load(os.path.join(WORK, "sight.npz"))["seen"]
+    # Whoever looks at a mountain sees its slopes, not its ground plan: steep country gets more points.
+    want = np.where((seen < 1e8) & (edge > 200), np.sqrt(1 + slope_of(top)[2] ** 2) * (STEP / FINEST / np.maximum(seen, 600)) ** 2, 0)
+    for tile in tiles:
+        i0, i1, j0, j1 = tile["box"]
+        need = max(want[i0:i1, j0:j1].sum() ** .5, 1)
+        tile["across"] = min(PARTS, key=lambda n: abs(np.log(n / need)))
+    # What the land by the road covers or nobody sees is only washed in.
+    shown = nd.gaussian_filter(finer(nd.maximum_filter((seen < 1e8) & (edge > 196), 3).astype(float)), 2)
+    for key, a in s.items():
+        rough = nd.zoom(nd.gaussian_filter(a, (16, 16) + (0,) * (a.ndim - 2))[::8, ::8], [n / len(range(0, n, 8)) for n in a.shape[:2]] + [1] * (a.ndim - 2), order=1)
+        s[key] = rough + (a - rough) * (shown if a.ndim == 2 else shown[..., None])
+    near = nd.gaussian_filter(np.where((seen < 1e8) & (edge > 196), np.clip(seen, 700, 4000), 8000), 2)
+    form = nd.gaussian_filter(np.where(edge > 196, top, roof), 1.5)
+    books = []
+    for tile in sorted(tiles, key=lambda q: (-q["across"], q["box"])):
+        size, (i0, i1, j0, j1) = tile["across"] + 2 * PAD, tile["box"]
+        for number, book in enumerate(books, 1):
+            spot = place(book["taken"], size)
+            if spot:
+                break
         else:
-            hang = outer
-        if colour == "rock":
-            ids, f, n, ways = facets(v, f, n, read(look["rocky"]) > .5)
-            where = np.zeros(len(q), int)
-            where[ids] = np.arange(len(ids))
-            e, v, tone, drop = where[e], v[ids], tone[ids], drop[ids]
-        e = e[hang]
-        if len(e):
-            u, i = np.unique(e.ravel(), return_inverse=True)
-            i = i.reshape(-1, 2) + len(v)
-            f = np.r_[f, np.c_[e[:, 1], e[:, 0], i[:, 0]], np.c_[e[:, 1], i[:, 0], i[:, 1]]]
-            v, n, tone = np.r_[v, v[u] - drop[u][:, None] * [0, 1, 0]], np.r_[n, n[u]], np.r_[tone, tone[u] * (.6 if colour == "leaf" else 1)]
-        if colour in ("white", "turf"):
-            out.append(piece(v, f, n, tone, "FFFFFF", mat))
-            continue
-        # The maps are grey: about three quarters as bright as what they lie on.
-        if colour == "leaf":
-            uv = v[:, [0, 2]] / 190
-            if len(e):  # down the wall the crowns go on outwards
-                side = (v[e[:, 1]] - v[e[:, 0]])[:, [2, 0]] * [1, -1]
-                way = np.zeros((len(v), 2))
-                np.add.at(way, i.ravel(), np.repeat(side / np.maximum(np.linalg.norm(side, axis=1, keepdims=True), 1e-9), 2, 0))
-                uv = uv - way / np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9) * .25
-        else:
-            ways = np.r_[ways, ways[u]] if len(e) else ways
-            # The beds dip and roll. No two faces show the same part of the map.
-            up = v[:, 1] + v[:, 0] * .12 - v[:, 2] * .08 + fbm(v[:, 0], v[:, 2], 420, 61, 2) * 70
-            uv = np.where((ways == 0)[:, None], v[:, [0, 2]], np.c_[np.where(ways == 1, v[:, 2], v[:, 0] + 170), -up]) / 330
-        out.append(piece(v, f, n, tone / .74, "FFFFFF", mat, uv=uv, skin="over_crag" if colour == "rock" else "over_canopy"))
-    return out
-
-
-def weigh(levels):
-    """About how many characters a tile takes up once packed."""
-    return sum(len(p["v"]) * (14.5 if p["uv"] is None else 17) for level in levels for p in level)
-
-
-def write(tiles, pack):
-    """Packs tiles that need the same levels together, as many to a module as fit. Gives module, variant and box of each."""
+            points = SHEET // (2 if size == SHEET else 1)
+            book = dict(taken=np.zeros((SHEET // PAD,) * 2, bool), rows=[], planes={k: np.zeros((points, points) + v.shape[2:]) for k, v in dict(s, place=s["col"]).items()})
+            spot, number = (0, 0), len(books) + 1
+            books.append(book)
+        u, v = spot
+        book["taken"][u // PAD:(u + size) // PAD, v // PAD:(v + size) // PAD] = True
+        m = SHEET // len(book["planes"]["light"])
+        cell, across = (slice(i0, i1 + 1), slice(j0, j1 + 1)), tile["across"]
+        uv = unfold(form[cell], near[cell])
+        i, j = (np.array([[i0], [j0]]) + folded(uv, across // m, PAD // m).reshape(-1, 2).T).reshape(2, across // m + 2 * PAD // m, -1) * 2
+        wide, deep = (i1 - i0) * STEP, (j1 - j0) * STEP
+        step = (wide * deep) ** .5 / across
+        here = (slice(v // m, (v + size) // m), slice(u // m, (u + size) // m))
+        for key, a in s.items():
+            book["planes"][key][here] = part(a, i, j, step * m / HALF)
+        tall = part(rise, i, j, step * m / HALF)
+        low, high = np.floor(tall.min()), np.ceil(tall.max()) + 1
+        book["planes"]["place"][here] = np.stack([(i.T / 2 - i0) / (i1 - i0), (tall - low) / (high - low), (j.T / 2 - j0) / (j1 - j0)], -1)
+        book["rows"].append([u, v, size, round(step, 3), *(int(q) for q in (X0 + i0 * STEP, low, Z0 + j0 * STEP, wide, high - low, deep))])
+        for p in [p for level in tile["levels"] for p in level]:
+            a, b = np.round(p["uv"] * [i1 - i0, j1 - j0]).astype(int).T
+            p["uv"] = (uv[a, b] * across + PAD + [u, v]) / SHEET
+            p["meta"]["skin"] = f"over_country{number}"
+        tile["weight"] = sum(len(p["v"]) * 23 for level in tile["levels"] for p in level)
+    maps = {f"over_country{k}": dict(size=len(book["planes"]["light"]), parts=book["rows"], data=paint(book["planes"])) for k, book in enumerate(books, 1)}
+    # Tiles first, leaving room for a sheet; then each sheet goes where the most room is.
+    modules = []
+    for tile in sorted(tiles, key=lambda q: -q["weight"]):
+        home = next((m for m in modules if m["first"] == tile["first"] and m["weight"] + tile["weight"] < ROOM - 56000), None)
+        if not home:
+            home = dict(first=tile["first"], weight=0, tiles=[], maps={})
+            modules.append(home)
+        home["tiles"].append(tile)
+        home["weight"] += tile["weight"]
+    for key, sheet in sorted(maps.items(), key=lambda q: -len(q[1]["data"])):
+        home = min(modules, key=lambda m: m["weight"])
+        home["maps"][key] = sheet
+        home["weight"] += len(sheet["data"]) * 1.03
     for old in glob.glob(os.path.join(GAME, "src/client/Alps/Massif*.luau")):
         os.remove(old)
-    places, count = [], 0
-    for first in range(3):
-        group, weight = [], 0
-        for key in [k for k in sorted(tiles) if tiles[k][0] == first] + [None]:
-            size = 0 if key is None else weigh(tiles[key][1])
-            if group and (key is None or weight + size > ROOM):
-                count += 1
-                variants = []
-                for q in group:
-                    low = np.min([p["v"].min(0) for p in tiles[q][1][0]], 0)
-                    high = np.max([p["v"].max(0) for p in tiles[q][1][0]], 0)
-                    mid = np.round([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
-                    variants.append([[{**p, "v": p["v"] - mid} for p in level] for level in tiles[q][1]])
-                    places.append((f"Massif{count}", len(variants), mid, np.ceil(high - low), q))
-                pack(f"Massif{count}", variants, reach=(*REACH, 9000)[first:])
-                group, weight = [], 0
-            if key is not None:
-                group.append(key)
-                weight += size
-    return places
+    places = []
+    for number, home in enumerate(sorted(modules, key=lambda m: m["first"]), 1):
+        name, variants = f"Massif{number}", []
+        for tile in home["tiles"]:
+            points = np.concatenate([p["v"] for p in tile["levels"][0]])
+            low, high = points.min(0), points.max(0)
+            mid = np.round([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
+            variants.append([[{**p, "v": p["v"] - mid} for p in level] for level in tile["levels"]])
+            places.append((name, len(variants), mid, np.ceil(high - low)))
+        pack(name, variants, reach=(*REACH, 9000)[home["first"]:], maps=home["maps"])
+    print(len(books), "sheets,", len(places), "tiles", sum(len(m["data"]) for m in maps.values()) // 1024, "KB of maps")
+    whole = lit(mix(mix(s["col"], rgb("EDF3F7"), s["snow"]), s["leaf"], s["wood"]), s["light"])[::2, ::2]
+    plain(places, top, roof, whole, s["snow"][::2, ::2], s["wood"][::2, ::2], seen)
+
+
+def place(taken, size):
+    """The first free square of a sheet, or nothing."""
+    n = size // PAD
+    for b in range(0, taken.shape[1] - n + 1):
+        for a in range(0, taken.shape[0] - n + 1):
+            if not taken[a:a + n, b:b + n].any():
+                return a * PAD, b * PAD
+
+
+def unfold(h, near):
+    """Where the points of a tile lie on its map, 0 to 1 both ways. A map laid straight down on the
+    country would be pulled long on every cliff. This one is spread over the surface itself, as evenly
+    as a square allows, with more room for cliffs and for what is seen from close by."""
+    n, m = h.shape
+    p = np.stack([np.arange(n)[:, None] * STEP + 0 * h, h, np.arange(m)[None] * STEP + 0 * h], -1).reshape(-1, 3)
+    at = np.arange(n * m).reshape(n, m)
+    a, b, c, d = at[:-1, :-1].ravel(), at[1:, :-1].ravel(), at[:-1, 1:].ravel(), at[1:, 1:].ravel()
+    f = np.r_[np.c_[a, b, c], np.c_[d, c, b]]
+    steep = np.linalg.norm(np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]]), axis=1) / STEP ** 2
+    pull = (near.ravel()[f].mean(1) / near.min()) ** .8 / steep ** .7
+    ends, hold = [], []
+    for k in range(3):
+        o, q, r = f[:, k], f[:, (k + 1) % 3], f[:, (k + 2) % 3]
+        x, y = p[q] - p[o], p[r] - p[o]
+        cot = (x * y).sum(1) / np.linalg.norm(np.cross(x, y), axis=1)
+        ends.append(np.c_[q, r])
+        hold.append(np.maximum(cot, .05) * pull)
+    (q, r), hold = np.concatenate(ends).T, np.concatenate(hold)
+    A = sparse.csr_matrix((np.r_[hold, hold], (np.r_[q, r], np.r_[r, q])), shape=(n * m,) * 2)
+    A = sparse.diags(np.asarray(A.sum(1)).ravel()) - A
+    uv, rim = np.zeros((n * m, 2)), np.zeros(n * m, bool)
+    for line, along, other in ((at[:, 0], 0, 0), (at[:, -1], 0, 1), (at[0], 1, 0), (at[-1], 1, 1)):
+        long = np.linalg.norm(np.diff(p[line], axis=0), axis=1) / (near.ravel()[line][1:] + near.ravel()[line][:-1]) ** .5
+        uv[line, along] = np.r_[0, np.cumsum(long)] / long.sum()
+        uv[line, 1 - along] = other
+        rim[line] = True
+    B = A[~rim]
+    uv[~rim] = spsolve(B[:, ~rim].tocsc(), -(B[:, rim] @ uv[rim]))
+    return uv.reshape(n, m, 2)
+
+
+def folded(uv, across, pad):
+    """The other way round: which place of the tile each point of its map shows."""
+    n, m = uv.shape[:2]
+    spots = np.stack(np.meshgrid(np.arange(n), np.arange(m), indexing="ij"), -1).reshape(-1, 2).astype(float)
+    p = np.clip((np.arange(-pad, across + pad) + .5) / across, 1e-4, 1 - 1e-4)
+    return LinearNDInterpolator(uv.reshape(-1, 2), spots)(np.stack(np.meshgrid(p, p, indexing="ij"), -1))
+
+
+def part(a, i, j, step):
+    """What a map shows at places i, j that are about `step` apart, rows running along x."""
+    lo = np.maximum([i.min() - 3 * step - 2, j.min() - 3 * step - 2], 0).astype(int)
+    hi = np.array([i.max() + 3 * step + 3, j.max() + 3 * step + 3]).astype(int)
+    near, soft = a[lo[0]:hi[0], lo[1]:hi[1]], max(step * .42 - .3, 0)
+    read = lambda q: nd.map_coordinates(nd.gaussian_filter(q, soft), (i - lo[0], j - lo[1]), order=1, mode="nearest").T
+    return read(near) if a.ndim == 2 else np.stack([read(near[..., k]) for k in range(a.shape[2])], -1)
+
+
+def paint(planes):
+    """Maps as text: how light it is, how much snow and wood, then the ground's colours half as fine,
+    the woods' and the places themselves a quarter. Of each number only how far it is from what its neighbours suggest."""
+    import base64, zstandard
+    coarse = lambda a, m: a.reshape(len(a) // m, m, len(a) // m, m, -1).mean((1, 3))
+    rows = [(planes["light"] - DEEP[0]) / (DEEP[1] - DEEP[0]) * 40, planes["snow"] * 9, planes["wood"] * 9]
+    rows += [coarse(planes[key], m)[..., k] * 31 for key, m in (("col", 2), ("leaf", 4)) for k in range(3)]
+    rows += [coarse(planes["place"], 4)[..., k] * 255 for k in range(3)]
+    blob = b""
+    for a in rows:
+        q = np.pad(np.round(np.maximum(a, 0)).astype(int), ((1, 0), (1, 0)))
+        left, up, both = q[1:, :-1], q[:-1, 1:], q[:-1, :-1]
+        guess = np.clip(left + up - both, np.minimum(left, up), np.maximum(left, up))
+        blob += ((q[1:, 1:] - guess) & 255).astype(np.uint8).tobytes()
+    return base64.b64encode(zstandard.ZstdCompressor(level=19).compress(blob)).decode()
 
 
 def plain(places, top, roof, col, white, wood, seen):
@@ -1103,9 +1204,9 @@ def plain(places, top, roof, col, white, wood, seen):
     view = np.clip(pick(seen, nd.minimum_filter), 700, 6000)
     crest = smooth((h - nd.gaussian_filter(h, 5)) / 130)  # what stands against the sky counts most
     tall = view * .05 * (1.5 - 1.15 * crest)
-    pts, f = follow(h[..., None], tall, tall, tall, np.where(room < 1e8, room - h, 1e6), np.zeros((0, 2), np.int64), PLAIN)
+    pts, f = follow(h, tall, np.where(room < 1e8, room - h, 1e6), np.zeros((0, 2), np.int64), PLAIN)
     x, z, y = X0 + pts[:, 0] * m * STEP, Z0 + pts[:, 1] * m * STEP, h[pts[:, 0], pts[:, 1]]
-    looks, rows = [], []
+    rows = []
     for a, b, c in f:
         # What most of the ground under it is: snow, wood, or whatever colour it has.
         w = np.random.default_rng(1).dirichlet((1, 1, 1), 60)
@@ -1120,7 +1221,7 @@ def plain(places, top, roof, col, white, wood, seen):
         kind = 1 if white[q[:, 0], q[:, 1]].mean() > .55 else 2 if wood[q[:, 0], q[:, 1]].mean() > .5 else 3
         tone = "".join(f"{int(v * 255):02X}" for v in np.clip(col[q[:, 0], q[:, 1]].mean(0), 0, 1))
         rows.append(f"{home + 1} {a + 1} {b + 1} {c + 1} {kind} {tone}")
-    tiles = ",".join(f"{name} {variant} " + " ".join(str(int(v)) for v in (*mid, *size)) for name, variant, mid, size, _ in places)
+    tiles = ",".join(f"{name} {variant} " + " ".join(str(int(v)) for v in (*mid, *size)) for name, variant, mid, size in places)
     data = f'local COUNTRY = {{\n\ttiles = "{tiles}",\n\tpoints = "' + ",".join(f"{int(a)} {int(b)} {int(c)}" for a, b, c in zip(x, y, z)) + f'",\n\tfaces = "{",".join(rows)}",\n}}\n'
     path = os.path.join(GAME, "src/server/World/Horizon.luau")
     text = open(path).read()
@@ -1132,17 +1233,17 @@ def plain(places, top, roof, col, white, wood, seen):
 
 
 def within(place, x, z):
-    _, _, mid, size, _ = place
+    _, _, mid, size = place
     return abs(x - mid[0]) <= size[0] / 2 + 1 and abs(z - mid[2]) <= size[2] / 2 + 1
 
 
 PLAIN = 720  # triangles in the plain version of it all
-ROOM = 180000  # characters that go into one module
+ROOM = 178000  # characters that go into one module
 
 
 if __name__ == "__main__":
     os.makedirs(WORK, exist_ok=True)
-    stages = [shape, skin, sight, mesh]
+    stages = [shape, detail, sight, skin, mesh, sheets]
     first = sys.argv[1] if len(sys.argv) > 1 else "shape"
     for stage in stages[[q.__name__ for q in stages].index(first):]:
         t = time.time()

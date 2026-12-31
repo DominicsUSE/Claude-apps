@@ -367,11 +367,15 @@ local function lying(x: number, z: number, high: number, dx: number, dz: number,
 	return Track.smooth((season - 0.35) / 0.13) * (1 - Track.smooth((steep - 0.85 - math.clamp(hollow * 0.12, -0.2, 0.3)) / 0.5))
 end
 
--- The lie of the land round a point: how it climbs to the east and the south, and how far below its
--- surroundings it is.
+-- The lie of the land round a point, from its height and those 8 studs to the east, west, south and
+-- north of it: how it climbs to the east and the south, and how far below its surroundings it is.
+-- Taken any closer, every step of a cliff would count as flat and get a speck of snow of its own.
+function Land.tilt(h: number, east: number, west: number, south: number, north: number): (number, number, number)
+	return (east - west) / 16, (south - north) / 16, ((east + west + south + north) / 4 - h) * 0.35
+end
+
 local function lie(ground: Ground, x: number, z: number, h: number): (number, number, number)
-	local a, b, c, d = (ground(x + 4, z)), (ground(x - 4, z)), (ground(x, z + 4)), (ground(x, z - 4))
-	return (a - b) / 8, (c - d) / 8, (a + b + c + d) / 4 - h
+	return Land.tilt(h, (ground(x + 8, z)), (ground(x - 8, z)), (ground(x, z + 8)), (ground(x, z - 8)))
 end
 
 -- How much snow lies at a place on a course, 0 to 1. `normalY` is how far up its surface faces,
