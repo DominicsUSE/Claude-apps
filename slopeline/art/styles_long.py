@@ -294,7 +294,7 @@ def lengths(seed=45):
         # A plain layer close behind keeps one from looking through between the locks
         inner = [r - np.c_[(r[:, :3] + [0, 0, .12]) * [1, 0, 1], r[:, 3] * 0] * .045 for r in rows]
         locks = flowing(inner, max(count * 2 // 3, 5), wide * 1.2, thick, seed + 53, tone=.9, taper=(.3, .7, 1, 1, 1, 1, 1, .95, .85, .65, .4, .15), **{**kw, "ends": (.84, .90)})
-        locks += flowing(rows, count, wide, thick * np.array([1, 1, 1, 1.2, 1.9]), seed, taper=(.3, .65, .95, 1, 1.03, 1.03, 1, .95, .87, .76, .62, .49, .38, .28, .19, .10), **kw)
+        locks += flowing(rows, count, wide, thick * np.array([1, 1, 1, 1.2, 1.9]), seed, tone=1.05, tip=1.05, taper=(.3, .65, .95, 1, 1.03, 1.03, 1, .95, .87, .76, .62, .49, .38, .28, .19, .10), **kw)
         return dict(name=name, budget=budget, pivot=np.array(chain[0], float), opts=dict(map="over_strands", chain=links(chain, len(chain)), loose=.35), hair=Fine(None, locks, size=SIZE, fill=.065, knit=.018))
     half = lambda s: [(A(s * x0, 5.44, z0), A(s * x1, 5.16, z1), A(s * x2, 4.92, z2), A(s * x3, 4.60, z3), A(s * x4, y, z4)) for x0, z0, x1, z1, x2, z2, x3, z3, x4, z4, y in
                       [(.44, -.03, .51, .055, .55, .20, .49, .43, .36, .54, 4.30), (.375, .135, .44, .26, .455, .40, .39, .53, .27, .60, 4.22), (.215, .285, .24, .432, .25, .522, .215, .585, .15, .64, 4.18)]]
@@ -346,9 +346,9 @@ def waves():
     p = flowing(G(*low), 20, .25, .055, 41, size=.02, ends=(.98, 1.01), tone=.88, taper=(.7, 1, 1, 1, 1, 1, .9, .5), m=14)
     for s, seed in ((1, 42), (-1, 43)):
         roots, over = side(s, 9)
-        p += flowing(roots, 7, .15, np.array([.02, .045, .06, .055, .036]), seed, ends=(.80, .94))
+        p += flowing(roots, 7, .15, np.array([.02, .045, .06, .055, .036]), seed, ends=(.80, .94), tip=.96)
         # Thin and at an end where the lengths come out from under it, or there is a ledge
-        p += flowing(over, 16, .20, .070 * np.array([1, 1, 1, 1, .9, .62, .42]), seed + 10, ends=(.96, 1.03), groups=(.15, .31, .43), tight=.1)
+        p += flowing(over, 16, .20, .070 * np.array([1, 1, 1, 1, .9, .62, .42]), seed + 10, ends=(.96, 1.03), groups=(.15, .31, .43), tight=.1, tip=.96)
     top = Fine(vol, p, size=SIZE, fill=.04, knit=.018)
     # Under a helmet it is gathered low, folded up and pinned, so that nothing hangs out
     flat = Volume([(0, 90, .03), (12, 50, .012), (0, 35, .018), (180, 60, .035), (180, 20, .035), (180, -35, .016), (90, 40, .03), (-90, 40, .03), (110, 0, .024), (-110, 0, .024)], soft=.09, seed=9)
