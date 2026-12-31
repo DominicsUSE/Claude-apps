@@ -76,6 +76,7 @@ function Tailor.rider(equipped: { [string]: string }, dyes: { [string]: { number
 		way = "hat"
 	end
 	when[way] = true
+	when.nape = way == "lid" and hat.id ~= "FullFace" -- a knot under a helmet: that one shuts at the neck
 	local base = { skin = skin, hair = hair, iris = (Catalog.colors(face, dyes)) }
 
 	local function take(item: any, own: { [string]: Color3 }?)
@@ -109,7 +110,7 @@ function Tailor.rider(equipped: { [string]: string }, dyes: { [string]: { number
 			end
 			fit, fitted = { bare = bare }, "Bare" .. table.concat(bare)
 		end
-		Stock.take(if item == locks then cut else item.stock or item.id, { dyes = colors, when = when, build = build, face = face.stock or face.id, fit = fit, fitted = fitted, slim = if item.slot == "Hair" then face.stock or face.id else nil, roof = way == "hat" and covered, bag = not BARE[bag.id] }, list)
+		Stock.take(if item == locks then cut else item.stock or item.id, { dyes = colors, when = when, build = build, face = face.stock or face.id, fit = fit, fitted = fitted, slim = if item.slot == "Hair" then face.stock or face.id else nil, roof = way == "hat" and covered, bag = not BARE[bag.id], trunk = build, hood = top.id == "Hoodie", ears = if item == face and not BARE[locks.id] and Stock.covers(cut, way) then face.stock or face.id else nil }, list)
 	end
 
 	take({ id = "Skin", slot = "Skin" })

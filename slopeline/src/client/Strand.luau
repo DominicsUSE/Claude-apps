@@ -18,29 +18,72 @@ local JOLT = 520 -- the hardest shove of the head that is passed on
 
 local ROOM = 0.07 -- between the middle of a tail and what it slides over
 
--- What hair slides over, each an ellipsoid in the space of a limb
-local BODY = {
+-- What hair slides over, each an ellipsoid in the space of a limb. Measured off the clothes: hair that
+-- is held further off than that stands behind the back like a board
+-- across: hair slides off it to the front or the back, not along it
+local BODY: { { any } } = {
 	{ "Head", V(0, 0.2, -0.17), V(0.56, 0.62, 0.62) },
 	{ "Head", V(0, -0.42, 0.02), V(0.33, 0.5, 0.36) },
-	{ "UpperTorso", V(0, 0.02, -0.05), V(0.92, 0.74, 0.59) }, -- deep enough for the broadest build
-	{ "UpperTorso", V(0, -0.9, 0.02), V(0.72, 0.8, 0.48) },
-	{ "UpperTorso", V(0, 0.5, 0.02), V(1.02, 0.45, 0.57) }, -- the shoulders, in a shirt
+	{ "UpperTorso", V(0, -0.15, -0.04), V(0.8, 1.05, 0.5) },
+	{ "UpperTorso", V(0, 0.42, -0.02), V(1.05, 0.36, 0.39), true }, -- the shoulders
+	{ "UpperTorso", V(0, 0.62, -0.02), V(0.62, 0.34, 0.37) }, -- and where they meet the neck
 }
+local TRUNK = 3
+-- How far back the trunk of a build lies, and how deep it is, against the average
+local BUILDS: { [string]: { number } } = { Slight = { -0.07, 0.9 }, Lean = { -0.04, 0.95 }, Curvy = { -0.11, 1 }, Solid = { 0.03, 1.3 }, Strong = { 0, 1.1 } }
+local HOOD = { "UpperTorso", V(0, 0.2, 0.28), V(0.7, 0.6, 0.39) } -- pushed back
 local BAG = { "UpperTorso", V(0, -0.22, 0.5), V(0.62, 0.86, 0.46) }
+
+-- How far out of an ellipsoid a point of its limb is: 1 on its surface
+local function depth(own: Vector3, size: Vector3, room: number): number
+	return V(own.X / (size.X + room), own.Y / (size.Y + room), own.Z / (size.Z + room)).Magnitude
+end
 
 -- chain: points along the hair from its tie, in the space of the head. loose: how freely it swings,
 -- 1 for a ponytail. thick: room it needs over the shirt. roof: under a hat, a point and a normal that it stays below.
-function Strand.new(chain: { Vector3 }, opts: { loose: number?, roof: { Vector3 }?, bag: boolean?, thick: number? }?): any
+-- build: the body it falls on; hood: one lies on its back. curtain: it is one of several that carry one sheet of hair between them.
+function Strand.new(chain: { Vector3 }, opts: { loose: number?, roof: { Vector3 }?, bag: boolean?, thick: number?, build: string?, hood: boolean?, curtain: boolean? }?): any
 	local o = opts or {}
 	local s: any = { rest = chain, long = {}, p = {}, v = {}, turn = {}, seed = chain[1].X * 7 + chain[1].Y, loose = o.loose or 1, roof = o.roof, bag = o.bag, thick = o.thick or ROOM, fresh = true }
 	local n = #chain - 1
+	local girth = BUILDS[o.build or ""]
+	s.body = table.clone(BODY)
+	if girth then
+		local b = BODY[TRUNK] :: any
+		s.body[TRUNK] = { b[1], b[2] + V(0, 0, girth[1]), b[3] * V(1, 1, girth[2]) }
+	end
+	if o.hood then
+		table.insert(s.body, HOOD)
+	end
+	-- Where hair was laid close to the head on purpose, the head does not push it off again
+	s.lies = {}
+	for i, b in BODY do
+		if b[1] == "Head" then
+			local own = {}
+			for k = 1, n do
+				own[k] = math.min(depth(chain[k + 1] - b[2] :: Vector3, b[3] :: Vector3, ROOM), 1)
+			end
+			s.lies[i] = own
+		end
+	end
+	s.over = {}
+	for k = 1, n do
+		s.over[k] = if o.roof then math.max((chain[k + 1] - o.roof[1]):Dot(o.roof[2]) + ROOM, 0) else 0
+	end
 	for k = 1, n do
 		s.long[k] = (chain[k + 1] - chain[k]).Magnitude
 		s.turn[k] = CFrame.identity
 	end
-	-- A curtain of hair is as wide as the head. Turned hard at its top by a shoulder, its upper edge would
-	-- come out of the hair it hangs from: it gives way little there and more towards its end
-	if s.loose < 0.5 then
+	-- A curtain is one with the hair above it: it gives way little up there, and neighbours stay in step
+	if o.curtain then
+		s.bend = {}
+		for k = 1, n do
+			s.bend[k] = 0.36 * k
+		end
+		s.seed = chain[1].X * 1.6 + chain[1].Z
+	-- Something as wide as the head that hangs by one chain would come out of the hair above with its upper
+	-- edge if a shoulder turned it hard there
+	elseif s.loose < 0.5 then
 		s.bend = {}
 		for k = 1, n do
 			s.bend[k] = 0.1 + 0.8 * ((k - 1) / math.max(n - 1, 1)) ^ 0.8
@@ -49,20 +92,25 @@ function Strand.new(chain: { Vector3 }, opts: { loose: number?, roof: { Vector3 
 	return s
 end
 
-local function outside(p: Vector3, limb: CFrame, mid: Vector3, size: Vector3, room: number): Vector3
+local function outside(p: Vector3, limb: CFrame, mid: Vector3, size: Vector3, room: number, least: number, across: boolean?): Vector3
 	local own = limb:PointToObjectSpace(p) - mid
-	local x, y, z = own.X / (size.X + room), own.Y / (size.Y + room), own.Z / (size.Z + room)
-	local r = math.sqrt(x * x + y * y + z * z)
-	if r >= 1 or r < 1e-4 then
+	local r = depth(own, size, room)
+	if r >= least or r < 1e-4 then
 		return p
 	end
-	return limb * (own / r + mid)
+	if across then
+		local x = own.X / (size.X + room)
+		local wide = math.sqrt((1 - x * x) / math.max(r * r - x * x, 1e-6))
+		return limb * (own * V(1, wide, wide) + mid)
+	end
+	return limb * (own * (least / r) + mid)
 end
 
 -- One frame. `limbs`: the rider's parts by name. `gust`: the wind, in studs a second.
 function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: number, gust: Vector3?)
 	local head = limbs.Head.CFrame
 	local rest, p, v, long, n = s.rest, s.p, s.v, s.long, #s.long
+	local body, lies, above = s.body, s.lies, s.over
 	local at = head * rest[1]
 	local turn = head.Rotation
 	if s.fresh or dt > 0.25 or (at - s.at).Magnitude > 400 * dt + 6 then -- just put on, or set down somewhere else
@@ -107,32 +155,37 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 			local to = was + (v[k] + a * h) * h
 			local way = to - last
 			to = last + (if way.Magnitude > 1e-4 then way.Unit else tip) * long[k]
-			-- Out of the head, the back and the brim, then back to its length from the link before it
-			local world = to + at
-			for _, b in BODY do
-				world = outside(world, limbs[b[1]].CFrame, b[2], b[3], if b[1] == "Head" then ROOM else s.thick)
-			end
-			if s.bag then
-				world = outside(world, limbs[BAG[1]].CFrame, BAG[2], BAG[3], s.thick)
-			end
-			to = world - at
-			if roofUp then
-				local over = (to - roofAt):Dot(roofUp) + ROOM
-				if over > 0 then
-					to -= roofUp * over
+			-- Out of the head, the back and the brim, then back to its length from the link before it, until
+			-- one no longer undoes the other
+			for _ = 1, 4 do
+				local before = to
+				local world = to + at
+				for i, b in body do
+					local own_ = lies[i] -- the head: it moves with the hair
+					world = outside(world, limbs[b[1]].CFrame, b[2], b[3], if own_ then ROOM else s.thick, if own_ then own_[k] else 1, b[4])
 				end
-			end
-			way = to - last
-			if way.Magnitude > 1e-4 then
-				way = way.Unit
-				if s.bend then
-					local hang = (turn * (rest[k + 1] - rest[k])).Unit
-					local off = math.acos(math.clamp(way:Dot(hang), -1, 1))
-					if off > s.bend[k] then -- between the two, as far over as it may go
-						way = (hang * math.sin(off - s.bend[k]) + way * math.sin(s.bend[k])).Unit
+				if s.bag then
+					world = outside(world, limbs[BAG[1]].CFrame, BAG[2], BAG[3], s.thick, 1)
+				end
+				to = world - at
+				if roofUp then
+					to -= roofUp * math.max((to - roofAt):Dot(roofUp) + ROOM - above[k], 0)
+				end
+				way = to - last
+				if way.Magnitude > 1e-4 then
+					way = way.Unit
+					if s.bend then
+						local hang = (turn * (rest[k + 1] - rest[k])).Unit
+						local off = math.acos(math.clamp(way:Dot(hang), -1, 1))
+						if off > s.bend[k] then -- between the two, as far over as it may go
+							way = (hang * math.sin(off - s.bend[k]) + way * math.sin(s.bend[k])).Unit
+						end
 					end
+					to = last + way * long[k]
 				end
-				to = last + way * long[k]
+				if (to - before).Magnitude < 0.01 then
+					break
+				end
 			end
 			local pace = (to - was) / h
 			v[k] = if pace.Magnitude > 60 then pace.Unit * 60 else pace
@@ -173,6 +226,18 @@ function Strand.whole(s: any, head: CFrame): CFrame
 	local mid = math.max(n - 1, 1)
 	local now = head.Rotation:Inverse() * s.p[mid]
 	return CFrame.new(rest[1]) * swing((rest[mid + 1] - rest[1]).Unit, now.Unit) * CFrame.new(-rest[1])
+end
+
+-- The bones of a curtain: one that stays with the head, then those of each chain in turn. Which point
+-- of the hair follows which was worked out in art/.
+function Strand.bones(chains: { { Vector3 } }): { any }
+	local rig = { { index = 1, name = "Held", bind = CFrame.identity } }
+	for _, chain in chains do
+		for k = 1, #chain - 1 do
+			table.insert(rig, { index = #rig + 1, name = "Link" .. #rig, bind = CFrame.new(chain[k]) })
+		end
+	end
+	return rig
 end
 
 -- Gives a shape bones along the chain, so that it bends in a curve. Vertices share the two nearest links.

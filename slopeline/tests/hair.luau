@@ -2,6 +2,7 @@
 -- Every style with every kind of headwear is put on a rider, then the rider is thrown about: standing,
 -- pushing off, 120 studs a second, hard turns, a jump, a landing, a crash, a head that whips round.
 -- Hair has to keep its length, stay out of the head and the back, stay under a brim and come to rest.
+-- And where it covers the ears, no ear of any face may look out of it.
 local process = require("@lune/process")
 local G = require("./session")
 local Mock = G.Mock
@@ -39,12 +40,13 @@ for _, style in styles do
 	for _, hat in hats do
 		local equipped = look(style, hat)
 		local covered = hat ~= "BareHead"
-		local count, tails, ways = 0, 0, {}
+		local count, tails, sheet = 0, 0, false
 		for _, piece in Tailor.rider(equipped) do
 			if piece.garment == style or piece.garment == style .. "Under" then
 				count += 1
 				if (piece.garment == style .. "Under") ~= covered then fail(style, hat, "wears the wrong cut") end
 				if piece.chain and not piece.link then tails += 1 end
+				if piece.chains then tails, sheet = tails + #piece.chains, true end
 			end
 		end
 		tried += 1
@@ -90,12 +92,13 @@ for _, style in styles do
 						local x = head.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - V3.new(0, 0.2, -0.17)
 						local e = V3.new(x.X / 0.52, x.Y / 0.58, x.Z / 0.58)
 						if e.Magnitude < 0.97 then fail(style, hat, name, "in the head", k, e.Magnitude) end
-						local b = d.limbs.UpperTorso.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - V3.new(0, 0.02, 0.02)
-						e = V3.new(b.X / 0.92, b.Y / 0.74, b.Z / 0.5)
-						if e.Magnitude < 0.95 then fail(style, hat, name, "in the back", k, e.Magnitude) end
-						b -= V3.new(0, 0.48, 0.01)
-						e = V3.new(b.X, b.Y / 0.42, b.Z / 0.5)
-						if e.Magnitude < 0.86 then fail(style, hat, name, "in the shoulder", k, e.Magnitude) end -- a hard landing presses it in a little
+						-- The trunk as it was measured in a shirt
+						local b = d.limbs.UpperTorso.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - V3.new(0, -0.15, -0.04)
+						e = V3.new(b.X / 0.78, b.Y / 1.05, b.Z / 0.48)
+						if e.Magnitude < 0.98 then fail(style, hat, name, "in the back", k, e.Magnitude) end
+						b -= V3.new(0, 0.57, 0.02)
+						e = V3.new(b.X / 1.03, b.Y / 0.34, b.Z / 0.37)
+						if e.Magnitude < 0.72 then fail(style, hat, name, "in the shoulder", k, e.Magnitude) end -- for a frame, where it slips over the ridge
 						if s.roof then
 							local over = (head.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - s.roof[1]):Dot(s.roof[2])
 							if over > 0.03 then fail(style, hat, name, "through the brim", k, over) end
@@ -103,7 +106,10 @@ for _, style in styles do
 					end
 					local tip = head.CFrame.Rotation:Inverse() * s.p[#s.p] - (s.rest[#s.rest] - s.rest[1])
 					far = math.max(far, tip.Magnitude)
-					if name == "stand" and f == 300 and tip.Magnitude > 0.12 then fail(style, hat, "does not come to rest", tip.Magnitude) end
+					-- A tail comes to rest as it was drawn, a sheet of hair on the shoulders
+					if name == "stand" and f == 300 and tip.Magnitude > (if sheet then 0.45 else 0.12) then fail(style, hat, "does not come to rest", tip.Magnitude) end
+					if name == "stand" and f == 240 then h.was = s.p[#s.p] end
+					if name == "stand" and f == 300 and (s.p[#s.p] - h.was).Magnitude > 0.04 then fail(style, hat, "never lies still", (s.p[#s.p] - h.was).Magnitude) end
 				end
 			end
 			swung[name] = math.max(swung[name] or 0, far)
@@ -112,7 +118,51 @@ for _, style in styles do
 		m:Destroy()
 	end
 end
+-- Straight out from every point of an ear there has to be hair, or the hat, with a little to spare for
+-- hair that swings
+local home, seen = Body.Limbs.Head[1], 0
+for _, item in Catalog.Items do
+	if item.slot ~= "Face" then continue end
+	for _, style in styles do
+		for _, hat in hats do
+			local cut = style .. (if hat == "BareHead" then "" else "Under")
+			local kinds = { Cap = "cap", BareHead = "open", SkateLid = "lid", Aero = "lid", FullFace = "lid" }
+			if style == "Shaved" or not Stock.covers(cut, kinds[hat] or "hat") then continue end
+			local equipped, ear, over = look(style, hat), {}, {}
+			equipped.Face = item.id
+			for _, piece in Tailor.rider(equipped) do
+				if piece.garment == item.id and piece.skin and not piece.name then
+					for _, p in piece.make(0).p do
+						if math.abs(p.X) > 0.33 and p.Y > 5.32 and p.Y < 5.67 and p.Z > -0.34 and p.Z < -0.05 then table.insert(ear, p) end
+					end
+				elseif piece.garment == cut or piece.garment == hat then
+					local s = piece.make(0)
+					local at = if piece.skin then V3.zero else home
+					for k = 1, #s.f, 3 do
+						local p, q, r = s.p[s.f[k]] + at, s.p[s.f[k + 1]] + at, s.p[s.f[k + 2]] + at
+						if math.max(math.abs(p.X), math.abs(q.X), math.abs(r.X)) > 0.3 and math.max(p.Y, q.Y, r.Y) > 5.3 and math.min(p.Y, q.Y, r.Y) < 5.7 then table.insert(over, { p, q, r }) end
+					end
+				end
+			end
+			if #ear < 20 then fail(style, hat, item.id, "has no ears to look at") end
+			seen += 1
+			local out, where = 0, nil
+			for _, e in ear do
+				local way, hid = math.sign(e.X), false
+				for _, t in over do
+					local p, q, r = t[1], t[2], t[3]
+					local whole = (q.Y - p.Y) * (r.Z - p.Z) - (r.Y - p.Y) * (q.Z - p.Z)
+					local u = ((e.Y - p.Y) * (r.Z - p.Z) - (r.Y - p.Y) * (e.Z - p.Z)) / whole
+					local v = ((q.Y - p.Y) * (e.Z - p.Z) - (e.Y - p.Y) * (q.Z - p.Z)) / whole
+					if u >= 0 and v >= 0 and u + v <= 1 and (p.X + (q.X - p.X) * u + (r.X - p.X) * v) * way > math.abs(e.X) + 0.006 then hid = true break end
+				end
+				if not hid then out, where = out + 1, e end
+			end
+			if out > 0 then fail(style, hat, item.id, out, "points of the ears look out of the hair", where) end
+		end
+	end
+end
 for _, e in Mock.errors or {} do fail(e) end
-print(`{tried} looks, {moved} of them with hair that swings, {spent / math.max(frames, 1) * 1e6 // 1} us a frame here, {bad} failures`)
+print(`{tried} looks, {moved} of them with hair that swings, {seen} with the ears under it, {spent / math.max(frames, 1) * 1e6 // 1} us a frame here, {bad} failures`)
 for name, far in swung do print(`   {name}: the tip moves up to {far * 100 // 1 / 100} studs`) end
 process.exit(if bad > 0 then 1 else 0)

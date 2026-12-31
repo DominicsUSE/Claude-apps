@@ -45,7 +45,7 @@ def cut(name, worn=None):
     way = FIT.get(worn, "hat") if worn else "open"
     if way not in {p.opts["when"] for p in parts}:
         way = "hat"
-    return [p for p in parts if p.opts["when"] == way]
+    return [p for p in parts if p.opts["when"] == way or p.opts["when"] == "nape" and way == "lid" and worn != "FullFace"]
 
 
 def hat(name):
@@ -68,7 +68,7 @@ def fitted(parts, face):
     out = []
     for p in parts:
         q = copy.copy(p)
-        at = np.array([p.opts["pivot"]]) if p.opts.get("name") else None  # what hangs from a point moves with it
+        at = np.array([p.opts["pivot"]]) if p.opts.get("pivot") else None  # what hangs from a point moves with it
         q.levels = [lev and (lev[0] + (h.slimmed(at, face) - at) if at is not None else h.slimmed(lev[0], face), *lev[1:]) for lev in p.levels]
         out.append(q)
     return out

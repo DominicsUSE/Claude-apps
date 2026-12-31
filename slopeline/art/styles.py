@@ -124,12 +124,11 @@ def tail(path, radius, count=9, seed=1, twist=.25, flat=.9, loose=.25):
     return out
 
 
-def tucked(seed, at=(.004, -.074, -.052), way=(0, -.5, 1.0), wide=.070, high=.040, rope=.064):
-    """The length wound into a small knot that lies on the nape, to go under a helmet. A part of its own:
-    in the head's, a thing so small would come out with corners."""
-    from styles_tied import wound
-    return [dict(name="TailBun", hair=Style(None, wound(NAPE + at, way, wide, high, seed, first=(0, 1, 0), rope=rope), size=.010, fill=.014), budget=(560, 120), pivot=NAPE)]
-
+def tucked(seed, at=(.004, -.052, -.058), way=(0, -.35, 1.0), wide=.062, high=.054, rope=.060, budget=(660, 180), when=None):
+    """The length wound into a small knot that lies on the nape, to go under a helmet. when="nape": only where one sees the nape, not
+    in a helmet that shuts there and has the hair inside."""
+    from styles_tied import Coil
+    return [dict(name="TailBun", hair=Coil(NAPE + at, way, wide, high, seed, first=(0, 1, 0), rope=rope), budget=budget, pivot=NAPE, still=True, **({"when": when} if when else {}))]
 
 def links(path, n):
     """The chain a tail swings on, for client/Strand."""
@@ -167,7 +166,7 @@ def ponytail():
     cap = made(CAP_GAP + [0, .0, .015], (0, .1, 1), [(.012, 5.60, .60), (.025, 5.44, .70), (.025, 5.15, .70), (0, 4.85, .65), (-.02, 4.58, .64)], (.05, .085, .115, .118, .10, .072, .035), 62, .8)
     low = made(NAPE + [0, 0, .045], (0, -.35, 1), [(.008, 5.24, .46), (.02, 5.08, .535), (.02, 4.85, .56), (0, 4.6, .565), (-.02, 4.36, .575)], (.045, .075, .098, .10, .09, .065, .03), 63, .7)
     # Under a helmet the length is folded away: a small flat knot at the nape and nothing that swings
-    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(NAPE + [0, 0, -.03], 63, .7), trim=towards(NAPE)), budget=(1340, 300), tails=tucked(64))}
+    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(NAPE + [0, 0, -.03], 63, .7), trim=towards(NAPE)), budget=(1240, 240), tails=tucked(when="nape", seed=64))}
 
 
 # ------------------------------------------------------------------ finished parts
@@ -219,8 +218,13 @@ def build(name, only=None):
         near, far = one["hair"].mesh(*one.get("budget", (4400, 900) if fit == "open" else (1900, 420)), under=under)
         if under is not None:
             far = (under.sink(far[0]), *far[1:])
-        parts.append(H.lay(near, far, "hair", "SmoothPlastic", when=fit, map="over_strands"))
+        parts.append(H.lay(near, far, "hair", "SmoothPlastic", when=fit, map=one.get("map", "over_strands"), **one.get("opts", {})))
+        if getattr(one["hair"], "chains", None):  # one sheet from the crown to the tips, that swings further down
+            parts[-1].opts.update(chains=[[[round(float(x), 3) for x in p] for p in c] for c in one["hair"].chains])
+            parts[-1].grip = one["hair"].grip(near[0])
         for t in one.get("tails", []):
             near, far = t["hair"].mesh(*t.get("budget", (1300, 320)))
-            parts.append(H.lay(near, far, t.get("role", "hair"), "SmoothPlastic", when=fit, name=t["name"], pivot=[round(float(x), 4) for x in t["pivot"]], **t.get("opts", {"map": "over_strands"})))
+            # A second piece of the same head of hair hangs from nothing: it is fitted to a face as the first is
+            hung = {} if t.get("still") else {"pivot": [round(float(x), 4) for x in t["pivot"]]}
+            parts.append(H.lay(near, far, t.get("role", "hair"), "SmoothPlastic", when=t.get("when", fit), name=t["name"], **hung, **t.get("opts", {"map": "over_strands"})))
     return parts

@@ -190,6 +190,7 @@ def slimmed(v, name, grid=None):
     grid = slim(name) if grid is None else grid
     phi, el, _ = polar(v)
     d = map_coordinates(grid, [(phi + 180) / 15, (el - UP[0]) / 10], order=1, mode="nearest")
+    d *= np.clip((v[:, 1] - CORE[1] + .95) / .35, 0, 1)  # what lies on the shoulders stays there
     way = (v - CORE) * [1, .25, 1]
     return v + way / np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-6) * d[:, None]
 
@@ -580,6 +581,27 @@ def pack_slim():
     open(f"{H.STOCK}/Slim.luau", "w").write(text)
 
 
+EAR = (5.5, -.2)  # what the heights and depths below count from
+
+
+def pack_ears():
+    """Where each face has its ears, and the skin of the head under them, for client/Stock: it lays them flat under hair that covers them."""
+    N, S_ = H.net(), scalp()
+    ear, rows = np.zeros(N.n, bool), []
+    ear[S_.ear_ids] = True
+    for name in H.FACES:
+        q = H.skins(name)[0]
+        near = ~ear & (cKDTree(q[ear]).query(q)[0] < .10) & (np.abs(q[:, 0]) > .2)
+        y, z = q[:, 1] - EAR[0], q[:, 2] - EAR[1]
+        k = np.linalg.lstsq(np.stack([y * 0 + 1, y, z, y * y, y * z, z * z], 1)[near], np.abs(q[near, 0]), rcond=None)[0]
+        box = [f(q[ear, j]) for j in (1, 2) for f in (np.min, np.max)]
+        rows.append(f"\t{name} = {{ {', '.join(f'{x:.3f}' for x in box)}, {{ {', '.join(f'{x:.3f}' for x in k)} }} }},")
+    text = "\n".join(["-- Written by art/hair.py. The ears of each face: from which height to which, from which depth to which, and how far",
+                      "-- out the skin under them is: k1 + k2 y + k3 z + k4 yy + k5 yz + k6 zz, counted from `at`.", "return {",
+                      f"\tat = {{ {EAR[0]}, {EAR[1]} }},", *rows, "}", ""])
+    open(f"{H.STOCK}/Ears.luau", "w").write(text)
+
+
 def pack(name):
     if name in BEARDS:
         return mk.pack(name, beard(name), H.STOCK)
@@ -591,5 +613,6 @@ def pack(name):
 if __name__ == "__main__":
     st.clear()
     pack_slim()
+    pack_ears()
     for n in sys.argv[1:] or list(STYLES) + BEARDS:
         pack(n)
