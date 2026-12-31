@@ -136,6 +136,8 @@ return function(ctx: any)
 		local color, material, name = timber, M.Wood, "Timber"
 		if plan.plain then
 			color, material, name = plan.plain, M.Plaster, "Upper"
+			-- Shows nothing: the model takes the colour of its beams and doors from it.
+			part(m, V(0.2, 0.2, 0.2), at * CFrame.new(0, plan.eave, mid), timber, M.Wood, { name = "Timber", shadow = false })
 		end
 		part(m, V(2 * w - 0.5, plan.eave - plan.base, long - 0.5), at * CFrame.new(0, (plan.eave + plan.base) / 2, mid), color, material, { name = name, collide = true })
 		local span = (w + plan.over) / math.cos(math.atan(plan.pitch))
