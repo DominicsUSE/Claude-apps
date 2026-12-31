@@ -924,6 +924,7 @@ local function marks(s0: number, s1: number, every: number): (number, number)
 end
 
 local BAY = 13.32 -- a length of rail, four metres; it hangs on a post at each end and one between
+Shapes.BAY = BAY
 
 -- A steel crash barrier: a W-shaped beam on posts, lapped and bolted every four metres.
 -- `white` takes the reflectors, and in bends or snow the marker posts.
@@ -1415,8 +1416,8 @@ function Shapes.bales(s: Shape, at: EdgeAt, s0: number, s1: number, side: number
 				local c = ink(if r(7) > 0.5 then 0xCDC093 else 0x8F8360, 0.9)
 				local tip = spot(s, p + way * (0.2 + r(8) * 0.3), -e.out, c)
 				local a, b = spot(s, p - thin, -e.out, c), spot(s, p + thin, -e.out, c)
-				tri(s, a, b, tip)
-				tri(s, b, a, tip)
+				face(s, a, b, tip)
+				face(s, b, a, tip)
 			end
 		end
 	end

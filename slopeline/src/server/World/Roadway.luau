@@ -727,11 +727,11 @@ local function passSigns(course: any, parent: Instance)
 		board(bs - 60, side, true, if side > 0 then `{branch.name}  >` else `<  {branch.name}`, white, rgb(30, 32, 36))
 	end
 	warn(520, -1, "ice")
-	warn(2200, 1, "ice")
+	warn(2200, -1, "ice")
 	warn(2790, 1, "works")
 	warn(3262, 1, "rocks")
 	warn(3590, -1, "rocks")
-	warn(7480, 1, "steep")
+	warn(7380, 1, "steep")
 	warn(7595, 1, "rocks")
 end
 

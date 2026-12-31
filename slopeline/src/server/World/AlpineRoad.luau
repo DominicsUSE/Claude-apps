@@ -69,8 +69,8 @@ return function(ctx: any)
 	local dips = {}
 	for s = 460, course.finishS - 300, 8 do
 		for side = -1, 1, 2 do
-			local kind = verge(s, side).kind
-			if kind == "W" and not ctx.inside(s, "tunnel", 40) and not ctx.inside(s, "gallery", 10) then
+			local v = verge(s, side)
+			if v.kind == "W" and v.high < 0.9 and not ctx.inside(s, "tunnel", 40) and not ctx.inside(s, "gallery", 10) then
 				local function rise(at: number): number
 					local p = ctx.beside(at, side, 11)
 					return p.Y - Track.point(main, at, 0, 0).Position.Y
@@ -190,17 +190,51 @@ return function(ctx: any)
 		cabinet(c[1], c[2], c[3])
 	end
 
+	---------------------------------------------------------------- wires that leave the road
+
+	-- From one pole of the line beside the road, a branch goes off over the land to somewhere up there.
+	local function branch(s: number, side: number, step: number, drift: number, most: number)
+		local from = Track.point(main, s, side * (Track.halfAt(main, s) + 13)).Position
+		from = V(from.X, (ctx.ground(from.X, from.Z)), from.Z)
+		local last: { Vector3 }? = nil
+		for k = 1, most do
+			local p, edge = ctx.beside(s + k * drift, side, 13 + k * step)
+			local way = V(p.X - from.X, 0, p.Z - from.Z).Unit
+			local half = (from + p) / 2
+			local under = (ctx.ground(half.X, half.Z))
+			if edge < 13 + (k - 0.5) * step or not ctx.free(p, 4) or under > half.Y + 15 or math.abs(p.Y - from.Y) > step * 0.8 then
+				break
+			end
+			ctx.claim(p, 5)
+			local cf = CFrame.lookAt(p, p + way)
+			local bucket = ctx.bucket("Lines", s)
+			local m = Kit.model_of(bucket, "LinePole", cf * CFrame.new(0, -0.5, 0), 1, 0, if snowy(p) > 0.35 then 2 else 1)
+			part(m, V(28, 0.9, 0.9), cf * CFrame.new(0, 11.5, 0) * CFrame.Angles(0, 0, math.pi / 2), rgb(104, 90, 74), M.Wood, { shape = "Cylinder" })
+			part(m, V(7.6, 0.5, 0.5), cf * CFrame.new(0, 23.9, 0), rgb(98, 86, 72), M.Wood, { shadow = false })
+			local ends = {}
+			for j, x in { -3.4, -1.2, 1.2, 3.4 } do
+				ends[j] = (cf * CFrame.new(x, 24.55, 0)).Position
+				local start = if last then last[j] else from + V(0, 24.3, 0) + cf.RightVector * (x * 0.4)
+				Kit.wire(bucket, start, ends[j], 2.2 + j % 2 * 0.3, 3, 0.12, rgb(58, 60, 62))
+			end
+			last, from = ends, p
+		end
+	end
+	branch(562, 1, 74, 16, 4)
+	branch(7002, 1, 78, 22, 6)
+
 	---------------------------------------------------------------- mending the road, 2950 to 3090
 
 	-- Half the shoulder has slipped. They have laid a bed of chippings to stand on, behind the
 	-- concrete barriers, and left everything where it was at the end of the day.
 	local bed = ctx.bucket("Works", 3020)
 	for s = 2962, 3082, 24 do
-		local cf = beside(s, 1, 9.6, 0)
+		local from, to = beside(s - 12, 1, 9.6, 0).Position, beside(s + 12, 1, 9.6, 0).Position
+		local cf = CFrame.lookAt((from + to) / 2, to)
 		if ctx.free(cf.Position, 7) then
 			ctx.claim(cf.Position, 9)
 		end
-		part(bed, V(24.6, 7, 15), cf * CFrame.new(0, -3.55, 0), rgb(138, 134, 124), M.Pebble, { shadow = false })
+		part(bed, V(15, 7, 24.8), cf * CFrame.new(0, -3.55, 0), rgb(122, 119, 111), M.Pebble, { shadow = false })
 	end
 	local function thing(name: string, s: number, out: number, turn: number, scale: number, variant: number, size: Vector3, color: Color3, material: Enum.Material)
 		local cf = beside(s, 1, out, 0) * CFrame.Angles(0, turn, 0)

@@ -653,7 +653,8 @@ def barrier_board(wide):
                     x = -wide / 2 + j * wide / n
                     h.flat([(x, y - t / 2), (x + wide / n, y - t / 2), (x + wide / n, y + t / 2), (x, y + t / 2)], -.1, (.66, .22, .16))
         for x in (-wide * .4, wide * .4):
-            h.box((x, 1.9, .16), (.2, 3.4, .14), STEEL)
+            if k == 0:
+                h.box((x, 1.9, .16), (.2, 3.4, .14), STEEL)
             r.box((x, .16, .1), (1.1, .34, 2.6), (.18, .18, .19))
         out.append([dirt(h.done(), .3, 2.5, .25), r.done()])
     return out

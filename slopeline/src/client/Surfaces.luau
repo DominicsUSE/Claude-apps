@@ -502,8 +502,8 @@ local function beside(group: Group): { BasePart }
 					local x, y = 1.55, tall(s)
 					if wall then
 						x += y * 0.13
-					elseif kind == "P" then
-						x, y = 2.1, 0
+					elseif kind == "P" or kind == "J" or kind == "A" then
+						x, y = 2.3, 0
 					elseif kind == "N" then
 						x = 1.5
 					end
@@ -514,9 +514,14 @@ local function beside(group: Group): { BasePart }
 				continue
 			end
 			if white_ and (kind == "W" or kind == "P") then
-				Shapes.capping(snow, at, a, b, side, if kind == "W" then 0.22 else 0.24, if kind == "W" then 0.98 else 1.8, function()
-					return if kind == "W" then 2.84 else 2.9
-				end, if kind == "W" then 0.24 else 0.4)
+				local rail = kind == "W"
+				local bow = if rail then Shapes.BAY else 0 -- none where a rail turns down into the ground
+				local c0, c1 = if first then a + bow else a, if final then b - bow else b
+				if c1 - c0 > 2 then
+					Shapes.capping(snow, at, c0, c1, side, if rail then 0.22 else 0.24, if rail then 0.98 else 1.8, function()
+						return if rail then 2.84 else 2.9
+					end, if rail then 0.24 else 0.4)
+				end
 			end
 			if kind == "T" then
 				continue -- paved, by the server
