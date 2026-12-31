@@ -256,7 +256,7 @@ def messy():
     point = dict(taper=(.5, .85, 1.0, 1.06, 1.08, 1.04, .96, .82, .62, .38, .12), m=14, rib=.16, vary=.3, roll=14)
     p = sheet(low, 22, .16, .034, 29, .86, .80)
     p += combed(turned([.0] * 5 + [.004, .012], [0] * 7), 12, .170, .040, 61, jitter=.012, length=(.82, 1.02), tone=.86, bed=.40, **point)
-    p += combed(turned([0, .010, .020, .028, .036, .044, .044], [0, 0, -2, -6, -14, -20, -20]), 12, .155, .046, 62, jitter=.012, length=(.58, .78), tone=1.0, bed=.20, **point)
+    p += combed(turned([0, .010, .020, .028, .036, .044, .044], [0, 0, -2, -6, -14, -20, -20]), 12, .155, .046, 65, jitter=.012, length=(.58, .78), tone=1.0, bed=.20, **point)
     p += combed(turned([.01, .028, .046, .056, .058, .058, .058], [0, 2, 5, 12, 19, 22, 22]), 12, .150, .044, 63, jitter=.012, length=(.38, .56), tone=1.12, bed=.16, **point)
     # Over the ears: the front of each side lies on the temple and hides nothing behind it
     p += layer([([(34, 38, .040), (48, 28, .044), (60, 15, .036), (68, 1, .030), (72, -13, .020)], .15, .0),
