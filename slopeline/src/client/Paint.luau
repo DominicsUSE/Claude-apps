@@ -518,8 +518,11 @@ local SOON = 256 -- a map to be larger than this is painted at this size first
 type Set = { size: number, tried: number?, maps: { [string]: any }, skin: SurfaceAppearance, images: { any }? }
 local sets: { [string]: Set } = {}
 
+-- The far woods are laid out pixel by pixel, for how far off they stand, whatever the preset.
+local FIXED = { woods = 512 }
+
 local function sizeOf(name: string): number
-	return if FULL[name] then Gfx.q.texture else math.max(Gfx.q.texture // 2, 128)
+	return if FIXED[name] then FIXED[name] elseif FULL[name] then Gfx.q.texture else math.max(Gfx.q.texture // 2, 128)
 end
 
 -- The size a map is to be painted at next, or nil if there is nothing to do. In a ride a map that
@@ -529,7 +532,7 @@ local function due(name: string): number?
 	if set and (set.size == size or set.tried == size or set.size > size and State.scene == "ride") then
 		return nil
 	end
-	return if set then size else math.min(size, SOON)
+	return if set or FIXED[name] then size else math.min(size, SOON)
 end
 
 local first: { string } = {} -- maps there are none of yet

@@ -18,6 +18,7 @@ local Places = require(Shared.Places)
 local Realm = require(Shared.Realm)
 local Gfx = require(script.Parent.Gfx)
 local Hamlets = require(script.Parent.Hamlets)
+local Paint = require(script.Parent.Paint)
 local Shapes = require(script.Parent.Shapes)
 local State = require(script.Parent.State)
 
@@ -577,59 +578,58 @@ end
 local function ink(c: Color3): number
 	return math.min(math.floor(c.R * 222), 200) * 65536 + math.min(math.floor(c.G * 222), 200) * 256 + math.min(math.floor(c.B * 222), 200)
 end
-local SPRUCE = { ink(rgb(46, 74, 58)), ink(rgb(54, 84, 62)), ink(rgb(40, 66, 56)) }
-local DARK = { ink(rgb(30, 50, 42)), ink(rgb(36, 58, 46)), ink(rgb(28, 46, 40)) }
-local FROST = { ink(rgb(206, 218, 226)), ink(rgb(186, 202, 212)), ink(rgb(222, 232, 240)) }
--- Late spring, as light as the painted larches and broadleaves of the roadside come out on average
-local LARCH = { ink(rgb(74, 86, 54)), ink(rgb(64, 76, 48)), ink(rgb(84, 97, 60)) }
-local LEAF = { ink(rgb(66, 82, 46)), ink(rgb(76, 88, 52)), ink(rgb(86, 98, 58)), ink(rgb(70, 78, 48)), ink(rgb(82, 96, 52)) }
-local BLOOM = { ink(rgb(240, 196, 208)), ink(rgb(248, 222, 226)) }
 
-local function dim(c: number): number -- the same colour in its own shade
-	return math.floor(c // 65536 * 0.62) * 65536 + math.floor(c // 256 % 256 * 0.62) * 256 + math.floor(c % 256 * 0.66)
-end
+-- Every tree is a card or two cut from one painted sheet, the recipe `woods` in client/PaintLeaves: a
+-- triangle holds a conifer. Who sees the woods stands or rides where we know, so each tree is given
+-- the picture whose size suits its distance, and across a valley a strip of wood stands for several.
+local SHEET = 512
+local BROAD = 8 -- from this kind on they are broadleaves; before it 0 to 2 spruce, 3 fir, 4 a young spruce, 5 and 6 larch, 7 a dead one
 
-local SIDES = 5
-local RING = {}
-for k = 1, SIDES do
-	RING[k] = V(math.cos(k / SIDES * math.pi * 2), 0, math.sin(k / SIDES * math.pi * 2))
-end
-
-local function conifer(s: any, at: Vector3, tall: number, wide: number, low: number, high: number, tip: number, tiers: number)
-	for t = 0, tiers - 1 do
-		local from, to = tall * (0.08 + t * 0.28), tall * (if t == tiers - 1 then 1 else 0.56 + t * 0.26)
-		local r = wide * (1 - t / (tiers + 0.6))
-		local base = #s.p
-		s.p[base + 1], s.n[base + 1], s.c[base + 1] = at + V(0, to, 0), Vector3.yAxis, tip
-		for k, d in RING do
-			s.p[base + 1 + k] = at + d * r + V(0, from, 0)
-			s.n[base + 1 + k] = (d + V(0, 0.55, 0)).Unit
-			s.c[base + 1 + k] = if t == 0 then low else high
-			local m = #s.f
-			s.f[m + 1], s.f[m + 2], s.f[m + 3] = base + 1, base + 1 + k % SIDES + 1, base + 1 + k
-		end
+local function card(s: any, left: Vector3, right: Vector3, face: Vector3, tall: number, x: number, y: number, w: number, h: number, pointed: boolean, turned: boolean)
+	local base, along, up = #s.p, (right - left).Unit * 0.7, V(0, tall, 0)
+	local u0, u1, v0, v1 = (x + 0.6) / SHEET, (x + w - 0.6) / SHEET, (y + 0.4) / SHEET, (y + h - 0.6) / SHEET
+	if turned then
+		u0, u1 = u1, u0
 	end
-end
-
-local function round(s: any, at: Vector3, tall: number, wide: number, low: number, high: number)
-	local base = #s.p
-	local function put(p: Vector3, n: Vector3, c: number)
+	local front = face * 0.5
+	local function put(p: Vector3, n: Vector3, u: number, v: number)
 		local k = #s.p + 1
-		s.p[k], s.n[k], s.c[k] = at + p, n, c
+		s.p[k], s.n[k], s.t[k] = p, n.Unit, V2(u, v)
 	end
-	put(V(0, tall * 0.12, 0), -Vector3.yAxis, low)
-	for _, d in RING do
-		put(d * wide * 0.92 + V(0, tall * 0.4, 0), d, low)
+	-- Lit as the round body it stands for
+	put(left, front - along + V(0, 0.25, 0), u0, v1)
+	put(right, front + along + V(0, 0.25, 0), u1, v1)
+	local m = #s.f
+	s.f[m + 1], s.f[m + 2], s.f[m + 3] = base + 1, base + 2, base + 3
+	if pointed then
+		put((left + right) / 2 + up, front + V(0, 0.7, 0), (u0 + u1) / 2, v0)
+	else
+		put(right + up, front + along + V(0, 0.6, 0), u1, v0)
+		put(left + up, front - along + V(0, 0.6, 0), u0, v0)
+		s.f[m + 4], s.f[m + 5], s.f[m + 6] = base + 1, base + 3, base + 4
 	end
-	for _, d in RING do
-		put(d * wide * 0.66 + V(0, tall * 0.78, 0), (d + V(0, 0.8, 0)).Unit, high)
+end
+
+-- One tree on so many cards that cross in its trunk. `both`: it is seen from behind as well.
+local function tree(s: any, at: Vector3, kind: number, white: boolean, tall: number, yaw: number, cards: number, large: boolean, both: boolean)
+	local x, y, w, h
+	if kind >= BROAD then
+		x, y, w, h = (kind - BROAD) * 64, 256, 64, 80
+		if not large then
+			x, y, w, h = x / 2, 340, 32, 40
+		end
+	elseif large then
+		x, y, w, h = kind * 64, if white then 0 else 128, 64, 128
+	else
+		x, y, w, h = 256 + kind * 32, if white then 256 else 328, 32, 64
 	end
-	put(V(0, tall, 0), Vector3.yAxis, high)
-	for k = 1, SIDES do
-		local q = k % SIDES + 1
-		local f = s.f
-		for _, i in { 0, k, q, k, 5 + k, q, q, 5 + k, 5 + q, 5 + k, 11, 5 + q } do
-			f[#f + 1] = base + 1 + i
+	for k = 0, cards - 1 do
+		local a = yaw + k / cards * math.pi
+		local face = V(math.sin(a), 0, math.cos(a))
+		local out = V(face.Z, 0, -face.X) * tall * w / h / 2
+		card(s, at - out, at + out, face, tall, x, y, w, h, kind < BROAD, k % 2 == 1)
+		if both then
+			card(s, at + out, at - out, -face, tall, x, y, w, h, kind < BROAD, k % 2 == 0)
 		end
 	end
 end
@@ -639,36 +639,112 @@ for _, site in Atlas.sites do
 	town = if site.kind == "town" then site else town
 end
 
--- The trees of a square, one to each `gap` studs where the woods are thick. `lie` answers how high
--- the ground is, or nothing where no tree is wanted.
-local function grow(x0: number, z0: number, wide: number, gap: number, big: number, tiers: number, lie: (number, number) -> number?): any
+-- How thick the wood is at a spot, without the steps of its map; frayed, and torn open along the
+-- gullies of steep ground, where the avalanches run.
+local function thickness(x: number, z: number, h: number): (number, number)
+	local sum, near = 0, 0
+	for k = 0, 3 do
+		local a, b = Realm.wood(x + (k % 2 - 0.5) * 22, z + (k // 2 - 0.5) * 22)
+		sum += a / 4
+		near = math.max(near, b)
+	end
+	if sum == 0 then
+		return 0, near
+	end
+	local e, w, n, so = Realm.height(x + 26, z), Realm.height(x - 26, z), Realm.height(x, z - 26), Realm.height(x, z + 26)
+	local slope = math.sqrt((e - w) ^ 2 + (n - so) ^ 2) / 52
+	local hollow = math.clamp(((e + w + n + so) / 4 - h) / 5, -0.4, 1) * math.clamp(slope * 1.6 - 0.5, 0, 1)
+	return sum * 1.15 + math.noise(x / 41, z / 41, 9.1) * 0.3 - hollow * 0.8 - math.clamp(slope - 1.15, 0, 1), near
+end
+
+-- The trees of a square. `far` tells how far off a spot is seen from, `lie` how high the ground is there,
+-- or nothing where no tree is wanted. `eye`: from where alone it is seen, if from one place. Further
+-- off than `strips` the inside of a wood comes by the strip.
+local PLOT = 128
+local function grow(x0: number, z0: number, wide: number, wider: number, strips: number, far: (number, number) -> number, lie: (number, number) -> number?, eye: Vector3?): any
 	local rng = Random.new(x0 * 7 + z0)
-	local s: any = { p = {}, n = {}, t = {}, f = {}, c = {} }
-	for a = 0, wide - 1, gap do
-		for b = 0, wide - 1, gap do
-			local x, z = x0 + a + rng:NextNumber(0, gap), z0 + b + rng:NextNumber(0, gap)
-			local thick, near = Realm.wood(x, z)
-			local roll, pick = rng:NextNumber(), rng:NextInteger(1, 3)
-			local h = if near > 0.12 and roll < thick * 1.25 and #s.f < 57000 then lie(x, z) else nil
-			local lake = if h then Realm.lake(x, z) else nil
-			if h and not (lake and h < lake + 5) then
-				local size = rng:NextNumber(0.75, 1.3) * big
-				local at = V(x, h - 3, z)
-				local hue = Noise.fbm(x / 260, z / 260, 12.4, 2) + rng:NextNumber(-0.25, 0.25)
-				local snow = h > Realm.snowline(x, z) - 20
-				if h < 560 + hue * 160 and (roll * 7 % 1) < 0.72 then
-					local blooms = town and (x - town.x) ^ 2 + (z - town.z) ^ 2 < 620 ^ 2 and hue > 0.05
-					local c = if blooms then BLOOM[pick % 2 + 1] else LEAF[math.clamp(math.floor((hue + 0.6) / 1.2 * 5) + 1, 1, 5)]
-					round(s, at, 24 * size, 9.5 * size, dim(c), c)
-				elseif not snow and hue > 0.12 then
-					conifer(s, at, 34 * size, 8 * size, LARCH[2], LARCH[pick], LARCH[3], tiers)
-				else
-					conifer(s, at, 40 * size, 8.6 * size, if snow then SPRUCE[pick] else DARK[pick], if snow then FROST[2] else SPRUCE[pick], if snow then FROST[pick] else SPRUCE[2], tiers)
-				end
-				Country.trees += 1
+	local s: any = { p = {}, n = {}, t = {}, f = {} }
+	local d = 0
+	-- Something at a spot if the woods want it there. False when that is a strip and the wood too thin for one.
+	local function sow(x: number, z: number, strip: boolean): boolean
+		local roll, pick, turn, size = rng:NextNumber(), rng:NextNumber(), rng:NextNumber(0, 6.28), rng:NextNumber()
+		local thick, near = thickness(x, z, Realm.height(x, z))
+		-- Shoulder to shoulder within; at the edge fewer and smaller ones, and a few on their own beyond it
+		local full = math.clamp((thick - 0.2) / 0.35, 0, 1)
+		if near <= 0.12 or thick < 0.08 or #s.f > 57000 then
+			return true
+		elseif strip and full < 0.7 then
+			return false
+		elseif roll > math.max(full * full, 0.04) then
+			return true
+		end
+		local h = lie(x, z)
+		local lake = if h then Realm.lake(x, z) else nil
+		if not h or lake and h < lake + 5 then
+			return true
+		end
+		local hue = Noise.fbm(x / 260, z / 260, 12.4, 2) + (pick - 0.5) * 0.5
+		local white = h > Realm.snowline(x, z) - 20
+		local low = h < 560 + hue * 160 -- where broadleaves grow
+		if strip then
+			local kind = if low then 12 + (pick * 4) // 1 elseif white then (pick * 8) // 1 elseif hue > 0.12 and pick > 0.6 then 14 else 8 + (pick * 4) // 1
+			local down = V(Realm.height(x - 20, z) - Realm.height(x + 20, z), 0, Realm.height(x, z - 20) - Realm.height(x, z + 20)) / 40
+			if down.Magnitude > 1 then
+				return false -- it would hang over the edge
+			end
+			local face = if eye then ((eye - V(x, 0, z)) * V(1, 0, 1)).Unit else V(math.sin(turn), 0, math.cos(turn))
+			if down.Magnitude > 0.1 then -- it runs along the slope
+				face = (face * (if eye then 1 else 0.35) + down.Unit * math.min(down.Magnitude, 1)).Unit
+			end
+			-- and has each end on its own ground
+			local out = V(face.Z, 0, -face.X) * (34 + size * 12)
+			local a, b = V(x, 0, z) - out, V(x, 0, z) + out
+			a, b = V(a.X, Realm.height(a.X, a.Z) - 3, a.Z), V(b.X, Realm.height(b.X, b.Z) - 3, b.Z)
+			local left, top, turned = kind % 8 * 64, 400 + kind // 8 * 52, roll < 0.5
+			card(s, a, b, face, out.Magnitude * 1.5, left, top, 64, 48, false, turned)
+			if not eye then
+				card(s, b, a, -face, out.Magnitude * 1.5, left, top, 64, 48, false, not turned)
+			end
+			Country.trees += 7
+			return true
+		end
+		local kind
+		local second = roll * 97 % 1
+		if low and pick < 0.72 then
+			local blooms = town and (x - town.x) ^ 2 + (z - town.z) ^ 2 < 620 ^ 2 and hue > 0.05
+			kind = BROAD + (if blooms then 3 else second * 3 // 1)
+		elseif hue > 0.14 and pick < 0.8 then
+			kind = 5 + second * 2 // 1
+		elseif pick * 13 % 1 < 0.025 then
+			kind = 7
+		elseif full < 0.6 and size < 0.5 then
+			kind = 4
+		else
+			kind = ({ 0, 1, 0, 1, 3, 0, 1, 2 })[second * 8 // 1 + 1]
+		end
+		local tall = if kind >= BROAD then 27 + size * 14 else (40 + size * 34) * (0.55 + 0.45 * full) * (if kind == 4 then 0.7 else 1)
+		local yaw = if eye then math.atan2(eye.X - x, eye.Z - z) + (turn - 3.14) * 0.15 else turn
+		tree(s, V(x, h - 2, z), kind, white, tall, yaw, if eye then 1 elseif d < 800 then 3 else 2, d < 650, eye == nil)
+		Country.trees += 1
+		return true
+	end
+	local function spread(x1: number, z1: number, size: number, n: number, strip: boolean)
+		for k = 0, n * n - 1 do
+			local a, b = x1 + k % n * size / n, z1 + k // n * size / n
+			if not sow(a + rng:NextNumber() * size / n, b + rng:NextNumber() * size / n, strip) then
+				spread(a, b, size / n, 2, false)
 			end
 		end
-		breathe()
+	end
+	for x1 = x0, x0 + wide - 1, PLOT do
+		for z1 = z0, z0 + wide - 1, PLOT do
+			d = far(x1 + PLOT / 2, z1 + PLOT / 2)
+			if d < 3200 or eye then
+				local strip = d > strips
+				spread(x1, z1, PLOT, math.max(math.round(PLOT / (if strip then 42 elseif d < 800 then 14 else 17) / wider), 1), strip)
+			end
+			breathe()
+		end
 	end
 	return s
 end
@@ -679,10 +755,10 @@ local function plant(set: Set, s: any, shadow: boolean): boolean
 		local part, offset = Shapes.bake(s)
 		if part then
 			part.Name = "Woods"
-			part.Material = M.Plaster
 			part.DoubleSided = false
 			part.CastShadow = shadow
 			part.CFrame = set.at * CFrame.new(offset)
+			Paint.dress(part, "woods")
 			part.Parent = set.growth
 		end
 	end
@@ -715,9 +791,7 @@ local function woods(share: number)
 			task.wait(1)
 		end
 		local d = spot[3]
-		local gap = (if d < 700 then 19 elseif d < 1400 then 25 else 34) / math.sqrt(share)
-		local big = if d < 700 then 1 elseif d < 1400 then 1.15 else 1.4
-		if not plant(pass, grow(spot[1], spot[2], spot[4], gap, big, if d < 1400 then 3 else 2, if d < 800 then laid.height else Realm.height), d < 700) then
+		if not plant(pass, grow(spot[1], spot[2], spot[4], if share < 1 then 1.2 else 1, 1300, apart, if d < 800 then laid.height else Realm.height), d < 700) then
 			return
 		end
 	end
@@ -726,20 +800,20 @@ end
 -- Seen from the summit: only the trees that anyone up there can see, so a few squares do for all of them.
 local function slopes(dense: boolean)
 	local WIDE = 1536
-	local wider = if dense then 1 else 1.25
 	for a = -3, 2 do
 		for b = -3, 2 do
 			local x0, z0 = math.floor(EYE.X) + a * WIDE, math.floor(EYE.Z) + b * WIDE
-			local out, behind = seen(x0, z0, WIDE)
+			local _, behind = seen(x0, z0, WIDE)
 			if not behind then
-				local near = out < 1200
-				if not plant(summit, grow(x0, z0, WIDE, (if near then 25 else 34) * wider, if near then 1.1 else 1.4, if near and dense then 3 else 2, function(x, z)
+				if not plant(summit, grow(x0, z0, WIDE, if dense then 0.85 else 1, 2000, function(x, z)
+					return math.sqrt((x - EYE.X) ^ 2 + (z - EYE.Z) ^ 2)
+				end, function(x, z)
 					if x < X0 + RIM or z < Z0 + RIM or x > X0 + NX * G - RIM or z > Z0 + NZ * G - RIM or (x - EYE.X) ^ 2 + (z - EYE.Z) ^ 2 < (Realm.CROWN + 30) ^ 2 then
 						return nil
 					end
 					local h = Realm.height(x, z)
-					return if open(x, h + 34, z) then h else nil
-				end), false) then
+					return if open(x, h + 45, z) then h else nil
+				end, EYE), false) then
 					return
 				end
 			end
@@ -974,6 +1048,7 @@ local function build()
 		return if d < 900 then (if dense then 32 else 64) elseif d < 2400 then 64 else 128
 	end)
 	stage("land")
+	Paint.skin("woods")
 	local began = os.clock()
 	local busy = 3
 	task.spawn(function()
@@ -1023,6 +1098,12 @@ local function build()
 		task.wait(1)
 	end
 	stage("woods")
+	while not Paint.skin("woods") do -- asked for with the land, it is there by now
+		if Paint.failed then
+			return
+		end
+		task.wait(0.2)
+	end
 	slopes(dense)
 	summit.folder:SetAttribute("Stage", "done")
 	woods(if dense then 1 else 0.5)
