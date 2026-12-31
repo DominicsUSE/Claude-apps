@@ -466,6 +466,13 @@ def holes(lines, r, rng, count, least, edge=((0, 40, 52, 62, 100, 130, 180), (35
     return out
 
 
+def sunk(level, much):
+    """The level with its normals turned from the sky, where much is 1."""
+    v, f, n, *rest = level
+    n = np.asarray(n) - np.multiply.outer(np.ones(len(v)) * much, [0, .8, 0])
+    return (v, f, n / np.linalg.norm(n, axis=1, keepdims=True), *rest)
+
+
 def curls():
     rng = np.random.default_rng(7)
     sides = [(90, 50), (-90, 50)], [(90, 15), (-90, 15)], [(62, 0), (-62, 0)]
@@ -523,9 +530,9 @@ def curls():
     under.shade = ((0, .1), (.62, .86))  # any darker and it is a black hole under a light dye
     under = under.mesh(700, 60)[0]
     # The curls stand between it and the sky. Lit like the outside it would shine through them, a pale patch
-    dim = np.asarray(under[2]) - [0, .8, 0]
-    under = (*under[:2], dim / np.linalg.norm(dim, axis=1, keepdims=True), *under[3:])
+    under = sunk(under, 1)
     afar = Curly(vol, [l for h in drawn for l in fused(h)], fill=.013, knit=.008, size=.018).mesh(3000, 1300)[1]
+    afar = sunk(afar, np.interp(afar[3], (.6, .95), (1, 0)))  # from afar the hollows are one piece with the curls
     # The longest ones, beside the cheeks and at the nape, hang free and bounce
     free = []
     for s in (-1, 1):
