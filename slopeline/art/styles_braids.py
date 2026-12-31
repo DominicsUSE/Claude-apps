@@ -220,8 +220,9 @@ def twinbraids():
             locks += combed(even(rows), 24, .115, np.array([.014, .028, .036, .036, .034, .03]), 90 + s, jitter=.007, length=(1, 1), vary=.13, m=12, taper=(.6, .95, 1.05, 1, .85, .62, .5, .3), bed=.5, root=.9, tip=.9)
             end_ = [(s * .458, 4.70, -.475), (s * .43, 4.48, -.578), (s * .405, 4.29, -.632)]
             if lid:
-                body = [(s * .294, 5.36, .022), (s * (.265 + .004 * s), 5.24, .016), (s * (.273 + .004 * s), 5.13, .0), (s * .314, 5.045, -.04), (s * .367, 4.985, -.12), (s * .42, 4.93, -.22), (s * .450, 4.83, -.335), *end_]
-                size = (.028, .028, .033, .054, .076, .087, .090, .088, .078, .065)
+                # It starts inside the hair, or one sees a cut end on the neck, and is as thick as shell and neck allow
+                body = [(s * .325, 5.50, .040), (s * .318, 5.43, .034), (s * .278, 5.34, .026), (s * (.243 + .004 * s), 5.24, .016), (s * (.262 + .004 * s), 5.13, .0), (s * .314, 5.045, -.04), (s * .367, 4.985, -.12), (s * .42, 4.93, -.22), (s * .450, 4.83, -.335), *end_]
+                size = (.030, .043, .049, .050, .055, .068, .080, .087, .090, .088, .078, .065)
             else:
                 body = [T + [-s * .045, .05, .01], T + [s * .012, -.045, -.004], (s * .43, 5.22, -.045), (s * .462, 5.05, -.14), (s * .475, 4.89, -.30), *end_]
                 size = (.05, .080, .090, .092, .090, .084, .076, .064)
@@ -231,11 +232,12 @@ def twinbraids():
             end, way = P[-1], t[-1]
             brush = tuft(end + way * .012, way, (s * .2, 0, -1), .058, .20, 95 + s)
             # Under a helmet it swings from the edge of the shell on, and its first joint lies clear of the neck
-            top = [list(body[2]), *links(body[5:-1] + [end - way * .06], 5)[:4]] if lid else links(body[:-1] + [end - way * .06], 6)[:5]
+            top = [[s * (.273 + .004 * s), 5.13, .0], *links(body[7:-1] + [end - way * .06], 5)[:4]] if lid else links(body[:-1] + [end - way * .06], 6)[:5]
             bones = [*top, *links([end - way * .10, end + way * .2], 2)]
             name = "Left" if s < 0 else "Right"
-            tails += [dict(name="Tail" + name, hair=Style(None, three + brush, size=.010, fill=.012), budget=(1290, 290), pivot=body[0], opts=dict(map="over_strands", chain=bones, loose=.6)),
-                      dict(name="Tie" + name, role="tie", hair=tie(end, way, .053, .05), budget=(200, 50), pivot=body[0], opts=dict(color="C9574A", chain=bones, link=len(bones) - 1))]
+            at = (s * .294, 5.36, .022) if lid else body[0]  # where the neck of a head decides how far it moves in
+            tails += [dict(name="Tail" + name, hair=Style(None, three + brush, size=.010, fill=.012), budget=(1290, 290), pivot=at, opts=dict(map="over_strands", chain=bones, loose=.6)),
+                      dict(name="Tie" + name, role="tie", hair=tie(end, way, .053, .05), budget=(200, 50), pivot=at, opts=dict(color="C9574A", chain=bones, link=len(bones) - 1))]
         return locks, tails
 
     def made(lid=False):
