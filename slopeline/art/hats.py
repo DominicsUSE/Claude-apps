@@ -101,7 +101,9 @@ def fin(kit, **kw):
     F = g.form()
     head = [q for q in F.f if F.w[list(q)].mean(0)[h.BONES.index("Head")] > 0.3]
     tri = np.array([(q[0], q[1], q[2]) for q in head] + [(q[0], q[2], q[3]) for q in head if len(q) > 3])
-    finish(kit, [(F.v, tri)], **kw)
+    shell = [(p.v, p.f) for p in kit if "face" not in p.opts and p.opts.get("alpha") is None]
+    for face in dict.fromkeys(p.opts.get("face") for p in kit):  # what is made for one head knows nothing of the others
+        finish([p for p in kit if p.opts.get("face") == face], [(F.v, tri), *(shell if face else [])], **kw)
     for p in kit:  # a part may bring its own light version, for when it is seen from afar
         if hasattr(p, "light"):
             v, f, n, tone = p.light
@@ -560,9 +562,9 @@ def Bucket():
     n = 40
     a, base, flat_, brim, ring_, sag, up = made(n, walls)
     # Brim: an upper and an under cloth with a rounded edge
-    top, low = brim([-.03, .3, .65, .97]), brim([.0, .5, .97], .017)
-    edge = brim([1.0], .008)
-    inside = [on(a, .10, .014), on(a, -.02, .012), on(a, -.045, .035)]
+    top, low = brim([-.03, .3, .65, .97]), brim([.0, .5, .965], .021)
+    edge = brim([1.0], .010)
+    inside = [on(a, .10, .014), clear(on(a, -.02, .012), .012), clear(on(a, -.045, .035), .022)]
     under_ = [*inside, *low[1:], edge[0]]
     v, f = loft(under_, True)
     kit.add(*turned_to(v, f, -UP), "Head", "main", "Fabric", ALL_OF, 0, tone=np.repeat([.45, .6, .75, .82, .85, .95], n))
@@ -670,9 +672,10 @@ class Husk:
             lo, hi = np.where(up, lo, m), np.where(up, m, hi)
         return self.cast(self.middle, d(hi))
 
-    def skin(self, loops, size, ring=None):
+    def skin(self, loops, size, even=False):
         """The shell as triangles of about one size, that keep to the loops: the first is the hem, the
-        others are holes. Even points are strewn between them and joined as neighbours on a ball."""
+        others are holes. Even points are strewn between them and joined as neighbours on a ball.
+        even: closer together where the shell is far from its middle and bends more."""
         ball = [unit(q - self.middle) for q in loops]
         own = np.concatenate([np.full(len(q), i) for i, q in enumerate(ball)])
         fixed = np.concatenate(ball)
@@ -692,7 +695,11 @@ class Husk:
             pol = np.stack([(b @ x) / (b @ c_), (b @ y) / (b @ c_)], 1)
             q = np.stack([(d @ x) / np.maximum(d @ c_, .05), (d @ y) / np.maximum(d @ c_, .05)], 1)
             d = d[~(measure.points_in_poly(q, pol) & (d @ c_ > .05))]
-        gap = cKDTree(fixed).query(d)[0] / .8
+        dense = 1
+        if even:
+            dense = np.linalg.norm(self.cast(self.middle, d) - self.middle, axis=1)
+            dense = np.maximum(dense / np.median(dense), .9) ** 1.7
+        gap = cKDTree(fixed).query(d)[0] / .8 * dense
         extra = []
         while True:
             i = gap.argmax()
@@ -702,7 +709,7 @@ class Husk:
             both_ = [unit(p * [0, 1, 1])] if abs(p[0]) < size * .45 else [p, p * [-1, 1, 1]]
             extra += both_
             for p in both_:
-                gap = np.minimum(gap, np.linalg.norm(d - p, axis=1))
+                gap = np.minimum(gap, np.linalg.norm(d - p, axis=1) * dense)
             gap[i] = 0
         d = np.concatenate([fixed, extra])
         own = np.r_[own, np.full(len(extra), -1)]
@@ -764,9 +771,9 @@ def slots(kit, husk, loops, deep=.05, role="second", mat="Fabric", tone=.75, **k
     kit.add(v, f, "Head", role, mat, ALL_OF, 0, tone=np.full(len(v), tone), **kw)
 
 
-# A strap has to lie on eight different jaws: these are lines pulled tight round the widest of them,
-# measured on heads.made. (x, y, z), the rider's right side. Under the chin they run through the corner
-# of the throat, the one place where all eight are within .03 of each other.
+# Where a strap runs: a line pulled tight round the widest jaw, that every head draws in to its own.
+# (x, y, z), the rider's right side. Under the chin it runs through the corner of the throat, where
+# the eight are within .03 of each other.
 JOIN = (.330, 5.266, -.228)
 CHEEK = [(.379, 5.60, -.405), (.386, 5.47, -.338), (.372, 5.36, -.282)]
 CHIN = [(.312, 5.175, -.242), (.298, 5.103, -.272), (.256, 5.034, -.307), (.170, 4.977, -.337), (.075, 4.932, -.360), (0, 4.923, -.365)]
@@ -778,46 +785,149 @@ def root(husk, hem, z, deep=.075):
     return q - husk.normal(q[None])[0] * deep + [0, .08, 0]
 
 
-def straps(kit, front=None, behind=None):
+def jaws(face=None):
+    """One of the eight heads as sculpted, ears and all, or all of them: to measure from."""
+    if "jaws" not in _skull:
+        import heads
+        from mathutils.bvhtree import BVHTree
+        net = heads.net()
+        _skull["jaws"] = {k: BVHTree.FromPolygons((net.map @ heads.sculpt(k)[:13380]).tolist(), net.f.tolist()) for k in heads.FACES}
+    return [_skull["jaws"][face]] if face else list(_skull["jaws"].values())
+
+
+def off_skin(x, face=None):
+    """How far a point is off the nearest of these heads, and the way out of it there."""
+    near = []
+    for t in jaws(face):
+        at, n, _, r = t.find_nearest(x.tolist())
+        near.append((r if (x - np.array(at)) @ np.array(n) > 0 else -r, tuple(n)))
+    d, n = min(near)
+    return d, np.array(n)
+
+
+def off_jaws(p, least, face=None):
+    """Points moved out until no skin is nearer than `least`."""
+    out, least = np.array(p, float), np.broadcast_to(least, len(p))
+    for i in range(len(out)):
+        for _ in range(5):
+            d, n = off_skin(out[i], face)
+            if d >= least[i]:
+                break
+            out[i] += n * (least[i] - d)
+    return out
+
+
+def drawn_in(p, way_, least, face):
+    """How far each point can go against its `way_` before it is this near to the skin."""
+    room = np.zeros(len(p))
+    for i in range(len(p)):
+        for _ in range(12):
+            d = off_skin(p[i] - way_[i] * room[i], face)[0] - least[i]
+            if d < .001 or room[i] > .14:
+                break
+            room[i] += d * .8
+    return room
+
+
+def backed_off(ring, way_, least=.010, most=.12):
+    """A ring of points moved along `way_` until it is clear of all eight heads, ears and all."""
+    ring, way_ = np.array(ring, float), unit(np.broadcast_to(way_, np.shape(ring)))
+    go = np.zeros(len(ring))
+    for i in range(len(ring)):
+        inside = [t for t in np.arange(0, most, .006) if off_skin(ring[i] + way_[i] * t)[0] < least]
+        go[i] = inside[-1] + .006 if inside else 0
+    go = np.maximum(go, np.maximum(np.roll(go, 1), np.roll(go, -1)) * .75)  # an ear is thinner than the ring is fine
+    return ring + way_ * go[:, None]
+
+
+def seat(line, up, wide, thick, face, ends=(1, 0)):
+    """A strap lifted until neither its edges nor the stretches between its points are in the skin.
+    ends: how many points at each end keep their place."""
+    line, flip = np.array(line, float), np.array([-1.0, 1, 1])
+    k = len(line)
+    wide, thick = np.broadcast_to(wide, k), np.broadcast_to(thick, k)
+    for _ in range(5):
+        _, s, u = frame(line, up)
+        low = np.stack([line + s * wide[:, None] * t - u * thick[:, None] for t in (-.5, 0, .5)])
+        between = (low[:, 1:] + low[:, :-1]) / 2
+        need = lambda q: np.array([max(.003 - off_skin(x * m, face)[0] for x in q[:, i] for m in (np.ones(3), flip)) for i in range(q.shape[1])])
+        a, b = need(low), need(between)
+        push = np.maximum(0, np.max([a, np.r_[b, 0], np.r_[0, b]], 0))
+        push[:ends[0]] = 0
+        push[k - ends[1]:] = 0
+        if push.max() < .001:
+            break
+        line += u * push[:, None]
+    return line
+
+
+def straps(kit, front=None, behind=None, faces=(None,)):
     """Webbing down both cheeks from the shell (front and behind are where it leaves it), through a
     slider under the ear, and as one padded band under the chin, with a buckle at the jaw. With no
-    front it is the strap of a full helmet, that comes out of the cheek padding."""
+    front it is the strap of a full helmet, that comes out of the cheek padding.
+    faces: for each of these heads a strap of its own, that only shows on that head. None stands for
+    all of them: a strap that clears the widest jaw, and hangs a little loose on a slim one."""
+    for face in faces:
+        _strap(kit, front, behind, face, {"face": face} if face else {})
+
+
+def _strap(kit, front, behind, face, only):
     flip = np.array([-1.0, 1, 1])
+    side = curve([front, *CHEEK, JOIN], 8) if front is not None else np.linspace(CHEEK[-1], JOIN, 3)
+    half = curve([JOIN, *CHIN], 9)
+    k = len(side) - 1
+    path = np.r_[side[:-1], half]
+    under = lambda q: unit(q - [0, 5.25, -.24] + np.array([0, 0, -.24]) * np.clip(1 - np.abs(q[:, :1]) / .3, 0, 1))
+    away = np.r_[unit(side[:-1] * [1, 0, 0] + [.02, -.01, -.03]), under(half)]
+    least = np.r_[np.full(k, .010), np.full(len(half), .014)]
+    if front is not None:
+        least[1:4] = .032, .030, .020  # over the hair at the temples
+    hung = int(front is not None)  # its upper end stays in the padding
+    path[hung:] = off_jaws(path[hung:], least[hung:], face)
+    if face:
+        room = drawn_in(path, away, least, face)
+        room[:hung] = 0
+        path = path - away * gaussian_filter(np.minimum(room, np.minimum(np.r_[room[1:], room[-1]], np.r_[room[0], room[:-1]])), .8, mode="nearest")[:, None]
+        path[hung:] = off_jaws(path[hung:], least[hung:], face)
+    path = seat(path, away, np.r_[np.full(k, .062), np.full(len(half), .078)], np.r_[np.full(k, .0065), np.full(len(half), .0085)], face, (hung, 0))
+    path[-1, 0] = 0
+    join, half = path[k], path[k:]
+    if front is not None:
+        rear = np.linspace(behind, join, 4)
+        rear[1:3] = off_jaws(rear[1:3], [.058, .036], face)  # over the hair behind the ear
+        rear = seat(rear, unit(rear * [1, 0, 0] + [.02, -.01, .08]), .062, .0065, face, (1, 1))
     bands = []
     for s in (1, -1):
-        for line, k in (([front, *CHEEK, JOIN], 8), ([behind, JOIN], 4)) if front is not None else (([CHEEK[-1], JOIN], 2),):
-            q = curve(line, k) if len(line) > 2 else np.linspace(*np.array(line, float), k)
-            o = unit(q * [1, 0, 0] + [.02, -.01, -.03 if k == 8 else .08])
+        for q, lean in ((path[:k + 1], -.03), (rear, .08)) if front is not None else ((path[:k + 1], .08),):
+            o = unit(q * [1, 0, 0] + [.02, -.01, lean])
             m = flip if s < 0 else np.ones(3)
             bands.append(band(q * m, o * m, .062, .013, [(-1, -1), (-1, 1), (1, 1), (1, -1)], (False, False)))
-    half = curve([JOIN, *CHIN], 9)
     loop = np.r_[half, half[-2::-1] * flip]
-    out = unit(loop - [0, 5.25, -.24] + np.array([0, 0, -.24]) * np.clip(1 - np.abs(loop[:, :1]) / .3, 0, 1))
+    out = under(loop)
     v, f = cat(*bands)
     v, f, n = flat(v, f, 50)
-    kit.add(v, f, "Head", "third", "Fabric", ALL_OF, 60, n=n, fixed="2A2C30")
-    v, f = band(loop - out * .008, out, np.r_[.05, np.full(15, .078), .05], np.r_[.02, np.full(15, .034), .02], [(-1, -.7), (-1, .3), (-.8, 1), (.8, 1), (1, .3), (1, -.7)], (False, False))
-    kit.add(v, f, "Head", "third", "Fabric", ALL_OF, 40, fixed="2A2C30")
+    kit.add(v, f, "Head", "third", "Fabric", ALL_OF, 60, n=n, fixed="2A2C30", **only)
+    v, f = band(loop, out, np.r_[.05, np.full(15, .078), .05], np.r_[.016, np.full(15, .024), .016], [(-1, -.7), (-1, .3), (-.8, 1), (.8, 1), (1, .3), (1, -.7)], (False, False))
+    kit.add(v, f, "Head", "third", "Fabric", ALL_OF, 40, fixed="2A2C30", **only)
     # Sliders, and the buckle: two halves with the clips showing between them
     bits = []
     for m in (np.ones(3), flip) if front is not None else ():
-        p, o = np.array(JOIN), unit(np.array([1, -.12, -.1]))
-        d = unit(np.array([-.05, -1, -.45]))
-        bits.append(_boxy(np.array([p - d * .036, p + d * .030]) * m + o * m * .006, o * m, .078, .024))
+        o, d = unit(np.array([1, -.12, -.1])), unit(half[1] - half[0])
+        bits.append(_boxy(np.array([join - d * .036, join + d * .030]) * m + o * m * .014, o * m, .078, .024))
     p, o = loop[4] * .5 + loop[3] * .5, unit(out[3] + out[4])
     d = unit(loop[4] - loop[3])
     line = lambda a, b, lift=.016: np.array([p + d * a, p + d * b]) + o * lift
     bits += [_boxy(line(-.055, .005), o, .092, .034), _boxy(line(.018, .058), o, .092, .032), _boxy(line(-.01, .03, .012), o, .066, .026)]
     v, f = cat(*bits)
     v, f, n = flat(v, f, 40)
-    kit.add(v, f, "Head", "third", "SmoothPlastic", ALL_OF, 0, n=n, fixed="1D1F22")
+    kit.add(v, f, "Head", "third", "SmoothPlastic", ALL_OF, 0, n=n, fixed="1D1F22", **only)
 
 
 def _boxy(line, up, width, thick):
     return band(line, up, width, thick, [(-1, -1), (-1, .5), (-.8, 1), (.8, 1), (1, .5), (1, -1)])
 
 
-def SkateLid():
+def SkateLid(faces=(None,)):
     """A round shell with a rolled edge, a dozen slots, and foam that fills it out to the head."""
     kit = Kit()
     S = skull_block()
@@ -837,9 +947,10 @@ def SkateLid():
     n, e = husk.edge(hem)
     v, f, m = lipped(hem, n, e, [(0, 0), (.012, .009), (.027, 0), (.020, -.036)])
     kit.add(v, f, "Head", "main", "SmoothPlastic", ALL_OF, 0, n=m, tone=np.repeat([1, 1, .9, .7], len(hem)))
-    v, f, m = lipped(hem, n, e, [(.016, -.030), (.036, -.058), (.032, -.108), (-.02, -.139)])
-    kit.add(v, f, "Head", "second", "Fabric", ALL_OF, 60, n=m, tone=np.repeat([.7, 1, .95, .7], len(hem)))
-    straps(kit, root(husk, hem, -.47), root(husk, hem, .15))
+    v, f, _ = lipped(hem, n, e, [(.016, -.030), (.036, -.058), (.032, -.108), (-.02, -.139)])
+    v[-2 * len(hem):] = np.r_[clear(v[-2 * len(hem):-len(hem)], .022), clear(v[-len(hem):], .008, .016)]
+    kit.add(v, f, "Head", "second", "Fabric", ALL_OF, 60, tone=np.repeat([.7, 1, .95, .7], len(hem)))
+    straps(kit, root(husk, hem, -.47), root(husk, hem, .15), faces)
     q, m = settle(husk.field, np.array([[-.5, 5.86, -.42], [-.5, 5.66, .16], [.5, 5.86, -.42], [.5, 5.66, .16]]))
     kit.add(*blobs(q, m, .024, .011, 8), "Head", "third", "Metal", ALL_OF, 0, fixed="6E7277")
     small = husk.hem(edge, 20)
@@ -856,17 +967,28 @@ def lining(husk, loops, size, deep):
     return v - n * deep, f[:, ::-1], -n
 
 
+def behind(sheet, off):
+    """The back of a visor, seen from the rear."""
+    husk_n = unit(sheet - [0, 5.6, -.1])
+    v, f = loft(list(sheet + husk_n * off), False)
+    return v, facing(v, f, -husk_n.reshape(-1, 3))
+
+
 def pads(spots, face, n=8):
     """Cushions between shell and cheek: domes that rise from the shell towards the face."""
     parts = []
     for mid, up, along, high, long_ in spots:
         a = np.arange(n) / n * 2 * np.pi
         ring = lambda k, c_: mid * (1 - c_) + face(mid) * c_ + up * (np.sin(a) * high * k)[:, None] + along * (np.cos(a) * long_ * k)[:, None]
-        parts.append(turned_to(*loft([ring(1, 0), ring(.95, .6), ring(.62, .97)], True, (False, True)), face(mid) - mid))
+        v, f = loft([ring(1, 0), ring(.95, .6), ring(.62, .97)], True, (False, True))
+        v[-n - 1:] = clear(v[-n - 1:], .008)
+        for r in (slice(n, 2 * n), slice(2 * n, 3 * n), slice(3 * n, None)):
+            v[r] = backed_off(v[r], mid - face(mid))
+        parts.append(turned_to(v, f, face(mid) - mid))
     return cat(*parts)
 
 
-def FullFace():
+def FullFace(faces=(None,)):
     """A road helmet: one shell with a chin bar, slots with mesh behind them, a visor on two pivots."""
     kit = Kit()
     S = skull_block()
@@ -910,7 +1032,7 @@ def FullFace():
         n = husk.normal(m[None])[0]
         up = unit(np.array([0, 1, 0]) - n * n[1])
         holes.append(pill(husk, m, up, np.cross(n, up), .085, .022))
-    v, f, n = husk.skin([hem, door, *holes], .15)
+    v, f, n = husk.skin([hem, door, *holes], .154)
     p = kit.add(v, f, "Head", "main", "SmoothPlastic", ALL_OF, 0, n=n)
     slots(kit, husk, holes, **dark)
     n, e = husk.edge(hem)
@@ -934,7 +1056,7 @@ def FullFace():
     v, f = loft(brow, False)
     v, f = turned_to(v, f, -UP)
     kit.add(v, f, "Head", dark["role"], "Fabric", ALL_OF, 0, tone=np.full(len(v), .9), fixed=dark["fixed"])
-    straps(kit)
+    straps(kit, faces=faces)
     # Rubber round the opening: covers the cut edge of the shell
     v, f, m = lipped(door, n, e, [(-.016, .002), (-.010, .012), (.010, .012), (.018, 0), (.026, -.088), (-.03, -.10)])
     kit.add(v, f, "Head", "third", "Rubber", ALL_OF, 54, n=m, fixed="191A1C")
@@ -950,10 +1072,17 @@ def FullFace():
     v, f = loft(list(sheet + m * .026), False)
     f = facing(v, f, m.reshape(-1, 3))
     kit.add(v, f, "Head", "third", "Glass", ALL_OF, 50, n=m.reshape(-1, 3), fixed="1C2126", alpha=.35)
+    kit.add(*behind(sheet[:, 2:-2:2], .013), "Head", "third", "Glass", ALL_OF, 0, fixed="1C2126", alpha=.35)
     around = np.r_[sheet[0], sheet[1:3, -1], sheet[3][::-1], sheet[2:0:-1, 0]]
     m = husk.normal(around)
     _, e = husk.edge(around, True)
-    v, f, n = lipped(around, m, -e if (e * (around - around.mean(0))).sum() < 0 else e, [(0, .026), (.004, .022), (.003, .010)])
+    e = -e if (e * (around - around.mean(0))).sum() < 0 else e
+    walls = []  # its inner side, that shows through the glass where an arm is seen end on
+    for run in (np.arange(14, 30), np.r_[np.arange(37, 46), np.arange(7)]):
+        v, f = loft([around[run] + m[run] * h_ for h_ in (.023, -.006)], False)
+        walls.append((v, facing(v, f, np.r_[-e[run], -e[run]])))
+    kit.add(*cat(*walls), "Head", "third", "SmoothPlastic", ALL_OF, 0, fixed="1C2126")
+    v, f, n = lipped(around, m, e, [(-.016, .0275), (.004, .024), (.003, -.006)])  # down to the shell
     kit.add(v, f, "Head", "third", "SmoothPlastic", ALL_OF, 0, n=n, fixed="1C2126")
     vs = []
     for s in (-1, 1):
@@ -961,9 +1090,9 @@ def FullFace():
         n0 = husk.normal(q[None])[0]
         x = unit(np.cross(n0, [0, 1, 0.0]))
         y = np.cross(n0, x)
-        t = np.arange(12) / 12 * 2 * np.pi
+        t = np.arange(10) / 10 * 2 * np.pi
         disc = lambda r, o: q + n0 * o + r * (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y)
-        vs.append(loft([disc(.075, .0), disc(.072, .040), disc(.060, .048), disc(.036, .040)], True, (False, True)))
+        vs.append(loft([disc(.075, -.025), disc(.072, .040), disc(.060, .048), disc(.036, .040)], True, (False, True)))
         vs.append(_boxy(np.array([q - x * .036, q + x * .036]) + n0 * .044, n0, .016, .012))
     v, f = cat(*vs)
     v, f, m = flat(v, f, 40)
@@ -977,7 +1106,7 @@ def FullFace():
     return kit
 
 
-def Aero():
+def Aero(faces=(None,)):
     """An open-face shell drawn out behind, with a short visor that wraps round to the temples."""
     kit = Kit()
     S = skull_block()
@@ -997,7 +1126,7 @@ def Aero():
             up = unit(np.array([0, 1, 0]) - n * n[1])
             up = unit(up + np.cross(n, up) * (-s * .25 if phi < 90 else s * .5))
             holes.append(pill(husk, m, up, np.cross(n, up), ln, wd))
-    v, f, n = husk.skin([hem, *holes], .165)
+    v, f, n = husk.skin([hem, *holes], .19, True)
     p = kit.add(v, f, "Head", "main", "SmoothPlastic", ALL_OF, 0, n=n)
     slots(kit, husk, holes)
     n, e = husk.edge(hem)
@@ -1006,11 +1135,14 @@ def Aero():
     # Foam from the shell to the head, whatever is between them there
     deep = np.maximum(S(hem) - .012, .05)[:, None]
     low = 1 - .7 * np.clip(hem[:, 2:] / .3, 0, 1)  # under the tail it stays within the lip
-    rings = [hem + e * .014 - n * .028, hem + e * .032 * low - n * .055, hem + e * .026 * low - n * (deep * .5 + .03), hem - e * .02 - n * deep, hem - e * .12 - n * (deep + .01)]
+    rings = [hem + e * .014 - n * .028, hem + e * .032 * low - n * .055, clear(hem + e * .026 * low - n * (deep * .5 + .03), .022), clear(hem - e * .02 - n * deep, .008, .016), clear(hem - e * .12 - n * (deep + .01), .004)]
+    rings[1:] = [backed_off(q, n) for q in rings[1:]]  # it goes over the ears
+    for i in (3, 2, 1, 0):  # and does not fold over itself where they push it back
+        rings[i] += n * np.maximum(0, ((rings[i + 1] - rings[i]) * n).sum(1) + .004)[:, None]
     v, f = loft(rings, True)
     v, f = turned_to(v, f, -UP)
     kit.add(v, f, "Head", "second", "Fabric", ALL_OF, 60, tone=np.repeat([.7, 1, .95, .7, .5], len(hem)))
-    straps(kit, root(husk, hem, -.40), root(husk, hem, .02))
+    straps(kit, root(husk, hem, -.40), root(husk, hem, .02), faces)
     # Visor, under a carrier along the brow that is held by a snap at each temple
     a = np.linspace(-1, 1, 19) * .80
     b = np.abs(a)
@@ -1021,16 +1153,18 @@ def Aero():
     v, f = loft(list(sheet + m * .024), False)
     f = facing(v, f, m.reshape(-1, 3))
     kit.add(v, f, "Head", "third", "Glass", ALL_OF, 50, n=m.reshape(-1, 3), fixed="20262B", alpha=.35)
+    kit.add(*behind(sheet[[0, 2, 3]][:, ::2], .012), "Head", "third", "Glass", ALL_OF, 0, fixed="20262B", alpha=.35)
     q, m = sheet[-1], m[-1]
-    v, f, n = swept(q, m, unit(np.cross(np.gradient(q, axis=0), m)), [(0, .012), (0, .024)])
+    down = unit(np.cross(np.gradient(q, axis=0), m))
+    v, f, n = swept(q, m, down * np.sign(-down[:, 1:2].sum()), [(-.012, .026), (.004, .023), (-.003, .009), (-.012, .0235)])
     kit.add(v, f, "Head", "third", "SmoothPlastic", ALL_OF, 0, n=n, fixed="20262B")
-    c_ = np.linspace(-1, 1, 21) * .84
+    c_ = np.linspace(-1, 1, 17) * .84
     q = husk.across(c_, 6.0 - .105 * (np.abs(c_) / .8) ** 2.2)
     m = husk.normal(q)
-    v, f = band(q + m * .014, m, np.r_[.03, np.full(19, .046), .03], .034, [(-1, -1), (-.9, .6), (-.45, 1), (.45, 1), (.9, .6), (1, -1)], (True, True))
+    v, f = band(q + m * .014, m, np.r_[.03, np.full(15, .046), .03], .034, [(-1, -1), (-.9, .6), (-.45, 1), (.45, 1), (.9, .6), (1, -1)], (True, True))
     kit.add(v, f, "Head", "third", "SmoothPlastic", ALL_OF, 40, fixed="1D1F22")
     q, m = q[[1, -2]], m[[1, -2]]
-    kit.add(*blobs(q + m * .03, m, .026, .012, 8), "Head", "third", "Metal", ALL_OF, 0, fixed="6E7277")
+    kit.add(*blobs(q + m * .029, m, .026, .012, 8), "Head", "third", "Metal", ALL_OF, 0, fixed="6E7277")
     small = husk.hem(edge, 22)
     v, f, n = husk.skin([small], .36)
     n2, e = husk.edge(small)
@@ -1041,6 +1175,15 @@ def Aero():
 
 ALL = {k: globals()[k] for k in ("Beanie", "Cap", "CapBack", "Bucket", "SkateLid", "FullFace", "Aero")}
 
+
+def whole(name):
+    """A hat for the pack. A helmet has a strap for every head in it, and the game shows the one that fits."""
+    if name not in ("SkateLid", "FullFace", "Aero"):
+        return ALL[name]()
+    import heads
+    return ALL[name](tuple(heads.FACES))
+
+
 if __name__ == "__main__":
     import time
     os.environ["ART_FROM"] = "hats.py"
@@ -1050,7 +1193,7 @@ if __name__ == "__main__":
         kit = fin(ALL[name]())
         print(name, tris(kit), tris(kit, 1), [(p.role, p.mat, len(p.levels[0][1])) for p in kit])
         if "KEEP" in os.environ:
-            mk.pack(name, kit, OUT)
+            mk.pack(name, fin(whole(name)), OUT)
         print("made", round(time.time() - t, 1))
         show_head(name, kit)
         print("shown", round(time.time() - t, 1))
