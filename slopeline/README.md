@@ -36,6 +36,7 @@ device and follows the frame rate. Every number a preset sets is in `src/client/
 | `Weather`, `Mood` | Time of day, storms, low warm sun, mist, clouds, exposure that adapts under a roof |
 | `Lamps` | Moves a few real lights to the lamps nearest the camera |
 | `Alps` | The models of the mountain world: houses, cliffs, trees, walls, cable car, train. One packed file each, unpacked when first seen |
+| `Crags` | What frost makes of the far mountains, in their shape and in their skins: ribs and gullies, ledges, where snow lies and where it slides off |
 | `Country`, `Hamlets` | The land, lakes, woods and villages from 1,000 studs beyond the road to the horizon, and the same country again round the summit village, which stands on a shoulder of it (`Places.Land` says which) |
 | `Life` | Cable cars, trains and the people at the finish |
 

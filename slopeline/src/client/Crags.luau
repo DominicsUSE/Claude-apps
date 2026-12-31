@@ -446,19 +446,19 @@ function Crags.paint(p: Patch, pixels: buffer)
 				end
 				alpine = byte(waters, jj + (if i0 + cell > NX - 1 then NX - 1 else i0 + cell)) == 0 and h0 > 1215
 				if not rocky and (r0 > 0.02 or r0 + r1 > 0.02) then
-					local at = p.x + stretch * long
+					local edge = p.x + stretch * long
 					if stony then
 						dip0, might0, za0, zb0, xa0, xb0, hold0, wet0, rust0 = dip1, might1, za1, zb1, xa1, xb1, hold1, wet1, rust1
 					else
 						q = i0 + stretch * stride - line.i0 + 1
 						local near = (hs[q - 1] + hs[q]) * 0.5
-						dip0, might0, za0, zb0, xa0, xb0 = sway(at, z, near)
-						hold0, wet0, rust0 = stain(at, z, near)
+						dip0, might0, za0, zb0, xa0, xb0 = sway(edge, z, near)
+						hold0, wet0, rust0 = stain(edge, z, near)
 					end
 					q = i0 + (stretch + 1) * stride - line.i0 + 1
 					local far = (hs[q - 1] + hs[q]) * 0.5
-					dip1, might1, za1, zb1, xa1, xb1 = sway(at + long, z, far)
-					hold1, wet1, rust1 = stain(at + long, z, far)
+					dip1, might1, za1, zb1, xa1, xb1 = sway(edge + long, z, far)
+					hold1, wet1, rust1 = stain(edge + long, z, far)
 					rocky = true
 				end
 				if alpine then
@@ -467,15 +467,15 @@ function Crags.paint(p: Patch, pixels: buffer)
 					local id = byte(waters, jj + (if i0 + cell > NX - 1 then NX - 1 else i0 + cell))
 					level = if id > 0 then levels[id] else -1e9
 					if not green then
-						local at = p.x + stretch * long
+						local edge = p.x + stretch * long
 						if grown then
 							dry0, young0, snow0 = dry1, young1, snow1
 						else
-							dry0, young0 = lush(at, z, h0)
-							snow0 = Realm.snowline(at, z)
+							dry0, young0 = lush(edge, z, h0)
+							snow0 = Realm.snowline(edge, z)
 						end
-						dry1, young1 = lush(at + long, z, h0)
-						snow1 = Realm.snowline(at + long, z)
+						dry1, young1 = lush(edge + long, z, h0)
+						snow1 = Realm.snowline(edge + long, z)
 						green = true
 					end
 				end

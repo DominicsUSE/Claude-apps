@@ -308,6 +308,7 @@ local function stream(p: Patch, pixels: buffer)
 						end
 					end
 				end
+				breathe()
 			end
 		end
 		breathe()
@@ -1093,8 +1094,8 @@ local function build()
 	local function lens(dx: number, dz: number): number -- the menu looks through a longer one
 		return if dx * GAZE.X + dz * GAZE.Z > 0.85 then 1500 else 771
 	end
-	for _, way in { V(0, 12, 0), V(80, 12, 0), V(-80, 12, 0) } do
-		Crags.look(sight, EYE + way, 380, 11000, 540, 1 / 3, lens)
+	for _, way in { V(0, 12, 0), V(-46, 8, -74), V(46, 8, -74) } do -- from the middle of the plaza and from the gates
+		Crags.look(sight, EYE + Places.Land:VectorToObjectSpace(way), 380, 11000, 540, 1 / 3, lens)
 	end
 	Crags.widen(sight)
 	summit.rise = function()
@@ -1140,7 +1141,7 @@ local function build()
 			return 540 -- in passing nobody looks as closely
 		end)
 	end
-	share(sight, ride, if Gfx.level > 1 then 3 else 2)
+	share(sight, ride, if dense then 4 elseif Gfx.level > 1 then 3 else 2)
 	divide(summit, function(x, z)
 		if z < Z0 then -- its mirror image, behind the haze
 			return 0, false
