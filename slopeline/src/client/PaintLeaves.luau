@@ -300,6 +300,8 @@ return function(blocks: any, RECIPES: any)
 			local light = 0.36 + 0.4 * (b.z * 0.5 + 0.5) + b.light
 			local long = b.long * half
 			local px, py = mid, head + b.y * tall
+			-- The little ones of the top carry little, and one that points at us shows its fringe more than its back
+			local laid = min(0.6 + b.long * 0.8, 1) * (0.72 + 0.28 * abs(b.x))
 			for q = 1, 7 do
 				local u = q / 7
 				local nx = mid + b.x * long * u
@@ -307,18 +309,18 @@ return function(blocks: any, RECIPES: any)
 				-- One that points at us or away shows its twigs, not its length
 				for j = 1, 3 do
 					local t = rng:NextNumber()
-					local hx, hy = px + (nx - px) * t + rng:NextNumber(-0.13, 0.13) * long * (1 - abs(b.x)), py + (ny - py) * t
+					local hx, hy = px + (nx - px) * t + rng:NextNumber(-0.3, 0.3) * long * (1 - abs(b.x)), py + (ny - py) * t
 					local drop = o.hang * long * (0.35 + 0.65 * sin(pi * min(u * 0.8 + 0.18, 1))) * rng:NextNumber(0.55, 1.15)
 					local fall = min(hy + drop, head + tall * rng:NextNumber(0.93, 1))
 					local off = b.x * abs(drop) * rng:NextNumber(0.05, 0.45)
 					if o.hang > 0 then
-						brush(a, left, right, hx, hy, hx + off, fall, fine * 1.5, fine * 0.5, light + 0.12, light * 0.5, 1, 0)
+						brush(a, left, right, hx, hy, hx + off, fall, fine * 1.5, fine * 0.5, light + 0.12, light * 0.5, laid, 0)
 					else
 						brush(a, left, right, hx, hy, hx + off, max(fall, head), fine * 1.7, fine * 0.9, light * 0.5, light + 0.2, 0, 1)
 					end
 				end
 				if o.hang > 0 then
-					brush(a, left, right, px, py, nx, ny, fine * 1.25, fine * 1.1, light + 0.2, light + 0.2, 1, 1)
+					brush(a, left, right, px, py, nx, ny, fine * 1.25, fine * 1.1, light + 0.2, light + 0.2, laid, laid)
 				end
 				px, py = nx, ny
 			end
@@ -511,24 +513,25 @@ return function(blocks: any, RECIPES: any)
 		end
 	end
 
-	-- A spruce is widest a third of the way up and starved at its foot, as in trees.py.
-	local function spire(u: number): number
-		return min(u ^ 0.9 * 1.12, 0.62 + (1 - u) * 2.2)
+	-- A spruce is widest a third of the way up and starved at its foot, as in trees.py. The cards that
+	-- wear these are two or three times as tall as the pictures: painted low, flat and close, the
+	-- boughs come out right there. Storeys of uneven reach break the outline.
+	local function spire(rng: Random, uneven: number, least: number, most: number): (u: number) -> number
+		local a, b = rng:NextNumber(0, 6), rng:NextNumber(0, 6)
+		return function(u)
+			return min(least + u ^ 0.85 * most, 0.66 + (1 - u) * 2.2, 1.1) * (1 - uneven * (0.5 + 0.5 * sin(u * 37 + a) * sin(u * 13 + b)))
+		end
 	end
 
 	local function spruces(size: number, rng: Random, pause: () -> ()): Art
 		local a = art(size)
 		curtain(a.ink, size, rng, pause)
-		crown(a, 0, rng, pause, { reach = spire, storey = 0.056, each = 7, gaps = 0.14, hang = 0.4, droop = 0.55, lift = 0.4 })
-		crown(a, 1, rng, pause, { reach = function(u)
-			return spire(u) * (0.88 + 0.12 * sin(u * 19))
-		end, storey = 0.064, each = 7, gaps = 0.2, hang = 0.42, droop = 0.6, lift = 0.4 })
-		crown(a, 2, rng, pause, { reach = function(u) -- an old one that lost its top
-			return min(0.34 + u * 0.85, 0.62 + (1 - u) * 2.2) * (0.84 + 0.16 * sin(u * 23 + 1))
-		end, storey = 0.066, each = 6, gaps = 0.34, hang = 0.4, droop = 0.6, lift = 0.4, from = 0.03, stem = 1.7 })
+		crown(a, 0, rng, pause, { reach = spire(rng, 0.3, 0.05, 1.3), storey = 0.056, each = 7, gaps = 0.1, hang = 0.2, droop = 0.26, lift = 0.18 })
+		crown(a, 1, rng, pause, { reach = spire(rng, 0.4, 0.07, 1.25), storey = 0.06, each = 7, gaps = 0.14, hang = 0.2, droop = 0.3, lift = 0.18 })
+		crown(a, 2, rng, pause, { reach = spire(rng, 0.45, 0.35, 1.1), storey = 0.066, each = 6, gaps = 0.26, hang = 0.2, droop = 0.3, lift = 0.18, from = 0.03, stem = 1.7 }) -- an old one that lost its top
 		crown(a, 3, rng, pause, { reach = function(u) -- silver fir, level storeys and a rounded top
-			return min(0.1 + u ^ 0.7 * 0.92, 0.62 + (1 - u) * 2.2)
-		end, storey = 0.074, each = 9, gaps = 0.12, hang = 0.24, droop = 0.12, lift = 0.1, from = 0.02 })
+			return min(0.1 + u ^ 0.7 * 0.92, 0.62 + (1 - u) * 2.2) * (0.9 + 0.1 * sin(u * 31))
+		end, storey = 0.07, each = 9, gaps = 0.12, hang = 0.13, droop = 0.06, lift = 0.05, from = 0.02 })
 		return a
 	end
 
@@ -776,7 +779,7 @@ return function(blocks: any, RECIPES: any)
 		local function dusted(tone: Tone, most: number): Tone
 			return function(v, m, top)
 				local r, g, b = tone(v, m, 0)
-				local snow = smooth(0.78, 1, top + (m - 0.5) * 0.35 + (v - 0.6) * 0.35) * most
+				local snow = smooth(0.62, 0.86, top + (m - 0.5) * 0.35 + (v - 0.6) * 0.35) * most
 				return r + (0.8 - r) * snow, g + (0.84 - g) * snow, b + (0.9 - b) * snow
 			end
 		end

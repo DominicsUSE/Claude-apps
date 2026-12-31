@@ -520,9 +520,12 @@ local sets: { [string]: Set } = {}
 
 -- The far woods are laid out pixel by pixel, for how far off they stand, whatever the preset.
 local FIXED = { woods = 512 }
+-- Spruces stand everywhere, and a whole crown is a sixteenth of their map: that needs more pixels.
+local FINE = { spruce = 256, spruce_snow = 256 }
 
 local function sizeOf(name: string): number
-	return if FIXED[name] then FIXED[name] elseif FULL[name] then Gfx.q.texture else math.max(Gfx.q.texture // 2, 128)
+	local whole = Gfx.q.texture
+	return FIXED[name] or if FULL[name] then whole else math.max(whole // 2, math.min(FINE[name] or 0, whole), 128)
 end
 
 -- The size a map is to be painted at next, or nil if there is nothing to do. In a ride a map that
