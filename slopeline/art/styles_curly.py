@@ -26,6 +26,11 @@ _FRONT = lambda p: np.linalg.norm((p - [0, 5.97, -.6]) / [.27, .12, .2], axis=1)
 HAT = Fit(rim=_edge, room=lambda p: .02 + .003 * np.clip(2.2 - 2 * _FRONT(p), 0, 1), bare=FITS["hat"].bare, keep=.13)
 
 
+def fronted(under):
+    """The fit under a hat, with the hair that is seen in a cap worn backwards."""
+    return HAT if under is FITS["hat"] else under
+
+
 # ------------------------------------------------------------------ the shell
 
 
