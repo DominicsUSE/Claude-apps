@@ -1027,6 +1027,15 @@ end
 
 local LANES = 3 -- stretches made at the same time
 
+-- Whether the maps of the road are painted. Asks for all of them at once.
+local function painted(): boolean
+	local all = true
+	for _, name in { "asphalt", "line", "puddle", if Gfx.q.wear then "wear" else nil } do
+		all = Paint.skin(name) ~= nil and all
+	end
+	return all
+end
+
 local function look(eye: Vector3, ahead: Vector3)
 	local q = Gfx.q
 	local best: Group? = nil
@@ -1040,10 +1049,7 @@ local function look(eye: Vector3, ahead: Vector3)
 			end
 		end
 	end
-	local ready = q.road > 0 and tar ~= nil and chalk ~= nil and (course.def.theme ~= "Alpine" or runs[course.main] ~= nil) and Paint.skin("asphalt") ~= nil and Paint.skin("line") ~= nil and Paint.skin("puddle") ~= nil
-	if ready and q.wear then
-		ready = Paint.skin("wear") ~= nil
-	end
+	local ready = q.road > 0 and tar ~= nil and chalk ~= nil and (course.def.theme ~= "Alpine" or runs[course.main] ~= nil) and painted()
 	for _, group in groups do
 		-- What lies behind the camera counts as twice as far, so the road ahead is always made first
 		local to = group.at - eye
@@ -1102,9 +1108,13 @@ local function step()
 	local now = os.clock()
 	local view = workspace.CurrentCamera.CFrame
 	local eye = view.Position
-	if course and now > nextLook then
+	if now > nextLook then
 		nextLook = now + 0.05
-		look(eye, view.LookVector)
+		if course then
+			look(eye, view.LookVector)
+		elseif State.scene ~= "loading" and Gfx.q.road > 0 then
+			painted() -- every course has the same road, so its maps are made behind the menu
+		end
 	end
 	if now > nextWall then
 		nextWall = now + 0.7

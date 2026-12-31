@@ -528,10 +528,22 @@ function Scatter.init()
 	CollectionService:GetInstanceAddedSignal("Grown"):Connect(root)
 	State.on("Graphics", restock)
 	State.on("Repainted", function(name)
-		for kind, m in MESHES do
-			if m.skin == name and meshes[kind] then
-				meshes[kind].part:ClearAllChildren()
-				restock()
+		local function each(kind: string, list: { BasePart })
+			if MESHES[kind] and MESHES[kind].skin == name then
+				for _, p in list do
+					if p:FindFirstChildWhichIsA("SurfaceAppearance") then
+						Paint.dress(p, name)
+					end
+				end
+			end
+		end
+		for kind, m in meshes do
+			each(kind, { m.part })
+			each(kind, free[kind])
+		end
+		for _, set in live do
+			for _, pair in set do
+				each(pair[1], { pair[2] })
 			end
 		end
 	end)
