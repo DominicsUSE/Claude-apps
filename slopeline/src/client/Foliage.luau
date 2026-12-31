@@ -61,7 +61,7 @@ local HIGH_NEAR, HIGH_FAR = 110, 420
 
 type Standing = { part: BasePart, key: string, clear: number? }
 -- `last`: the level that means the server's own parts.
-type Tree = { model: Model, kind: string, item: any?, last: number, cf: CFrame, scale: number, snow: number, variant: number, level: number, want: number, shown: { Standing }, d: number, here: boolean }
+type Tree = { model: Model, kind: string, shape: string, item: any?, last: number, cf: CFrame, scale: number, snow: number, variant: number, level: number, want: number, shown: { Standing }, d: number, here: boolean }
 
 local folder: Folder = nil :: any
 local trees: { [Model]: Tree } = {}
@@ -78,7 +78,7 @@ local bakery, cooking = false, 0
 local nextLook = 0
 local BEYOND = 4500 -- further than this is another course
 local prepared: { [string]: boolean } = {} -- kinds and variants whose every level has been asked for
-local coming: { [string]: Tree } = {} -- one tree of each kind and variant that is still to be
+local coming: Tree? = nil -- the nearest seen whose kind and variant has not
 
 -- Things shown in full, in a lighter form, and as plain parts
 Foliage.counts = { [0] = 0, 0, 0 }
@@ -316,6 +316,9 @@ local function look(part: { [Model]: Tree })
 	for _, tree in part do
 		local far = (tree.cf.Position - eye).Magnitude
 		tree.d, tree.here = far * zoom / math.max(tree.scale, 0.4), far < BEYOND
+		if tree.here and tree.item and not prepared[tree.shape] and (not coming or tree.d < (coming :: Tree).d) then
+			coming = tree
+		end
 		local want = tree.last
 		if q.meshes and not Shapes.failed and (tree.here or not tree.item) then
 			want = if tree.item then Foliage.step(tree.d, tree.level, tree.item.reach, q.near, q.far) else Foliage.level(tree.d, tree.level, q.near, q.far)
@@ -351,25 +354,17 @@ end
 
 -- With nothing else to make, makes what the ride will need further down the road, a tree a time.
 local function prepare()
-	if #baking > 0 or not Gfx.q.meshes then
+	local tree = coming
+	if not tree or #baking > 0 or not Gfx.q.meshes then
 		return
 	end
-	local best: string? = nil
-	for shape, tree in coming do
-		if tree.here and (not best or tree.d < coming[best].d) then
-			best = shape
-		end
-	end
-	if best then
-		local tree = coming[best]
-		prepared[best], coming[best] = true, nil
-		for lod = 0, tree.last - 1 do
-			for k, piece in parts(tree, lod) do
-				original(tree, k, lod)
-				local skin = coat(tree, piece)
-				if skin then
-					Paint.skin(skin) -- asked for now, it is there when the tree is near
-				end
+	prepared[tree.shape], coming = true, nil
+	for lod = 0, tree.last - 1 do
+		for k, piece in parts(tree, lod) do
+			original(tree, k, lod)
+			local skin = coat(tree, piece)
+			if skin then
+				Paint.skin(skin) -- asked for now, it is there when the tree is near
 			end
 		end
 	end
@@ -409,11 +404,7 @@ local function forget()
 	table.clear(baking)
 	table.clear(asked)
 	table.clear(prepared)
-	for _, tree in trees do
-		if tree.item then
-			coming[`{tree.kind}{tree.variant}`] = tree
-		end
-	end
+	coming = nil
 end
 
 -- On to another course, which needs none of what was made for the last one.
@@ -467,18 +458,15 @@ function Foliage.init()
 		end
 		local p = cf.Position
 		local last, variants = if item then #item.reach else 2, if item then #item.variants else KINDS[model.Name].variants
+		local variant = model:GetAttribute("Variant") or math.floor(math.abs(p.X * 7.3 + p.Z * 3.1)) % variants + 1
 		local tree: Tree = {
-			model = model :: Model, kind = model.Name, item = item, last = last, cf = cf, scale = model:GetAttribute("Scale") :: number, snow = model:GetAttribute("Snow") :: number,
-			variant = model:GetAttribute("Variant") or math.floor(math.abs(p.X * 7.3 + p.Z * 3.1)) % variants + 1,
+			model = model :: Model, kind = model.Name, shape = `{model.Name}{variant}`, item = item, last = last, cf = cf, scale = model:GetAttribute("Scale") :: number, snow = model:GetAttribute("Snow") :: number,
+			variant = variant,
 			level = last, want = last, shown = {}, d = 0, here = false,
 		}
 		trees[tree.model] = tree
 		count = count % ROUND + 1
 		rounds[count][tree.model] = tree
-		local shape = `{tree.kind}{tree.variant}`
-		if item and not prepared[shape] and not coming[shape] then
-			coming[shape] = tree
-		end
 		Foliage.counts[2] += 1
 	end
 	for _, model in CollectionService:GetTagged("Grown") do
