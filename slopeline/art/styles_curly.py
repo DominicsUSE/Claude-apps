@@ -2,16 +2,20 @@
 
 A curl is a flat lock wound round a line that falls from the scalp. No two turns of it are alike:
 its width, its pitch and at times its hand wander on the way down, it lies flatter where it rests on
-the head, and it opens at the end. A dark cord runs inside, so between two turns one looks into
-shade and never through.
+the head, and it opens at the end. Under a hat the turns grow together into one solid; bare, each
+curl is a ribbon of its own over a dark layer close to the head, so between two turns one looks
+into shade and never through.
 """
 import numpy as np
-from scipy.ndimage import map_coordinates
-from scipy.spatial import cKDTree
-from hair import CORE, LINE, hairline, polar, scalp, smooth, spline
+from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.spatial import ConvexHull, cKDTree
+from hair import CORE, LINE, guide, hairline, polar, scalp, smooth, spline
+import make as mk
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 from heads import step
 from styles import FITS, links
-from tress import Fit, Style, Volume, lock
+from tress import GRAIN, Fit, Style, Volume, lock
 
 
 def _edge(p):
@@ -21,7 +25,12 @@ def _edge(p):
 
 # A cap worn backwards has its opening over the forehead: hair has to be seen in it
 _FRONT = lambda p: np.linalg.norm((p - [0, 5.97, -.6]) / [.27, .12, .2], axis=1)
-HAT = Fit(rim=_edge, room=lambda p: .02 + .03 * np.clip(2.2 - 2 * _FRONT(p), 0, 1), bare=lambda p: _FRONT(p) < 1, keep=.13)
+HAT = Fit(rim=_edge, room=lambda p: .02 + .012 * np.clip(2.2 - 2 * _FRONT(p), 0, 1), bare=lambda p: _FRONT(p) < 1, keep=.13)
+
+
+def fronted(under):
+    """The fit under a hat, with the hair that is seen in a cap worn backwards."""
+    return HAT if under is FITS["hat"] else under
 
 
 class Bulk(Volume):
@@ -44,7 +53,7 @@ class Curly(Style):
         return super()._locks(q, max(K, 34))
 
     def mesh(self, near, far, under=None, soften=None):
-        under = HAT if under is FITS["hat"] else under
+        under = fronted(under)
         return super().mesh(near, far, under, self.soft if soften is None else soften)
 
     def _dress(self, v, f, n, under):
@@ -68,11 +77,11 @@ def wander(rng, u, much, turns=1.6):
     return 1 + much * (.65 * np.sin(6.28 * a * u + p) + .35 * np.sin(6.28 * 2.3 * b * u + q))
 
 
-def coil(axis, r, pitch, wide, thick, rng, out=None, roof=None, flat=.72, hand=None, flip=.15, core=.62, tone=1.0, start=.25, open_=1.12, taper=(.5, .9, 1, 1, 1, 1, .95, .75, .22), rib=.2):
-    """One curl. axis: the line it winds round; r: how far; pitch: studs a turn; flat: how much less
-    it stands off the head than it spreads along it; flip: how likely it changes hand on the way;
-    out: which way is off the head; roof(p): how high it may be there, for hair that comes from
-    under a hat."""
+def helix(axis, r, pitch, wide, thick, rng, out=None, roof=None, flat=.72, hand=None, flip=.15, tone=1.0, start=.25, open_=1.12, swell=.22, uneven=.28, begin=None):
+    """The line of one curl. axis: what it winds round; r: how far; pitch: studs a turn; flat: how
+    much less it stands off the head than it spreads along it; flip: how likely it changes hand on the
+    way; out: which way is off the head; roof(p): how high it may be there, for hair that comes from
+    under a hat; begin: the angle it sets off at, a quarter turn being straight out."""
     n = 360
     C = spline(axis, n)
     u = np.linspace(0, 1, n)
@@ -94,27 +103,163 @@ def coil(axis, r, pitch, wide, thick, rng, out=None, roof=None, flat=.72, hand=N
     turn = np.full(n, float(hand))
     if rng.uniform() < flip:
         turn *= np.tanh((rng.uniform(.35, .65) - u) * 14)
-    a = rng.uniform(0, 6.28) + np.cumsum(turn * 6.283 / (pitch * wander(rng, u, .28))) * long / n
-    R = r * wander(rng, u, .22) * np.interp(u, [0, .22, .8, 1], [start, 1, 1, open_])
+    a = (rng.uniform(0, 6.28) if begin is None else begin) + np.cumsum(turn * 6.283 / (pitch * wander(rng, u, uneven))) * long / n
+    R = r * wander(rng, u, swell) * np.interp(u, np.linspace(0, 1, len(start)), start) if np.ndim(start) else r * wander(rng, u, swell) * np.interp(u, [0, .22, .8, 1], [start, 1, 1, open_])
     if roof is not None:
         R = np.minimum(R, roof(C) * .42)
-    off = x * np.cos(a)[:, None] + y * (np.sin(a) * flat)[:, None]
-    P = C + off * R[:, None]
+    P = C + (x * np.cos(a)[:, None] + y * (np.sin(a) * flat)[:, None]) * R[:, None]
+    if roof is None:  # a turn that would go into the head lies on it
+        for _ in range(3):
+            g, m = scalp().near_gap(P)
+            P += m * np.maximum(thick * .6 * np.clip(u * 8, 0, 1) - g, 0)[:, None]
     back = x * (np.cos(a) * flat)[:, None] + y * np.sin(a)[:, None]
-    slim = .45 + .55 * np.clip(R / r, 0, 1) if roof is not None else np.ones(n)
+    return dict(C=C, P=P, back=back, y=y, a=a, R=R, r=r, slim=.45 + .55 * np.clip(R / r, 0, 1) if roof is not None else np.ones(n),
+                wide=wide * rng.uniform(.88, 1.12), thick=thick * rng.uniform(.9, 1.1), tone=tone * rng.uniform(.92, 1.08), flat=flat)
+
+
+def coil(axis, r, pitch, wide, thick, rng, core=.62, taper=(.5, .9, 1, 1, 1, 1, .95, .75, .22), rib=.2, **kw):
+    """One curl as locks, to be fused with others. See helix."""
+    return fused(helix(axis, r, pitch, wide, thick, rng, **kw), core, taper, rib)
+
+
+def fused(h, core=.62, taper=(.5, .9, 1, 1, 1, 1, .95, .75, .22), rib=.2):
+    n, P, C, a = len(h["P"]), h["P"], h["C"], h["a"]
     run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
     m = max(int(run[-1] / .03), 8)
     even = lambda q: np.stack([np.interp(np.linspace(0, run[-1], m), run, q[:, i]) for i in range(3)], 1)
-    slim = even(slim[:, None] * [1, 1, 1])[:, 0]
-    L = lock(even(P), wide * rng.uniform(.88, 1.12) * slim, thick * rng.uniform(.9, 1.1) * slim, taper=taper, up=even(back), tone=tone * rng.uniform(.92, 1.08), bed=.5, rib=rib, root=.85, tip=1.08)
+    slim = even(h["slim"][:, None] * [1, 1, 1])[:, 0]
+    L = lock(even(P), h["wide"] * slim, h["thick"] * slim, taper=taper, up=even(h["back"]), tone=h["tone"], bed=.5, rib=rib, root=.85, tip=1.08)
     # Handed on in short lengths: two turns side by side are two locks to the strands on them
     turns = max(abs(a[-1] - a[0]) / 6.283, .5)
     cut = np.unique(np.linspace(0, len(L["p"]), max(int(turns * 2.2), 1) + 1).astype(int))
     parts = [{q: L[q][i:j] for q in L} for i, j in zip(cut[:-1], cut[1:]) if j > i]
     if core:
-        c = np.interp(np.linspace(0, 1, 12), u, R)
-        parts.append(lock(C[np.linspace(0, n - 1, 12).astype(int)], c * 2 * core, c * 2 * core * flat, taper=(.9, 1, 1, 1, .9, .55), up=y[np.linspace(0, n - 1, 12).astype(int)], tone=.62 * tone, rib=0, bed=.5, root=1, tip=1))
+        k = np.linspace(0, n - 1, 12).astype(int)
+        c = h["R"][k]
+        parts.append(lock(C[k], c * 2 * core, c * 2 * core * h["flat"], taper=(.9, 1, 1, 1, .9, .55), up=h["y"][k], tone=.62 * h["tone"], rib=0, bed=.5, root=1, tip=1))
     return parts
+
+
+class Done:
+    """Finished levels in the place of a Style."""
+
+    def __init__(self, *levels):
+        self.levels = levels
+
+    def mesh(self, near=None, far=None, under=None):
+        return self.levels
+
+
+class Ribbons:
+    """Curls laid out turn by turn. Rings this small are lost when one solid is thinned out to a few
+    thousand triangles, so each curl is a ribbon of its own: a flat inside, a rounded back, pointed at
+    both ends. Takes the place of a Style in a tail. behind: solids that hide them and keep the light
+    off; seen: leave out the parts of a curl that cannot be seen from anywhere."""
+
+    def __init__(self, curls, taper=(.4, .8, .95, 1, 1, 1, 1, .95, .84, .62, .26), behind=None, far=0, sides=8, deep=.30, seen=False):
+        self.curls, self.taper, self.behind, self.far, self.sides, self.deep, self.seen = curls, taper, behind or [], far, sides, deep, seen
+
+    def _open(self, bits):
+        """For each curl, which of its lengths are in sight."""
+        v = np.concatenate([b[0] for b in bits])
+        base = np.r_[0, np.cumsum([len(b[0]) for b in bits])]
+        f = np.concatenate([b[1] + o for b, o in zip(bits, base)])
+        vs, fs, o = [v], [f], len(v)
+        for a, b in self.behind + [(scalp().v, scalp().f)]:
+            vs.append(a), fs.append(np.asarray(b) + o)
+            o += len(a)
+        tree = BVHTree.FromPolygons(np.concatenate(vs).tolist(), np.concatenate(fs).tolist())
+        k = np.arange(90) + .5
+        y = 1 - 1.55 * k / len(k)  # nobody looks from far below
+        way = np.stack([np.sqrt(1 - y * y) * np.sin(k * 2.39996), y, np.sqrt(1 - y * y) * np.cos(k * 2.39996)], 1)
+        out = []
+        for a, tri, *_ in bits:
+            n = np.cross(a[tri[:, 1]] - a[tri[:, 0]], a[tri[:, 2]] - a[tri[:, 0]])
+            size = np.linalg.norm(n, axis=1)
+            n /= np.maximum(size, 1e-12)[:, None]
+            much = np.zeros(len(tri))  # how large it looks from all of them together
+            for i in range(len(tri)):
+                q = Vector(a[tri[i]].mean(0) + n[i] * .0015)
+                much[i] = sum(size[i] * (d @ n[i]) for d in way[way @ n[i] > .05] if tree.ray_cast(q, Vector(d), 3)[0] is None)
+            out.append(much[:-2].reshape(-1, 6).sum(1) > .012)
+        return out
+
+    def _cut(self, bit, keep):
+        """A curl without the lengths that are out of sight, closed where it was cut."""
+        v, f, *more = bit
+        m, M = len(keep), len(keep) + 1
+        side = f[-2:]  # the caps at its two ends say which way round they go
+        out = [f[:-2].reshape(-1, 6, 3)[keep].reshape(-1, 3)]
+        for i in range(m):
+            if keep[i] and (i == 0 or not keep[i - 1]):
+                out.append(side[:1] + i * 3)
+            if keep[i] and (i == m - 1 or not keep[i + 1]):
+                out.append(side[1:] - m * 3 + (i + 1) * 3)
+        f = np.concatenate(out)
+        ids, inv = np.unique(f.ravel(), return_inverse=True)
+        return v[ids], inv.reshape(-1, 3), *(x[ids] for x in more)
+
+    def _one(self, h, sides, rng):
+        a, P = np.unwrap(h["a"]), h["P"]
+        # Closely spaced where it bends out of the hair, wide apart where it lies buried
+        way = np.abs(np.gradient(a)) * (1 + h.get("lies", .8) * np.sin(a)) + np.linalg.norm(np.gradient(P, axis=0), axis=1) / h["r"] * .2
+        run = np.r_[0, np.cumsum(way[1:])]
+        m = max(int(round(run[-1] / 6.283 * sides * (h["r"] / .058) ** .5 / (1.2 if h.get("lies", 1) else 1.1))), 5)  # as round, large or small
+        at = np.interp(np.linspace(0, run[-1], m + 1), run, np.arange(len(P)))
+        g = lambda q: np.stack([np.interp(at, np.arange(len(P)), q[:, k]) for k in range(q.shape[1])], 1)
+        p, b, y = g(P), g(h["back"]), g(h["y"])
+        t = np.stack([np.interp(at, np.arange(len(P)), np.gradient(P[:, k])) for k in range(3)], 1)
+        t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+        b -= (b * t).sum(1, keepdims=True) * t
+        b /= np.maximum(np.linalg.norm(b, axis=1, keepdims=True), 1e-9)
+        s = np.cross(t, b)
+        u = at / (len(P) - 1)
+        k = np.interp(u, np.linspace(0, 1, len(self.taper)), self.taper) * np.interp(at, np.arange(len(P)), h["slim"])
+        w, d = h["wide"] * k[:, None] / 2, h["thick"] * k[:, None] ** .6
+        w[-1] *= .1
+        low = p - b * d * .45
+        ends = np.stack([low + s * w, p + b * d * .55, low - s * w], 1)  # left edge, back, right edge
+        n0 = np.stack([s * .88 + b * .48, b, b * .48 - s * .88], 1)
+        n0 /= np.linalg.norm(n0, axis=2, keepdims=True)
+        M = m + 1
+        v = np.concatenate([ends.reshape(-1, 3), ends[:, [0, 2]].reshape(-1, 3)])
+        n = np.concatenate([n0.reshape(-1, 3), np.repeat(-b, 2, 0)])
+        f = []
+        for i in range(m):
+            for j in range(2):
+                q = i * 3 + j
+                f += [(q, q + 1, q + 4), (q, q + 4, q + 3)]
+            q = M * 3 + i * 2
+            f += [(q, q + 3, q + 1), (q, q + 2, q + 3)]
+        f += [(0, 2, 1), (m * 3, m * 3 + 1, m * 3 + 2)]
+        f = np.array(f)
+        c = np.cross(v[f[0, 1]] - v[f[0, 0]], v[f[0, 2]] - v[f[0, 0]])
+        if c @ b[0] < 0:
+            f = f[:, ::-1]
+        root = np.interp(u, [0, .12, .6, 1], [.72, .92, 1.02, 1.14])
+        tone = np.concatenate([(root[:, None] * [.80, 1.08, .80]).ravel(), np.repeat(root, 2) * .5]) * h["tone"]
+        far = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))] / GRAIN[1] + rng.uniform(0, 1)
+        x = np.array([-1, 0, 1]) * h["wide"] / 2 / GRAIN[0] * 1.3
+        o = rng.uniform(0, 1)
+        uv = np.concatenate([np.stack([np.tile(x + o, M), np.repeat(far, 3)], 1), np.stack([np.tile(x[[0, 2]] + o, M), np.repeat(far, 2)], 1)])
+        return v, f, n, tone, uv
+
+    def mesh(self, near=None, far=None, under=None):
+        out = []
+        for sides in (self.sides, self.far):
+            if not sides:
+                out.append(None)
+                continue
+            rng = np.random.default_rng(3)
+            bits = [self._one(h, sides, rng) for h in self.curls]
+            if self.seen:
+                bits = [self._cut(b, k) for b, k in zip(bits, self._open(bits)) if k.any()]
+            base = np.r_[0, np.cumsum([len(b[0]) for b in bits])]
+            v, n, tone, uv = (np.concatenate([b[k] for b in bits]) for k in (0, 2, 3, 4))
+            f = np.concatenate([b[1] + o for b, o in zip(bits, base)])
+            solids = [(v, f), (scalp().v, scalp().f)] + self.behind
+            out.append((v, f, n, tone * mk.shade(v, n, solids, rays=30, reach=self.deep, deep=.24, lift=.008), uv))
+        return out
 
 
 # ------------------------------------------------------------------ how it falls
@@ -221,67 +366,171 @@ def flow(p, rng, stray=.25):
     return d * .8 + rng.normal(size=(len(p), 3)) * [stray, 0, stray]
 
 
-def ringlets(at, ends, r, pitch, wide, rng, budget, name, links_=4, loose=.5):
+def ringlets(at, ends, r, pitch, wide, rng, name, links_=4, loose=.5):
     """A few curls that hang from one place and swing together."""
     at = np.array(at, float)
-    locks = []
+    curls = []
     for k, end in enumerate(ends):
         end = np.array(end, float)
         a = at + rng.normal(size=3) * [.02, .01, .02]
         mid = (a + end) / 2 + (end - at) * [.35, 0, .35] + rng.normal(size=3) * [.012, 0, .012]
-        locks += coil([a, mid, end], r * rng.uniform(.85, 1.15), pitch * rng.uniform(.85, 1.25), wide, .036, rng, flat=.92, flip=0, start=.6, open_=.95, core=.7)
+        curls.append(helix([a, mid, end], r * rng.uniform(.85, 1.15), pitch * rng.uniform(.85, 1.2), wide, .036, rng, flat=.92, flip=0, start=.55, open_=rng.uniform(.75, 1.05)))
     tip = np.mean(ends, 0)
     path = [at, (at + tip) / 2 + (tip - at) * [.35, 0, .35], tip]
-    return dict(name=name, hair=Curly(None, locks, fill=.013, knit=.008), budget=budget, pivot=at, opts=dict(map="over_strands", chain=links(path, links_), loose=loose))
+    return dict(name=name, hair=Ribbons(curls, far=4, sides=7), pivot=at, opts=dict(map="over_strands", chain=links(path, links_), loose=loose))
+
+
+def settle(lines, r, floor, rounds=80, near=.92, ds=.03, still=()):
+    """Curls take room from one another: each is a string of balls that push apart, rest on the hair
+    below them and keep their length. floor(phi, el): how high that is. still: those that stay put."""
+    K = max(int(np.linalg.norm(np.diff(l, axis=0), axis=1).sum() / ds) for l in lines) + 2
+    many = np.array([max(int(np.linalg.norm(np.diff(l, axis=0), axis=1).sum() / ds) + 1, 4) for l in lines])
+    X = np.zeros((len(lines), K, 3))
+    for i, l in enumerate(lines):
+        X[i, :many[i]] = spline(l, many[i])
+    here = np.arange(K)[None] < many[:, None]
+    gone = np.zeros((len(lines), 1, 1))
+    gone[list(still)] = 1
+    who, at = np.nonzero(here)
+    R = np.asarray(r)[who]
+    long = np.linalg.norm(np.diff(X, axis=1), axis=2)
+    root, first = X[:, 0].copy(), X.copy()
+    ramp = np.clip(at * ds / .14, .1, 1)
+    for _ in range(rounds):
+        x = X[who, at]
+        i, j = cKDTree(x).query_pairs(2 * R.max() * near, output_type="ndarray").T
+        ok = (who[i] != who[j]) | (np.abs(at[i] - at[j]) * ds > 3 * R[i])
+        i, j = i[ok], j[ok]
+        d = x[i] - x[j]
+        far = np.maximum(np.linalg.norm(d, axis=1), 1e-6)
+        push = np.maximum((R[i] + R[j]) * near * np.minimum(ramp[i], ramp[j]) - far, 0) / far * .28
+        move = np.zeros_like(x)
+        np.add.at(move, i, d * push[:, None])
+        np.add.at(move, j, -d * push[:, None])
+        g, n = scalp().near_gap(x)
+        phi, el, _ = polar(x)
+        rest = (floor(phi, el) + R * .62) * ramp
+        x = x + move + n * (np.maximum(rest - g, 0) * .5 - np.maximum(g - rest - R * .9, 0) * .12 * (x[:, 1] > 5.5))[:, None]
+        Y = X.copy()
+        Y[who, at] = x
+        soft = Y.copy()
+        soft[:, 1:-1] += .2 * (Y[:, :-2] + Y[:, 2:] - 2 * Y[:, 1:-1])
+        last = np.arange(len(lines)), many - 1
+        soft[last] = Y[last]
+        soft += (first - soft) * .02
+        soft[:, 0] = root
+        for k in range(1, K):
+            d = soft[:, k] - soft[:, k - 1]
+            soft[:, k] = soft[:, k - 1] + d / np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9) * long[:, k - 1:k]
+        X = np.where(gone > 0, X, soft)
+    return [X[i, :many[i]] for i in range(len(lines))]
+
+
+def snail(phi, el, r, turns, rng, up=.0, lean=(0, 0, 0)):
+    """A curl that lies coiled up on the others and shows its rings: it winds inwards as it rises."""
+    p = scalp().at(phi, el)
+    n = scalp().near_gap(p[None])[1][0]
+    way = n + np.asarray(lean)
+    way /= np.linalg.norm(way)
+    a = p + n * up
+    side = np.cross(way, [.3, .8, .5])
+    tall = r * rng.uniform(.45, .7)
+    h = helix([a, a + way * tall * .5 + side * r * .10, a + way * tall], r, tall / turns, r * .92, .034, rng, out=np.cross(way, side) / np.linalg.norm(np.cross(way, side)), flat=1, flip=0, start=(1.02, 1, .74, .42, .2), swell=.08, uneven=.1)
+    turn = h["C"] - h["P"]  # the back of the ribbon looks up and out of the coil
+    turn /= np.maximum(np.linalg.norm(turn, axis=1, keepdims=True), 1e-9)
+    h["back"] = way * .85 - turn * .55
+    h["wide"], h["thick"], h["lies"] = r * rng.uniform(.60, .72), .040, 0
+    return h
+
+
+def holes(lines, r, rng, count, least, edge=((0, 40, 52, 62, 100, 130, 180), (35, 32, 22, 12, 8, -20, -30))):
+    """The widest places no curl covers, one after the other: (phi, el, how wide)."""
+    k = np.arange(3200) + .5
+    y = 1 - 2 * k / len(k)
+    d = np.stack([np.sqrt(1 - y * y) * np.sin(k * 2.39996), y, np.sqrt(1 - y * y) * np.cos(k * 2.39996)], 1)
+    phi, el = np.degrees(np.arctan2(d[:, 0], -d[:, 2])), np.degrees(np.arcsin(d[:, 1]))
+    keep = el > np.interp(np.abs(phi), *edge)
+    d, phi, el = d[keep], phi[keep], el[keep]
+    x = np.concatenate([l[2:] for l in lines]) - CORE
+    far = np.linalg.norm(x, axis=1)
+    free = np.min([np.linalg.norm(d - (q / f), axis=1) * f - w for q, f, w in zip(x, far, np.concatenate([np.full(len(l) - 2, w) for l, w in zip(lines, r)]))], axis=0)
+    out = []
+    for _ in range(count):
+        i = int(free.argmax())
+        if free[i] < least:
+            break
+        wide = float(free[i])
+        out.append((phi[i], el[i], wide))
+        free = np.minimum(free, np.linalg.norm(d - d[i], axis=1) * .72 - wide * 1.25)
+    return out
 
 
 def curls():
     rng = np.random.default_rng(7)
     sides = [(90, 50), (-90, 50)], [(90, 15), (-90, 15)], [(62, 0), (-62, 0)]
     lie = lambda top, brow, back, low, nape, over, ear, temple: [(0, 90, top), (0, 60, top), (0, 38, brow), (180, 60, back), (180, 20, back), (180, -20, low), (180, -42, nape)] + [(*q, x) for g, x in zip(sides, (over, ear, temple)) for q in g]
-    vol = Bulk(lie(.075, .035, .08, .075, .06, .075, .065, .025), lie(.20, .14, .21, .20, .15, .21, .19, .13), soft=.09, wave=2.2, seed=3)
+    low = .13, .04, .11, .085, .05, .09, .06, .022
+    vol = Bulk(lie(*low), lie(.20, .14, .21, .20, .15, .21, .19, .13), soft=.09, wave=2.2, seed=3)
     # Many places a curl could grow from; those that grow close together go the same way
-    front = lambda phi, el: (np.abs(phi) < 38) & (el < 56)
-    roots = spread(520, rng, lambda phi, el: (el > hairline(phi) + 4) & ~front(phi, el))
-    fringe = spread(70, rng, lambda phi, el: (el > 36) & front(phi, el))
+    front = lambda phi, el: (np.abs(phi) < 40) & (el < 58)
+    roots = spread(420, rng, lambda phi, el: (el > hairline(phi) + 3) & ~front(phi, el))
+    fringe = spread(50, rng, lambda phi, el: (el > 40) & front(phi, el))
     P = np.array([scalp().at(a, e) for a, e in roots])
     herd = cKDTree(P[:38]).query(P)[1]
     lean = (flow(P[:38], rng, .32) - flow(P[:38], rng, 0))[herd] + flow(P, rng, .16)
     phi, el = roots.T
-    high = np.interp(el, [-40, 0, 40, 70, 90], [.07, .10, .13, .12, .10]) * rng.uniform(.88, 1.15, 38)[herd] * rng.uniform(.8, 1.2, len(el))
-    length = np.interp(el, [-40, 0, 40, 90], [.28, .40, .46, .52]) * rng.uniform(.7, 1.25, len(el))
+    size = rng.choice([.64, .84, 1.04, 1.28], len(el), p=[.2, .3, .3, .2]) * rng.uniform(.93, 1.07, len(el))
+    size = np.where(el > 66, np.minimum(size, 1.02), size)
+    t = np.clip((el + 10) / 80, 0, 1)  # looser on top, tighter at the sides
+    r = (.050 + .013 * t) * size
+    high = np.interp(el, [-40, 0, 40, 70, 90], [.08, .11, .15, .16, .16])
+    length = np.interp(el, [-40, 0, 40, 90], [.30, .40, .46, .50]) * rng.uniform(.75, 1.2, len(el))
     stop = np.interp(np.abs(phi), [0, 60, 100, 180], [5.40, 5.33, 5.24, 5.17]) + rng.uniform(-.05, .08, len(el))
     lines = fall(roots, lean, length, high, rng, stop=stop)
-    # Over the forehead they lean forward, to both sides of the parting, and end above the brows
+    # Over the forehead they lie to both sides of the parting
     P = np.array([scalp().at(a, e) for a, e in fringe])
-    lean = np.c_[np.where(P[:, 0] > PART, .5, -.42), np.zeros(len(P)), np.full(len(P), -.8)] + rng.normal(size=P.shape) * [.18, 0, .1]
+    lean = np.c_[np.where(P[:, 0] > PART, 1, -1), np.zeros(len(P)), rng.uniform(-.75, -.2, len(P))]
     k = len(P)
-    high = np.interp(fringe[:, 1], [36, 56], [.07, .13]) * rng.uniform(.9, 1.15, k) * np.interp(np.linspace(0, 1, 9), [0, .55, 1], [1, 1, .5])[:, None]
-    lines = fall(fringe, lean, rng.uniform(.28, .48, k), high, rng, heavy=.24, stop=5.82 + rng.uniform(-.05, .1, k), shy=False) + lines
-    el = np.r_[fringe[:, 1] - 20, el]
-    t = np.clip((el + 10) / 80, 0, 1)  # looser on top, tighter at the sides
-    size = rng.choice([.72, .95, 1.3], len(t), p=[.3, .45, .25]) * rng.uniform(.9, 1.1, len(t))
-    size[:k] = np.minimum(size[:k], .95)
-    tight = rng.uniform(.85, 1.4, len(t))
-    r = (.044 + .016 * t) * size
-    r = np.where(el > 50, np.minimum(r, .062), r)
-    some, _ = cover(lines[:k], 2 * r[:k] - .02, 10, over=.1)
-    got, bare = cover(lines, 2 * r + .02, 80, some, over=.22)
-    more, bare = cover(lines, r + .02, len(got) + 9, got, over=.02)
-    locks = []
-    for j, i in enumerate(more):
-        k = 1 if j < len(got) else .66
-        locks += coil(lines[i], r[i] * k, (.130 + .05 * t[i]) * tight[i] * size[i] ** .7 * k ** .5, (.088 + .018 * t[i]) * size[i] ** .7 * k ** .7, .040 * k ** .5, rng, flat=.74 - .16 * t[i])
-    print("curls", len(got), len(more), "bare", round(bare, 3), "fringe", len(some))
-    hair = Curly(vol, locks, fill=.013, knit=.008)
+    lines = fall(fringe, lean, rng.uniform(.26, .42, k), .12, rng, heavy=.12, stop=6.02 + rng.uniform(-.04, .06, k), shy=False) + lines
+    r = np.r_[rng.uniform(.042, .060, k), r]
+    # and three fall out of it, each in its own way
+    G = lambda *q: guide(*q)[:, :3]
+    brow = [G((-3, 46, .10), (-9, 37, .115), (-14, 27, .062), (-16, 17, .045), (-13.5, 8, .040)), G((22, 47, .10), (15, 38, .115), (9, 29, .07), (8, 21, .045), (11, 14, .040)), G((36, 40, .09), (36, 31, .10), (33, 22, .055), (36, 13, .045)),
+            G((-27, 45, .10), (-34, 35, .11), (-40, 25, .07), (-42, 16, .05)), G((-40, 48, .10), (-49, 36, .12), (-55, 21, .08), (-57, 6, .06)), G((42, 41, .10), (47, 29, .11), (51, 16, .07), (55, 4, .055))]
+    lines, r = brow + lines, np.r_[.042, .052, .036, .047, .055, .050, r]
+    some, _ = cover(lines[:k + 6], 2 * r[:k + 6], 14, range(6), over=.05)
+    got, _ = cover(lines, 2.4 * r, 47, some, over=.35)
+    lines, r = [lines[i] for i in got], r[got]
+    laid = settle(lines, r, vol, still=range(6))
+    drawn = []
+    for l, x in zip(laid, r):
+        pitch = .122 * (x / .058) ** .6 * rng.uniform(.88, 1.2)
+        drawn.append(helix(l, x, pitch, min(pitch * rng.uniform(.72, .86), .112), .044, rng, flat=.86, flip=0, start=(.5, 1, 1, 1, 1, 1, .95, rng.uniform(.5, .8))))
+    # Where that leaves room, one lies coiled up
+    gaps = holes(laid, r, rng, 24, .027)
+    for a, e, wide in gaps:
+        drawn.append(snail(a, e, min(wide * 1.25 + .028, .105), rng.uniform(1.5, 2.1), rng, up=float(vol(np.array([a]), np.array([e]))[0]) + .01, lean=rng.normal(size=3) * .22))
+    # What one sees between them is hair too, close to the head and in the dark
+    close = Volume([(a, e, h * (.72 if h > .06 else 1)) for a, e, h in lie(*low)], soft=.09, wave=2.2, seed=3)
+    pads = []
+    for l in laid[6:]:
+        phi, el, _ = polar(l[::3])
+        on = el > hairline(phi) + 1
+        if on.sum() > 2:
+            pads.append(lock([scalp().at(a, e, h) for a, e, h in np.c_[phi, el, np.maximum(close(phi, el), .004)][on]], .15, .03, taper=(.6, 1, 1, .8, .3), tone=.62, bed=.8, rib=.25))
+    under = Curly(close, pads, fill=.013, knit=.03, size=.018)
+    under.shade = ((0, .1), (.36, .52))
+    under = under.mesh(700, 60)[0]
+    afar = Curly(vol, [l for h in drawn for l in fused(h)], fill=.013, knit=.008, size=.018).mesh(3000, 1300)[1]
     # The longest ones, beside the cheeks and at the nape, hang free and bounce
     free = []
     for s in (-1, 1):
         u = rng.uniform(-.03, .03, 6)
-        free.append(ringlets((s * .50, 5.50, -.27), [(s * .55, 5.19 + u[0], -.31), (s * .55, 5.25 + u[1], -.20)], .046, .13, .078, rng, (440, 110), "Tail" + "RL"[s > 0]))
-        free.append(ringlets((s * .36, 5.38, .22), [(s * .47, 5.13 + u[2], .16), (s * .38, 5.05 + u[3], .30)], .048, .135, .080, rng, (440, 110), "TailBack" + "RL"[s > 0]))
-    free.append(ringlets((.02, 5.34, .36), [(-.12, 5.08, .44), (.04, 5.02, .45), (.17, 5.10, .42)], .048, .135, .080, rng, (640, 150), "TailNape"))
-    out = {"open": dict(hair=hair, tails=free, budget=(6500, 1300))}
+        free.append(ringlets((s * .50, 5.50, -.27), [(s * .55, 5.19 + u[0], -.31), (s * .55, 5.25 + u[1], -.20)], .046, .105, .082, rng, "Tail" + "RL"[s > 0]))
+        free.append(ringlets((s * .36, 5.38, .22), [(s * .47, 5.13 + u[2], .16), (s * .38, 5.05 + u[3], .30)], .048, .11, .084, rng, "TailBack" + "RL"[s > 0]))
+    free.append(ringlets((.02, 5.34, .36), [(-.12, 5.08, .44), (.04, 5.02, .45), (.17, 5.10, .42)], .048, .11, .084, rng, "TailNape"))
+    crown = dict(name="TailCurls", hair=Ribbons(drawn, behind=[under[:2]], sides=7.1, seen=True), pivot=scalp().at(0, 90))
+    out = {"open": dict(hair=Done(under, afar), tails=[crown] + free)}
     for fit in ("hat", "cap", "lid"):
         out[fit] = dict(hair=beneath(fit, lie), tails=free if fit != "lid" else [], budget=(1900, 420))
     return out
@@ -393,15 +642,254 @@ def fleece(vol, count, rng, sizes=(.7, 1, 1.35), odds=(.36, .42, .22), rough=.01
     return locks
 
 
+def _middle(ring, rng):
+    """From where in a flat ring one sees the most of it, and how much room there is: less than
+    nothing when a side stays hidden."""
+    nxt = np.roll(ring, -1, axis=0)
+    cross = ring[:, 0] * nxt[:, 1] - ring[:, 1] * nxt[:, 0]
+    mid = ((ring + nxt) * cross[:, None]).sum(0) / 3 / cross.sum() if cross.sum() > 1e-6 else ring.mean(0)
+    along = (nxt - ring) / np.maximum(np.linalg.norm(nxt - ring, axis=1, keepdims=True), 1e-6)
+    room = lambda q: ((q - ring)[:, 1] * along[:, 0] - (q - ring)[:, 0] * along[:, 1]).min()
+    if room(mid) < .25 * np.linalg.norm(ring - mid, axis=1).mean():
+        mid = max([mid, *(ring[rng.integers(0, len(ring), (60, 3))] * rng.dirichlet([1, 1, 1], 60)[:, :, None]).sum(1)], key=room)
+    return mid, room(mid)
+
+
+def _way(phi, el):
+    a, e = np.radians(phi), np.radians(el)
+    return np.stack([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)], -1)
+
+
+def _angles(d):
+    return np.degrees(np.arctan2(d[:, 0], -d[:, 2])), np.degrees(np.arcsin(np.clip(d[:, 1], -1, 1)))
+
+
+class Cloud:
+    """Hair too tightly coiled to follow one curl at a time, picked out to a round shape. The head is
+    covered with tufts of three sizes, each a small dome of its own with a deep crease all round it;
+    here and there the crease is shallow and two of them hang together. Laid out tuft by tuft, since
+    creases this fine are lost when a solid is thinned out."""
+
+    def __init__(self, count, seed, middle=(0, 5.835, -.155), size=(.765, .735, .785), line=LINE, over=.045, spare=.10, rough=.016, deep=.058):
+        self.count, self.seed, self.middle, self.size, self.line = count, seed, np.array(middle), np.array(size), line
+        self.spare, self.rough, self.deep = spare, rough, deep
+        # Its edge in section: up from the hairline, out over the skin and round to the full height
+        self.low = np.radians(35)
+        self.a = over / (1 - np.cos(self.low))
+        self.c = self.a * np.cos(self.low)
+        ph, el = np.meshgrid(np.arange(-180, 181), np.arange(-90, 91), indexing="ij")
+        d = _way(ph.ravel(), el.ravel())
+        th = np.linspace(-180, 180, 1441)
+        rim = _way(th, hairline(th, line, 1.4, seed))
+        far = cKDTree(rim).query(d)[0].reshape(ph.shape) * .47
+        x = np.where(el > hairline(ph, line, 1.4, seed), far, -far)
+        # Rounded where the hairline has a corner, or the hair would be folded there
+        blur = lambda k: gaussian_filter(x, (k, k), mode=("wrap", "nearest"))
+        self.map, self.slope = blur(3), blur(9)
+        ph, el = np.arange(-180, 181, 3), np.arange(-90, 91, 3)
+        self.skin = np.array([[np.linalg.norm(scalp().at(a, e) - CORE) for e in el] for a in ph])
+
+    def into(self, d):
+        """How far from the hairline, less than nothing outside it, in studs."""
+        phi, el = _angles(d)
+        return map_coordinates(self.map, [phi + 180, el + 90], order=1, mode="nearest")
+
+    def _inward(self, d):
+        a = np.cross(d, [.31, .2, .93])
+        a /= np.linalg.norm(a, axis=1, keepdims=True)
+        b = np.cross(d, a)
+        unit = lambda q: q / np.linalg.norm(q, axis=1, keepdims=True)
+        look = lambda q: map_coordinates(self.slope, [x + y for x, y in zip(_angles(unit(q)), (180, 90))], order=1, mode="nearest")
+        g = sum(w * (look(d + w * .05) - look(d - w * .05))[:, None] for w in (a, b))
+        return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-9)
+
+    def at(self, d, up=0):
+        """The place on the smooth outside of the cloud that a direction stands for. The edge is longer
+        than the skin below it, so it is given some of the room of the face and the neck."""
+        into = self.into(d)
+        s = np.clip((into + self.spare) / (self.c + self.spare), 0, 1)
+        th = -self.low + s * (np.pi / 2 + self.low)
+        q = d + self._inward(d) * (np.where(s < 1, self.c - self.a * np.cos(th) - into, 0) / .47)[:, None]
+        q /= np.linalg.norm(q, axis=1, keepdims=True)
+        phi, el = _angles(q)
+        skin = map_coordinates(self.skin, [(phi + 180) / 3, (el + 90) / 3], order=1, mode="nearest")
+        o, r = CORE - self.middle, self.size
+        A, B, C = ((q / r) ** 2).sum(1), 2 * (q * o / r ** 2).sum(1), ((o / r) ** 2).sum() - 1
+        out = (-B + np.sqrt(np.maximum(B * B - 4 * A * C, 0))) / 2 / A
+        h = np.maximum(out - skin, .04) * (np.sin(th) + np.sin(self.low)) / (1 + np.sin(self.low))
+        return CORE + q * (skin + h + up)[:, None], h
+
+    def _seeds(self, rng, count):
+        """Tufts, big ones first, each keeping the others at its own distance; and a row on either
+        side of the edge, so that the hair ends between them."""
+        d = rng.normal(size=(90000, 3))
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        x = self.into(d) + self.spare
+        gap = .085 * (720 / count) ** .5
+        rim = [d[np.abs(x) < .006][0]]
+        for q in d[np.abs(x) < .006]:
+            if np.linalg.norm(np.array(rim) - q, axis=1).min() > gap * .8:
+                rim.append(q)
+        rim = np.array(rim)
+        inn, wide = self._inward(rim), rng.uniform(.030, .050, len(rim))[:, None]
+        unit = lambda q: q / np.linalg.norm(q, axis=1, keepdims=True)
+        got, big, m = list(unit(rim + inn * wide)), [.8] * len(rim), len(rim)
+        d = d[x > .022]
+        size = .92 * (9 / count) ** .5
+        for share, r in ((.20, 1.5), (.45, 1.05), (1, .70)):
+            tree = cKDTree(np.array(got))
+            for q in d[:int(12000 / r ** 2)]:
+                if len(got) >= count * share + m:
+                    break
+                near = [k for k in range(tree.n, len(got))] + tree.query_ball_point(q, size * 1.2)
+                if all(np.linalg.norm(got[k] - q) > size * (r + big[k]) * .5 * .92 for k in near):
+                    got.append(q), big.append(r)
+            d = d[int(12000 / r ** 2):]
+        return np.array(got), np.array(big), unit(rim - inn * wide), m
+
+    def _out(self, d):
+        """Which way is out of the smooth cloud."""
+        a = np.cross(d, [.31, .2, .93])
+        a /= np.linalg.norm(a, axis=1, keepdims=True)
+        b = np.cross(d, a)
+        unit = lambda q: q / np.linalg.norm(q, axis=1, keepdims=True)
+        x, y = (self.at(unit(d + w * .06))[0] - self.at(unit(d - w * .06))[0] for w in (a, b))
+        n = np.cross(x, y)
+        n = unit(n * np.sign((np.cross(a, b) * d).sum(1))[:, None])
+        return n
+
+    def _level(self, count, rings, deep):
+        rng = np.random.default_rng(self.seed)
+        inner, big, outer, m = self._seeds(rng, count)
+        D = np.concatenate([inner, outer, [[0, -1, -.3], [0, -1, .3], [.3, -1, 0], [-.3, -1, 0], [0, -.1, -1]]])
+        D /= np.linalg.norm(D, axis=1, keepdims=True)
+        hull = ConvexHull(D)
+        t = hull.simplices
+        c = np.cross(D[t[:, 1]] - D[t[:, 0]], D[t[:, 2]] - D[t[:, 0]])
+        flip = (c * D[t[:, 0]]).sum(1) < 0
+        t[flip] = t[flip][:, ::-1]
+        c /= np.linalg.norm(c, axis=1, keepdims=True)
+        c *= np.sign((c * D[t[:, 0]]).sum(1))[:, None]
+        # A crease point is moved towards the middle of its three tufts, so that no cell gets long
+        mid = D[t].mean(1)
+        mid /= np.linalg.norm(mid, axis=1, keepdims=True)
+        c = c * .5 + mid * .5
+        c /= np.linalg.norm(c, axis=1, keepdims=True)
+        N = len(inner)
+        rimmed = (t >= N).any(1) & (t < N).any(1)
+        lump = rng.normal(size=(5, 3)) * 6
+        roll = lambda d: np.sin(d @ lump.T).sum(1) / 2.2
+        size = np.concatenate([np.where(np.arange(N) < m, .8, big), np.ones(len(D) - N)])
+        low = -deep * np.interp(size[t].mean(1), [.7, 1, 1.4], [.36, .6, 1.05]) * rng.uniform(.55, 1.3, len(t))
+        low = np.where(rng.uniform(size=len(t)) < .22, low * .3, low)
+        cp, h = self.at(c, 0)
+        thick = np.clip(h / .16, .12, 1)
+        away = self._out(c)
+        cp += away * ((low + roll(c) * .012) * thick)[:, None]
+        # the crease along the hairline lies under the skin
+        low = cp[rimmed]
+        for _ in range(6):
+            g = scalp().near_gap(low)[0]
+            way = CORE - low
+            low += way / np.linalg.norm(way, axis=1, keepdims=True) * np.maximum(g + .035, 0)[:, None]
+        cp[rimmed] = low
+        high, h = self.at(D[:N], 0)
+        thick = np.clip(h / .16, .22, 1)
+        away = self._out(D[:N])
+        top = (rng.normal(size=N) * self.rough + roll(D[:N]) * .012 + .012 * (size[:N] - 1) + np.where((rng.uniform(size=N) < .25) & (size[:N] > 1.2), .018, 0)) * thick
+        high += away * top[:, None]
+        # The crease points round each tuft, from neighbour to neighbour
+        turn = [{} for _ in range(N)]
+        for k, tri in enumerate(t):
+            for q in range(3):
+                if tri[q] < N:
+                    turn[tri[q]][tri[(q + 1) % 3]] = k, tri[(q + 2) % 3]
+        side = []
+        for x in turn:
+            k, ring = next(iter(x)), []
+            for _ in x:
+                q, k = x[k]
+                ring.append(q)
+            side.append(np.array(ring))
+        axes = []
+        for i in range(N):
+            a = np.cross(away[i], np.cross([.3, .8, .5], away[i]))
+            a /= np.linalg.norm(a)
+            axes.append((a, np.cross(away[i], a)))
+        # The top of a tuft stands over its own foot, or its sides would fold over: a foot too crooked
+        # for that is evened out
+        for _ in range(12):
+            bad = 0
+            for i in range(N):
+                q = cp[side[i]]
+                a, b = axes[i]
+                if _middle(np.c_[(q - high[i]) @ a, (q - high[i]) @ b], rng)[1] < .006:
+                    bad += 1
+                    move = (np.roll(q, 1, axis=0) + np.roll(q, -1, axis=0)) / 2 - q
+                    cp[side[i]] += np.where(rimmed[side[i]], 0, .35)[:, None] * (move - np.outer(move @ away[i], away[i]))
+            if not bad:
+                break
+        V, F, T, U, o = [], [], [], [], 0
+        for i in range(N):
+            k, ring, a, b, n = side[i], cp[side[i]], *axes[i], len(side[i])
+            j = np.arange(n)
+            mid, free = _middle(np.c_[(ring - high[i]) @ a, (ring - high[i]) @ b], rng)
+            free = max(free, .002)
+            mid = mid + rng.normal(size=2) * .14 * free
+            tip = high[i] + a * mid[0] + b * mid[1]
+            v, f, tone = [tip[None]], [], [np.array([1.22])]
+            if rings and big[i] > 1.2:
+                w = rng.uniform(.52, .68, n)[:, None]
+                r1 = tip * (1 - w) + ring * w + away[i] * (deep * thick[i] * rng.uniform(.18, .42, n))[:, None]
+                v += [r1, ring]
+                tone += [np.full(n, 1.0), np.full(n, .34)]
+                f = [np.c_[0 * j, 1 + j, 1 + (j + 1) % n], np.c_[1 + j, 1 + n + j, 1 + n + (j + 1) % n], np.c_[1 + j, 1 + n + (j + 1) % n, 1 + (j + 1) % n]]
+            elif rings:
+                # A short ridge or a small three-cornered top, for a single point would be a thorn
+                m2 = 3 if big[i] > .9 and n > 4 else 2
+                turn = rng.uniform(0, 2 * np.pi) + np.arange(m2) * 2 * np.pi / m2
+                wide = free * rng.uniform(.42, .62)
+                top = tip + wide * (np.cos(turn)[:, None] * a + np.sin(turn)[:, None] * b) - away[i] * rng.uniform(0, .008, m2)[:, None]
+                q = ring - tip
+                near = np.argmax(np.cos(np.arctan2(q @ b, q @ a)[:, None] - turn), axis=1)
+                nxt = np.roll(near, -1)
+                cut = near != nxt
+                v = [top, ring]
+                tone = [np.full(m2, 1.16), np.full(n, .36)]
+                f = [np.c_[near, m2 + j, m2 + (j + 1) % n], np.c_[near, m2 + (j + 1) % n, nxt][cut]]
+                flat, q = np.concatenate(v) - tip, np.concatenate(f)
+                x, y = (flat @ a)[q], (flat @ b)[q]
+                if cut.sum() != m2 or ((x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0]) - (x[:, 2] - x[:, 0]) * (y[:, 1] - y[:, 0])).min() < 0:
+                    v, tone, f = [tip[None], ring], [np.array([1.2]), np.full(n, .36)], [np.c_[0 * j, 1 + j, 1 + (j + 1) % n]]
+                elif m2 == 3:
+                    f.append(np.array([[0, 1, 2]]))
+            else:
+                v.append(ring)
+                tone.append(np.full(n, .36))
+                f = [np.c_[0 * j, 1 + j, 1 + (j + 1) % n]]
+            v, th = np.concatenate(v), rng.uniform(0, 6.28)
+            x, y = (v - tip) @ a, (v - tip) @ b
+            U.append(np.c_[(x * np.cos(th) + y * np.sin(th)) / GRAIN[0] * 1.9, (y * np.cos(th) - x * np.sin(th)) / GRAIN[1] * 5.5] + rng.uniform(0, 1, 2))
+            V.append(v), F.append(np.concatenate(f) + o), T.append(np.concatenate(tone) * rng.uniform(.9, 1.1))
+            o += len(v)
+        v, f, tone, uv = np.concatenate(V), np.concatenate(F), np.concatenate(T), np.concatenate(U)
+        # One surface to the light, though each tuft has points of its own
+        _, first, inv = np.unique(np.round(v * 20000).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+        n = mk.normals(v[first], inv.ravel()[f])[inv.ravel()]
+        out = (v - CORE) / np.linalg.norm(v - CORE, axis=1, keepdims=True)
+        n = n + out * .35
+        n /= np.linalg.norm(n, axis=1, keepdims=True)
+        return v, f, n, tone * mk.shade(v, n, [(v, f), (scalp().v, scalp().f)], rays=26, reach=.18, deep=.26, lift=.006), uv
+
+    def mesh(self, near=None, far=None, under=None):
+        return self._level(self.count, True, self.deep), self._level(self.count // 3, False, self.deep * 1.5)
+
+
 def afro():
-    """Picked out to a soft round shape: the surface is a dense fleece of small rings of many sizes,
-    higher at the crown and close at the nape, and nowhere quite even."""
-    rng = np.random.default_rng(5)
-    shape = [(0, 90, .33), (0, 62, .31), (0, 46, .23), (0, 34, .13), (180, 55, .33), (180, 20, .29), (180, -12, .23), (180, -40, .13), (75, 50, .31), (-75, 50, .31), (95, 15, .26), (-95, 15, .26), (62, 12, .17), (-62, 12, .17), (125, -20, .20), (-125, -20, .20)]
-    kw = dict(line=AFRO, soft=.17, wave=1.6, seed=5)
-    free = Crowded(shape, lambda p: np.full(len(p), 9.0), .05, **kw)
-    out = {"open": dict(hair=Fleece(free, fleece(free, 390, rng), fill=.013, knit=.006), budget=(6500, 1300))}
-    shape[-6:] = [(95, 15, .28), (-95, 15, .28), (62, 12, .21), (-62, 12, .21), (125, -20, .22), (-125, -20, .22)]
+    """Picked out to a soft round cloud of tufts, even all round the head. Under a hat it is a dense
+    fleece of small rings, pressed down along the edge."""
+    out = {"open": dict(hair=Cloud(600, 8, line=AFRO), budget=(6700, 1330))}
+    shape = [(0, 90, .33), (0, 62, .31), (0, 46, .23), (0, 34, .13), (180, 55, .33), (180, 20, .29), (180, -12, .23), (180, -40, .13), (75, 50, .31), (-75, 50, .31), (95, 15, .28), (-95, 15, .28), (62, 12, .21), (-62, 12, .21), (125, -20, .22), (-125, -20, .22)]
     for fit in ("hat", "cap", "lid"):
         rim, line = FITS[fit].rim, AFRO if fit == "lid" else PRESSED
         vol = Crowded(shape, room(fit), .05, most=.2, line=line, soft=.08, wave=1.6, seed=5)
