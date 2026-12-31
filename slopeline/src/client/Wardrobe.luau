@@ -121,11 +121,11 @@ local function mesh(g: any, level: number): any
 			local hangs = g.chain and not g.link and level == 0
 			if hangs and not Shapes.stiff then
 				Strand.rig(shape, g.chain)
-				part, offset = Shapes.bake(shape)
+				part, offset = Shapes.bake(shape, false, true)
 				shape.j = nil
 			end
 			if not part and not (g.skin and Shapes.stiff) then
-				part, offset = Shapes.bake(shape)
+				part, offset = Shapes.bake(shape, false, true)
 			end
 			if part then
 				c.part, c.offset = part, offset
@@ -134,7 +134,7 @@ local function mesh(g: any, level: number): any
 			else
 				c.cuts = {}
 				for _, cut in Stock.cut(join(g, level)) do
-					local piece, at = Shapes.bake(cut.shape)
+					local piece, at = Shapes.bake(cut.shape, false, true)
 					if not piece then
 						return nil
 					end
