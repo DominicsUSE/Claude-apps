@@ -302,6 +302,9 @@ def fall(roots, lean, length, high, rng, heavy=.2, grow=.2, stop=None, shy=True,
 
 PART = .13  # the parting, a little to one side
 
+# Curls this long fall over the ears: from the temple the hair runs on below them to the nape
+OVER_EARS = np.array([*LINE[LINE[:, 0] < 60], (62, -25), (65, -40), (70, -47), (82, -49), (100, -48), (118, -46), (150, -47), (180, -47)], float)
+
 
 def flow(p, rng, stray=.25):
     """Away from the parting in front, out from the crown behind."""
@@ -382,11 +385,11 @@ def lie(top, brow, back, low, nape, over, ear, temple):
 
 def curls():
     rng = np.random.default_rng(7)
-    vol = Volume(lie(.14, .06, .125, .095, .05, .105, .07, .03), soft=.09, wave=2.2, seed=3)
+    vol = Volume(lie(.14, .06, .125, .095, .05, .105, .07, .03), line=OVER_EARS, soft=.09, wave=2.2, seed=3)
     # In tiers from the crown down, each lying over the roots of the next: how high, how many, from which
     # angle on, how long
     roots, long = [], []
-    for el, count, front, length in ((70, 5, 0, .36), (55, 8, 0, .40), (39, 9, 38, .42), (22, 9, 50, .40), (3, 6, 102, .34), (-14, 4, 128, .28)):
+    for el, count, front, length in ((70, 5, 0, .36), (55, 8, 0, .40), (39, 9, 38, .42), (22, 9, 50, .40), (3, 7, 70, .34), (-14, 5, 80, .28)):
         for k in range(count):
             phi = 180 + (k + .5 + rng.uniform(-.3, .3) - count / 2) / count * 2 * (180 - front)
             roots.append(((phi + 180) % 360 - 180, el + rng.uniform(-7, 7)))
@@ -406,7 +409,7 @@ def curls():
     laid = settle(lines, r * .85, vol, still=range(6))
     drawn = [spring(l, x, rng, pitch=1.9) for l, x in zip(laid, r)]
     shell = Thatch(vol, tile=.95, swell=((.16, .014), (.08, .006)))
-    near = shell.mesh(900)[0]
+    near = shell.mesh(800)[0]
     crown = dict(name="TailCurls", hair=Springs(drawn, others=[near[:2]], far=False), still=True, opts=dict(map="over_strands", ears=True))
     # From afar the ringlets and what they lie on are one
     body = [lock(h["C"][::12], x * 2, x * 1.9, taper=(.6, 1, 1, .9, .4), up=h["y"][::12], rib=0, bed=.5) for h, x in zip(drawn, r)]
@@ -464,7 +467,7 @@ def beneath(fit, free):
     """What shows of the curls below the edge of a hat: they start thin under it and spring open."""
     roof, edge = room(fit), FITS[fit].rim
     rng = np.random.default_rng(23)
-    vol = Volume(lie(.05, .03, .08, .09, .05, .08, .07, .03), soft=.07, wave=2.2, seed=3)
+    vol = Volume(lie(.05, .03, .08, .09, .05, .08, .07, .03), line=LINE if fit == "lid" else OVER_EARS, soft=.07, wave=2.2, seed=3)
     bare = FITS[fit].bare or (lambda p: np.zeros(len(p), bool))
     gone = lambda p: (edge(p) > .10) & ~bare(p) if fit != "lid" else edge(p) > .10
     shell = Thatch(vol, roof, tile=.95, swell=((.15, .014), (.08, .008)), tall=.06, gone=gone).mesh(460, 170 if fit != "lid" else 135)
