@@ -190,6 +190,18 @@ function StandIns.thing(m: Model, at: CFrame, boxes: { any }, snow: number, pain
 	end
 end
 
+-- One of the things above, model and stand-in together.
+function StandIns.put(parent: Instance, kind: string, cf: CFrame, snow: number, variant: number?, scale: number?): Model
+	local size = scale or 1
+	local m = Kit.model_of(parent, kind, cf, size, snow, variant)
+	local boxes = {}
+	for _, b in StandIns.THINGS[kind] do
+		table.insert(boxes, { b[1] * size, b[2] * size, b[3], b[4], b[5] })
+	end
+	StandIns.thing(m, cf, boxes, snow)
+	return m
+end
+
 -- A simple version of a tree from a few parts: a spire, or clouds of leaves on a trunk.
 function StandIns.tree(m: Model, cf: CFrame, kind: string, variant: number, scale: number, snow: number, far: boolean?)
 	local tree = StandIns.TREES[kind]
