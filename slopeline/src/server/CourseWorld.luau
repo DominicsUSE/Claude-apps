@@ -24,10 +24,6 @@ local buildSupports, buildZones = Structures.buildSupports, Structures.buildZone
 
 local CourseWorld = {}
 
-CourseWorld.home = Common.home
-CourseWorld.truss = Arena.truss
-CourseWorld.cableway = Landmarks.cableway
-
 function CourseWorld.build(course: any, parent: Instance)
 	local look = Looks[course.def.theme]
 	local folder = Instance.new("Folder")

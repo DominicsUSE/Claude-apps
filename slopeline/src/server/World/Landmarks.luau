@@ -17,29 +17,6 @@ local clearance, facing, inside, plumb, roofed = Common.clearance, Common.facing
 
 type Look = { [string]: any }
 
--- A line the client runs gondolas along; see Life.
-local function cableway(parent: Instance, points: { Vector3 }, apart: number, sag: number, kind: string)
-	local line = Instance.new("Model")
-	line.Name = "Line"
-	line.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
-	for k, p in points do
-		line:SetAttribute("P" .. k, p)
-	end
-	line:SetAttribute("Apart", apart)
-	line:SetAttribute("Sag", sag)
-	line:SetAttribute("Kind", kind)
-	if kind == "Cabin" then
-		for k = 1, #points - 1 do
-			local out = (points[k + 1] - points[k]):Cross(Vector3.yAxis).Unit
-			for _, side in { -1, 1 } do
-				Kit.wire(line, points[k] + out * (side * apart), points[k + 1] + out * (side * apart), sag, 5, 0.4, rgb(48, 50, 56))
-			end
-		end
-	end
-	line:AddTag("Line")
-	line.Parent = parent
-end
-
 -- A platform out over the drop, with something to sit on and something to look through.
 local function lookout(course: any, look: Look, parent: Instance, ground: any, s: number, side: number, rng: Random)
 	local model = Kit.model(parent, "Lookout")
@@ -160,4 +137,4 @@ local function landmarks(course: any, look: Look, parent: Instance, ground: any)
 	end
 end
 
-return { cableway = cableway, landmarks = landmarks, lookout = lookout, utilities = utilities }
+return { landmarks = landmarks, lookout = lookout, utilities = utilities }

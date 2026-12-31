@@ -337,4 +337,4 @@ local function startArea(course: any, look: Look, parent: Instance, rng: Random)
 	spectators(course, parent, s + 24, s + 100, 16, rng)
 end
 
-return { arena = arena, dress = dress, spectators = spectators, startArea = startArea, truss = truss }
+return { arena = arena, dress = dress, spectators = spectators, startArea = startArea }
