@@ -61,6 +61,28 @@ for _, name in names do
 	end
 	print(name, #item.variants .. " variants", table.concat(line, " / "))
 end
+do -- a mesh is the same whether the engine takes it in bunches or not
+	local function made()
+		local item = Alps.item(names[1])
+		local part = Shapes.bake(Alps.shape(item, item.variants[1][1][1]))
+		return Mock.contentData(Mock.raw[part].props._mesh)
+	end
+	local a = made()
+	Mock.bunches = false
+	local b = made()
+	local same = #a.v == #b.v and #a.f == #b.f and #a.f > 0
+	for k, f in a.f do
+		for q = 1, 3 do
+			for _, list in { "v", "n", "t", "c" } do
+				if a[list] then
+					local x, y = if list == "v" then f else f[list], if list == "v" then b.f[k] else b.f[k][list]
+					same = same and a[list][x[q]] == b[list][y[q]]
+				end
+			end
+		end
+	end
+	check(same, "in bunches and one by one: not the same mesh")
+end
 print(#names, "models", total, "triangles", text // 1024, "KB", bad, "bad")
 done = true
 end)

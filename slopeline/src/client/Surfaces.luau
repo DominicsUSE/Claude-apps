@@ -1105,6 +1105,7 @@ local function look(eye: Vector3, ahead: Vector3)
 end
 
 local function step()
+	Shapes.racing = State.racing()
 	local now = os.clock()
 	local view = workspace.CurrentCamera.CFrame
 	local eye = view.Position
