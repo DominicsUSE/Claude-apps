@@ -221,9 +221,9 @@ def tube(points, r, sides=6, caps=False):
     a = np.arange(sides) / sides * 2 * np.pi
     r = np.broadcast_to(r, len(P))
     ring = P[:, None] + r[:, None, None] * (np.cos(a)[None, :, None] * A[:, None] + np.sin(a)[None, :, None] * B[:, None])
-    v, f = grid(np.concatenate([ring, ring[:, :1]], 1), True)
+    v, f = grid(np.concatenate([ring, ring[:, :1]], 1))
     if caps:
-        return both((v, f), fan(ring[0], True), fan(ring[-1]))
+        return both((v, f), fan(ring[0]), fan(ring[-1], True))
     return v, f
 
 
@@ -249,10 +249,11 @@ def beam(a, b, w, h=None, up=UP, bevel=0):
 
 
 def lathe(profile, sides=12, a0=0, a1=360):
-    """An outline (radius, height) spun round the upright axis, from bottom to top."""
+    """An outline (radius, height) spun round the upright axis; its faces look outward."""
     p = np.asarray(profile, float)
     a = np.radians(np.linspace(a0, a1, sides + 1))
-    return grid(np.array([np.c_[p[:, 0] * np.cos(t), p[:, 1], p[:, 0] * np.sin(t)] for t in a]))
+    upward = ((p[1:, 0] + p[:-1, 0]) ** 2 * np.diff(p[:, 1])).sum() > 0
+    return grid(np.array([np.c_[p[:, 0] * np.cos(t), p[:, 1], p[:, 0] * np.sin(t)] for t in a]), upward)
 
 
 _font = {}
@@ -439,7 +440,9 @@ def masonry(bag, inside, x0, x1, y0, y1, course=2.6, long=5.2, z=0.0, proud=.5, 
             base += 2 * n
         y += h
     if vs:
-        bag.add((place(np.concatenate(vs)), np.concatenate(fs)), mat, tone=np.concatenate(ts), angle=20)
+        o, x, y, z = place(np.array([[0., 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]]))
+        f = np.concatenate(fs)
+        bag.add((place(np.concatenate(vs)), f if np.cross(x - o, y - o) @ (z - o) > 0 else f[:, ::-1]), mat, tone=np.concatenate(ts), angle=20)
 
 
 def icicles(bag, line, seed=0, most=3.2, every=.9, thick=.2, color="C9DCE6"):
@@ -1564,8 +1567,6 @@ def bridge_end(upper):
         if lod == 0:
             face = lambda p: hung(p[:, 0], p[:, 1], f0 + way * p[:, 2], about)
             masonry(b, lambda x, y: np.ones_like(x, bool), -34, 34, -44, -5, course=3.2, long=6.2, z=0, proud=.4, seed=33, place=face)
-            if upper:  # seen from below the bridge the wall runs the other way
-                b.rows[-1][1] = b.rows[-1][1][:, ::-1]
         beams = np.arange(min(f0, pier) + 6, max(f0, pier) - 6, 16.0)
         deck(b, about, min(f0 - way, pier), max(f0 - way, pier), lod, 25, beams)
         for d in (f0 + way * 22, f0 + way * 43):
@@ -1806,7 +1807,7 @@ def KettlePylon():
                 elif (k + q) % 2 == 0:
                     b.add(tube([p(ax, az, y0, A), p(bx, bz, y1, B)], .3, 3), "Metal", tone=STEEL * .92)
         # Head and arm
-        arm = 11.6
+        arm = 9.85  # no further: the arm a cabin hangs by passes outside it
         for z in (-1.5, 1.5):
             b.add(beam((-arm, -1.9, z), (arm, -1.9, z), .55, .8), "Metal", tone=STEEL)
             if lod < 2:
@@ -1864,7 +1865,7 @@ def KettleStation():
             b.add(box((9.6, 1.1, 1.1), (0, 6.9, D + .3), bevel=.12), "Rock", tone=rgb("A8A08D"))
             for x in np.arange(-3.6, 4, 1.2):
                 b.add(box((.12, 6.2, .1), (x, 3.2, D + .43)), "Wood", tone=rgb("332C25"))
-        b.add(box((2 * W + 1.6, .9, 2 * D + 5), (0, F + .3, -1.8), bevel=.15 if lod == 0 else 0), "Concrete", tone=CAST * .95)
+        b.add(box((2 * W + 1.6, .9, 2 * D + 3), (0, F + .3, -.4), bevel=.15 if lod == 0 else 0), "Concrete", tone=CAST * .95)
         # Hall: rendered walls, a wide open mouth to the ropes, glazing to the sides
         wall = .9
         def side_wall(x):
@@ -1896,12 +1897,28 @@ def KettleStation():
         for x in (-W + 1.6, 0, W - 1.6):
             b.add(box((2.2 if x else 1.6, T - F, 2.2), (x, (T + F) / 2, -D + 1.0), bevel=.2 if lod == 0 else 0), "Concrete", tone=CAST * .9, angle=20)
         b.add(box((2 * W - .3, 3.2, 2.4), (0, T - 1.7, -D + 1.05)), "Concrete", tone=CAST * .95, angle=20)
-        # Bull wheels and the platforms between them
-        for x in (-9.5, 9.5):
-            if lod < 2:
-                b.add(put(lathe([(1, -.4), (5.2, -.5), (5.0, 0), (5.2, .5), (1, .4)], 20 if lod == 0 else 10), (x, 24.6, 6)), "Metal", tone=rgb("6A5648"), angle=30)
-                b.add(box((1.6, 7, 1.6), (x, 27.6, 6)), "Metal", tone=rgb("4E5356"))
-        b.add(box((6.4, 2.2, 26), (0, F + 1.8, -3)), "Concrete", tone=CAST)
+        # The wheel the ropes go round, hung from a beam, and the island people step on from. A cabin
+        # passes the mouth on one side, goes round behind the island and out on the other.
+        if lod < 2:
+            n = 28 if lod == 0 else 14
+            rim = lathe([(9.1, -.3), (9.75, -.36), (9.55, 0), (9.75, .36), (9.1, .3), (9.1, -.3)], n)
+            b.add(put(rim, (0, 23, 4)), "Metal", tone=rgb("6A5648"), angle=30)
+            for deg in range(0, 180, 30 if lod == 0 else 60):
+                a = np.radians(deg)
+                b.add(beam((9.2 * np.cos(a), 23, 4 + 9.2 * np.sin(a)), (-9.2 * np.cos(a), 23, 4 - 9.2 * np.sin(a)), .4, .5), "Metal", tone=rgb("6A5648"))
+            b.add(put(lathe([(0, -.8), (1.2, -.8), (1.2, .9), (.6, 1.1), (.6, 5.4), (0, 5.4)], 12 if lod == 0 else 6), (0, 23, 4)), "Metal", tone=rgb("4E5356"), angle=30)
+            b.add(box((2 * W - 1.6, 1.4, 1.3), (0, 28.9, 4)), "Metal", tone=rgb("5A6064"))
+            b.add(box((3.6, 2.2, 3.2), (0, 27.4, 4), bevel=.15 if lod == 0 else 0), "Metal", tone=rgb("4C5D52"))
+        bend = np.radians(np.linspace(0, 180, 13 if lod == 0 else 7))
+        edge = lambda r: np.r_[[[r, -17.0]], np.c_[r * np.cos(bend), 4 + r * np.sin(bend)], [[-r, -17.0]]]
+        v, f = slab(edge(5.9), F + .75, F + 1.95)  # drawn lying: x, z and then height
+        b.add((v[:, [0, 2, 1]], f[:, ::-1]), "Concrete", tone=CAST, angle=30)
+        if lod == 0:
+            strip = np.array([np.c_[e[:, 0], np.full(len(e), F + 1.97), e[:, 1]] for e in (edge(5.6), edge(5.2))])
+            b.add(toward(grid(strip), UP), "Concrete", tone=rgb("B79A4C"))
+            for z in (-14, -7.5, -1):  # a rail down the middle keeps the two queues apart
+                b.add(box((.16, 2.6, .16), (0, F + 3.2, z)), "Metal", tone=STEEL)
+            b.add(tube([[0, F + 4.5, -14.2], [0, F + 4.5, -.8]], .1, 5, True), "Metal", tone=STEEL)
         # Roof: a shallow gable of standing-seam sheet on timber
         ridge, eave, over = T + 8.2, T + .4, 3.4
         X = W + over
