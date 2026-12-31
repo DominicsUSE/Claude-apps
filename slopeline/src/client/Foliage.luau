@@ -61,7 +61,7 @@ local HIGH_NEAR, HIGH_FAR = 110, 420
 
 type Standing = { part: BasePart, key: string, clear: number? }
 -- `last`: the level that means the server's own parts.
-type Tree = { model: Model, kind: string, item: any?, last: number, cf: CFrame, scale: number, snow: number, variant: number, level: number, want: number, shown: { Standing }, d: number }
+type Tree = { model: Model, kind: string, item: any?, last: number, cf: CFrame, scale: number, snow: number, variant: number, level: number, want: number, shown: { Standing }, d: number, here: boolean }
 
 local folder: Folder = nil :: any
 local trees: { [Model]: Tree } = {}
@@ -296,9 +296,10 @@ local function look()
 		busy[f.tree] = true
 	end
 	for _, tree in trees do
-		tree.d = (tree.cf.Position - eye).Magnitude * zoom / math.max(tree.scale, 0.4)
+		local far = (tree.cf.Position - eye).Magnitude
+		tree.d, tree.here = far * zoom / math.max(tree.scale, 0.4), far < BEYOND
 		local want = tree.last
-		if q.meshes and not Shapes.failed and not (tree.item and tree.d > BEYOND) then
+		if q.meshes and not Shapes.failed and (tree.here or not tree.item) then
 			want = if tree.item then Foliage.step(tree.d, tree.level, tree.item.reach, q.near, q.far) else Foliage.level(tree.d, tree.level, q.near, q.far)
 		end
 		if want ~= tree.level and not busy[tree] then
@@ -337,7 +338,7 @@ local function prepare()
 	end
 	for _, tree in trees do
 		local shape = `{tree.kind}{tree.variant}`
-		if tree.item and not prepared[shape] and tree.d < BEYOND then
+		if tree.item and not prepared[shape] and tree.here then
 			prepared[shape] = true
 			for lod = 0, tree.last - 1 do
 				for k in parts(tree, lod) do
@@ -406,7 +407,7 @@ function Foliage.init()
 		trees[model :: Model] = {
 			model = model :: Model, kind = model.Name, item = item, last = last, cf = cf, scale = model:GetAttribute("Scale") :: number, snow = model:GetAttribute("Snow") :: number,
 			variant = model:GetAttribute("Variant") or math.floor(math.abs(p.X * 7.3 + p.Z * 3.1)) % variants + 1,
-			level = last, want = last, shown = {}, d = 0,
+			level = last, want = last, shown = {}, d = 0, here = false,
 		}
 		Foliage.counts[2] += 1
 	end
