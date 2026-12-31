@@ -12,6 +12,7 @@ export type Sky = {
 	wet: number, -- 0..1, how much water lies on the ground
 	wind: Vector3, -- studs a second
 	fog: number, -- 0..1
+	falls: number?, -- 0..1, on the mountain: how hard it comes down, whether as snow or as rain
 }
 
 -- What a player may pick. `Live` is the weather everybody shares.
@@ -93,6 +94,18 @@ function Weather.at(place: string, now: number, kind: string?): Sky
 		wind = p.wind * (1 + fall * 1.2 + math.sin(now / 23) * 0.25),
 		fog = 0,
 	}
+end
+
+-- The same sky lower down the mountain. `low` is 0 where winter lies on the ground and 1 in the
+-- valley: on the way the snow turns to rain, and the few stray flakes of a fair day do not get there.
+function Weather.below(sky: Sky, low: number): Sky
+	local rain = smooth(0.18, 1, sky.snow) * low
+	local out = table.clone(sky)
+	out.falls = sky.snow
+	out.snow = sky.snow * (1 - low)
+	out.rain = math.max(sky.rain, rain)
+	out.wet = math.max(sky.wet, smooth(0.05, 0.5, rain) * 0.85)
+	return out
 end
 
 return Weather

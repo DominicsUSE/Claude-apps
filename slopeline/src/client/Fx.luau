@@ -30,6 +30,16 @@ local drifts: { Drift } = {}
 local nextLook = 0
 local SPRING = rgb(188, 178, 162)
 
+-- From one value to another over a speck's life. (The tests' copy of Roblox reads the short form
+-- with two numbers as one value, so the pictures would show it wrong.)
+local function line(from: number, to: number): NumberSequence
+	return NumberSequence.new({ NumberSequenceKeypoint.new(0, from), NumberSequenceKeypoint.new(1, to) })
+end
+
+-- How the wheel dust fades: over the pale alpine road it must stay a haze, not white balls.
+local THICK, THIN = line(0.55, 1), NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(0.4, 0.9), NumberSequenceKeypoint.new(1, 1) })
+local soft = false
+
 local function emitter(texture: string, props: { [string]: any }): ParticleEmitter
 	local e = Instance.new("ParticleEmitter")
 	e.Texture = "rbxasset://textures/particles/" .. texture
@@ -56,7 +66,7 @@ local function air(st: any)
 	local course = st.course
 	local alpine = course.id == "Alpine"
 	local long = 50 + speed * 1.6
-	local at = math.min(s + 8 + long / 2, course.length - 1)
+	local at = math.min(s + 12 + long / 2, course.length - 1)
 	for _, drift in drifts do
 		local much = if alpine then share(drift, s) * Mood.share else 0
 		if much > 0 then
@@ -90,10 +100,19 @@ local function step()
 	local speed = st.vel.Magnitude
 	local ground = st.mode == "ride"
 	local slide = Ride.input.brake or math.abs(st.steer) > 0.8
-	dust.Rate = if ground and speed > 34 then (if slide then 70 else speed * 0.12) else 0
+	local alpine = st.course.id == "Alpine"
+	-- A clean pass road gives off nothing while the board rolls: only wheels that slide throw something up.
+	dust.Rate = if not ground or speed < 34 then 0 elseif slide then (if alpine then 40 else 70) elseif alpine then 0 else speed * 0.12
 	local powder: Color3 = DUST[st.course.id] or DUST.Alpine
 	-- Snow at the top, plain road dust once the road is dry.
-	dust.Color = ColorSequence.new(if st.course.id == "Alpine" then powder:Lerp(SPRING, math.clamp((st.s - 4500) / 2500, 0, 1)) else powder)
+	dust.Color = ColorSequence.new(if alpine then powder:Lerp(SPRING, math.clamp((st.s - 4500) / 2500, 0, 1)) else powder)
+	if alpine ~= soft then
+		soft = alpine
+		dust.Transparency = if alpine then THIN else THICK
+		-- By daylight the boost's glow is a row of blue balls at full size.
+		jet.Size = line(if alpine then 0.6 else 1.3, 0)
+		jet.Transparency = if alpine then line(0.4, 1) else NumberSequence.new(0)
+	end
 	jet.Rate = if st.boost > 0 then 90 else 0
 	Mood.rush(speed / Config.Ride.MaxSpeed)
 	Mood.s, Mood.speed = st.s, speed
@@ -131,8 +150,8 @@ end
 function Fx.init()
 	host = unseen("WheelFx", Vector3.new(1.4, 0.2, 0.6))
 	dust = emitter("smoke_main.dds", {
-		Size = NumberSequence.new(0.7, 3.4),
-		Transparency = NumberSequence.new(0.55, 1),
+		Size = line(0.7, 3.4),
+		Transparency = THICK,
 		Lifetime = NumberRange.new(0.35, 0.7),
 		Speed = NumberRange.new(4, 9),
 		SpreadAngle = Vector2.new(35, 20),
@@ -140,7 +159,7 @@ function Fx.init()
 		Rotation = NumberRange.new(0, 360),
 	})
 	sparks = emitter("sparkles_main.dds", {
-		Size = NumberSequence.new(0.5, 0),
+		Size = line(0.5, 0),
 		Color = ColorSequence.new(rgb(255, 214, 120), rgb(255, 107, 74)),
 		LightEmission = 1,
 		Lifetime = NumberRange.new(0.2, 0.45),
@@ -149,7 +168,7 @@ function Fx.init()
 		Acceleration = Vector3.new(0, -60, 0),
 	})
 	jet = emitter("sparkles_main.dds", {
-		Size = NumberSequence.new(1.3, 0),
+		Size = line(1.3, 0),
 		Color = ColorSequence.new(rgb(92, 200, 242)),
 		LightEmission = 1,
 		Lifetime = NumberRange.new(0.25, 0.4),
@@ -158,7 +177,7 @@ function Fx.init()
 	})
 	-- Loose snow the wind drags low over the road: long thin veils, not flakes.
 	drift({ stretches = { { -200, 520, 1 }, { 640, 1560, 0.45 }, { 2240, 3150, 0.3 }, { 3200, 4180, 0.9 } }, wind = true, high = 1.6, per = 7, life = 1.3 } :: any, {
-		Size = NumberSequence.new(2.2, 5),
+		Size = line(2.2, 5),
 		Squash = NumberSequence.new(1.5),
 		Orientation = Enum.ParticleOrientation.VelocityParallel,
 		Color = ColorSequence.new(rgb(240, 244, 248)),
@@ -168,9 +187,9 @@ function Fx.init()
 	})
 	-- Dust and small insects in the sun over the meadows, thinner down in the village.
 	drift({ stretches = { { 6620, 7580, 1 }, { 7700, 8400, 0.4 }, { 8450, 9800, 0.5 } }, sun = true, high = 13, per = 9, life = 2.4 } :: any, {
-		Size = NumberSequence.new(0.13),
+		Size = NumberSequence.new(0.07),
 		Color = ColorSequence.new(rgb(250, 238, 206)),
-		Transparency = faint(0.35),
+		Transparency = faint(0.45),
 		Speed = NumberRange.new(0.5, 2.5),
 		SpreadAngle = Vector2.new(180, 180),
 		Drag = 0.6,
