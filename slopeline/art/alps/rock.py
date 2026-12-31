@@ -4,7 +4,7 @@ The faces are fitted to the land beside the road. When Land.luau has changed: ru
 place.py for what stands anywhere."""
 import sys
 import numpy as np
-from scipy.ndimage import gaussian_filter, gaussian_filter1d, minimum_filter, maximum_filter, grey_dilation, label, binary_opening, distance_transform_edt, map_coordinates
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, minimum_filter, maximum_filter, grey_dilation, find_objects, label, binary_opening, distance_transform_edt, map_coordinates
 from scipy.spatial import cKDTree
 from skimage import measure
 import geology as g
@@ -35,9 +35,18 @@ def lying_on(F, m, least=.5, lip=.32):
     tall[:, -1] = rise[:, -1]
     for j in range(D.shape[1] - 2, -1, -1):
         tall[:, j] = np.where(on[:, j], np.maximum(tall[:, j + 1], rise[:, j]), 0)
+    # It lies in long strips that thin out towards both ends, and what is short is left out: crumbs only make noise.
+    ends = maximum_filter(tall, (1, 5))
+    for way in (1, -1):
+        e = ends[::way]
+        for i in range(1, len(e)):
+            e[i] = np.minimum(e[i], e[i - 1] + .30 * F.du)
+    tall = np.minimum(tall, ends)
+    on &= rise < tall
     parts, _ = label(on)
-    big = np.bincount(parts.ravel(), deep.ravel()) * F.du * dh
-    on &= big[parts] > 2.5  # crumbs only make noise
+    long = np.array([0] + [q[0].stop - q[0].start for q in find_objects(parts)]) * F.du
+    big = np.bincount(parts.ravel(), deep.ravel(), len(long)) * F.du * dh
+    on &= (big[parts] > 2.5) & (long[parts] > 6 * max(F.du / .6, .6))
     on &= gaussian_filter(np.where(on, tall, 0), (1.2 / F.du, 0)) > least
     # On the big ledges the wind builds the snow out over the edge.
     out = np.minimum(1.5, lip * tall)
@@ -126,6 +135,16 @@ def icicles(F, edges, seed, each=11, sides=5):
     return np.concatenate(V), np.concatenate(T), np.concatenate(C)
 
 
+def twice(a):
+    """The same values on lines twice as close."""
+    for axis in (0, 1):
+        a = np.moveaxis(a, axis, 0)
+        b = np.empty((2 * len(a) - 1,) + a.shape[1:])
+        b[::2], b[1::2] = a, (a[1:] + a[:-1]) / 2
+        a = np.moveaxis(b, 0, axis)
+    return a
+
+
 def run_down(source, dh, fall):
     """Carries what starts at a spot down the face, fading over `fall` studs."""
     out, keep = source.copy(), np.exp(-dh / fall)
@@ -138,7 +157,7 @@ class Face:
     """Rock over a stretch of road: a shape fitted to the land, and the solid that breaks out of it. Places on it are
     (along the road, up from it, out from its edge), and `D` is how deep its surface lies for every (along, up)."""
 
-    def __init__(self, land, s0, s1, side, high, wall, step=.6, foot=12.5, low=-4.0, dip=.17, seed=1, close=6.0, big=1.0, follow=False, far=220, above=2, behind=None, jag=0, ragged=0, deep=95, out=5.0, part=None, crumb=60, **breaks):
+    def __init__(self, land, s0, s1, side, high, wall, step=.6, foot=12.5, low=-4.0, dip=.17, seed=1, close=6.0, follow=False, far=220, above=2, behind=None, jag=0, fall=0, ragged=0, deep=95, out=5.0, part=None, crumb=60, **breaks):
         self.du = self.dh = step
         self.side = side
         self.s = np.arange(s0, s1 + step, step)
@@ -178,51 +197,82 @@ class Face:
         k = 5.0  # blend where the two meet
         q = np.clip(.5 + .5 * (inside - meant) / k, 0, 1)
         D = inside * (1 - q) + meant * q - k * q * (1 - q) if close is not None else meant
-        D = D + big * (g.buttresses(S, self.B, seed) + 4.5 * g.fbm(S / 46, y / 60, 2, 43))
+        # What stands out from that line and what is missing from it, on lines twice as close.
+        batter = np.clip(gaussian_filter(np.gradient(gaussian_filter(D, 6 / step, mode="nearest"), step, axis=1), 6 / step, mode="nearest"), 0, 3)
+        R, self.light, self.crack = g.relief(*(twice(a) for a in (S, y, self.B)), seed, twice(batter), **breaks)
+        D = twice(D)
         if close is None:  # not beside a road: its own outline says where it goes under
-            self.D = D
-            self.open(np.full_like(D, -99), D + 99, seed, deep, crumb, breaks)
+            self.open(D + R, crumb, deep)
             return
-        near = close + 1.3 * g.hashed(np.floor(self.B / 3.3), np.floor(S / 6 + g.hashed(np.floor(self.B / 3.3))), seed=seed) + .5 * g.noise(S / 7, y / 6, seed)  # never nearer the road than this
-        D = near + 3 + np.logaddexp(0, (D - near - 3) / 1.5) * 1.5
-        back = minimum_filter(D0, (int(6 / step), int(4 / step)), mode="nearest") - 1.2 - 1.2 * g.hashed(np.floor(self.B / 2.9), np.floor(S / 8 + g.hashed(np.floor(self.B / 2.9))), seed=seed + 1)
-        back = np.maximum(back, near)
-        D = back + 1 - np.logaddexp(0, (back + 1 - D) / 1.5) * 1.5  # and never behind the land
+        S, H, y, there, D0 = (twice(a) for a in (S, H, y, there.astype(float), np.minimum(D0, far + 10)))
+        close, step = twice(np.broadcast_to(close, (len(self.s), 2)))[:, :1], step / 2
+        near = close + 1.6 * g.facets(S / 9, y / 8, seed + 40)  # never nearer the road than this
+        back = minimum_filter(D0, (int(6 / step), int(4 / step)), mode="nearest") - 1.4 - 1.6 * g.facets(S / 8, y / 7, seed + 41)
+        back = np.maximum(back, near)  # and never behind the land
+        room = np.minimum(gaussian_filter(back - near, 3 / step, mode="nearest"), 14)  # where the two are close, it is flatter
+        fit = .25 + .75 * g.smooth(room, 0, 7)
+        large = gaussian_filter(R, 9 / step, mode="nearest")  # its large forms give way first
+        D = np.clip(D, near + .45 * room, back - .4 * room)
+        D = np.clip(D + large, near + .3 * room, back - .3 * room) + (R - large) * fit
+        # Where it comes to either limit it keeps its cracks and plates.
+        rough = np.clip(R - gaussian_filter(R, 6 / step, mode="nearest"), -1.2, 3.5) * fit
+        near, back = near + .5 + 1.2 * fit + rough, np.maximum(back + .3 - 1.4 * fit + .4 * rough, near + .3)
+        D = near + np.logaddexp(0, (D - near) / .5) * .5
+        D = back - np.logaddexp(0, (back - D) / .5) * .5
         # Its rim runs into the land, along the top and at both ends.
-        top = np.where(there, H, -99).max(1)  # the land ends below the top of some faces
+        top = np.where(there > .5, H, -99).max(1)  # the land ends below the top of some faces
         top = gaussian_filter1d(minimum_filter(top, int(5 / step)), 4 / step, mode="nearest")[:, None]
-        rim = above - jag * (.5 * g.smooth(g.noise(S / 40, S * 0, seed + 70), -.5, .5) + .3 * g.smooth(g.noise(S / 13, S * 0, seed + 72), -.5, .5) + .2 * g.hashed(np.floor(S / 9 + .5 * g.noise(H / 9, S * 0, seed + 71)), seed=seed + 71))  # a skyline of blocks
-        self.rim = np.minimum(top + rim, self.h[-1] - 2)
-        tail = (self.rim - H) / (7 if jag else 9)
-        drawn = ragged * g.smooth(g.fbm(H / 30, self.B / 24, 2, seed + 60), -.4, .4)  # its ends keep no straight line
-        tail = np.minimum(tail, (S - s0 - drawn) / 14 + .25 * g.noise(H / 11, H * 0, 3))
-        tail = np.minimum(tail, (s1 - S - drawn[:, ::-1]) / 14 + .25 * g.noise(H / 11, H * 0, 4))
+        lean = S + .35 * H + 5 * g.noise(H / 21, S / 60, seed + 71)
+        peaks = sum(k * np.abs(2 * g.noise(lean / wide + 7.7, S * 0, seed + 70 + n)) for n, (k, wide) in enumerate(((.62, 64), (.26, 24), (.12, 9))))
+        rim = above - jag * np.minimum(peaks, 1.3)  # a skyline of leaning teeth, few of them high
+        rim = rim - fall * (2 * (S - s0) / (s1 - s0) - 1) ** 2  # and lower towards both ends
+        rim = np.minimum(top + rim, self.h[-1] - 2)
+        self.rim = rim[::2, ::2]
+        tail = (rim - H) / (30 if jag else 9)  # teeth lean back to an edge, they have no flat tops
+        drawn = ragged * g.smooth(g.noise(H / 75, S * 0, seed + 60), -.4, .4)  # its ends keep no straight line
+        wide = 14 + .4 * ragged + jag
+        ends = np.minimum((S - s0 - drawn) / wide + .12 * g.noise(H / 23, H * 0, 3), (s1 - S - drawn[:, ::-1]) / wide + .12 * g.noise(H / 23, H * 0, 4))
+        tail = np.minimum(tail, ends)
+        if jag:
+            tail = np.minimum.accumulate(tail, 1)  # a top that stands free does not hang over its foot
         t = g.smooth(tail, 0, 1)
-        under = np.where(there, np.minimum(D0, D + 30) + 20, 1e3)
-        self.D = under * (1 - t) + D * t
-        self.open(near, back * t + under * (1 - t), seed, deep, crumb, breaks)
+        under = np.where(there > .5, np.minimum(D0, D + 30) + 20, D + 26 if jag else 1e3)
+        D = under * (1 - t) + D * t
+        back = None
+        if jag:  # riders see such a top from its end too: behind its edge it goes down again
+            i, j = np.arange(len(S)), np.argmax(H >= rim, 1)
+            crest, edge = (gaussian_filter1d(a[i, j], 3 / step)[:, None] for a in (D, H))
+            back = crest - 1 + 1.1 * (edge - H) + 3 * g.facets(S / 13, H / 13, seed + 42)
+            back = (back - 60 * (1 - there) * (1 - g.smooth(ends, -.1, .5)))[::2, ::2]  # above the land nothing is left of it at its ends
+            self.D0 = np.where(there[::2, ::2] > .5, self.D0, back + 4)
+        self.open(D, crumb, deep, back)
 
-    def open(self, near, back, seed, deep, crumb, breaks):
-        """Breaks the solid out of the shape, a length of the face at a time."""
-        step, D = self.du, self.D
-        shown = D < self.D0 + 4
-        low = np.floor((D[shown].min() - 10) / step) * step
-        self.d = np.arange(low, min(np.percentile(D[shown], 99.7) + 10, low + deep), step)
-        shape = D.shape + (len(self.d),)
-        self.f, self.kind = np.empty(shape, np.float32), np.empty(shape, np.float32)
-        core, more = int(120 / step), int(36 / step)
-        for i in range(0, len(D), core):
-            a, b = max(i - more, 0), min(i + core + more, len(D))
-            R = g.Solid(self.s[a:b], self.h, self.d, np.minimum(D[a:b], self.d[-1] + 20), self.B[a:b], seed, **breaks)
-            R.meet(near[a:b], back[a:b])
-            self.f[i:i + core], self.kind[i:i + core] = R.f[i - a:i - a + core], R.kind[i - a:i - a + core]
+    def open(self, D, crumb, deep, back=None):
+        """Makes the solid out of the depths of its surface, which are given on lines twice as close."""
+        step = self.du
+        self.D = D[::2, ::2]
+        shown = self.D < self.D0 + 4
+        low = np.floor((self.D[shown].min() - 6) / step) * step
+        self.d = np.arange(low, min(np.percentile(self.D[shown], 99.7) + 10, low + deep), step)
+        D = np.minimum(D, self.d[-1] + 20)
+        D = gaussian_filter(D, .9, mode="nearest")
+        steep = np.sqrt(1 + (np.hypot(*np.gradient(D, step / 2))) ** 2)
+        mean = gaussian_filter(D, 9 / step, mode="nearest")[::2, ::2]
+        skew = 1 / (1 + np.hypot(*np.gradient(mean, step)))  # hardly any where the wall itself turns away
+        self.f = np.empty(self.D.shape + (len(self.d),), np.float32)
+        i, j = np.indices(self.D.shape, np.float32)
+        for k, d in enumerate(self.d):
+            # The cracks do not run square into the hill, nor the beds level: so lips overhang, and one side of a
+            # corner is undercut.
+            off = np.clip(d - mean, -12, 12) / step * skew
+            at = [2 * (i - .3 * off), 2 * (j + .2 * off)]
+            self.f[..., k] = np.clip((d - map_coordinates(D, at, order=1, mode="nearest")) / map_coordinates(steep, at, order=1, mode="nearest") / step, -.5, .5)
+            if back is not None:
+                self.f[..., k] = np.minimum(self.f[..., k], np.clip((back - d) / 1.5 / step, -.5, .5))
         # No stone hangs in the air, and no hollow is kept that nobody can see.
         parts, _ = label(self.f > 0)
         much = np.bincount(parts.ravel())
         self.f[(parts > 0) & (much[parts] < .02 * much[1:].max())] = -.5
-        parts, _ = label(self.f <= 0)
-        out = np.unique(parts[:, :, 0])
-        self.f[(parts > 0) & ~np.isin(parts, out)] = .5
         self.D = self.front()
         # What only just looks out of the hill is left out: crumbs of rock with no body.
         parts, _ = label(self.D < self.D0 + 1)
@@ -306,9 +356,11 @@ class Face:
         tone = tone * (1 - g.smooth(rust, .06, .7)[..., None] * np.array([.02, .09, .19]))
         for at, wide in WET:  # and always black beside a fall
             wet = np.exp(-np.abs((U - at + 3 * g.noise(y / 17, U / 30, 71)) / wide) ** 3)
-            tone = tone * (1 - .5 * wet[..., None] * np.array([.98, .95, .88]))
+            tone = tone * (1 - .66 * wet[..., None] * np.array([.98, .95, .88]))
         moss = g.smooth(g.fbm(U / 8, y / 8, 3, 70) + 1.1 * (1 - snowy) - .55, 0, .5)
         self.moss = moss * (1 - .75 * snowy)
+        for at, wide in WET:
+            self.moss = self.moss * (1 - .8 * np.exp(-((U - at) / wide) ** 2))
         self.look = tone
 
     def shade(self, v, n, inward):
@@ -320,7 +372,7 @@ class Face:
         sky = np.ones(len(v))
         for (r, full), k in zip(self.full, (.42, .40, .34)):
             sky *= 1 - k * np.clip((self.read(full, q + way * r, 2) - .22) / .5, 0, 1)
-        block = self.read(self.kind, q - n * .8)
+        block = self.under(self.light[::2, ::2], q - n * .8)
         tone = np.stack([self.under(self.look[..., k], q) for k in range(3)], 1)
         flat = g.smooth(n[:, 1], .55, .85)
         tone = tone + (1.02 - tone) * .6 * flat[:, None]  # what faces up is dry and bleached
@@ -454,9 +506,9 @@ def rock_of(F, u0, u1, count, blur, every, limit, hidden, **o):
     return v, f, n, F.shade(v, n, to)
 
 
-def laid_over(F, thick, bare):
+def laid_over(F, thick, bare, soft):
     """Snow or turf on a low rib, laid from above: soft cushions that lean against whatever stands behind them, thickest
-    in the middle and gone towards each lip. bare: how much of the rock shows through."""
+    in the middle and gone towards each lip. bare: how much of the rock shows through. soft: how round their outline is."""
     rock = F.f > 0
     hill = np.broadcast_to(F.d * F.rise, (len(F.s), len(F.d)))
     top = np.maximum(np.where(rock.any(1), F.h[len(F.h) - 1 - np.argmax(rock[:, ::-1], 1)], -99), hill)
@@ -465,8 +517,13 @@ def laid_over(F, thick, bare):
     banked = np.minimum(grey_dilation(top, structure=-.7 * away - .3), top + 1.6 * thick)
     banked = gaussian_filter(np.maximum(banked, top), .6 / F.du, mode="nearest")
     S, D = np.meshgrid(F.s, F.d, indexing="ij")
-    on = (np.hypot(*np.gradient(banked, F.du)) < 1.6) & (top > hill + .5) & (g.fbm(S / 9, D / 9, 2, 71) > bare)
-    on = binary_opening(on, iterations=2)
+    step = np.hypot(*np.gradient(gaussian_filter(top, .8 / F.du, mode="nearest"), F.du)) > 1.7  # it does not hang down over one
+    on = (np.hypot(*np.gradient(banked, F.du)) < 1.1) & ~step & (top > hill + .5) & (g.fbm(S / 9, D / 9, 2, 71) > bare)
+    on = gaussian_filter(binary_opening(on, iterations=2).astype(float), soft / F.du) > .5  # no corners, and no crumbs
+    on &= ~step
+    parts, _ = label(on)
+    size = np.bincount(parts.ravel())[1:] * F.du ** 2
+    on &= np.append(0, size)[parts] >= min(160, size.max())  # a small one is only a white square on the rock
     sheet = np.where(on, banked - .4 + .8 * thick * (1 - np.exp(-distance_transform_edt(on) * F.du / 1.4)), -99)
     H = F.h[None, :, None]
     return (np.clip(np.minimum(sheet[:, None] - H, H - top[:, None] + 1.5) / F.du, -1, 1) * .5).astype(np.float32)
@@ -511,7 +568,8 @@ def level(F, lying, ice, u0, u1, rock, top, origin, what, how):
         on = gaussian_filter((F.D - lying > .3).astype(float), (2 / F.du, 1 / F.dh))
         on = (g.smooth(F.under(on, v + [0, 1.5, 0]), .15, .55) * g.smooth(n[:, 1], -.05, .4))[:, None]
         return [made((v, f, n, BRIGHT * a * c * (1 - on) + b * on), "%02X%02X%02X" % tuple(base), "Rock", 1 / base)]
-    stone, laid = rock_of(F, u0 - .6, u1 + .6, rock, *how), lying_of(F, lying, u0 - .6, u1 + .6, top, blur, every)
+    # Whoever sees the nearest level stands at the foot of it.
+    stone, laid = rock_of(F, u0 - .6, u1 + .6, rock, *how, near=16 if how is NEAR else 34), lying_of(F, lying, u0 - .6, u1 + .6, top, blur, every)
     out = [made(stone, ROCK, "Rock", BRIGHT)]
     if laid:
         out.append(made(laid, lie, what))
@@ -523,30 +581,20 @@ def level(F, lying, ice, u0, u1, rock, top, origin, what, how):
     return out
 
 
-def crest(tall, wild, seed, lean=.09, shelf=8, noses=(), every=25, deep=6):
-    """A wall that leans back a little up to a shelf, then goes on. Long ledges follow the beds, dying out and taking
-    over from each other. noses: (along, up, out) where it bulges over."""
+def crest(tall, wild, seed, lean=.09, shelf=8, noses=()):
+    """A wall that leans back a little up to a shelf, then goes on. noses: (along, up, out) where it bulges over."""
     def wall(S, H, B):
         a = tall + wild * g.noise(S / 50, 0 * S, seed)
         d = lean * np.maximum(H, 0) + shelf * g.smooth(H, a, a + 7) + 4 * g.noise(S / 48, H / 60, seed + 1)
-        k = np.floor(B / every)
-        lies = B - (k + .5 + .3 * (g.hashed(k, seed=seed) - .5)) * every
-        there = g.smooth(g.noise(S / 42, k * 3.7, seed + 2), -.25, .2)
-        d = d + deep * there * (g.smooth(lies, -.3, .5) - g.smooth(lies, 0, every * .55))
         for s, h, out in noses:
             d = d - out * np.exp(-((S - s) / 17) ** 2) * np.exp(-((H - h) / np.where(H > h, 24, 13)) ** 2)
         return d
     return wall
 
 
-def benches(seed, every=22, deep=5, out=3, long=42):
-    """Ledges along the beds of a face that otherwise keeps to the land."""
-    def wall(S, H, B):
-        k = np.floor(B / every)
-        lies = B - (k + .5 + .4 * (g.hashed(k, seed=seed) - .5)) * every
-        there = g.smooth(g.noise(S / long, k * 3.7, seed + 2), -.3, .15)
-        return 3 * g.noise(S / 40, H / 50, seed + 1) - out + deep * there * (g.smooth(lies, -.3, .5) - g.smooth(lies, 0, every * .7))
-    return wall
+def close_by(seed, out=3):
+    """A wall that keeps to the land, `out` before it."""
+    return lambda S, H, B: 3 * g.noise(S / 60, H / 70, seed + 1) - out
 
 
 def fitted(name, stretches, what="Snow", snowy=.86, counts=((5400, 900), (1400, 260), (540, 90)), reach=(170, 480, 1300), least=(.45, .8, 1.6), bare=None, slope=1.5):
@@ -589,7 +637,7 @@ class Hill:
         return np.broadcast_to([0, 0, 1.0], np.shape(s) + (3,)).copy()
 
 
-def crag(steep, wide, tall, seed, above=.62, roof=.8, lean=.24, ledges=(24, 4.5), dip=.12, step=.6, top=17, out=2.0, broken=.12, **options):
+def crag(steep, across, tall, seed, above=.62, roof=.8, lean=.24, dip=.12, step=.6, top=17, out=2.0, teeth=.16, **options):
     """A face that grows out of an even slope: upright in front, broken off at the top, gone into the hill at its ends.
     Its middle is at the origin."""
     hill = Hill(steep)
@@ -597,19 +645,16 @@ def crag(steep, wide, tall, seed, above=.62, roof=.8, lean=.24, ledges=(24, 4.5)
 
     def wall(S, H, B):
         flat = 1 / hill.rise
-        base = -tall * .42 + tall * .10 * g.noise(S / wide * 4, S * 0, seed)
-        crown = tall * (.44 + .15 * g.noise(S / wide * 5, S * 0 + 3, seed) + broken * g.noise(np.floor(S / wide * 7 + .3 * g.noise(H / 9, S / 30, seed + 1)) * 1.7, S * 0, seed + 2))
-        ends = np.abs(S) / (wide / 2) + .16 * g.noise(H / tall * 3, S / 60, seed + 3)
+        base = -tall * .42 + tall * .10 * g.noise(S / across * 4, S * 0, seed)
+        slant = S / across + .35 * H / tall  # its top is an edge of leaning teeth, not a row of steps
+        crown = tall * (.50 + .13 * g.noise(S / across * 4, S * 0 + 3, seed) - teeth * np.abs(2 * g.noise(slant * 5, S * 0, seed + 1)) - .4 * teeth * np.abs(2 * g.noise(slant * 13, S * 0, seed + 2)))
+        ends = np.abs(S) / (across / 2) + .16 * g.noise(H / tall * 3, S / 60, seed + 3)
         crown = crown - tall * .75 * g.smooth(ends, .45, 1.0) ** 1.5  # lower towards its ends
         front = base * flat - out + lean * (H - base)
-        every, deep = ledges
-        k = np.floor(B / every)
-        lies = B - (k + .5) * every
-        front = front + deep * g.smooth(g.noise(S / (wide * .3), k * 3.7, seed + 4), -.3, .2) * (g.smooth(lies, -.3, .5) - g.smooth(lies, 0, every * .6))
         slope = H * flat
         gone = np.maximum(np.clip((H - crown) / roof, 0, 1), np.maximum(g.smooth(ends, .86, 1.04), g.smooth(base - H, 6, 12)))
         return np.minimum(front, slope + top) * (1 - gone) + (slope + top) * gone
-    return Face(hill, -wide / 2 - 14, wide / 2 + 14, 1, high, wall, step=step, foot=0, low=low, dip=dip, seed=seed, close=None, **options)
+    return Face(hill, -across / 2 - 14, across / 2 + 14, 1, high, wall, step=step, foot=0, low=low, dip=dip, seed=seed, close=None, **options)
 
 
 def standing(F, lying, rock, top, how):
@@ -630,9 +675,9 @@ def crags():
     """For land of about 58 degrees, 70 to 120 studs across."""
     made = []
     for k, (wide, tall, o) in enumerate([
-        (118, 84, dict(dip=.10)), (96, 96, dict(dip=-.16, lean=.2)), (128, 66, dict(dip=.20)), (84, 74, dict(dip=-.06, ledges=(17, 5.5))),
-        (106, 72, dict(dip=-.12, ledges=(20, 6.5), lean=.28)), (78, 92, dict(dip=.07, lean=.17))]):
-        F = crag(58, wide, tall, 300 + k, **o)
+        (118, 84, dict(dip=.10)), (96, 96, dict(dip=-.16, lean=.2)), (128, 66, dict(dip=.20)), (84, 74, dict(dip=-.06)),
+        (106, 72, dict(dip=-.12, lean=.28)), (78, 92, dict(dip=.07, lean=.17))]):
+        F = crag(58, wide, tall, 300 + k, wide=46, thick=24, joint=15, ledge=1.6, **o)
         F.paint(.5)
         made.append([standing(F, lying, n, m, how) for (n, m), lying, how in zip(((4200, 700), (1200, 240), (400, 150)), F.laid(), LEVELS)])
     return made
@@ -642,10 +687,10 @@ def outcrops():
     """Ribs of the beds that break out of a hillside of about 33 degrees."""
     made = []
     for k, (wide, tall, o) in enumerate([
-        (46, 15, dict(dip=.10)), (34, 21, dict(dip=-.14, lean=.10)), (58, 12, dict(dip=.05, ledges=(5, 1.8))), (28, 14, dict(dip=.22, lean=.05)), (40, 18, dict(dip=-.05, ledges=(7, 2.5)))]):
-        F = crag(33, wide, tall, 400 + k, big=.35, step=.36, top=10, crumb=60, out=1.2, above=1.75, roof=tall * .8, broken=.30, large=(9, 6, 5), small=(4.2, 2.8, 2), **{"ledges": (9, 2.2), "lean": .16, **o})
+        (46, 15, dict(dip=.10)), (34, 21, dict(dip=-.14, lean=.10)), (58, 12, dict(dip=.05)), (28, 14, dict(dip=.22, lean=.05)), (40, 18, dict(dip=-.05))]):
+        F = crag(33, wide, tall, 400 + k, wide=17, thick=8, joint=6.5, bold=.36, grain=.45, step=.36, top=10, crumb=60, out=1.2, above=1.75, roof=tall * .8, teeth=.22, **{"lean": .16, **o})
         F.paint(.5)
-        made.append([standing(F, lying, n, m, how) for (n, m), lying, how in zip(((1150, 230), (360, 110), (120, 60)), [laid_over(F, thick, -.4) for thick in (1.7, 2.1, 2.8)], LEVELS)])
+        made.append([standing(F, lying, n, m, how) for (n, m), lying, how in zip(((1130, 250), (310, 160), (108, 72)), [laid_over(F, *q) for q in ((1.7, -.4, .8), (2.1, -.45, 1.7), (2.8, -.5, 2.6))], LEVELS)])
     return made
 
 
@@ -748,7 +793,7 @@ def boulders():
         tone = shade[:, None] * (1 - lichen[:, None] * np.array([.05, .04, .17]))
         for out, cap in ((bare, False), (capped, True)):
             levels = []
-            for count, top in ((460, 170), (150, 60), (44, 20)):
+            for count, top, lift in ((460, 170, .03), (150, 60, .16), (40, 24, .36)):  # coarse rock would come through its snow
                 parts = []
                 total = sum(c for _, _, c in near)
                 for v, f, c in near:
@@ -759,7 +804,9 @@ def boulders():
                     t = t * (.90 + .22 * g.hashed(side[:, 0], side[:, 1], side[:, 2], seed=k))[:, None]
                     parts.append(light(pack.piece(a, b, m, t * BRIGHT, ROCK, "Rock", role="Face")))
                 if cap:
-                    parts.append(light(blanket(full, top, 900 + k)))
+                    snow = blanket(full, top, 900 + k)
+                    snow["v"] = snow["v"] + [0, lift, 0]
+                    parts.append(light(snow))
                 levels.append(pack.merge(parts))
             out.append(levels)
     return bare, capped
@@ -907,16 +954,17 @@ def drifts():
 
 
 # Where water.py lets water run down a face: along the road, how far to each side the rock stays wet.
-WET = [(3500, 10), (3864, 9), (8092, 9), (8236, 10)]
+WET = [(3500, 10), (3864, 9), (8092, 6), (8236, 6)]
 
 # Faces that are fitted to one place each: from, to, side, in how many pieces, shape.
 CORNICE = [
-    (3292, 3600, 1, 3, dict(high=140, wall=crest(52, 16, 81, noses=((3470, 40, 5),)), seed=11, dip=-.15)),
-    (3632, 4056, -1, 4, dict(high=150, wall=crest(48, 15, 71, noses=((3772, 36, 6), (3950, 46, 5))), seed=1, dip=.17)),
+    (3292, 3600, 1, 3, dict(high=140, wall=crest(52, 16, 81, noses=((3470, 40, 5),)), seed=11, dip=-.15, out=7.5)),
+    (3632, 4056, -1, 4, dict(high=150, wall=crest(48, 15, 71, noses=((3772, 36, 6), (3950, 46, 5))), seed=1, dip=.17, out=7.5)),
 ]
+CLOSE = dict(wide=46, thick=28, joint=12.5, bold=1.1)  # riders pass within a few studs, and see little more than the foot
 BENDS = [
-    (7604, 7944, 1, 3, dict(high=140, follow=True, wall=benches(27, 21, 6), seed=34, dip=-.12)),
-    (7988, 8404, -1, 4, dict(high=130, follow=True, wall=benches(29, 23, 6), seed=35, dip=.15)),
+    (7604, 7944, 1, 3, dict(high=140, follow=True, wall=close_by(27), seed=34, dip=-.12, **CLOSE)),
+    (7988, 8404, -1, 4, dict(high=130, follow=True, wall=close_by(29), seed=45, dip=.15, **CLOSE)),
 ]
 
 
@@ -929,26 +977,32 @@ def cornice():
     return fitted("Cornice", CORNICE)
 
 
-HUGE = dict(step=1.2, large=(32, 14, 17), small=(13, 6, 7), big=1.6, deep=130)  # how walls are broken that nobody comes near
+HUGE = dict(step=1.2, wide=84, thick=46, joint=28, bold=1.8, grain=2.2, deep=130)  # how walls are broken that nobody comes near
+TALL = dict(wide=74, thick=42, joint=24, bold=1.6, grain=1.8)
+
+QUARRY = [
+    (4316, 4496, 1, 2, dict(high=128, follow=True, wall=close_by(21), seed=31, dip=.12)),
+    (4496, 5072, 1, 6, dict(high=140, low=-13, follow=True, wall=close_by(23), seed=32, dip=.05, step=.9, wide=70, thick=32, joint=22, bold=1.4, grain=1.6)),
+]
+ACROSS = [(3296, 3596, -1, 3, dict(high=176, low=-92, follow=True, wall=close_by(25, 4), seed=33, dip=.10, close=96.0, **HUGE))]
+VALLEY = [(7596, 7964, -1, 4, dict(high=196, low=-52, follow=True, wall=close_by(28, 4), seed=36, dip=-.09, close=88.0, **HUGE))]
+# So far from the road the land goes on. Its brow is a cut edge, and rock has to stand before it and so much above.
+RIM, ABOVE = 206, 60
+RAVINE = [
+    (5772, 6100, 1, 3, dict(high=196, low=-56, follow=True, wall=close_by(27, 4), seed=35, dip=.06, close=60.0, far=RIM, above=ABOVE, jag=28, fall=20, ragged=20, step=.9, deep=190, **TALL)),
+    (6180, 6364, 1, 1, dict(high=236, low=14, follow=True, wall=close_by(26, 4), seed=38, dip=.06, close=100.0, far=RIM, above=ABOVE, jag=28, fall=16, ragged=20, step=.9, deep=240, **TALL)),
+]
+CROWN = [(3576, 3880, -1, 3, dict(high=318, low=112, follow=True, wall=close_by(27, 4), seed=39, dip=.17, close=30.0, far=RIM, above=57, behind=4, jag=46, fall=50, ragged=16, step=1.0, deep=225, ledge=.5, **TALL))]
 
 
 def quarry():
     """The mountain above the gallery, and the old slate quarry behind the dirt track."""
-    return fitted("Quarry", [
-        (4316, 4496, 1, 2, dict(high=128, follow=True, wall=benches(21, 24, 7), seed=31, dip=.12)),
-        (4496, 5072, 1, 6, dict(high=140, low=-13, follow=True, wall=benches(23, 27, 9, 3, 80), seed=32, dip=.05, step=.9, large=(24, 12, 11), small=(11, 5, 3.2))),
-    ], snowy=.7, counts=((3600, 700), (1000, 200), (400, 70)))
+    return fitted("Quarry", QUARRY, snowy=.7, counts=((3600, 700), (1000, 200), (400, 70)))
 
 
 def across():
     """The wall on the far side of the ravine at the first bend."""
-    return fitted("Across", [
-        (3296, 3596, -1, 3, dict(high=176, low=-92, follow=True, wall=benches(25, 30, 9, 4), seed=33, dip=.10, close=96.0, **HUGE)),
-    ], counts=((2400, 480), (800, 170), (360, 60)), reach=(260, 520, 1300))
-
-
-# So far from the road the land goes on. Its brow is a cut edge, and rock has to stand before it and so much above.
-RIM, ABOVE = 206, 60
+    return fitted("Across", ACROSS, counts=((2400, 480), (800, 170), (360, 60)), reach=(260, 520, 1300))
 
 
 def thawed(F, dry=0.0):
@@ -958,17 +1012,13 @@ def thawed(F, dry=0.0):
 
 def ravine():
     """The wall that leads along the gorge to the fall. It makes the skyline there."""
-    return fitted("Ravine", [
-        (5820, 6076, 1, 3, dict(high=196, low=-56, follow=True, wall=benches(27, 26, 8, 4), seed=35, dip=.06, close=60.0, far=RIM, above=ABOVE, ragged=20, step=.9, deep=190, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
-    ], snowy=.6, counts=((3800, 500), (1200, 200), (460, 70)), reach=(260, 520, 1300), least=(.8, 1, 1.6), bare=thawed, slope=2.4)
+    return fitted("Ravine", RAVINE, snowy=.6, counts=((3800, 500), (1200, 200), (460, 70)), reach=(260, 520, 1300), least=(.8, 1, 1.6), bare=thawed, slope=2.4)
 
 
 def crown():
     """The top of the mountain above the cornice, where the land alone would be a row of spikes against the sky. Its foot
     stands behind the head of the cornice."""
-    return fitted("Crown", [
-        (3576, 3880, -1, 3, dict(high=304, low=112, follow=True, wall=benches(27, 26, 19, 4, 90), seed=39, dip=.17, close=30.0, far=RIM, above=52, behind=4, jag=30, ragged=16, step=1.0, deep=225, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
-    ], snowy=.7, counts=((3400, 600), (1100, 240), (440, 90)), reach=(260, 520, 1300), least=(.8, 1, 1.6), slope=2)
+    return fitted("Crown", CROWN, snowy=.7, counts=((3400, 600), (1100, 240), (440, 90)), reach=(260, 520, 1300), least=(.8, 1, 1.6), slope=2)
 
 
 class Line:
@@ -1000,7 +1050,7 @@ def flank_of(one):
     a, b = (land.point(float(s), side * (land.half(float(s)) + out))[[0, 2]] for s, out in (a, b))
     line = Line(a, b, land.point(float(mid))[1])
     way = line.flatR(0.0) @ (land.point(float(mid) + 40) - land.point(float(mid)))
-    return line, Face(line, 0, line.long, 1 if way > 0 else -1, high=high, low=-40, follow=True, wall=benches(25, 28, 8, 4), seed=37 + mid, dip=.14, close=2.0, **{**HUGE, "step": 1.0})
+    return line, Face(line, 0, line.long, 1 if way > 0 else -1, high=high, low=-40, follow=True, wall=close_by(25, 4), seed=37 + mid, dip=.14, close=2.0, **{**HUGE, "step": 1.0})
 
 
 def flank():
@@ -1020,9 +1070,7 @@ def flank():
 
 def valley():
     """The wall across the ravine that closes the view above the last bends."""
-    return fitted("Valley", [
-        (7596, 7964, -1, 4, dict(high=196, low=-52, follow=True, wall=benches(28, 31, 9, 4), seed=36, dip=-.09, close=88.0, **HUGE)),
-    ], what="Grass", snowy=.2, counts=((3000, 600), (900, 190), (380, 70)), reach=(260, 560, 1300))
+    return fitted("Valley", VALLEY, what="Grass", snowy=.2, counts=((3000, 600), (900, 190), (380, 70)), reach=(260, 560, 1300))
 
 
 def bends():

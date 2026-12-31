@@ -2,7 +2,6 @@
 apart still belong to one mountain. Shared by rock.py and water.py. Units are studs.
 """
 import numpy as np
-from scipy.ndimage import distance_transform_edt, gaussian_filter
 
 
 def hashed(*ks, seed=0):
@@ -72,110 +71,126 @@ def shares(x, low, high, wide, *ids, seed=0, loose=.5):
     return i, low + a / n * long, low + b / n * long
 
 
-def number(*ids):
-    """One number for every set of ids that occurs, from 0."""
-    key = np.zeros(len(ids[0]), np.int64)
-    for k in ids:
-        k = k - k.min()
-        key = key * (int(k.max()) + 1) + k
-    return np.unique(key, return_inverse=True)[1]
+class Beds:
+    """The pile of beds at every height B among them. It is uneven: massive bands, and between them thin bundles that
+    weather back. So a wall is a few tall faces, each ending in a lip with a ledge, and over the ledge a low dark step
+    under the foot of the next face.
+
+    k: number of the band. low, lip, high: where it begins, where its massive part ends, and where the next one begins."""
+
+    def __init__(self, B, thick, seed, thin=1.0):
+        none = np.zeros(B.shape, np.int64)
+        self.B, self.seed, self.thick = B, seed, thick
+        self.k, self.low, self.high = lengths(B, thick, none, seed=seed, loose=.95)
+        self.lip = self.high - self.bundle(self.k, self.high - self.low, thin)
+
+    def bundle(self, k, tall, thin):
+        much = hashed(k, seed=self.seed + 11)
+        return np.where(much > .3, np.minimum(tall * (.10 + .22 * much), .30 * self.thick), 0) * thin
+
+    def on(self, k, S, wide):
+        """How far the ledge over band k has formed at each place: it runs on for a good way, then dies out."""
+        a = noise(S / (2.1 * wide), k * 3.7, self.seed + 12) + .5 * hashed(k, seed=self.seed + 13) - .22
+        return smooth(a, -.22, .16)
 
 
-def between(a, step):
-    """Every second row of a grid, filled in again along each of its axes."""
-    for axis, n in enumerate(step):
-        t = np.arange(n) / 2
-        i = np.minimum(t.astype(int), a.shape[axis] - 1)
-        j = np.minimum(i + 1, a.shape[axis] - 1)
-        w = (t - i).astype(np.float32).reshape([-1 if k == axis else 1 for k in range(3)])
-        a = np.take(a, i, axis) * (1 - w) + np.take(a, j, axis) * w
-    return a
+def facets(x, y, seed):
+    """Planes that meet at blunt edges, about 1 across: how far each spot lies back from the foremost."""
+    i, j, out = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64), np.full(x.shape, -9.0)
+    for a in (-1, 0, 1):
+        for b in (-1, 0, 1):
+            p, q = i + a, j + b
+            at = lambda n: hashed(p, q, seed=seed + n)
+            u, v = x - p - at(1), y - q - at(2)
+            out = np.maximum(out, .55 * at(5) + (at(3) - .5) * 1.1 * u + (at(4) - .5) * .9 * v - .16 * (u * u + v * v))
+    return out
 
 
-def buttresses(x, B, seed, wide=46.0):
-    """How far a face steps back between its buttresses: each has a long side and a short one, and some a gully beside it."""
-    t = x + .14 * B + 7 * noise(B / 42, x / 95, seed)
-    k, lo, hi = lengths(t, wide, np.zeros(t.shape, np.int64), seed=seed + 1, loose=.9)
-    much, at = 3 + 5 * hashed(k, seed=seed + 2), .22 + .2 * hashed(k, seed=seed + 3)
-    u = (t - lo) / (hi - lo)
-    out = much * np.where(u < at, 1 - u / at, (u - at) / (1 - at))
-    return out + 5.5 * (hashed(k, seed=seed + 4) > .45) * np.exp(-((t - lo) / 2.6) ** 2) - 3
+def relief(S, y, B, seed, batter=.7, wide=52.0, thick=30.0, joint=17.0, bold=1.0, grain=1.0, thin=1.0, ledge=1.0):
+    """How far a cliff stands back from the smooth line it keeps, at places S along it and y up, B among the beds.
 
+    It is built from the large to the small, and each size keeps to the one before: buttresses with gullies between them
+    that go through the whole wall; bands across them, whose ledges run on and die out; tall plates between the cracks of
+    one band, most of them flush with their neighbours; and pieces broken out only at lips and cracks.
 
-class Solid:
-    """Rock with the shape it breaks into. Beds and two sets of joints cut the mountain into blocks, large ones into
-    small ones; a shape is given, and what is left of the mountain is every block that lies in it, less those that came
-    off at its corners. So all its faces are joints and all its ledges beds, whichever side it is seen from.
+    batter: how far the smooth line leans back for each stud up. wide, thick, joint: buttresses, bands and plates across,
+    in studs. bold: how much everything stands out. grain: size of the smallest things. Also returns how light each spot
+    is (0 to 1), plate by plate, and how near a crack it is."""
+    G, none = grain, np.zeros(S.shape, np.int64)
+    away = 5 * noise(y / 58, S / 130, seed) + 1.6 * noise(y / 17, S / 40, seed + 1)
+    t = S + .10 * y + away * min(wide / 40, 1)
 
-    s, h, d: the lines of a grid of cubes `step` apart, along the face, up, and into the hill.
-    D: how deep the shape lies at every (s, h). bed: height among the beds, at every (s, h).
-    large, small: blocks as (along, deep, high). turn: how far the two sets of joints are turned from the face and from
-    square to it, in degrees. loose: how readily corners come off. worn: how round its edges are."""
+    # Buttresses: a broad front turned a little to one side, two narrow sides, and a gully on either hand.
+    k, lo, hi = lengths(t, wide, none, seed=seed + 2, loose=.8)
+    h = lambda i, n: hashed(i, seed=seed + n)
+    u, w = t - lo, hi - lo
+    sides = [np.minimum(wide * (.05 + .11 * h(k, n) ** 1.5), .32 * w) for n in (3, 4)]
+    gully = lambda i: bold * (2.5 + 9 * h(i, 5) ** 1.6)
+    front = bold * (6 * (h(k, 6) - .5) + (h(k, 7) - .5) * .30 * (u - w / 2))
+    out = front + gully(k) * np.clip(1 - u / sides[0], 0, 1) + gully(k + 1) * np.clip(1 - (w - u) / sides[1], 0, 1)
+    for i, d in ((k, u), (k + 1, w - u)):  # some gullies end in a chimney
+        out = out + bold * 5 * (h(i, 8) > .5) * np.exp(-(d / (1.1 + .9 * h(i, 9))) ** 4)
+    side = np.maximum(1 - u / sides[0], 1 - (w - u) / sides[1]) > 0
 
-    def __init__(self, s, h, d, D, bed, seed, large=(19, 9, 10), small=(8, 4, 4.2), turn=(20, 11), loose=1.0, worn=1.0, reach=13.0, dive=.06, relief=1.0):
-        self.s, self.h, self.d, self.step = s, h, d, step = s, h, d, d[1] - d[0]
-        shape = (len(s), len(h), len(d))
-        coarse = d[None, None, ::2] > D[::2, ::2, None]
-        far = distance_transform_edt(coarse) - distance_transform_edt(~coarse)
-        far = between(gaussian_filter(far.astype(np.float32), .9) * 2 * step, shape)
-        i, j, k = np.nonzero(np.abs(far) < reach)
-        x, y, z = s[i], h[j], d[k]
-        rough = .24 * noise(x / 3.3 + z / 2.4, y / 2.8 - z / 3.6, seed + 20) + .45 * noise(x / 9 - z / 11, y / 8 + z / 9, seed + 21)
-        B = bed[i, j] + dive * z + 1.6 * noise(x / 37, z / 31 + 7, seed + 22) + .7 * rough
-        a, b = np.radians(turn[0]), np.radians(turn[1])
-        A = x * np.sin(a) + z * np.cos(a) + 5 * noise(x / 52, (y - z) / 45, seed + 23) + rough
-        C = x * np.cos(b) - z * np.sin(b) + .12 * y + 4 * noise(z / 38 + 3, y / 41, seed + 24) + .8 * rough
-        none = np.zeros(len(x), np.int64)
-        kA, lo, hi = lengths(B, large[2], none, seed=seed, loose=.8)
-        thick = .7 + 1.6 * hashed(kA, seed=seed + 16) ** 2  # some beds are massive, some come off in slabs
-        kB, bl, bh = shares(B, lo, hi, small[2] * thick, kA, seed=seed + 2)
-        C = C + 1.1 * (hashed(kA, kB, seed=seed + 3) - .5) * relief
-        pair = kA // 2  # a joint often goes through more than one bed
-        jA, lo, hi = lengths(C, large[0] * (.7 + .7 * hashed(pair, seed=seed + 4)), pair, seed=seed + 5)
-        jB, cl, ch = shares(C, lo, hi, small[0] * np.sqrt(thick) * (.75 + .6 * hashed(kA, kB, seed=seed + 6)), jA, kA, kB, seed=seed + 7)
-        own = lambda n: hashed(jA, jB, kA, kB, seed=seed + n) - .5
-        A = A + (1.0 * own(8) + .20 * own(9) * (C - (cl + ch) / 2) + .24 * own(10) * (B - (bl + bh) / 2)) * relief
-        iA, lo, hi = lengths(A, large[1], jA, kA, seed=seed + 11)
-        iB, al, ah = shares(A, lo, hi, small[1], iA, jA, jB, kA, kB, seed=seed + 12)
+    # Bands. Between two lips the rock stands nearly upright, and what it lacks to the smooth line is the ledge.
+    bed = Beds(B, thick, seed=61, thin=thin)
+    over = B > bed.lip
+    first = np.where(over, bed.k, bed.k - 1)  # the lip below, and the one above
+    below, tall_ = lengths(bed.low - 1e-6, thick, none, seed=61, loose=.95)[1:]
+    foot = np.where(over, bed.lip, tall_ - bed.bundle(bed.k - 1, tall_ - below, thin))
+    above, high_ = lengths(bed.high + 1e-6, thick, none, seed=61, loose=.95)[1:]
+    head = np.where(over, high_ - bed.bundle(bed.k + 1, high_ - above, thin), bed.lip)
+    tall = np.maximum(head - foot, 1)
+    v = (B - foot) / tall
+    e0, e1 = bed.on(first, S, wide), bed.on(first + 1, S, wide)
+    j0, j1 = (e * bold * ledge * thick / 30 * (1.2 + 5 * hashed(i, seed=73) ** 1.4) for e, i in ((e0, first), (e1, first + 1)))
+    lean = np.clip(np.minimum(batter - .10, 11.0 * bold * ledge / tall), 0, None) * tall
+    out = out + (j0 + lean * e0) * .55 * (1 - v) - (j1 + lean * e1) * .45 * v
+    back = bold * (.5 + 2.0 * hashed(bed.k, seed=74)) * smooth(noise(S / (1.3 * wide), bed.k * 2.9, seed + 10), -.45, .1)
+    out = out + np.where(over, back, 0)
 
-        block = number(iA, jA, kA)
-        depth = np.bincount(block, far[i, j, k]) / np.bincount(block)
-        chance = hashed(iA, jA, kA, seed=seed + 13) - .5
-        there = depth[block] + .45 * min(large) * chance > 0
-        solid = far > 0
-        solid[i, j, k] = there
-        # Blocks at a corner have less rock round them: those come off first.
-        piece = number(iA, iB, jA, jB, kA, kB)
-        open_ = gaussian_filter(solid.astype(np.float32), .7 * min(small) / step)
-        held = np.bincount(piece, open_[i, j, k]) / np.bincount(piece)
-        there &= held[piece] > .34 + .20 * loose * hashed(iA, iB, jA, jB, kA, kB, seed=seed + 14) ** 2
-        solid[i, j, k] = there
-        edge = np.minimum(np.minimum(B - bl, bh - B), np.minimum(np.minimum(C - cl, ch - C), np.minimum(A - al, ah - A)))
-        part = solid.astype(np.float32)
-        part[i, j, k] = np.clip(.5 + np.where(there, edge + .12, -edge) / step, 0, 1)
-        self.kind = np.full(shape, .5, np.float32)
-        self.kind[i, j, k] = hashed(iA, iB, jA, jB, kA, kB, seed=seed + 15)
-        f = gaussian_filter(part, .75) - .5
-        # Edges are worn, in some places much and in others hardly.
-        wide = gaussian_filter(part, 1.5 / step)
-        i, j, k = np.nonzero((wide > .02) & (wide < .7))
-        x, y, z = s[i], h[j], d[k]
-        f[i, j, k] = np.minimum(f[i, j, k], wide[i, j, k] - (.23 + .17 * noise(x / 13 + z / 17, y / 11 - z / 19, seed + 25) + .07 * noise(x / 3 + z / 4, y / 3 - z / 4, seed + 26)) * worn)
-        self.f = f
+    # The thin beds of a bundle, each cut into slabs that hardly differ.
+    i, bl, bh = shares(B, bed.lip, np.maximum(bed.high, bed.lip + .1), 1.9 * G, bed.k, seed=75)
+    m, _, _ = lengths(t, 11 * G, bed.k, i, seed=seed + 12)
+    slab = G * (1.0 * (hashed(bed.k, i, seed=76) - .4) + .5 * (hashed(bed.k, i, m, seed=seed + 13) - .5))
+    out = out + np.where(over, slab, 0)
 
-    def meet(self, near=None, back=None):
-        """Cuts it off in front of `near` and fills it up behind `back`, depths at every (s, h)."""
-        if near is not None:
-            self.f = np.minimum(self.f, np.clip((self.d - near[..., None]) / self.step * .5, -.5, .5).astype(np.float32))
-        if back is not None:
-            self.f = np.maximum(self.f, np.clip((self.d - back[..., None]) / self.step * .5, -.5, .5).astype(np.float32))
+    # Plates. Their cracks often go through two bands, and are far apart in one place and close in another.
+    pair = (bed.k + (hashed(bed.k, seed=77) > .6)) // 2
+    slant = t + (hashed(pair, seed=seed + 14) - .5) * .30 * (B - bed.low)
+    p, pl, ph = lengths(slant, joint * (.6 + .9 * hashed(pair, seed=seed + 15)), pair, seed=seed + 16, loose=.92)
+    own = lambda n: hashed(p, pair, seed=seed + n)
+    x = slant - (pl + ph) / 2
+    lot = own(17)
+    plate = np.where(lot < .26, .9 + 7 * lot, np.where(lot > .80, -.9 - 5 * (lot - .80), .7 * (own(18) - .5)))
+    turned = (own(19) - .5) * .26 * x + (own(20) - .5) * .10 * (B - bed.low - thick / 2)
+    # In some the upper part has come away along a parting, and left a niche under the lip.
+    at = bed.low + (bed.lip - bed.low) * (.35 + .5 * own(21))
+    gone = (own(22) > .70) & (B > at + .25 * x * (own(23) - .5)) & ~over
+    near = np.minimum(slant - pl, ph - slant)
+    line = np.where(slant - pl < ph - slant, p, p + 1)
+    crack = hashed(line, pair, seed=seed + 24)
+    calm = np.where(side, .35, 1.0)
+    out = out + np.where(over, .3, 1) * calm * bold * (plate + turned + gone * (1.0 + 2.2 * own(25)))
+    out = out + bold * (crack > .28) * (.5 + 1.8 * (crack - .28)) * np.exp(-(near / (.5 * G ** .5 + .25)) ** 2)
 
-    def front(self):
-        """How deep its surface lies, seen from the front, at every (s, h)."""
-        on = self.f > 0
-        k = np.argmax(on, 2)
-        none = ~on.any(2)
-        i, j = np.indices(k.shape)
-        a, b = self.f[i, j, np.maximum(k - 1, 0)], self.f[i, j, k]
-        t = np.where(k > 0, b / np.maximum(b - a, 1e-6), 0)
-        return np.where(none, self.d[-1], self.d[k] - np.clip(t, 0, 1) * self.step)
+    # A massive band has its own courses: long seams that open and close again, and hardly a step at any of them.
+    c, cl, ch = shares(B, bed.low, bed.lip, 8.5 * G, bed.k, seed=80, loose=.9)
+    run = smooth(noise(S / (15 * G) + 5.3 * c, bed.k * 3.1 + 1.7 * c, seed + 38), -.3, .15)
+    seam = 1.4 * run * (hashed(c, bed.k, seed=81) > .2) * G ** .5
+    out = out + np.where(over, 0, seam * (.8 * np.exp(-((B - cl) / (.42 * G ** .5)) ** 2) + .9 * (hashed(c, bed.k, seed=82) - .5) * smooth(ch - B, 0, .4 * G)))
+
+    # Corners broken off along lips and cracks, and nowhere else: each is one slanting cut.
+    q, ql, qh = lengths(t, 7.5 * G, bed.k, seed=seed + 26, loose=.9)
+    own = lambda n: hashed(q, bed.k, seed=seed + n)
+    cut = G * 4.2 * (own(27) - .45) - (bed.lip - B) * (.45 + .7 * own(28)) - np.abs(t - (ql + qh) / 2) * (.25 + .5 * own(29)) + (t - ql) * .3 * (own(30) - .5)
+    out = out + np.where(over, 0, np.clip(cut, 0, 3 * G))
+    r, rl, rh = lengths(B, 9 * G, p, seed=seed + 31, loose=.9)
+    own = lambda n: hashed(r, line, seed=seed + n)
+    cut = G * 3.4 * (own(32) - .5) - near * (.5 + .7 * own(33)) - np.abs(B - (rl + rh) / 2) * (.2 + .3 * own(34))
+    out = out + np.where(over, 0, np.clip(cut, 0, 2.5 * G))
+
+    # And the faces themselves are never quite even.
+    out = out + .75 * G ** .5 * bold * facets(t / (8.5 * G ** .5), y / (10.5 * G ** .5), seed + 35) + .65 * facets(t / 3.6 + .2 * y, y / 4.4, seed + 39) + .10 * noise(S / 2.3, y / 2.1, seed + 36)
+    light = .5 + .30 * (hashed(p, pair, seed=seed + 37) - .5) + .35 * (hashed(bed.k, over * 1, seed=78) - .5) + .5 * np.where(over, hashed(bed.k, i, seed=79) - .5, 0)
+    return out, light, near
