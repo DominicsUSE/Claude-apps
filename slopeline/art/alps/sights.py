@@ -1667,6 +1667,10 @@ def KettleViaduct():
         for x in (-1.75, 1.75):
             if lod < 2:
                 b.add(box((.3, .55, ARCH), (x, .7, 0)), "Metal", tone=rgb("77706A"))
+        if lod == 0:  # the rack the engine climbs by
+            for x in (-.2, .2):
+                b.add(box((.12, .5, ARCH), (x, .74, 0)), "Metal", tone=rgb("625C56"))
+            b.add(box((.3, .3, ARCH), (0, .7, 0)), "Metal", tone=rgb("3E3A37"))
         if lod < 2:
             b.add(box((.6, 15.5, .6), (-6.1, 6.4, H)), "Metal", tone=rgb("5E655F"))
             b.add(beam((-6.1, 13.2, H), (.9, 13.6, H), .28), "Metal", tone=rgb("5E655F"))
@@ -1713,11 +1717,35 @@ def KettleViaductFoot():
     return storey(-141.0, -255.0, (10.4, 8.9), (60, 60), (5,), (4.6, 7.8))
 
 
+def knoll(b, lod, snowy):
+    """The hill the line comes out of: beds of rock with turf or snow on their ledges, flat against the portal."""
+    around, rows = [(54, 26), (26, 13), (13, 6)][lod]
+    P = np.zeros((rows + 1, around + 1, 3))
+    a = np.linspace(0, 2 * np.pi, around + 1)
+    rim = 1 + .55 * (noise(np.c_[np.cos(a), np.sin(a), 0 * a], .55, 31) - .5)
+    for i, t in enumerate(np.linspace(0, 1, rows + 1) ** .8):
+        x, z = 54 * t * rim * np.cos(a), -14 - 46 * t * rim * np.sin(a)
+        y = 24 - 38 * t ** 1.6 - 34 * max(t - .8, 0) / .2 + 9 * (noise(np.c_[x, 0 * a, z], 17, 32) - .5)
+        bed = (y + 40 + .12 * x) / 6.5
+        step = np.floor(bed) + smooth((bed % 1 - .5) / .34)
+        y += (step - bed) * 6.5 * .85
+        out = 1 + .1 * (noise(np.c_[x, y * 2, z], 5, 33) - .5)
+        P[i] = np.c_[x * out, y + 1.2 * (noise(np.c_[x, y, z], 4, 35) - .5), np.minimum(z * out, -4.7 + .5 * np.maximum(np.abs(x) - 17, 0))]
+    v, f = toward(grid(P), [0, 1, 0])
+    c = v[f]
+    n = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
+    ledge = n[:, 1] / (np.linalg.norm(n, axis=1) + 1e-9) > (.62 if snowy else .74)
+    grain = noise(v, 4, 34)[:, None]
+    b.add((v, f[ledge]), "Snow" if snowy else "Grass", tone=(rgb("E3E8EE") * (.94 + .08 * grain) if snowy else rgb("59683B") * (.74 + .46 * grain)), angle=60)
+    b.add((v, f[~ledge]), "Rock", tone=rgb("77756F") * (.55 + .8 * grain) * (.86 + .22 * noise(v * [.2, 1, .2], 2.4, 36))[:, None], angle=20)
+
+
 @model
 def KettleViaductMouth():
-    """Where the line leaves the hill. The train comes out toward +Z."""
-    def make(lod):
+    """Where the line leaves the hill. The train comes out toward +Z. In the meadow, and up in the snow."""
+    def make(lod, snowy):
         b = Bag()
+        knoll(b, lod, snowy)
         r, spring = 5.7, 7.0
         inside = lambda x, y: ~((np.abs(x) < r + .4) & (y < spring) & (y > -.4)) & (np.hypot(x, y - spring) > r + 1.3)
         if lod < 2:
@@ -1742,7 +1770,7 @@ def KettleViaductMouth():
         b.add(box((2 * r + .2, 33, 4), (0, -17, -2.1)), "Rock", tone=rgb("7C766A"))
         b.add(box((35.4, 1.3, 6.4), (0, 20.1, -2.4), bevel=.2 if lod == 0 else 0), "Rock", tone=rgb("A8A08D"))
         return b.level([10, 0, 0][lod], .5, 12)
-    return [[make(k) for k in range(3)]], (240, 560, 1500)
+    return [[make(k, snowy) for k in range(3)] for snowy in (False, True)], (240, 560, 1500)
 
 
 # ---------------------------------------------------------------- the cable car

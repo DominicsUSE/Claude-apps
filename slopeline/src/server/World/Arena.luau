@@ -115,8 +115,9 @@ local function boards(course: any, parent: Instance)
 	local long = (to - from) / count
 	for _, side in { -1, 1 } do
 		local model
+		-- A hand's breadth in front of the plain boards the road itself puts there.
 		local function edge(s: number): Vector3
-			return Track.point(main, s, side * (Track.halfAt(main, s) + 0.3), 0).Position
+			return Track.point(main, s, side * (Track.halfAt(main, s) - 0.35), 0).Position
 		end
 		for k = 1, count do
 			if k % 10 == 1 then

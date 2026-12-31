@@ -86,10 +86,9 @@ end
 local BAY = 56
 local function railway(ctx: any)
 	local course, ground = ctx.course, ctx.ground
-	local a, b = Track.point(course.main, 5540, -118, 0).Position, Track.point(course.main, 6440, -150, 0).Position
-	-- It climbs beside the road, so its arches look over the parapet for the whole gorge.
-	b -= V(0, 26, 0)
-	a = V(a.X, b.Y + V(b.X - a.X, 0, b.Z - a.Z).Magnitude * 0.065, a.Z)
+	local a, b = Track.point(course.main, 5540, -118, 0).Position, Track.point(course.main, 6440, -215, 0).Position
+	-- A rack railway, as steep as the road, a little below it: any lower and the kerb of the bridge hides it.
+	a, b = a - V(0, 14, 0), b - V(0, 10, 0)
 	local way = (b - a).Unit
 	local first, last = 0, math.floor((b - a).Magnitude / BAY)
 	-- Carry on either way until the hillside takes the line in, or the road is too near.
@@ -110,16 +109,21 @@ local function railway(ctx: any)
 		local cf = CFrame.lookAt(p, p + way)
 		-- The piers stand upright under the sloping line.
 		local foot = p.Y - ground(p.X, p.Z)
-		local up = CFrame.lookAt(V(0, 0, 0), V(way.X, 0, way.Z)) + cf * V(0, -29, 0) + V(0, 29.4, 0)
+		local up = CFrame.lookAt(V(0, 0, 0), V(way.X, 0, way.Z)) + cf * V(0, -29, 0) + V(0, 29.7, 0)
 		local deep = math.min(foot, 134) - 29
 		if deep > 0 then
 			local pier = Kit.model_of(model, "KettleViaductPier", up, 1, 0, k % 2 + 1)
 			part(pier, V(12.4 + deep / 26, deep + 8, 10.4 + deep / 30), up * CFrame.new(0, -29 - (deep + 8) / 2, 0), STONE, M.Rock)
 		end
-		if foot > 134 then
-			local low = foot - 134
-			local pier = Kit.model_of(model, "KettleViaductFoot", up, 1, 0)
-			part(pier, V(21 + low / 60, low + 8, 18 + low / 60), up * CFrame.new(0, -142 - low / 2, 0), STONE, M.Rock)
+		-- Two more storeys under those in the middle of the gorge, the lowest a size larger.
+		for storey, most in { 246, 380 } do
+			local top = if storey == 1 then 134 else 246
+			local low = math.min(foot, most) - top
+			if low > 0 then
+				local wide = if storey == 1 then 1 else 1.18
+				local pier = Kit.model_of(model, "KettleViaductFoot", up * CFrame.new(0, 141 * wide - top - 7, 0), wide, 0)
+				part(pier, V(21 + low / 60, low + 16, 18 + low / 60) * V(wide, 1, wide), up * CFrame.new(0, -top - low / 2, 0), STONE, M.Rock)
+			end
 		end
 		ctx.claim(V(p.X, ground(p.X, p.Z), p.Z), 14)
 		if k < last then
@@ -134,7 +138,11 @@ local function railway(ctx: any)
 	for _, e in { { first, 1 }, { last, -1 } } do -- where the line goes into the hill
 		local p = a + way * (e[1] * BAY)
 		local cf = CFrame.lookAt(p, p - V(way.X, 0, way.Z) * e[2])
-		local m = Kit.model_of(model, "KettleViaductMouth", cf, 1, 0)
+		local snowy = ctx.snowAt(p.Y) > 0.4
+		local m = Kit.model_of(model, "KettleViaductMouth", cf, 1, 0, if snowy then 2 else 1)
+		part(m, V(60, 50, 34), cf * CFrame.new(0, -6, -24), if snowy then Kit.Snow else STONE, if snowy then M.Snow else M.Rock)
+		local back = cf * V(0, 0, -24)
+		ctx.claim(V(back.X, ground(back.X, back.Z), back.Z), 40)
 		for _, x in { -1, 1 } do
 			part(m, V(11, 54, 5), cf * CFrame.new(x * 11.4, -7, -2.6), STONE, M.Rock)
 		end
