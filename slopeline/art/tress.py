@@ -325,7 +325,7 @@ class Style:
         deep = np.exp(-np.maximum(near, 0) / .010)
         e = np.r_[f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]
         deep = deep * .6 + .4 * np.bincount(e[:, 0], deep[e[:, 1]], len(v)) / np.maximum(np.bincount(e[:, 0], minlength=len(v)), 1)
-        tone = (tone ** 1.35 * (1 - .30 * deep))[ids[:, 0]] * 1.06
+        tone = (tone ** 1.25 * (1 - .24 * deep))[ids[:, 0]] * 1.15  # as light on the whole as before
         shade = tone * sky[ids[:, 0]]
         return v[ids[:, 0]], inv.reshape(-1, 3), n[ids[:, 0]], (shade ** 4 + .50 ** 4) ** .25, uv  # never so dark that it reads as a hole
 
