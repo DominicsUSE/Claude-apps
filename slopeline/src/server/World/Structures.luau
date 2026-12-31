@@ -338,9 +338,10 @@ local function buildZones(course: any, look: Look, parent: Instance)
 					for _, side in { -1, 1 } do
 						part(model, V(0.7, 12, 0.7), Track.point(course.main, s, side * (half + 1.6), 12), rgb(140, 104, 72), M.Wood)
 					end
+					Kit.wire(model, a, b, 2.4, 6, 0.14, Kit.Ink)
 					for f = 1, 9 do
-						local p = a:Lerp(b, f / 10) - V(0, 2.4 * math.sin(math.pi * f / 10), 0)
-						part(model, V(2.4, 2.2, 0.1), between(p, p + (b - a), Vector3.yAxis) * CFrame.Angles(0, math.pi / 2, 0), ({ Kit.Hi, look.accent, Kit.Chalk })[f % 3 + 1], M.Fabric, { shadow = false })
+						local p = a:Lerp(b, f / 10) - V(0, 9.6 * f / 10 * (1 - f / 10) + 1.1, 0)
+						part(model, V(2.4, 2.2, 0.1), CFrame.lookAt(p, p + (b - a)) * CFrame.Angles(0, math.pi / 2, 0), ({ Kit.Hi, look.accent, Kit.Chalk })[f % 3 + 1], M.Fabric, { shadow = false })
 					end
 				end
 				s += 40

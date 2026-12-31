@@ -284,7 +284,13 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 			h, loose = slope(x, z, s + math.clamp(between, -2.5, 2.5), d, side, rise, road, i, across)
 		end
 		if strip > 0 then
-			local plain = rolling(x, z, d, style.base + style.lean * (lean + (force - lean) * hold) * side, road, i)
+			local tilt = style.lean * (lean + (force - lean) * hold) * side
+			local plain = rolling(x, z, d, style.base + tilt, road, i)
+			if style.sea and (i == 1 or i == course.n) and math.abs(on) > math.max(math.abs(lat), 6) then
+				-- Past either end of the road the high side and the low side run into each other.
+				local other = rolling(x, z, d, style.base - tilt, road, i)
+				plain += (other - plain) * 0.5 * (1 - Track.smooth(math.abs(lat / on)))
+			end
 			h = if strip == 1 then plain else h + (plain - h) * strip
 		end
 		local under: number? = nil

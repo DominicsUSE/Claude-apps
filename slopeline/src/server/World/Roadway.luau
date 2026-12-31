@@ -910,7 +910,7 @@ local function buildSigns(course: any, look: Look, parent: Instance)
 				sign(model, cf, 11, 4.6, `{if z.kind == "tunnel" then "Tunnel" else "Gallery"} {math.floor((z.s1 - z.s0) / 10) * 10} m`, rgb(34, 82, 148), Kit.Chalk, 12)
 			end
 		elseif z.kind == "vista" then
-			local cf = spot(z.s0 + 40, -1, 7, 6)
+			local cf = spot(z.s0 + 90, -1, 7, 6) -- some begin at a gate, which would hide it
 			if cf then
 				sign(model, cf, 9, 3.4, "Viewpoint", rgb(110, 74, 44), Kit.Chalk, 10)
 			end

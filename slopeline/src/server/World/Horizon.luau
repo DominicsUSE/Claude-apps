@@ -126,7 +126,9 @@ local function backdrop(course: any, look: Look, parent: Instance, rng: Random)
 			local side = if k % 2 == 0 then 1 else -1
 			local w, h = rng:NextNumber(110, 200), rng:NextNumber(500, 900)
 			local at = V(p.X + side * rng:NextNumber(560, 980), p.Y - 330 + h / 2, p.Z + rng:NextNumber(-80, 80))
-			part(model, V(w, h, w), CFrame.new(at), rgb(34, 34, 54):Lerp(rgb(52, 40, 72), rng:NextNumber()), M.SmoothPlastic, { shadow = false })
+			-- Seen from the coast, the city stands across the water: every tower goes down to the sea.
+			local top, foot = at.Y + h / 2, math.min(at.Y - h / 2, 60)
+			part(model, V(w, top - foot, w), CFrame.new(at.X, (top + foot) / 2, at.Z), rgb(34, 34, 54):Lerp(rgb(52, 40, 72), rng:NextNumber()), M.SmoothPlastic, { shadow = false })
 			for r = 1, 5 do
 				part(model, V(w + 2, 3, w + 2), CFrame.new(at + V(0, h * (0.5 - r * 0.09), 0)), ({ rgb(255, 196, 120), rgb(120, 200, 255), rgb(255, 120, 190) })[rng:NextInteger(1, 3)], M.Neon, { shadow = false, alpha = 0.25 })
 			end
