@@ -141,6 +141,9 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 	for _, way in { { 0, 18 }, { 74, 15 }, { -45, 11 }, { -90, 9 } } do
 		strip(ground, O * CFrame.Angles(0, math.rad(180 + way[1]), 0) * CFrame.new(0, 0, -81), 0.05, way[2], 24, SETTS, M.Cobblestone)
 	end
+	for k, r in { 12, 11.2, 4.2, 3.6 } do -- a ring of paler stone laid where everybody arrives
+		round(ground, 0, 46, 0.04 + k * 0.02, r, if k % 2 == 1 then KERB else SETTS, if k % 2 == 1 then M.Slate else M.Cobblestone)
+	end
 	round(ground, 0, -24, 0.08, 49, KERB, M.Slate)
 	round(ground, 0, -24, 0.12, 48, ASPHALT, M.Asphalt)
 	for k = 0, 27 do -- the edge the snow has crept back over
@@ -153,8 +156,8 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 	end
 	for k, p in { { -33, 47, 6 }, { 42, 30, 5 }, { 20, 58, 5.5 }, { -11, 72, 4.5 }, { 57, -27, 6 } } do -- and what the shovels left
 		for j = 0, 2 do
-			local r = p[3] * (1 - j * 0.24)
-			round(ground, p[1] + math.sin(k + j * 2.3) * j * r * 0.6, p[2] + math.cos(k + j * 2.3) * j * r * 0.6, 0.1 + k * 0.012 + j * 0.02, r, TRODDEN, M.Snow)
+			local r = p[3] * (1 - j * 0.28)
+			round(ground, p[1] + math.sin(k + j * 2.3) * j * r * 0.95, p[2] + math.cos(k + j * 2.3) * j * r * 0.95, 0.1 + k * 0.012 + j * 0.02, r, TRODDEN, M.Snow)
 		end
 	end
 	-- The line from the spawn to the gates

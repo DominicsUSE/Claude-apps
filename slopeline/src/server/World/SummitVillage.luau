@@ -177,7 +177,10 @@ return function(site: Site)
 	-- The church closes the street: its tower stands in line with it, and tells the time.
 	local head = on(site.long + 6, 0)
 	part(up, V(46, 3, 40), head * CFrame.new(0, -1.1, 0), SETTS, M.Cobblestone, { shadow = false })
-	house(up, CFrame.new(head.Position) * O.Rotation * CFrame.new(15.4, 0.75, 14), "Church", 1, "grey")
+	local yard = CFrame.new(head.Position) * O.Rotation * CFrame.new(15.4, 0.75, 14)
+	part(up, V(48, 26, 50), yard * CFrame.new(-1, -14, 7), hex("8E8A82"), M.Cobblestone) -- its yard is walled up where the hill falls away
+	part(up, V(47, 0.8, 49), yard * CFrame.new(-1, -1, 7), Kit.Snow, M.Snow, { shadow = false })
+	house(up, yard, "Church", 1, "grey")
 	for k = 0, 2, 2 do
 		for _, side in { -1, 1 } do
 			lamp(up, on(80 + k * 33 + (if side > 0 then 34 else 0), side * 10.8) * CFrame.new(0, 0.3, 0) * CFrame.Angles(0, -side * math.pi / 2, 0))
@@ -227,24 +230,22 @@ return function(site: Site)
 		for z = -16, 16, 16 do
 			claim((cf * CFrame.new(0, 0, z)).Position, 20)
 		end
-		-- One mast on the shoulder, one on the edge; the last place is far down over the valley, too far to be seen.
+		-- One mast on the shoulder; from there it is a single span, to a place too far down the valley to be seen.
 		local spots = { (cf * CFrame.new(0, 23, -21)).Position }
-		for _, m in { { 108, 44 }, { 214, 50 } } do
-			local p = (cf * CFrame.new(0, 0, -m[1])).Position
-			local h = ground(p.X, p.Z)
-			local top = CFrame.new(p.X, h + m[2], p.Z) * cf.Rotation
-			local mast = Kit.model_of(lift, "KettlePylon", top, 1, 0, 1)
-			part(mast, V(3, m[2] + 9, 3), top * CFrame.new(0, -3 - (m[2] + 9) / 2, 0), STEEL, M.Metal)
-			part(mast, V(19.6, 0.8, 3.4), top * CFrame.new(0, -1.9, 0), STEEL, M.Metal)
-			for _, x in { -1, 1 } do
-				for _, z in { -1, 1 } do
-					local at = top * CFrame.new(x * (2.3 + m[2] * 0.052), 0, z * (2.3 + m[2] * 0.052))
-					part(lift, V(4, 12, 4), CFrame.new(at.X, (ground(at.X, at.Z)) - 4, at.Z) * cf.Rotation, hex("8E8B84"), M.Concrete)
-				end
+		local tall = 42
+		local foot = (cf * CFrame.new(0, 0, -84)).Position
+		local top = CFrame.new(foot.X, ground(foot.X, foot.Z) + tall, foot.Z) * cf.Rotation
+		local mast = Kit.model_of(lift, "KettlePylon", top, 1, 0, 1)
+		part(mast, V(3, tall + 9, 3), top * CFrame.new(0, -3 - (tall + 9) / 2, 0), STEEL, M.Metal)
+		part(mast, V(19.6, 0.8, 3.4), top * CFrame.new(0, -1.9, 0), STEEL, M.Metal)
+		for _, x in { -1, 1 } do
+			for _, z in { -1, 1 } do
+				local at = top * CFrame.new(x * (2.3 + tall * 0.052), 0, z * (2.3 + tall * 0.052))
+				part(lift, V(4, 12, 4), CFrame.new(at.X, (ground(at.X, at.Z)) - 4, at.Z) * cf.Rotation, hex("8E8B84"), M.Concrete)
 			end
-			claim(V(p.X, h, p.Z), 12)
-			table.insert(spots, top.Position)
 		end
+		claim(foot, 12)
+		table.insert(spots, top.Position)
 		table.insert(spots, (cf * CFrame.new(0, -620, -1500)).Position)
 		local line = Instance.new("Model")
 		line.Name = "Line"
@@ -260,7 +261,7 @@ return function(site: Site)
 				local sag = 11 * math.min(((q - p).Magnitude / 440) ^ 2, 3)
 				line:SetAttribute("Sag" .. k, sag)
 				for _, side in { -1, 1 } do
-					Kit.wire(line, p + out * side, q + out * side, sag, if k == #spots - 1 then 10 else 4, 0.4, IRON)
+					Kit.wire(line, p + out * side, q + out * side, sag, if k == #spots - 1 then 14 else 3, 0.4, IRON)
 				end
 				for t = 0, 1, 0.1 do -- no tree as high as a cabin
 					local under = p:Lerp(q, t)
@@ -294,10 +295,16 @@ return function(site: Site)
 	end
 
 	local rocks = Kit.model(site.folder, "Rocks")
-	local function rock(kind: string, cf: CFrame, size: number, variant: number, box: { Vector3 }, slab: { Vector3 })
+	-- Blocks that stand in for a rock, each with snow on it: size, middle, turn.
+	local BOULDER = { { V(6, 4, 5.4), V(0, 1.4, 0), 0 } }
+	local CRAG = { { V(40, 56, 20), V(-8, -8, 4), 0.12 }, { V(34, 40, 22), V(19, -12, 1), -0.22 }, { V(24, 26, 20), V(-27, -16, -1), 0.3 } }
+	local function rock(kind: string, cf: CFrame, size: number, variant: number, blocks: { any })
 		local m = Kit.model_of(rocks, kind, cf, size, WINTER, variant)
-		part(m, box[1] * size, cf * CFrame.new(box[2] * size), ROCK, M.Rock, { name = "Face" })
-		part(m, slab[1] * size, cf * CFrame.new(slab[2] * size), Kit.Snow, M.Snow, { name = "Ledge", shadow = false })
+		for _, b in blocks do
+			local at = cf * CFrame.new(b[2] * size) * CFrame.Angles(0, b[3], 0)
+			part(m, b[1] * size, at, ROCK, M.Rock, { name = "Face" })
+			part(m, V(b[1].X * 0.86, b[1].Y * 0.05 + 0.6, b[1].Z * 0.86) * size, at * CFrame.new(0, b[1].Y / 2 * size, 0), Kit.Snow, M.Snow, { name = "Ledge", shadow = false })
+		end
 	end
 	-- Crags break up the steep land behind: found on each bearing where it climbs hardest.
 	for k, deg in { -79, -64, -50, -37, 33, 46, 58, 71, -88, -57, -30, 40, 64 } do
@@ -314,7 +321,7 @@ return function(site: Site)
 		local at = laid(deg, r)
 		local size = if k > 8 then 0.8 else 0.72 + (k * 7 % 5) * 0.07
 		if best > 7 and free(at, 20 * size) then
-			rock("Crag" .. string.sub("ABCDEF", k % 6 + 1, k % 6 + 1), round(deg, r, rng:NextNumber(-12, 12)).Rotation * CFrame.Angles(math.rad(rng:NextNumber(4, 9)), 0, 0) + at, size, 1, { V(74, 62, 24), V(0, -4, 2) }, { V(60, 3, 26), V(0, 28, 10) })
+			rock("Crag" .. string.sub("ABCDEF", k % 6 + 1, k % 6 + 1), round(deg, r, rng:NextNumber(-12, 12)).Rotation * CFrame.Angles(math.rad(rng:NextNumber(4, 9)), 0, 0) + at, size, 1, CRAG)
 			for _, x in { -20, 20 } do
 				claim(at + round(deg, r).RightVector * x * size, 17 * size)
 			end
@@ -322,7 +329,7 @@ return function(site: Site)
 	end
 	local function boulder(at: Vector3, size: number)
 		local cf = CFrame.new(at - V(0, 0.3 * size, 0)) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)
-		rock("BoulderSnow", cf, size, rng:NextInteger(1, 8), { V(6, 4, 5.4), V(0, 1.4, 0) }, { V(5, 0.7, 4.6), V(0, 3.5, 0) })
+		rock("BoulderSnow", cf, size, rng:NextInteger(1, 8), BOULDER)
 		claim(at, 3 * size)
 	end
 	for _ = 1, 60 do -- what has come down from them lies at their feet
@@ -344,19 +351,20 @@ return function(site: Site)
 		claim(at, StandIns.TREES[plain][variant][3] * scale * 0.8)
 	end
 	-- A few old ones among the houses.
-	tree("SpruceLoaded", 4, round(-7.5, 126).Position, 1)
-	tree("SpruceLoaded", 2, round(56.5, 116).Position, 0.6)
-	tree("StonePineLoaded", 2, round(-83, 112).Position, 0.7)
-	tree("SpruceLoaded", 2, round(-60, 128).Position, 0.72)
-	tree("SpruceLoaded", 2, round(31.5, 130).Position, 0.66)
-	tree("LarchDusted", 2, round(-31, 134).Position, 0.7)
+	tree("SpruceLoaded", 4, laid(-7.5, 126), 1)
+	tree("SpruceLoaded", 2, laid(56.5, 116), 0.6)
+	tree("SpruceLoaded", 2, laid(-82, 113), 0.55)
+	tree("SpruceLoaded", 2, laid(-60, 128), 0.72)
+	tree("SpruceLoaded", 2, laid(31.5, 130), 0.66)
+	tree("LarchDusted", 2, laid(-31, 134), 0.7)
 	-- The wood that keeps the snow off the village: whole stands high up, single trees below them.
 	for d = 186, 322, 17 do
 		for deg = -104, 104, math.deg(34 / d) do
 			local at = laid(deg + rng:NextNumber(-3, 3), d + rng:NextNumber(-7, 7))
 			local fall = V(ground(at.X + 12, at.Z) - ground(at.X - 12, at.Z), 0, ground(at.X, at.Z + 12) - ground(at.X, at.Z - 12)) / 24
 			local steep = fall.Magnitude
-			if steep > 1.75 or not free(at, 17) or Noise.fbm(at.X / 90, at.Z / 90, 44.4, 2) < -0.12 then
+			-- Nobody sees what grows down the far side of the ridge.
+			if steep > 1.75 or at.Y < O.Y - 12 or not free(at, 17) or Noise.fbm(at.X / 90, at.Z / 90, 44.4, 2) < -0.12 then
 				continue
 			end
 			local band = 1
@@ -392,13 +400,13 @@ return function(site: Site)
 	for _ = 1, 420 do
 		local d = rng:NextNumber(122, 250)
 		local at = laid(rng:NextNumber(-106, 106), d)
-		if normal(at).Y < 0.6 or not free(at, 6) then
+		if normal(at).Y < 0.5 or at.Y < O.Y - 25 or not free(at, 6) then
 			continue
 		end
 		local r = rng:NextNumber()
 		if r < 0.3 then
 			tree("MountainPineLoaded", rng:NextInteger(1, 3), at - V(0, 0.4, 0), rng:NextNumber(0.9, 1.3))
-		elseif r < 0.7 then
+		elseif r < 0.86 or d < 160 then
 			tree("SpruceLoaded", ({ 2, 3, 3, 4, 5 })[rng:NextInteger(1, 5)], at, rng:NextNumber(0.6, 0.9))
 		else
 			tree("StonePineLoaded", rng:NextInteger(1, 2), at, rng:NextNumber(0.65, 1))
