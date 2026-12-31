@@ -75,6 +75,10 @@ car runs the whole way and a railway crosses the gorge.
 | `server/Highlands` | Lays that country as terrain up to 1,000 studs from the road |
 | `client/UI/Chart` | The drawn map on the course page |
 
+The summit village stands on a shoulder of the same country, drawn once more round it, so the pass itself
+must not be in its view. Its cable car, viaduct and quarry are therefore loaded only for those riding there
+(`CourseWorld.visit`), and the ground of a finished run streams out (`StreamOutBehavior` in `build.luau`).
+
 The models are made by the scripts in `art/alps/`, and the country by those in `tools/realm/`. The
 country is fitted to the ground of the road: **after changing the shape of the Alpine road or its land,
 make it again** as `tools/realm/README.md` says, and run `tests/highland.luau`.

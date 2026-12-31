@@ -30,9 +30,10 @@ errors("course build")
 local function sights(who)
 	local n, all = 0, 0
 	for _, m in Mock.service("Workspace").World.Alpine:GetDescendants() do
-		if m:IsA("Model") and m.ModelStreamingMode.Name:find("Persistent") then
+		local mode = if m:IsA("Model") and m.ModelStreamingMode then m.ModelStreamingMode.Name else ""
+		if mode:find("Persistent") then
 			all += 1
-			if m.ModelStreamingMode.Name == "Persistent" or table.find(m:GetPersistentPlayers(), who.player) then n += 1 end
+			if mode == "Persistent" or table.find(m:GetPersistentPlayers(), who.player) then n += 1 end
 		end
 	end
 	return n, all
