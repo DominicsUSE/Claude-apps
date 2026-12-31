@@ -125,15 +125,37 @@ local function sunk(h: number, up: number, d: number): number
 	return h - 11 + up * math.clamp((d - 1010) / 150, 0, 1)
 end
 
+-- What is drawn under the server's ground round the road, by squares of 512 studs: x, z, size, cells across, heights.
+local under: { [number]: { any } } = {}
+
 -- What stands near the road stands on the ground the server laid there.
 local laid: any = setmetatable({
 	height = function(x: number, z: number): number
 		return Realm.lie(x, z, ground)
 	end,
-	drawn = function(x: number, z: number): number -- the same, and further off the land as this draws it
+	-- The same, and further off the land as this draws it. Then how deep under that ground this one lies: whoever is
+	-- too far off for the server's sees what stands there over the drop.
+	drawn = function(x: number, z: number): (number, number)
 		local d = remote(x, z)
 		d = if d < 1350 then apart(x, z) else d
-		return if d < 400 then Realm.lie(x, z, ground) elseif d < 1000 then Realm.height(x, z) else sunk(Realm.height(x, z), Crags.up(x, z), d)
+		if d > 1000 then
+			return sunk(Realm.height(x, z), Crags.up(x, z), d), 0
+		end
+		local h = if d < 400 then Realm.lie(x, z, ground) else Realm.height(x, z)
+		local q = under[(x - X0) // 512 * 64 + (z - Z0) // 512]
+		if not q then
+			return h, 0
+		end
+		local n, sheet = q[4], q[5]
+		local a, b = (x - q[1]) / q[3] * n, (z - q[2]) / q[3] * n
+		local i, j = math.min(a // 1, n - 1), math.min(b // 1, n - 1)
+		a -= i
+		b -= j
+		local function at(k: number, l: number): number
+			return buffer.readf32(sheet, ((j + l + 1) * (n + 3) + i + k + 1) * 4)
+		end
+		local low = at(0, 0) * (1 - math.max(a, b)) + at(1, 1) * math.min(a, b) + (if a > b then at(1, 0) else at(0, 1)) * math.abs(a - b)
+		return h, math.max(h - low, 0)
 	end,
 }, { __index = Realm })
 
@@ -383,6 +405,13 @@ local function tile(set: Set, s: any, ox: number, oz: number, size: number, n: n
 	local w = n + 3
 	local function h(i: number, j: number): number
 		return buffer.readf32(sheet, ((j + 1) * w + i + 1) * 4)
+	end
+	if even then
+		for a = ox, ox + size - 1, 512 do
+			for b = oz, oz + size - 1, 512 do
+				under[(a - X0) // 512 * 64 + (b - Z0) // 512] = { ox, oz, size, n, sheet }
+			end
+		end
 	end
 	local ids, hems = {}, {}
 	local function corner(i: number, j: number): number
@@ -852,7 +881,7 @@ end
 -- from where alone it is seen, if from one place, and `shown` whether a spot is, given the lie of the land. Further off
 -- than `strips` the inside of a wood comes by the strip.
 local PLOT = 128
-local function grow(x0: number, z0: number, wide: number, wider: number, strips: number, far: (number, number) -> number, lie: (number, number) -> number, eye: Vector3?, shown: ((number, number, number) -> boolean)?): any
+local function grow(x0: number, z0: number, wide: number, wider: number, strips: number, far: (number, number) -> number, lie: (number, number) -> (number, number?), eye: Vector3?, shown: ((number, number, number) -> boolean)?): any
 	local rng = Random.new(x0 * 7 + z0)
 	local s: any = { p = {}, n = {}, t = {}, f = {} }
 	local d = 0
@@ -913,9 +942,17 @@ local function grow(x0: number, z0: number, wide: number, wider: number, strips:
 			kind = ({ 0, 1, 0, 1, 3, 0, 1, 2 })[second * 8 // 1 + 1]
 		end
 		local tall = if kind >= BROAD then 27 + size * 14 else (40 + size * 34) * (0.55 + 0.45 * full) * (if kind == 4 then 0.7 else 1)
+		local y, drop = lie(x, z)
+		if drop then -- set deeper into the wood where it would hang over a drop, and not there at all over a large one
+			local down = math.min(drop, tall * 0.2)
+			if drop - down > 22 then
+				return true
+			end
+			y -= down
+		end
 		local yaw = if eye then math.atan2(eye.X - x, eye.Z - z) + (turn - 3.14) * 0.15 else turn
 		-- Further off the land is drawn in larger pieces, so there its roots go deeper
-		tree(s, V(x, lie(x, z) - (if d < 1000 then 2 else 5), z), kind, white, tall, yaw, if eye then 1 elseif d < 800 then 3 else 2, d < 650, eye == nil)
+		tree(s, V(x, y - (if d < 1000 then 2 else 5), z), kind, white, tall, yaw, if eye then 1 elseif d < 800 then 3 else 2, d < 650, eye == nil)
 		Country.trees += 1
 		return true
 	end
@@ -1255,7 +1292,7 @@ local function build()
 	ground = Land.forCourse(course, Land.Styles.Alpine)
 	pass.rise = function(ox, oz, size, step)
 		-- The road, as far as it matters here, and a few points of it, enough to tell how far off it is.
-		local close, some = {}, {}
+		local close, some, memo = {}, {}, {}
 		for k, p in lanes do
 			if math.abs(p.X - ox - size / 2) < size / 2 + 1200 and math.abs(p.Z - oz - size / 2) < size / 2 + 1200 then
 				table.insert(close, p)
@@ -1278,7 +1315,7 @@ local function build()
 				local lake = Realm.lake(x, z)
 				return if lake and h < lake + 0.5 then lake - 0.7 else sunk(h, up, d)
 			end
-			return Realm.far(x, z, math.max(step, 32), if d > 400 then some else close, ground)
+			return Realm.far(x, z, math.max(step, 32), if d > 400 then some else close, ground, memo)
 		end
 	end
 	local function away(x: number, z: number, half: number): number
@@ -1381,6 +1418,7 @@ local function build()
 	if sheet then
 		woods(if dense then 1 else 0.5)
 	end
+	table.clear(under)
 	life()
 	stage("done")
 	folder:SetAttribute("Trees", Country.trees)

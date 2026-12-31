@@ -2,6 +2,7 @@
 -- looked at:   lune run tests/look <outdir> <course> <preset 1-5> <rain 0-1> <seconds> [seconds...]
 -- HUB="x,y,z,tx,ty,tz" looks from one spot of the summit at another, measured from the middle of the
 -- plaza; several, with "/" between them, are drawn each time. HUB=menu looks through the menu's own camera.
+-- FULL=1 paints every map in its full size, for close views.
 -- BARE=1 shows the game where Roblox does not allow meshes made in it.
 local fs = require("@lune/fs")
 local process = require("@lune/process")
@@ -35,7 +36,9 @@ local W, L = Mock.service("Workspace"), Mock.service("Lighting")
 local RS = Mock.service("ReplicatedStorage")
 G.waitFor("built", function() return RS:GetAttribute("Ready_" .. id) end, 200)
 local a = G.join("Ada", 101)
-for _, p in a.mod("Gfx").Presets do p.texture //= 2 end -- half-size maps draw the same and take a quarter of the time
+if not process.env.FULL then
+	for _, p in a.mod("Gfx").Presets do p.texture //= 2 end -- half-size maps draw much the same and take a quarter of the time
+end
 G.waitFor("menu", function() return G.button(a, "PLAY") end, 30)
 local State, Mood, Ride = a.mod("State"), a.mod("Mood"), a.mod("Ride")
 local Weather = a.C.require(G.shared.Weather)
@@ -109,7 +112,7 @@ local function dump(name, from)
 		if m:IsA("Model") then Mock.solveJoints(m) end
 	end
 	for _, p in W:GetDescendants() do
-		if p:IsA("BasePart") and p.Transparency < 1 and (p.CFrame.Position - eye).Magnitude - p.Size.Magnitude / 2 < (if p.Size.Magnitude <= 250 then 1500 elseif hub then 3e4 else 3600) and p.CFrame.Position.Y < 9000 then
+		if p:IsA("BasePart") and p.Transparency < 1 and (p.CFrame.Position - eye).Magnitude - p.Size.Magnitude / 2 < (if p.Size.Magnitude <= 250 then 1500 else 3e4) and p.CFrame.Position.Y < 9000 then
 			local e = { c = { p.CFrame:GetComponents() }, s = { p.Size.X, p.Size.Y, p.Size.Z }, dark = not p.CastShadow, h = p.Color:ToHex(), m = p.Material.Name, a = p.Transparency }
 			if raw[p].props._mesh then
 				local d = Mock.posed(p)

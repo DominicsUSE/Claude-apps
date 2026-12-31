@@ -14,10 +14,10 @@ require("@lune/task").spawn(function()
 	local Land = S.require(shared.Land)
 	local ground = Land.forCourse(course, Land.Styles.Alpine)
 	for _, step in { 32, 64, 128 } do
-		local memo = {}
+		local memo, heights = {}, {}
 		local function corner(i, j)
 			local k = i * 65536 + j
-			memo[k] = memo[k] or Realm.far(Realm.low.X + i * step, Realm.low.Z + j * step, step, lanes, ground)
+			memo[k] = memo[k] or Realm.far(Realm.low.X + i * step, Realm.low.Z + j * step, step, lanes, ground, heights)
 			return memo[k]
 		end
 		local function sheet(p) -- the height of the squares, each cut in two as Country cuts them
