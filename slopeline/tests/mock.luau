@@ -10,7 +10,7 @@ local process = require("@lune/process")
 
 local ROOT = process.cwd:gsub("/$", "")
 local API = serde.decode("json", fs.readFile(ROOT .. "/tests/api.json"))
-local Mock = { clock = 1000, errors = {}, warnings = {}, created = 0, viewport = roblox.Vector2.new(1280, 720), sounds = {} }
+local Mock = { unpacking = 0, clock = 1000, errors = {}, warnings = {}, created = 0, viewport = roblox.Vector2.new(1280, 720), sounds = {} }
 local typeOf = typeof
 local V3, V2, CF = roblox.Vector3, roblox.Vector2, roblox.CFrame
 
@@ -586,7 +586,14 @@ function Methods.Base64Decode(self, b)
 	while n > cut and buffer.readu8(b, n - 1 - cut) == 61 do cut += 1 end
 	return buffer.fromstring(buffer.readstring(out, 0, buffer.len(out) - cut))
 end
-function Methods.DecompressBuffer(self, b, how) assert(type(b) == "buffer" and tostring(how):find("Zstd")) return buffer.fromstring(serde.decompress("zstd", buffer.tostring(b))) end
+-- Lune may do this on another thread and yield until it is done, so a step waits for it.
+function Methods.DecompressBuffer(self, b, how)
+	assert(type(b) == "buffer" and tostring(how):find("Zstd"))
+	Mock.unpacking += 1
+	local out = buffer.fromstring(serde.decompress("zstd", buffer.tostring(b)))
+	Mock.unpacking -= 1
+	return out
+end
 function Methods.SetFaceUVs(self, f, ids) for _, k in ids do assert(raw[self].t[k]) end raw[self].f[f].t = ids end
 function Methods.CreateDataModelContentAsync(self, content)
 	assert(content.__content, "needs Content")
@@ -1012,6 +1019,7 @@ end
 function Mock.fire(serviceName, signal, ...) sig(raw[service(serviceName)], signal):Fire(...) end
 function Mock.signalOf(inst, name) return sig(raw[inst], name) end
 function Mock.step(dt)
+	while Mock.unpacking > 0 do require("@lune/task").wait() end
 	Mock.clock += dt
 	if Mock.epoch then Mock.epoch += dt end
 	pump()

@@ -66,6 +66,8 @@ Mock.run(2, 1 / 30)
 check(ra.scene == "menu" and G.button(a, "PLAY") ~= nil, "back at the menu")
 errors("leave")
 for button, s in { CHARACTER = "Character", SKATEBOARD = "Skateboard", COURSES = "Courses", SHOP = "Shop", Goals = "Goals", Times = "Times", SETTINGS = "Settings" } do
+	-- The race may have left something to claim, which the button counts
+	for n = 1, 4 do if not G.button(a, button) and G.button(a, `{button} ({n})`) then button = `{button} ({n})` end end
 	G.click(a, button)
 	Mock.run(1, 1 / 30)
 	errors(s)

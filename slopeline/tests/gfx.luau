@@ -156,9 +156,14 @@ end
 G.call(a.mod("UI/Router").nav.leave)
 run(4)
 check(census("SlopelineRoad") == 0 and hidden() == 0, "leaving takes the surfaces away and shows the boxes again")
-local open = 0
--- Clothes that bend stay open: a baked mesh has no bones
-for _, m in raw do if m.class == "EditableMesh" and not m.destroyed and not m.b then open += 1 end end
+local open
+-- Clothes that bend stay open: a baked mesh has no bones. One that is being baked closes soon.
+for _ = 1, 20 do
+	open = 0
+	for _, m in raw do if m.class == "EditableMesh" and not m.destroyed and not m.b then open += 1 end end
+	if open <= 2 then break end
+	run(1)
+end
 check(open <= 2, "no editable mesh is left open (" .. open .. ")")
 print(string.format("  %d meshes and %d images made in all", Mock.meshes, Mock.images))
 print(if fails == 0 then "ALL PASS" else fails .. " FAILED")

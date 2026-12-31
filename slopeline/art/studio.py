@@ -75,8 +75,8 @@ def strands(o, uv):
                 cx, cy, gain = cx * 2, cy * 2, gain * .5
             return out
         smooth = lambda a, b, x: (lambda t: t * t * (3 - 2 * t))(np.clip((x - a) / (b - a), 0, 1))
-        h = noise(12, 2, 2) * .6 + noise(40, 2, 2) * .9 + noise(96, 4, 1) * .5
-        dark, light = smooth(.02, -.6, h) * .36, smooth(.15, .7, h) * .03
+        h = noise(12, 2, 2) * .35 + noise(40, 2, 2) * .7 + noise(90, 3, 2) * 1.1
+        dark, light = smooth(.25, -1.1, h) * .34, smooth(.25, 1.1, h) * .1
         deep = (dark > light)[..., None]
         rgba = np.concatenate([np.where(deep, [.09, .055, .035], [1, .93, .84]), np.maximum(dark, light)[..., None]], 2)
         Image.fromarray((rgba * 255).astype(np.uint8)).save(at + "_c.png")

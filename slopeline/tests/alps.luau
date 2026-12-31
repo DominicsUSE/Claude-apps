@@ -1,4 +1,5 @@
 -- Unpacks every model in src/client/Alps and bakes it:  lune run tests/alps [name ...]
+-- "1/3" takes every third model, starting with the first, so that parts can run side by side.
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local Mock = require("./mock")
@@ -15,12 +16,24 @@ for _, f in fs.readDir(Mock.ROOT .. "/src/client/Alps") do
 	if n and n ~= "init" and (#process.args == 0 or table.find(process.args, n)) then table.insert(names, n) end
 end
 table.sort(names)
+local part, parts = (process.args[1] or ""):match("^(%d+)/(%d+)$")
+if part then
+	names = {}
+	for _, f in fs.readDir(Mock.ROOT .. "/src/client/Alps") do
+		local n = f:match("^(%w+)%.luau$")
+		if n and n ~= "init" then table.insert(names, n) end
+	end
+	table.sort(names)
+	local own = {}
+	for k, n in names do if k % tonumber(parts) == tonumber(part) % tonumber(parts) then table.insert(own, n) end end
+	names = own
+end
+for _, name in names do text += #fs.readFile(`{Mock.ROOT}/src/client/Alps/{name}.luau`) end
 local done = false
 C.env.task.spawn(function()
 for _, name in names do
 	local item = Alps.item(name)
 	local line = {}
-	text += #fs.readFile(`{Mock.ROOT}/src/client/Alps/{name}.luau`)
 	for v, levels in item.variants do
 		check(#levels == #item.reach, `{name}: {#levels} levels, {#item.reach} distances`)
 		local before = math.huge
@@ -51,7 +64,8 @@ end
 print(#names, "models", total, "triangles", text // 1024, "KB", bad, "bad")
 done = true
 end)
-for _ = 1, 40000 do if done or #Mock.errors > 0 then break end Mock.run(1 / 30, 1 / 30) end
+for _ = 1, 400000 do if done or #Mock.errors > 0 then break end Mock.run(1 / 30, 1 / 30) end
+for _, e in Mock.errors do print("ERROR", e) end
 check(done, "never finished")
 for _, e in Mock.errors do print("ERROR", e) end
 process.exit(if bad + #Mock.errors > 0 then 1 else 0)

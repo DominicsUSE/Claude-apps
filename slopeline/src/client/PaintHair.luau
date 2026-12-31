@@ -9,16 +9,16 @@ return function(blocks: any, RECIPES: any)
 		-- Clumps, strands and single hairs, each nearly straight down the map
 		local clump = blocks.noise(size, 12, 2, 2, rng, pause)
 		local strand = blocks.noise(size, 40, 2, 2, rng, pause)
-		local fine = blocks.noise(size, 96, 4, 1, rng, pause)
+		local fine = blocks.noise(size, 90, 3, 2, rng, pause)
 		local height = blocks.each(size, pause, function()
 			return 0
 		end)
 		local readf, writef = buffer.readf32, buffer.writef32
 		local color = blocks.each(size, pause, function(at)
-			local h = readf(clump, at) * 0.6 + readf(strand, at) * 0.9 + readf(fine, at) * 0.5
+			local h = readf(clump, at) * 0.35 + readf(strand, at) * 0.7 + readf(fine, at) * 1.1
 			writef(height, at, h)
-			local dark = blocks.smooth(0.02, -0.6, h) * 0.36
-			local light = blocks.smooth(0.15, 0.7, h) * 0.03
+			local dark = blocks.smooth(0.25, -1.1, h) * 0.34
+			local light = blocks.smooth(0.25, 1.1, h) * 0.1
 			if dark > light then
 				return blocks.pack(0.09, 0.055, 0.035, dark)
 			end
