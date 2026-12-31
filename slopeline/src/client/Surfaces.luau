@@ -604,12 +604,12 @@ local function beside(group: Group): { Job }
 						end
 					end
 				end
-				-- What lies behind the wall stops at the mouth of a tunnel, and does not follow it in
+				-- What lies behind the wall stops in front of the mouth of a tunnel, and does not follow it in
 				local mouth0, mouth1 = first and run.before ~= nil and run.before.kind == "K", final and run.after ~= nil and run.after.kind == "K"
 				local function opens(there: string, mouth: boolean): boolean
 					return there ~= "wall" and there ~= "bank" and not mouth
 				end
-				Shapes.backfill(if white_ then snow else earth, at, if mouth0 then a + 3 else a, if mouth1 then b - 3 else b, function(s)
+				Shapes.backfill(if white_ then snow else earth, at, if mouth0 then a + 3 else a, if mouth1 then b - 10 else b, function(s)
 					return 1.5 + tall(s) * 0.13
 				end, tall, land, if white_ then SNOWY else TURF, first and opens(was, mouth0), final and opens(next_, mouth1))
 				if netted then
