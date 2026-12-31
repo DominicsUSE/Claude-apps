@@ -518,9 +518,9 @@ def curls():
         phi, el, _ = polar(l[::3])
         on = el > hairline(phi) + 1
         if on.sum() > 2:
-            pads.append(lock([scalp().at(a, e, h) for a, e, h in np.c_[phi, el, np.maximum(close(phi, el), .004)][on]], .15, .03, taper=(.6, 1, 1, .8, .3), tone=.62, bed=.8, rib=.25))
+            pads.append(lock([scalp().at(a, e, h) for a, e, h in np.c_[phi, el, np.maximum(close(phi, el), .004)][on]], .15, .03, taper=(.6, 1, 1, .8, .3), tone=.86, bed=.8, rib=.25))
     under = Curly(close, pads, fill=.013, knit=.03, size=.018)
-    under.shade = ((0, .1), (.36, .52))
+    under.shade = ((0, .1), (.62, .86))  # any darker and it is a black hole under a light dye
     under = under.mesh(700, 60)[0]
     afar = Curly(vol, [l for h in drawn for l in fused(h)], fill=.013, knit=.008, size=.018).mesh(3000, 1300)[1]
     # The longest ones, beside the cheeks and at the nape, hang free and bounce
