@@ -393,6 +393,14 @@ def cap(turn=0.0):
     if (n * np.tile(out, (4, 1))).sum() < 0:
         f, n = f[:, ::-1], -n
     kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 30, tone=np.full(len(v), .95), n=n)
+    # Its two ends: worn backwards, they stand clear of the head
+    over, under = np.r_[lay, [e + out * .008 - up[-1] * .006]], np.r_[lay - up * thick, [e + out * .007 - up[-1] * (thick - .004)]]
+    ends = []
+    for i, j in ((0, 1), (-1, -2)):
+        v, f = loft([over[:, i], under[:, i]], False)
+        ends.append((v, f if (mk.normals(v, f) * (e[i] - e[j])).sum() > 0 else f[:, ::-1]))
+    v, f = np.concatenate([v for v, _ in ends]), np.concatenate([ends[0][1], ends[1][1] + len(ends[0][0])])
+    kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 4, tone=np.full(len(v), .9))
     lines = []
     for d in (.026, .070, .114, .158, .202, .246):
         ok = np.flatnonzero(long_ > d + .012)
