@@ -1963,7 +1963,14 @@ function Shapes.bake(s: Shape, keep: boolean?, first: boolean?): (MeshPart?, Vec
 	elseif not content then
 		return nil, offset
 	end
-	local made, part = pcall(AssetService.CreateMeshPartAsync, AssetService, content, { CollisionFidelity = Enum.CollisionFidelity.Box, RenderFidelity = Enum.RenderFidelity.Precise })
+	local function make(): MeshPart
+		return AssetService:CreateMeshPartAsync(content, { CollisionFidelity = Enum.CollisionFidelity.Box, RenderFidelity = Enum.RenderFidelity.Precise })
+	end
+	local made, part = pcall(make)
+	if not made then -- once more, before a whole stretch of road is thrown away for one part of it
+		task.wait(1)
+		made, part = pcall(make)
+	end
 	if not made then
 		if mesh then
 			mesh:Destroy()
