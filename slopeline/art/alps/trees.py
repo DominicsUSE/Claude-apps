@@ -295,7 +295,7 @@ def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7, open=Fa
     levels.append([b.done(**leaf, **sway)])
     b = Build()
     cards(b, t, put, planes, .88)
-    for q in thinned(t["boughs"], .06, 1.4, top=0):  # a few that stand out, so its outline stays rough
+    for q in thinned(t["boughs"], .06, 1.4, top=0)[::2]:  # a few that stand out, so its outline stays rough
         fringe(b, Bough(q.root, q.azimuth, q.long * 1.1, q.low, q.high, q.wide, q.light, q.bend), 1, rng, hang=hang)
     stick(b, t, 3, 1, .9, put, upto)
     levels.append([b.done(**leaf)])
