@@ -172,7 +172,7 @@ BEFORE = opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=9)  # a cap worn bac
 # ------------------------------------------------------------------ Messy
 
 # Grown over the neck: cut there in a loose line of its own, for ends that hang free of it are thorns
-SHAG = np.r_[LINE[LINE[:, 0] < 108], [(112, -26), (124, -39), (138, -48), (155, -54), (180, -56)]]
+SHAG = np.r_[LINE[LINE[:, 0] < 108], [(112, -26), (124, -38), (138, -46), (155, -50), (180, -51)]]
 
 
 def messy():
