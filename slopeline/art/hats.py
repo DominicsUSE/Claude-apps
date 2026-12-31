@@ -1164,7 +1164,6 @@ def Aero(faces=(None,)):
     v, f = loft(list(sheet + m * .024), False)
     f = facing(v, f, m.reshape(-1, 3))
     kit.add(v, f, "Head", "third", "Glass", ALL_OF, 50, n=m.reshape(-1, 3), fixed="20262B", alpha=.35)
-    kit.add(*behind(sheet[[0, 2, 3]][:, ::2], .012), "Head", "third", "Glass", ALL_OF, 0, fixed="20262B", alpha=.35)
     q, m = sheet[-1], m[-1]
     down = unit(np.cross(np.gradient(q, axis=0), m))
     v, f, n = swept(q, m, down * np.sign(-down[:, 1:2].sum()), [(-.012, .026), (.004, .023), (-.003, .009), (-.012, .0235)])
