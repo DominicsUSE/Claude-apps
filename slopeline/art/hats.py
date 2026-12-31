@@ -800,7 +800,8 @@ def off_skin(x, face=None):
     near = []
     for t in jaws(face):
         at, n, _, r = t.find_nearest(x.tolist())
-        near.append((r if (x - np.array(at)) @ np.array(n) > 0 else -r, tuple(n)))
+        # Nothing worn goes deep. Further off, the side of the nearest face says nothing about in or out
+        near.append((r if r > .06 or (x - np.array(at)) @ np.array(n) > 0 else -r, tuple(n)))
     d, n = min(near)
     return d, np.array(n)
 
@@ -846,18 +847,20 @@ def seat(line, up, wide, thick, face, ends=(1, 0)):
     line, flip = np.array(line, float), np.array([-1.0, 1, 1])
     k = len(line)
     wide, thick = np.broadcast_to(wide, k), np.broadcast_to(thick, k)
+    done = np.zeros(k)
     for _ in range(5):
         _, s, u = frame(line, up)
         low = np.stack([line + s * wide[:, None] * t - u * thick[:, None] for t in (-.5, 0, .5)])
         between = (low[:, 1:] + low[:, :-1]) / 2
         need = lambda q: np.array([max(.003 - off_skin(x * m, face)[0] for x in q[:, i] for m in (np.ones(3), flip)) for i in range(q.shape[1])])
         a, b = need(low), need(between)
-        push = np.maximum(0, np.max([a, np.r_[b, 0], np.r_[0, b]], 0))
+        push = np.clip(np.max([a, np.r_[b, 0], np.r_[0, b]], 0), 0, .04 - done)  # more would be an ear, not a cheek
         push[:ends[0]] = 0
         push[k - ends[1]:] = 0
         if push.max() < .001:
             break
         line += u * push[:, None]
+        done += push
     return line
 
 
@@ -894,7 +897,7 @@ def _strap(kit, front, behind, face, only):
     join, half = path[k], path[k:]
     if front is not None:
         rear = np.linspace(behind, join, 4)
-        rear[1:3] = off_jaws(rear[1:3], [.058, .036], face)  # over the hair behind the ear
+        rear[1:3] = off_jaws(rear[1:3], [.058, .036] if face else [.012, .012], face)  # over the hair behind the ear, which all eight ears together leave no room for
         rear = seat(rear, unit(rear * [1, 0, 0] + [.02, -.01, .08]), .062, .0065, face, (1, 1))
     bands = []
     for s in (1, -1):
@@ -906,7 +909,7 @@ def _strap(kit, front, behind, face, only):
     out = under(loop)
     v, f = cat(*bands)
     v, f, n = flat(v, f, 50)
-    kit.add(v, f, "Head", "third", "Fabric", ALL_OF, 60, n=n, fixed="2A2C30", **only)
+    kit.add(v, f, "Head", "third", "Fabric", ALL_OF, 60 if front is not None else 0, n=n, fixed="2A2C30", **only)
     v, f = band(loop, out, np.r_[.05, np.full(15, .078), .05], np.r_[.016, np.full(15, .024), .016], [(-1, -.7), (-1, .3), (-.8, 1), (.8, 1), (1, .3), (1, -.7)], (False, False))
     kit.add(v, f, "Head", "third", "Fabric", ALL_OF, 40, fixed="2A2C30", **only)
     # Sliders, and the buckle: two halves with the clips showing between them
@@ -1096,7 +1099,7 @@ def FullFace(faces=(None,)):
         vs.append(_boxy(np.array([q - x * .036, q + x * .036]) + n0 * .044, n0, .016, .012))
     v, f = cat(*vs)
     v, f, m = flat(v, f, 40)
-    kit.add(v, f, "Head", "second", "SmoothPlastic", ALL_OF, 40, n=m)
+    kit.add(v, f, "Head", "second", "SmoothPlastic", ALL_OF, 20, n=m)
     # From afar
     small, gate = husk.hem(edge, 20, -1.3), husk.across(*port(0, 2, 5))
     v, f, n = husk.skin([small, gate], .36)
@@ -1135,7 +1138,7 @@ def Aero(faces=(None,)):
     # Foam from the shell to the head, whatever is between them there
     deep = np.maximum(S(hem) - .012, .05)[:, None]
     low = 1 - .7 * np.clip(hem[:, 2:] / .3, 0, 1)  # under the tail it stays within the lip
-    rings = [hem + e * .014 - n * .028, hem + e * .032 * low - n * .055, clear(hem + e * .026 * low - n * (deep * .5 + .03), .022), clear(hem - e * .02 - n * deep, .008, .016), clear(hem - e * .20 - n * (deep + .02), .004, .010)]  # the last lies deep, so that no shell shows past it on a slim head
+    rings = [hem + e * .014 - n * .028, hem + e * .032 * low - n * .055, clear(hem + e * .026 * low - n * (deep * .5 + .03), .022), clear(hem - e * .02 - n * deep, .008, .016), clear(hem - e * np.where(hem[:, 1:2] < 5.6, .12, .20) - n * (deep + .02), .004, .010)]  # the last lies deep, so that no shell shows past it on a slim head
     rings[1:] = [backed_off(q, n, np.where(hem[:, 1] < 5.6, .010, .003), .066) for q in rings[1:]]
     for i in (4, 3, 2, 1):  # where an ear pushes it back it stays inside the shell, and does not fold over itself
         out = ((rings[i] - hem) * n).sum(1)
