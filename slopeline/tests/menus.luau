@@ -114,17 +114,20 @@ local function sweep(name, open, few)
 		end
 		if off(b) or STATUS[title(b)] then shut += 1 continue end
 		if b.Parent:FindFirstChild("Move" .. b.Parent.Name) and b.Name:sub(1, 4) ~= "Move" then continue end -- under a cover in the layout editor
-		local function try()
+		local label = title(b)
+		local function try(again: boolean?)
 			local rest = picture()
 			Mock.run(0.6, STEP)
 			local now = picture()
 			local drift = moved(rest, now)
 			b = buttons()[k]
+			if again then -- a page may have more or fewer buttons with something else picked
+				for _, other in buttons() do if title(other) == label then b = other break end end
+			end
 			press(b)
 			Mock.run(0.6, STEP)
 			return next(moved(now, picture(), drift)) ~= nil
 		end
-		local label = title(b)
 		tried += 1
 		local did = try()
 		if not did then
@@ -136,7 +139,7 @@ local function sweep(name, open, few)
 				if n and n.Parent == buttons()[k].Parent then
 					press(n)
 					Mock.run(0.8, STEP)
-					if #buttons() >= k and try() then did = true break end
+					if #buttons() >= k and try(true) then did = true break end
 				end
 			end
 		end

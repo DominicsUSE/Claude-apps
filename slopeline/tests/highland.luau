@@ -83,19 +83,21 @@ Mock.environment("server").env.task.spawn(function()
 	-- What the world puts out there stands on it: every post reaches the ground.
 	S.require(server.Terrain).fill = function() end
 	local folder = S.require(server.CourseWorld).build(course, Mock.service("Workspace"))
-	local posts, float, which = 0, 0, ""
+	local posts, float, which, furthest = 0, 0, "", 0
 	for _, p in folder:GetDescendants() do
 		if not p:IsA("BasePart") then continue end
 		local c, h = p.CFrame, p.Size / 2
 		local up = math.abs(c.RightVector.Y) * h.X + math.abs(c.UpVector.Y) * h.Y + math.abs(c.LookVector.Y) * h.Z
 		if up < 6 or up < p.Size.Magnitude * 0.45 then continue end -- whatever stands upright, whichever way its box is turned
 		local at = p.Position
-		if select(2, ground(at.X, at.Z)) < Realm.EDGE then continue end
+		local out = select(2, ground(at.X, at.Z))
+		furthest = math.max(furthest, out)
+		if out < Realm.EDGE then continue end
 		posts += 1
 		local gap = at.Y - up - Realm.lie(at.X, at.Z, ground)
 		if gap > float then float, which = gap, `{p.Name} at {at.X // 1},{at.Y // 1},{at.Z // 1}` end
 	end
-	check(posts > 0 and float < 1, string.format("the %d posts out there stand on it (worst %.1f studs above it %s)", posts, float, which))
+	check(furthest > 100 and float < 1, string.format("the %d posts out there stand on it (worst %.1f studs above it %s); the furthest of all is %d studs from the road", posts, float, which, furthest))
 	finished = true
 end)
 Mock.run(4000, 1 / 10)
