@@ -251,6 +251,9 @@ class Style:
             r = max(int(round(self.fill / size)), 1)
             ball = np.sum(np.stack(np.meshgrid(*[np.arange(-r, r + 1)] * 3)) ** 2, 0) <= r * r + 1
             d = maximum_filter(minimum_filter(d, footprint=ball), footprint=ball)
+            if self.cut is not None:  # but a parting stays open
+                q = low + idx.reshape(-1, 3)[close] * size
+                d.reshape(-1)[close] = np.maximum(d.reshape(-1)[close], self.cut(q if under is None else under.open_up(self, q)[0]))
         for ax in range(3):  # closed at the edge of the box
             i = [slice(None)] * 3
             for i[ax] in (0, -1):
