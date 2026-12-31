@@ -233,7 +233,7 @@ def twinbraids():
             locks += combed(even(rows), 24, .115, np.array([.014, .028, .036, .036, .034, .03]), 90 + s, jitter=.007, length=(1, 1), vary=.13, m=12, taper=(.6, .95, 1.05, 1, .85, .62, .5, .3), bed=.5, root=.9, tip=.9)
             end_ = [(s * .465, 4.735, -.545), (s * .437, 4.51, -.655), (s * .41, 4.31, -.715)]
             if lid:
-                body = [T + [-s * .012, .055, .012], T, (s * .322, 5.33, .070), (s * .316, 5.20, .050), (s * .352, 5.075, .005), (s * .432, 4.988, -.080), (s * .508, 4.920, -.215), (s * .522, 4.795, -.385), (s * .488, 4.625, -.505), (s * .455, 4.46, -.612), (s * .415, 4.29, -.70)]
+                body = [T + [-s * .012, .055, .012], T, (s * .322, 5.33, .070), (s * .316, 5.20, .050), (s * .352, 5.075, .005), (s * .432, 4.988, -.080), (s * .512, 4.930, -.220), (s * .532, 4.840, -.405), (s * .500, 4.675, -.560), (s * .465, 4.50, -.665), (s * .425, 4.32, -.745)]
                 size = (.050, .068, .080, .086, .090, .092, .092, .090, .084, .076, .064)
             else:
                 body = [T + [-s * .045, .05, .01], T + [s * .012, -.045, -.004], (s * .435, 5.24, -.055), (s * .472, 5.095, -.18), (s * .487, 4.935, -.36), *end_]
@@ -251,8 +251,8 @@ def twinbraids():
             bones = [*top, *links([end - way * .10, end + way * .2], 2)]
             name = "Left" if s < 0 else "Right"
             at = body[hang]  # where the neck of a head decides how far it moves in
-            tails += [dict(name="Tail" + name, hair=Style(None, three + brush, size=.010, fill=.012), budget=(1050 if lid else 1290, 235 if lid else 290), pivot=at, opts=dict(map="over_strands", chain=bones, loose=.6, thick=.005 if lid else .125)),
-                      dict(name="Tie" + name, role="tie", hair=tie(end, way, .053, .05), budget=(200, 50), pivot=at, opts=dict(color="C9574A", chain=bones, link=len(bones) - 1, thick=.005 if lid else .125))]
+            tails += [dict(name="Tail" + name, hair=Style(None, three + brush, size=.010, fill=.012), budget=(1050 if lid else 1290, 235 if lid else 290), pivot=at, opts=dict(map="over_strands", chain=bones, loose=.6, thick=.07 if lid else .125)),
+                      dict(name="Tie" + name, role="tie", hair=tie(end, way, .053, .05), budget=(200, 50), pivot=at, opts=dict(color="C9574A", chain=bones, link=len(bones) - 1, thick=.07 if lid else .125))]
         return locks, worn, tails
 
     def made(lid=False):
@@ -799,11 +799,11 @@ def boxbraids():
         head and the one that swings."""
         g = np.random.default_rng(seed + 7)
         root = [scalp().at(*lines[1][m], h) for m, h in root]
-        p = spline([*root, *(np.array(free) * [s, 1, 1])], 120)
+        p = spline([*root, *(np.array(free) * [s, 1, 1] + np.outer([0, 0, .06, .10], [0, 0, close]))], 120)
         p = p[:int(120 * g.uniform(*long))]
         if close:
             d, n = scalp().near_gap(p)
-            p = smooth(p + n * (np.minimum(d, np.interp(p[:, 1], [4.84, 5.0, 5.12, 5.22, 5.32], [.42, .24, .128, .072, .040])) - d)[:, None], 60)
+            p = smooth(p + n * (np.minimum(d, np.interp(p[:, 1], [4.84, 5.0, 5.12, 5.22, 5.32], [.50, .25, .128, .072, .040])) - d)[:, None], 60)
         w = r * g.uniform(.94, 1.07) * np.interp(np.linspace(0, 1, 120), np.linspace(0, 1, 9), SLIM)
         one = lambda a, b, m: dict(path=spline(p[a:b], m), r=w[np.linspace(a, min(b, len(p)) - 1, 9).astype(int)], tone=tone, seed=seed)
         tone = g.uniform(.94, 1.06)
@@ -831,7 +831,7 @@ def boxbraids():
             rows += [scalped(l, seed + 5 + k, under) for k, l in enumerate(back)]
             foot = [abs(scalp().at(*l[1][-1])[0]) + .015 for l in back]
             which = ((1, .98, 1.0), (5, .98, 1.0)) if s > 0 else ((3, .98, 1.05),)
-            long = ((.80, .89), (.97, .99)) if helmet else ((.70, .80), (.87, .90))  # short enough to stay off the shirt
+            long = ((.76, .85), (.92, .94)) if helmet else ((.70, .80), (.87, .90))  # short enough to stay off the shirt
             hang = [hangs(l, [[np.interp(-foot[k], -FALL[:, 1, 0], FALL[:, i, j]) for j in range(3)] for i in range(4)], s, seed + 5 + k, long[any(k == w[0] for w in which)], close=helmet) for k, l in enumerate(back)]
             if helmet:
                 rows += [h[0] for h in hang]
