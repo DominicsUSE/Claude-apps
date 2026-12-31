@@ -66,7 +66,7 @@ local function cablecar(ctx: any)
 		local m = Kit.model_of(Kit.model(ctx.folder, "Mast", true), "KettlePylon", cf, 1, 0, if ctx.snowAt(top.Y - 60) > 0.4 then 1 else 2)
 		local h = ground(top.X, top.Z)
 		local tall = top.Y - h
-		part(m, V(3.4 + tall * 0.05, tall + 6, 3.4 + tall * 0.05), cf * CFrame.new(0, -3 - (tall + 6) / 2, 0), STEEL, M.Metal).Transparency = 0.5
+		part(m, V(1.7 + tall * 0.025, tall + 6, 1.7 + tall * 0.025), cf * CFrame.new(0, -3 - (tall + 6) / 2, 0), STEEL, M.Metal) -- half as wide as the lattice, which one sees through
 		part(m, V(23.2, 0.8, 3.4), cf * CFrame.new(0, -1.9, 0), STEEL, M.Metal)
 		-- The legs spread on the way down, and each stands on a block of concrete.
 		local feet = Kit.model(ctx.folder, "Mast", true)
