@@ -119,6 +119,22 @@ else
 	end
 	check(count > 50 and far < 1.5, string.format("road meshes lie on the road (%d points, %.2f studs out at most)", count, far))
 
+	-- Finer maps in the middle of a ride: they change over where they lie.
+	State.set("graphics", 3)
+	run(6)
+	local road, painted = Surfaces.live, 0
+	local least, plain = road, 0
+	State.on("Repainted", function() painted += 1 end)
+	State.set("graphics", 4)
+	for _ = 1, 24 do
+		run(0.5)
+		least = math.min(least, Surfaces.live)
+		plain = math.max(plain, #Mock.blank())
+	end
+	check(painted >= 3 and least >= road - 1 and plain == 0, `{painted} maps painted again: {least} of {road} stretches of road stay, {plain} parts go blank`)
+	State.set("graphics", 5)
+	run(4)
+
 	-- Rain.
 	local film
 	local function wetness(w)

@@ -68,6 +68,7 @@ local trees: { [Model]: Tree } = {}
 local originals: { [string]: { part: BasePart, offset: Vector3, tint: Color3? } } = {}
 local asked: { [string]: any } = {}
 local free: { [string]: { BasePart } } = {}
+local wears: { [string]: string } = {} -- which painted map the parts under a key wear
 local fading: { any } = {}
 local baking: { any } = {} -- { d: how near the closest tree waiting for it is, run }
 local bakery, cooking = false, 0
@@ -225,11 +226,8 @@ local function pieces(tree: Tree, lod: number): { Standing }?
 		if not part then
 			part = source.part:Clone()
 			if skin then
-				local worn = (Paint.skin(skin) :: any):Clone()
-				if source.tint then
-					worn.Color = source.tint
-				end
-				worn.Parent = part
+				wears[key] = skin
+				Paint.dress(part, skin, source.tint)
 			end
 		end
 		if piece.copy or piece.like or piece.role then
@@ -365,13 +363,31 @@ local function clear()
 			counted(tree, 1)
 		end
 	end
-	-- Their maps may have been painted again, so start with new copies.
-	for _, list in free do
-		for _, p in list do
-			p:Destroy()
+end
+
+-- A map was painted again: what wears it changes over, and spares are made new when needed.
+local function redress(name: string)
+	local function each(list: { Standing })
+		for _, s in list do
+			if wears[s.key] == name then
+				Paint.dress(s.part, name)
+			end
 		end
 	end
-	table.clear(free)
+	for _, tree in trees do
+		each(tree.shown)
+	end
+	for _, f in fading do
+		each(f.old)
+	end
+	for key, list in free do
+		if wears[key] == name then
+			for _, p in list do
+				p:Destroy()
+			end
+			free[key] = nil
+		end
+	end
 end
 
 function Foliage.init()
@@ -412,8 +428,12 @@ function Foliage.init()
 			counted(tree, -1)
 		end
 	end)
-	State.on("Graphics", clear)
-	State.on("Repainted", clear)
+	State.on("Graphics", function()
+		if not Gfx.q.meshes then
+			clear()
+		end
+	end)
+	State.on("Repainted", redress)
 	RunService.PreRender:Connect(function(dt)
 		local now = os.clock()
 		if now > nextLook then

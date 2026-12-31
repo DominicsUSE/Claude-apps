@@ -560,11 +560,19 @@ local FULL = { asphalt = true, wear = true, puddle = true }
 
 type Set = { size: number, maps: { [string]: any }, skin: SurfaceAppearance, images: { any }? }
 local sets: { [string]: Set } = {}
-local queue: { string } = {}
-local working = false
 
 local function sizeOf(name: string): number
 	return if FULL[name] then Gfx.q.texture else math.max(Gfx.q.texture // 2, 128)
+end
+
+-- The size a map is to be painted at next, or nil if there is nothing to do. In a ride a map that
+-- is larger than it need be stays as it is.
+local function due(name: string): number?
+	local size, set = sizeOf(name), sets[name]
+	if set and (set.size == size or set.size > size and State.scene == "ride") then
+		return nil
+	end
+	return size
 end
 
 -- Whether this experience may make images at all, found out before any work is done.
@@ -626,13 +634,16 @@ local function make(name: string, size: number): Set?
 	return { size = size, maps = maps, skin = skin, images = images }
 end
 
+local queue: { string } = {}
+local working = false
+
 local function work()
 	working = true
 	if allowed() then
 		while #queue > 0 do
 			local name = queue[1]
-			local size = sizeOf(name)
-			if Gfx.q.texture > 0 and not (sets[name] and sets[name].size == size) then
+			local size = due(name)
+			if Gfx.q.texture > 0 and size then
 				local set = make(name, size)
 				local again = sets[name] ~= nil
 				if set then
@@ -662,7 +673,7 @@ local function want(name: string): Set?
 		return nil
 	end
 	local set = sets[name]
-	if not (set and set.size == sizeOf(name)) and not table.find(queue, name) then
+	if due(name) and not table.find(queue, name) then
 		table.insert(queue, name)
 		if not working then
 			task.spawn(work)
@@ -675,6 +686,21 @@ end
 function Paint.skin(name: string): SurfaceAppearance?
 	local set = want(name)
 	return if set then set.skin else nil
+end
+
+-- Lays a map over a part, in place of the one it wears, whose tint it keeps. Everything that wears
+-- a map must do this when "Repainted" names it: the old one goes blank a few seconds later.
+function Paint.dress(part: Instance, name: string, tint: Color3?)
+	local skin = Paint.skin(name)
+	if skin then
+		local old = part:FindFirstChildWhichIsA("SurfaceAppearance")
+		local new = skin:Clone()
+		new.Color = tint or old and old.Color or new.Color
+		if old then
+			old:Destroy()
+		end
+		new.Parent = part
+	end
 end
 
 -- The maps by themselves, for decals.
