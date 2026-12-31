@@ -571,6 +571,34 @@ def flat(tree, pts):
     return np.array(out)
 
 
+def split(v, f, size, touched, rounds=8):
+    """Halves edges longer than `size` on the triangles that `touched` picks, and closes up to their
+    neighbours. New points lie on the old triangles, so that nothing sewn on earlier comes loose."""
+    v, f = np.asarray(v, float), np.asarray(f, int)
+    for _ in range(rounds):
+        side = np.sort(np.stack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]], 1), 2)  # side k starts at corner k
+        long = np.linalg.norm(v[side[..., 0]] - v[side[..., 1]], axis=2) > size
+        cut = np.unique(side[touched(v[f])[:, None] & long], axis=0)
+        if not len(cut):
+            break
+        new = {(a, b): len(v) + k for k, (a, b) in enumerate(cut.tolist())}
+        v = np.r_[v, v[cut].mean(1)]
+        faces = []
+        for t, s in zip(f.tolist(), side.tolist()):
+            m = [new.get(tuple(e)) for e in s]
+            n = sum(x is not None for x in m)
+            if n == 0:
+                faces.append(t)
+            elif n == 3:
+                faces += [(t[0], m[0], m[2]), (m[0], t[1], m[1]), (m[2], m[1], t[2]), tuple(m)]
+            else:
+                k = next(k for k in range(3) if m[k] is not None and (n == 1 or m[(k + 1) % 3] is not None))
+                a, b, c, p, q = t[k], t[(k + 1) % 3], t[(k + 2) % 3], m[k], m[(k + 1) % 3]
+                faces += [(a, p, c), (p, b, c)] if n == 1 else [(p, b, q), (a, p, q), (a, q, c)]
+        f = np.array(faces)
+    return v, f
+
+
 class Garment:
     """An item being sewn: the main shell, then what is stitched to it."""
 
@@ -584,10 +612,24 @@ class Garment:
         self.tree = tree_of(*shell.ready)
         self.parts.append((shell, near, far, hem))
 
+    def fine(self, at, right, up, wide, high, size=.1):
+        """Small triangles on the shell where a print goes, `wide` by `high` about `at`. A large one
+        lies across a bending back like a board, and the print follows the hollow behind it."""
+        right, up = np.asarray(right, float), np.asarray(up, float)
+        out, shell = np.cross(right, up), self.parts[0][0]
+
+        def touched(t):
+            q = t - np.asarray(at)
+            x, y, z = q @ right, q @ up, q @ out
+            return (x.min(1) < wide / 2) & (x.max(1) > -wide / 2) & (y.min(1) < high / 2) & (y.max(1) > -high / 2) & (np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]) @ out > 0) & (z.max(1) > -.6)
+
+        shell.ready = split(*shell.ready, size, touched)
+        self.tree = tree_of(*shell.ready)
+
     def add(self, v, f, role="main", mat="Fabric", n=None, far=0, near=None, w=None, tone=None, hem=False, **opts):
-        if w is None:
-            _, i = self._kd().query(v, k=4)
-            w = self.w[i].mean(1)
+        if w is None:  # goes with the very triangle of the shell it lies on
+            on, faces = self.parts[0][0].ready
+            w, = mk.onto(on, faces, v, *mk.onto(self.v, self.f, on, self.w))
         w = onto_limb(w)
         p = mk.Part(v, f, w, role, mat, tone=tone, n=n, **opts)
         self.parts.append((p, near or len(f), far, hem))
@@ -596,12 +638,6 @@ class Garment:
     def block(self, *fields):
         """Colour blocks on the shell: (number at points, role, material or None)."""
         self.parts[0][0].fields = fields
-
-    def _kd(self):
-        if not hasattr(self, "kd"):
-            from scipy.spatial import cKDTree
-            self.kd = cKDTree(self.v)
-        return self.kd
 
     def seam(self, pts, width=0.045, lift=0.012, role="main", mat="Fabric", tone=0.86, step=0.09, far=0, **o):
         """One tape, or several in one list of lists."""

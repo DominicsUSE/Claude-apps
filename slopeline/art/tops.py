@@ -46,7 +46,7 @@ def sleeves_only(v, f, x=.7):
     return v[ids], inv.reshape(-1, 3)
 
 
-def strokes(g, lines, width, role="second", mat="SmoothPlastic", lift=.013, step=.07, out=(0, 0, 0), far=0, **o):
+def strokes(g, lines, width, role="second", mat="SmoothPlastic", lift=.018, step=.045, out=(0, 0, 0), far=0, **o):
     """Flat pen strokes printed on the cloth: square ends, sharp corners. `out` is which way the
     viewer is, so that they land on the side meant."""
     from mathutils import Vector
@@ -60,7 +60,7 @@ def strokes(g, lines, width, role="second", mat="SmoothPlastic", lift=.013, step
             side = np.cross(out, d)
             side *= width / 2 / np.linalg.norm(side)
             # Just far enough past a corner for the next stroke to close it
-            past = lambda e: width / 2 * np.sqrt(max(1 - e @ d, 0) / (1 + e @ d)) if 1 + e @ d > .3 else width / 2
+            past = lambda e: width / 2 * np.sqrt(max(1 - e @ d, 0) / (1 + e @ d)) if 1 + e @ d > .3 else width * .1
             way = lambda k: (line[k + 1] - line[k]) / max(np.linalg.norm(line[k + 1] - line[k]), 1e-9)
             shut = np.linalg.norm(line[0] - line[-1]) < 1e-6
             before = way(i - 1) if i else way(len(line) - 2) if shut else None
@@ -95,6 +95,7 @@ def write_on(g, text, at, size, right=CHEST, up=(0, 1, 0), role="second", width=
     wide = [2 if x == "I" else 4 for x in text]
     gap = 1.9 + width / s
     x0 = -(sum(wide) + gap * (len(text) - 1)) / 2
+    g.fine(at, right, up, -2 * x0 * s + width, size + width)
     lines = []
     for ch, w in zip(text, wide):
         for stroke in PEN[ch]:
@@ -110,9 +111,10 @@ def circle(r, n=18, a0=0.0, a1=2 * np.pi):
 
 def ridge(g, at, s, right, role="second", far=40):
     """The print: a range under a low sun."""
+    g.fine(np.array(at) + (0, .3 * s, 0), right, (0, 1, 0), 2 * s, s)
     peak = [(-1, -.1), (-.62, .34), (-.5, .24), (-.12, .78), (.1, .42), (.24, .56), (.58, .12), (.72, .22), (1, -.1)]
-    g.patch([(x * s, y * s) for x, y in peak], at, right, role=role, mat="SmoothPlastic", lift=.014, step=.07, tuck=.004, far=far)
-    g.patch([(x + .62 * s, y + .62 * s) for x, y in circle(.17 * s, 14)], at, right, role=role, mat="SmoothPlastic", lift=.014, step=.07, tuck=.004)
+    g.patch([(x * s, y * s) for x, y in peak], at, right, role=role, mat="SmoothPlastic", lift=.019, step=.07, tuck=.004, far=far)
+    g.patch([(x + .62 * s, y + .62 * s) for x, y in circle(.17 * s, 14)], at, right, role=role, mat="SmoothPlastic", lift=.019, step=.07, tuck=.004)
 
 
 def front(ys, x=0.0, z=-.95):
@@ -521,7 +523,8 @@ def Leathers():
     zipper(g, 5.0, 2.76)
     # Ribs of stretch over each shoulder blade
     for _, k in SIDES:
-        g.seam([[(k * (.2 + .03 * i), 4.0 - .05 * i, .9), (k * (.5 + .02 * i), 4.12 - .05 * i, .8)] for i in range(5)], .024, .014, mat="Fabric", color="2b2c2f", tone=1)
+        g.fine((k * .38, 3.96, .9), BACK, (0, 1, 0), .56, .5)
+        g.seam([[(k * (.2 + .03 * i), 4.0 - .05 * i, .9), (k * (.5 + .02 * i), 4.12 - .05 * i, .8)] for i in range(5)], .024, .026, mat="Fabric", color="2b2c2f", tone=1, step=.035)
     armholes(g, mat="Leather", tone=.7)
     write_on(g, "07", (0, 3.4, .9), .34, BACK, role="third", width=.07, far=40)
     cuff_band(g, 1.72, mat="Leather", tone=.6, width=.03)
