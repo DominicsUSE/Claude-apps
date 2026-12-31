@@ -799,6 +799,13 @@ local function buildSigns(course: any, look: Look, parent: Instance)
 	end
 	local model: Model = nil :: any
 	local steel = rgb(120, 126, 134)
+	-- The city has no ground for a sign to stand on, so there a plate holds it to the edge of the deck.
+	-- It is long enough for the near leg of a wide sign, which is turned to the rider.
+	local function hold(s: number, side: number, out: number)
+		if course.def.theme == "Neon" then
+			part(model, V(out + 1.4, 0.5, 4), Track.point(course.main, s, side * (Track.halfAt(course.main, s) + out / 2 - 0.4), -1.2), steel, M.Metal, { shadow = false })
+		end
+	end
 	-- A place for a sign beside the road, looking back at whoever is coming. Nil if taken.
 	local function spot(s: number, side: number, out: number, up: number): CFrame?
 		if roofed(course, s, 20) or finishing(course, s) then
@@ -808,9 +815,7 @@ local function buildSigns(course: any, look: Look, parent: Instance)
 		if onOtherPath(course, course.main, (Track.split(course.main, s)), at - V(0, up, 0), 9) then
 			return nil
 		end
-		if course.def.theme == "Neon" then -- no ground there to stand on: a bracket from the edge of the deck
-			part(model, V(out + 0.6, 0.5, 0.5), Track.point(course.main, s, side * (Track.halfAt(course.main, s) + out / 2), -1.2), steel, M.Metal, { shadow = false })
-		end
+		hold(s, side, out)
 		local back = Track.point(course.main, math.max(s - 50, 1)).Position
 		return CFrame.lookAt(at, V(back.X, at.Y, back.Z))
 	end
@@ -877,6 +882,7 @@ local function buildSigns(course: any, look: Look, parent: Instance)
 		local back = Track.point(course.main, bs - 200).Position
 		local cf = CFrame.lookAt(at.Position, V(back.X, at.Position.Y, back.Z))
 		sign(model, cf, 13, 5, branch.name, rgb(255, 107, 74), Kit.Ink, 14)
+		hold(bs - 40, side, 7)
 		for k = -1, 1 do -- chevrons under the name, pointing down the side road
 			for _, half in { -1, 1 } do
 				part(model, V(2, 0.6, 0.12), cf * CFrame.new(k * 2.4, -3.8 + half * 0.6, -0.1) * CFrame.Angles(0, 0, -side * half * math.rad(-42)), Kit.Hi, M.Neon, { shadow = false })
