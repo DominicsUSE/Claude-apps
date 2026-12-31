@@ -14,10 +14,11 @@ return function(blocks: any, RECIPES: any)
 	local ROW, CROWNS, FOOT = 0.3, 0.615, 0.968 -- shares of the map: how tall a row is, where the crowns begin and end
 
 	-- What is drawn: how light, how solid, and how near the upper side of its bough, where snow lies.
-	type Art = { s: number, ink: buffer, cover: buffer, top: buffer }
+	-- `from`, `to`: the rows crowns may be drawn in.
+	type Art = { s: number, ink: buffer, cover: buffer, top: buffer, from: number, to: number }
 
-	local function art(s: number): Art
-		return { s = s, ink = buffer.create(s * s * 4), cover = buffer.create(s * s * 4), top = buffer.create(s * s * 4) }
+	local function art(s: number, whole: boolean?): Art
+		return { s = s, ink = buffer.create(s * s * 4), cover = buffer.create(s * s * 4), top = buffer.create(s * s * 4), from = if whole then 0 else floor(s * CROWNS), to = if whole then s - 1 else floor(s * FOOT) }
 	end
 
 	---------------------------------------------------------------- close by
@@ -240,7 +241,7 @@ return function(blocks: any, RECIPES: any)
 		local dx, dy = x1 - x0, y1 - y0
 		local len2 = max(dx * dx + dy * dy, 1e-6)
 		local pad = max(w0, w1) + 1
-		for y = max(floor(min(y0, y1) - pad), floor(s * CROWNS)), min(floor(max(y0, y1) + pad) + 1, floor(s * FOOT)) do
+		for y = max(floor(min(y0, y1) - pad), a.from), min(floor(max(y0, y1) + pad) + 1, a.to) do
 			for x = max(floor(min(x0, x1) - pad), left), min(floor(max(x0, x1) + pad) + 1, right) do
 				local t = max(0, min(1, ((x - x0) * dx + (y - y0) * dy) / len2))
 				local ex, ey = x - x0 - dx * t, y - y0 - dy * t
@@ -260,8 +261,12 @@ return function(blocks: any, RECIPES: any)
 		end
 	end
 
-	-- Where crown `k` (0 to 3) is: its middle, its top, half its width, its height, its left and right edge.
-	local function plot(s: number, k: number): (number, number, number, number, number, number)
+	-- Where crown `k` (0 to 3, or a place of its own) is: its middle, its top, half its width, its height, its left and right edge.
+	type Plot = { number }
+	local function plot(s: number, k: number | Plot): (number, number, number, number, number, number)
+		if type(k) == "table" then
+			return k[1], k[2], k[3], k[4], k[5], k[6]
+		end
 		return s * (k * 0.25 + 0.125), s * (CROWNS + 0.004), s * 0.119, s * (FOOT - CROWNS - 0.006), floor(s * k * 0.25) + 1, floor(s * (k + 1) * 0.25) - 1
 	end
 
@@ -269,7 +274,7 @@ return function(blocks: any, RECIPES: any)
 	-- the next. `each`: boughs in a ring. `hang`: how long the twigs are, as a share of the bough;
 	-- below 0 they stand up. `droop`, `lift`: how the bough falls and rises again at its end.
 	type Crown = { reach: (u: number) -> number, storey: number, each: number, gaps: number, hang: number, droop: number, lift: number, thin: number?, from: number?, stem: number? }
-	local function crown(a: Art, k: number, rng: Random, pause: () -> (), o: Crown)
+	local function crown(a: Art, k: number | Plot, rng: Random, pause: () -> (), o: Crown)
 		local s = a.s
 		local mid, head, half, tall, left, right = plot(s, k)
 		local boughs = {}
@@ -295,6 +300,8 @@ return function(blocks: any, RECIPES: any)
 			local light = 0.36 + 0.4 * (b.z * 0.5 + 0.5) + b.light
 			local long = b.long * half
 			local px, py = mid, head + b.y * tall
+			-- The little ones of the top carry little, and one that points at us shows its fringe more than its back
+			local laid = min(0.6 + b.long * 0.8, 1) * (0.72 + 0.28 * abs(b.x))
 			for q = 1, 7 do
 				local u = q / 7
 				local nx = mid + b.x * long * u
@@ -302,18 +309,18 @@ return function(blocks: any, RECIPES: any)
 				-- One that points at us or away shows its twigs, not its length
 				for j = 1, 3 do
 					local t = rng:NextNumber()
-					local hx, hy = px + (nx - px) * t + rng:NextNumber(-0.13, 0.13) * long * (1 - abs(b.x)), py + (ny - py) * t
+					local hx, hy = px + (nx - px) * t + rng:NextNumber(-0.3, 0.3) * long * (1 - abs(b.x)), py + (ny - py) * t
 					local drop = o.hang * long * (0.35 + 0.65 * sin(pi * min(u * 0.8 + 0.18, 1))) * rng:NextNumber(0.55, 1.15)
 					local fall = min(hy + drop, head + tall * rng:NextNumber(0.93, 1))
 					local off = b.x * abs(drop) * rng:NextNumber(0.05, 0.45)
 					if o.hang > 0 then
-						brush(a, left, right, hx, hy, hx + off, fall, fine * 1.5, fine * 0.5, light + 0.12, light * 0.5, 1, 0)
+						brush(a, left, right, hx, hy, hx + off, fall, fine * 1.5, fine * 0.5, light + 0.12, light * 0.5, laid, 0)
 					else
 						brush(a, left, right, hx, hy, hx + off, max(fall, head), fine * 1.7, fine * 0.9, light * 0.5, light + 0.2, 0, 1)
 					end
 				end
 				if o.hang > 0 then
-					brush(a, left, right, px, py, nx, ny, fine * 1.25, fine * 1.1, light + 0.2, light + 0.2, 1, 1)
+					brush(a, left, right, px, py, nx, ny, fine * 1.25, fine * 1.1, light + 0.2, light + 0.2, laid, laid)
 				end
 				px, py = nx, ny
 			end
@@ -325,7 +332,7 @@ return function(blocks: any, RECIPES: any)
 
 	-- A crown of leaves: clouds of them, `spots` lists { across, down, how wide, how high }. Each is
 	-- light on top and dark beneath, which is what tells it from the one behind.
-	local function clouds(a: Art, k: number, rng: Random, pause: () -> (), spots: { { number } }, leaf: number, stem: ((a: Art, mid: number, head: number, half: number, tall: number, left: number, right: number) -> ())?)
+	local function clouds(a: Art, k: number | Plot, rng: Random, pause: () -> (), spots: { { number } }, leaf: number, stem: ((a: Art, mid: number, head: number, half: number, tall: number, left: number, right: number) -> ())?)
 		local s = a.s
 		local mid, head, half, tall, left, right = plot(s, k)
 		if stem then
@@ -352,7 +359,7 @@ return function(blocks: any, RECIPES: any)
 
 	-- A birch: a white stem that runs to the top, thin boughs that climb away from it, and twigs that
 	-- hang from their ends with small leaves. The sky shows all through.
-	local function birch(a: Art, k: number, rng: Random, pause: () -> ())
+	local function birch(a: Art, k: number | Plot, rng: Random, pause: () -> ())
 		local s = a.s
 		local mid, head, half, tall, left, right = plot(s, k)
 		local function stemAt(v: number): number
@@ -506,24 +513,25 @@ return function(blocks: any, RECIPES: any)
 		end
 	end
 
-	-- A spruce is widest a third of the way up and starved at its foot, as in trees.py.
-	local function spire(u: number): number
-		return min(u ^ 0.9 * 1.12, 0.62 + (1 - u) * 2.2)
+	-- A spruce is widest a third of the way up and starved at its foot, as in trees.py. The cards that
+	-- wear these are two or three times as tall as the pictures: painted low, flat and close, the
+	-- boughs come out right there. Storeys of uneven reach break the outline.
+	local function spire(rng: Random, uneven: number, least: number, most: number): (u: number) -> number
+		local a, b = rng:NextNumber(0, 6), rng:NextNumber(0, 6)
+		return function(u)
+			return min(least + u ^ 0.85 * most, 0.66 + (1 - u) * 2.2, 1.1) * (1 - uneven * (0.5 + 0.5 * sin(u * 37 + a) * sin(u * 13 + b)))
+		end
 	end
 
 	local function spruces(size: number, rng: Random, pause: () -> ()): Art
 		local a = art(size)
 		curtain(a.ink, size, rng, pause)
-		crown(a, 0, rng, pause, { reach = spire, storey = 0.056, each = 7, gaps = 0.14, hang = 0.4, droop = 0.55, lift = 0.4 })
-		crown(a, 1, rng, pause, { reach = function(u)
-			return spire(u) * (0.88 + 0.12 * sin(u * 19))
-		end, storey = 0.064, each = 7, gaps = 0.2, hang = 0.42, droop = 0.6, lift = 0.4 })
-		crown(a, 2, rng, pause, { reach = function(u) -- an old one that lost its top
-			return min(0.34 + u * 0.85, 0.62 + (1 - u) * 2.2) * (0.84 + 0.16 * sin(u * 23 + 1))
-		end, storey = 0.066, each = 6, gaps = 0.34, hang = 0.4, droop = 0.6, lift = 0.4, from = 0.03, stem = 1.7 })
+		crown(a, 0, rng, pause, { reach = spire(rng, 0.3, 0.05, 1.3), storey = 0.056, each = 7, gaps = 0.1, hang = 0.2, droop = 0.26, lift = 0.18 })
+		crown(a, 1, rng, pause, { reach = spire(rng, 0.4, 0.07, 1.25), storey = 0.06, each = 7, gaps = 0.14, hang = 0.2, droop = 0.3, lift = 0.18 })
+		crown(a, 2, rng, pause, { reach = spire(rng, 0.45, 0.35, 1.1), storey = 0.066, each = 6, gaps = 0.26, hang = 0.2, droop = 0.3, lift = 0.18, from = 0.03, stem = 1.7 }) -- an old one that lost its top
 		crown(a, 3, rng, pause, { reach = function(u) -- silver fir, level storeys and a rounded top
-			return min(0.1 + u ^ 0.7 * 0.92, 0.62 + (1 - u) * 2.2)
-		end, storey = 0.074, each = 9, gaps = 0.12, hang = 0.24, droop = 0.12, lift = 0.1, from = 0.02 })
+			return min(0.1 + u ^ 0.7 * 0.92, 0.62 + (1 - u) * 2.2) * (0.9 + 0.1 * sin(u * 31))
+		end, storey = 0.07, each = 9, gaps = 0.12, hang = 0.13, droop = 0.06, lift = 0.05, from = 0.02 })
 		return a
 	end
 
@@ -664,5 +672,214 @@ return function(blocks: any, RECIPES: any)
 			local k = 0.31 + v * 0.58 + m * 0.18
 			return 0.86 * k, 0.9 * k, 0.64 * k
 		end, 1.8)
+	end
+
+	---------------------------------------------------------------- the woods of the far country
+
+	-- One map for every tree of client/Country, on cards of a triangle or two. In rows from the top:
+	-- eight conifers under snow, eight without, 64 by 128 pixels; four broadleaves, 64 by 80; beside
+	-- and below those the same at half the size, for further off, as nobody can count on Roblox to
+	-- filter a painted map; and sixteen strips of wood, 64 by 48, for what stands across a valley.
+	-- client/Country.luau knows the places by the same numbers.
+	function RECIPES.woods(size, rng, pause)
+		local u = size / 512
+		local a = art(size, true)
+		local function cell(x: number, y: number, wide: number, tall: number, reach: number, foot: number?): Plot
+			return { (x + wide / 2) * u, (y + 1) * u, reach * u, (tall - (foot or 2)) * u, floor(x * u) + 1, floor((x + wide) * u) - 1 }
+		end
+		-- Narrow, as they grow in the mountains, with storeys that hang and end where they like.
+		local function rough(reach: (v: number) -> number, wild: number, seed: number): (v: number) -> number
+			return function(v)
+				return min(reach(v) * (1 - wild + wild * (sin(v * 23 + seed) * 0.5 + sin(v * 11 + seed * 3) * 0.5)), v * 1.25)
+			end
+		end
+		local function slim(v: number): number
+			return min(v ^ 0.95 * 1.3, 0.66 + (1 - v) * 1.5)
+		end
+		crown(a, cell(0, 0, 64, 128, 23), rng, pause, { reach = rough(slim, 0.16, 1), storey = 0.058, each = 7, gaps = 0.16, hang = 0.42, droop = 0.75, lift = 0.35, thin = 0.85 })
+		crown(a, cell(64, 0, 64, 128, 19), rng, pause, { reach = rough(slim, 0.24, 4), storey = 0.062, each = 6, gaps = 0.2, hang = 0.5, droop = 0.95, lift = 0.4, thin = 0.85 })
+		crown(a, cell(128, 0, 64, 128, 23), rng, pause, { reach = rough(function(v) -- an old one that lost its top
+			return min(0.1 + v * 1.05, 0.7 + (1 - v) * 1.5)
+		end, 0.3, 2), storey = 0.07, each = 6, gaps = 0.36, hang = 0.4, droop = 0.8, lift = 0.35, thin = 0.9, from = 0.15, stem = 1.3 })
+		crown(a, cell(192, 0, 64, 128, 22), rng, pause, { reach = rough(function(v) -- silver fir
+			return min(0.14 + v ^ 0.8 * 1.05, 0.7 + (1 - v) * 1.2)
+		end, 0.12, 6), storey = 0.068, each = 8, gaps = 0.14, hang = 0.26, droop = 0.25, lift = 0.12, thin = 0.85, from = 0.02 })
+		crown(a, cell(256, 0, 64, 128, 25), rng, pause, { reach = rough(function(v) -- one from the edge, green to the ground
+			return min(v ^ 0.85 * 1.12, 1)
+		end, 0.18, 3), storey = 0.066, each = 8, gaps = 0.14, hang = 0.36, droop = 0.6, lift = 0.4, thin = 0.95 })
+		for k = 0, 1 do -- larches in leaf, and bare
+			local o = { reach = rough(function(v)
+				return min(v ^ 0.8 * 1.15, 0.72 + (1 - v) * 1.6)
+			end, 0.3, 5 + k * 2), storey = 0.07, each = 6, gaps = 0.26, hang = 0.36, droop = 0.4, lift = 0.5, thin = 0.75 }
+			crown(a, cell(k * 64, 128, 64, 128, 19 - k * 2), rng, pause, o)
+			o.thin, o.gaps, o.each = 0.42, 0.3, 7
+			crown(a, cell(320 + k * 64, 0, 64, 128, 19 - k * 2), rng, pause, o)
+		end
+		do -- a dead one: its trunk, broken off, and what is left of its boughs
+			local mid, head, half, tall, left, right = plot(size, cell(448, 0, 64, 128, 13))
+			brush(a, left, right, mid + half * 0.08, head + tall * 0.2, mid, head + tall, u * 0.9, u * 2.1, 0.8, 0.6, 0.4, 0)
+			for k = 1, 26 do
+				local v = 0.22 + 0.62 * k / 26
+				local way = if k % 2 == 0 then 1 else -1
+				local long = half * rng:NextNumber(0.15, 0.4 + v * 0.7)
+				local y = head + tall * v
+				brush(a, left, right, mid, y, mid + way * long, y + long * rng:NextNumber(0.1, 0.6), u * 0.75, u * 0.4, 0.7, 0.5, 1, 0.7)
+			end
+		end
+		local function dome(v: number): number
+			return sin(pi * min(v ^ 0.85 * 0.88 + 0.07, 1)) ^ 0.62
+		end
+		for k = 0, 3 do
+			clouds(a, cell(k * 64, 256, 64, 80, 27 - k % 2 * 4, 8), rng, pause, filled(rng, 26 - k * 2, 0.34 - k * 0.015, 0.68, if k == 2 then function(v)
+				return min(0.42 + v, 1.25 - v * 0.6) -- slender, like a birch or an aspen
+			end else dome), 0.0085, function(b, mid, top, half, tall, left, right)
+				brush(b, left, right, mid, top + tall * 0.5, mid, top + tall + 8 * u, u * 1.2, u * 2, 0.24, 0.24, 0, 0)
+			end)
+		end
+
+		-- In colour. Every pixel, drawn or not, has the green of a wood, so no light edge shows round a tree.
+		local mottle = noise(size, 9, 9, 3, rng, pause)
+		local out, green = buffer.create(size * size * 4), pack(0.2, 0.25, 0.21, 0)
+		for y = 0, size - 1 do
+			for x = 0, size - 1 do
+				buffer.writeu32(out, (y * size + x) * 4, green)
+			end
+			if y % 32 == 31 then
+				pause()
+			end
+		end
+		local function colour(x0: number, y0: number, wide: number, tall: number, x1: number, y1: number, tone: Tone)
+			for y = 0, floor(tall * u) - 1 do
+				for x = 0, floor(wide * u) - 1 do
+					local from = (floor(y0 * u + y) * size + floor(x0 * u + x)) * 4
+					local on = readf(a.cover, from)
+					if on > 0.05 then
+						local r, g, b = tone(max(readf(a.ink, from), 0.2), readf(mottle, from), readf(a.top, from))
+						buffer.writeu32(out, (floor(y1 * u + y) * size + floor(x1 * u + x)) * 4, pack(r, g, b, smooth(0.15, 0.55, on)))
+					end
+				end
+				if y % 32 == 31 then
+					pause()
+				end
+			end
+		end
+		local function needles(v: number, m: number): (number, number, number)
+			local r, g, b = spruce(v, m)
+			return r * 0.7, g * 0.66, b * 0.78
+		end
+		local function twiggy(v: number, m: number): (number, number, number)
+			local k = v * 0.75 + m * 0.35
+			return 0.3 + 0.22 * k, 0.265 + 0.2 * k, 0.24 + 0.17 * k
+		end
+		local function dead(v: number, m: number): (number, number, number)
+			local k = v * 0.4 + m * 0.2
+			return 0.27 + k * 0.5, 0.26 + k * 0.48, 0.25 + k * 0.46
+		end
+		-- Snow lies along the upper side of the boughs; the dark of the needles still carries the tree.
+		local function dusted(tone: Tone, most: number): Tone
+			return function(v, m, top)
+				local r, g, b = tone(v, m, 0)
+				local snow = smooth(0.62, 0.86, top + (m - 0.5) * 0.35 + (v - 0.6) * 0.35) * most
+				return r + (0.8 - r) * snow, g + (0.84 - g) * snow, b + (0.9 - b) * snow
+			end
+		end
+		local white = dusted(needles, 0.76)
+		for k = 0, 4 do
+			colour(k * 64, 0, 64, 128, k * 64, 0, white)
+			colour(k * 64, 0, 64, 128, k * 64, 128, needles)
+		end
+		for k = 0, 1 do
+			colour(320 + k * 64, 0, 64, 128, 320 + k * 64, 0, dusted(twiggy, 0.6))
+			colour(k * 64, 128, 64, 128, 320 + k * 64, 128, function(v, m)
+				local r, g, b = larch(v, m)
+				return r * (0.8 + k * 0.08), g * 0.8, b * 0.78
+			end)
+		end
+		colour(448, 0, 64, 128, 448, 0, dusted(dead, 0.5))
+		colour(448, 0, 64, 128, 448, 128, dead)
+		for k, tint in { { 0.62, 0.72, 0.6 }, { 0.7, 0.77, 0.6 }, { 0.78, 0.86, 0.68 }, { 0.98, 0.9, 1.22 } } do -- the last one is in blossom
+			colour(k * 64 - 64, 256, 64, 80, k * 64 - 64, 256, function(v, m)
+				local n = 0.31 + v * 0.58 + m * 0.18
+				if v < 0.25 then
+					return 0.24, 0.21, 0.18
+				end
+				return 0.86 * n * tint[1], 0.9 * n * tint[2], 0.64 * n * tint[3]
+			end)
+		end
+
+		-- Smaller ones, from the finished pictures: `share` of their size, in front of what is there already.
+		local function shrink(x0: number, y0: number, wide: number, tall: number, x1: number, y1: number, share: number, light: number, flip: boolean, x2: number, x3: number, y3: number)
+			local step = 1 / share
+			for y = 0, floor(tall * share * u) - 1 do
+				local ty = floor(y1 * u + y)
+				for x = 0, floor(wide * share * u) - 1 do
+					local tx = floor(x1 * u + x)
+					if tx < x2 * u or tx >= x3 * u or ty < 0 or ty >= y3 * u then
+						continue
+					end
+					local r, g, b, on, n = 0, 0, 0, 0, 0
+					for sy = floor(y * step), max(floor((y + 1) * step) - 1, floor(y * step)) do
+						for sx = floor(x * step), max(floor((x + 1) * step) - 1, floor(x * step)) do
+							local px = if flip then floor(wide * u) - 1 - sx else sx
+							local c = buffer.readu32(out, (floor(y0 * u + sy) * size + floor(x0 * u + px)) * 4)
+							local q = c // 16777216
+							r, g, b, on, n = r + c % 256 * q, g + c // 256 % 256 * q, b + c // 65536 % 256 * q, on + q, n + 1
+						end
+					end
+					if on > 0 then
+						local at = (ty * size + tx) * 4
+						local was = buffer.readu32(out, at)
+						local k = min(on / n / 255 * 1.5, 1) -- thin tops and tips would be lost otherwise
+						local under = was // 16777216 / 255
+						local all = k + under * (1 - k)
+						local function mix(c: number, w: number): number
+							return (c / on / 255 * light * k + w / 255 * under * (1 - k)) / all
+						end
+						buffer.writeu32(out, at, pack(mix(r, was % 256), mix(g, was // 256 % 256), mix(b, was // 65536 % 256), all))
+					end
+				end
+			end
+		end
+		for row = 0, 1 do
+			for k = 0, 7 do
+				shrink(k * 64, row * 128, 64, 128, 256 + k * 32, 256 + row * 72, 0.5, 1, false, 256, 512, 512)
+				pause()
+			end
+		end
+		for k = 0, 3 do
+			shrink(k * 64, 256, 64, 80, k * 32, 340, 0.5, 1, false, 0, 128, 512)
+		end
+		-- Strips of wood: trees shoulder to shoulder, those behind darker, each strip with its own mix.
+		local MIX = {
+			{ 0, 1, 0, 3 }, { 1, 0, 4, 1 }, { 0, 5, 1, 6 }, { 3, 0, 1, 2 }, { 1, 1, 0, 7 }, { 0, 4, 1, 0 }, { 5, 6, 0, 5 }, { 0, 2, 1, 4 },
+			{ 0, 1, 0, 3 }, { 1, 0, 4, 1 }, { 0, 5, 1, 6 }, { 3, 0, 1, 2 }, { 9, 8, 0, 10 }, { 8, 9, 10, 9 }, { 5, 6, 0, 5 }, { 8, 0, 9, 1 },
+		}
+		for n, kinds in MIX do
+			local row, col = (n - 1) // 8, (n - 1) % 8
+			local x, foot = col * 64, 448 + row * 52
+			for back = 1, 0, -1 do
+				local count = 7
+				for q = 1, count do
+					local kind = kinds[rng:NextInteger(1, #kinds)]
+					local share = rng:NextNumber(0.24, 0.35) * (0.6 + 0.4 * sin(pi * min(q / 8 * 1.35, (8 - q) / 8 * 1.35, 0.5)))
+					local mid = x + 5 + 54 * (q - 0.5 + rng:NextNumber(-0.35, 0.35)) / count
+					local light = (if back == 1 then 0.55 else 0.8) * rng:NextNumber(0.88, 1.08)
+					local y = foot - back * 3 - rng:NextNumber(0, 4) -- no two stand on one line
+					if kind >= 8 then
+						shrink((kind - 8) * 64, 256, 64, 80, mid - 32 * share, y - 80 * share, share, light, q % 2 == 0, x + 1, x + 63, foot)
+					else
+						shrink(kind * 64, row * 128, 64, 128, mid - 32 * share, y - 128 * share, share, light, q % 2 == 0, x + 1, x + 63, foot)
+					end
+					if q % 2 == 0 then
+						pause()
+					end
+				end
+			end
+		end
+		local plain = buffer.create(64)
+		for at = 0, 60, 4 do
+			buffer.writeu32(plain, at, grey(1))
+		end
+		return { ColorMap = out, RoughnessMap = plain }
 	end
 end

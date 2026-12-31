@@ -577,7 +577,7 @@ def shutter(b, x, y, w, h, tone, z=-.22):
 
 
 def door(b, x, y, w, h, trim="timber", trimtone=.6, leaf="paint", leaftone=.8, glazed=True, steps=5, depth=.5, lit=False, hood=False, steptone="96928A", casing=.42, **_):
-    """A door in its frame, up as many steps as the slope asks for."""
+    """A door in its frame, up as many steps as the slope asks for. Each step goes back to the wall and rests on the next."""
     x0, x1, y1 = x - w / 2, x + w / 2, y + h
     if b.lod:
         z = -.12
@@ -606,7 +606,7 @@ def door(b, x, y, w, h, trim="timber", trimtone=.6, leaf="paint", leaftone=.8, g
                 pane(b, glass[0], glass[1], glass[2], glass[3], 0, lit, .2)
         b.box("tin", (x1 - .55, y + h * .44, -.26), (x1 - .38, y + h * .5, 0), "6E6A62", "Z")
     for k in range(steps):
-        b.box("slate", (x0 - .7, y - (k + 1) * .72, -1.5 - k * 1.05), (x1 + .7, y - k * .72, .1 if k == 0 else -.4 - k * 1.05), rgb(steptone) * (1 + b.off(.07)), "yZ" if k else "y")
+        b.box("slate", (x0 - .7, y - (k + 1) * .72, -1.5 - k * 1.05), (x1 + .7, y - k * .72, .1), rgb(steptone) * (1 + b.off(.07)), "yZ" if k else "y")
     if hood:
         hoods(b, x, y1 + 1.0, w + 2.2)
 
