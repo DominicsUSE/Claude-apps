@@ -120,7 +120,7 @@ def run_down(source, dh, fall):
 class Face:
     """A face over a stretch of road, as depth behind the road's edge for every (along, up)."""
 
-    def __init__(self, land, s0, s1, side, high, wall, du=.6, dh=.55, foot=8.0, low=-4.0, dip=.17, end=(1, 1), seed=1, small=14, step=1.0, flags=.12, close=6.0, big=1.0, follow=False, far=220):
+    def __init__(self, land, s0, s1, side, high, wall, du=.6, dh=.55, foot=8.0, low=-4.0, dip=.17, end=(1, 1), seed=1, small=14, step=1.0, flags=.12, close=6.0, big=1.0, follow=False, far=220, ragged=0):
         self.du, self.dh, self.side = du, dh, side
         self.s = np.arange(s0, s1 + du, du)
         self.h = np.arange(low, high + dh, dh)
@@ -178,8 +178,9 @@ class Face:
         self.here &= ~flank
         tail = (np.minimum(crest_ + 2, self.h[-1]) - H) / 7
         if flank.any(): tail = np.minimum(tail, distance_transform_edt(~flank, sampling=(du, dh)) / 11)
-        if end[0]: tail = np.minimum(tail, (S - s0) / 11 + .15 * g.noise(H / 9, H * 0, 3))
-        if end[1]: tail = np.minimum(tail, (s1 - S) / 11 + .15 * g.noise(H / 9, H * 0, 4))
+        drawn = ragged * g.smooth(g.fbm(H / 30, B / 24, 2, seed + 60), -.4, .4)  # its ends keep no straight line
+        if end[0]: tail = np.minimum(tail, (S - s0 - drawn) / 11 + .15 * g.noise(H / 9, H * 0, 3))
+        if end[1]: tail = np.minimum(tail, (s1 - S - drawn[:, ::-1]) / 11 + .15 * g.noise(H / 9, H * 0, 4))
         t = g.smooth(tail, 0, 1)
         self.D = (D0 + 4) * (1 - t) + D * t
         self.y = y
@@ -775,6 +776,54 @@ def across():
     return fitted("Across", [
         (3296, 3596, -1, 3, dict(high=176, low=-92, du=1.3, dh=1.2, follow=True, wall=benches(25, 30, 8, 4), seed=33, dip=.10, small=24, step=1.7, big=1.8, close=96.0)),
     ], counts=((1900, 420), (650, 150), (300, 0)), reach=(260, 520, 1300), foot=None)
+
+
+class Line:
+    """The land seen from a straight line between two places, for a wall that stands across the road's own direction."""
+    def __init__(self, a, b, y):
+        self.a, self.along = np.array([a[0], y, a[1]]), np.array([b[0] - a[0], 0, b[1] - a[1]])
+        self.long = np.linalg.norm(self.along)
+        self.along = self.along / self.long
+        self.ground, self.edge = land.ground, land.edge
+
+    def point(self, s, lateral=0.0, up=0.0):
+        return self.a + self.along * np.asarray(s, float)[..., None]
+
+    def half(self, s):
+        return 0 * np.asarray(s, float)
+
+    def flatR(self, s):
+        return np.broadcast_to(np.array([-self.along[2], 0, self.along[0]]), np.shape(s) + (3,)).copy()
+
+
+FLANKS = [  # from one place beside the road to another, both { along, out }; where the model belongs; how high; what lies on it
+    ((3570, 146), (3606, 16), (3620, -1), 170, "Snow", .86),
+    ((7552, 26), (7576, 158), (7624, 1), 170, "Grass", .15),
+]
+
+
+def flank_of(one):
+    a, b, (mid, side), high, _, _ = one
+    a, b = (land.point(float(s), side * (land.half(float(s)) + out))[[0, 2]] for s, out in (a, b))
+    line = Line(a, b, land.point(float(mid))[1])
+    way = line.flatR(0.0) @ (land.point(float(mid) + 40) - land.point(float(mid)))
+    return line, Face(line, 0, line.long, 1 if way > 0 else -1, high=high, low=-40, du=1.0, dh=.95, follow=True, wall=benches(25, 28, 7, 4), seed=37 + mid, dip=.14, small=20, step=1.5, big=1.4, close=2.0)
+
+
+def flank():
+    """Corners that face riders: one as they leave the first bend of the pass, one before the last bends."""
+    variants, spots = [], []
+    for k, one in enumerate(FLANKS):
+        line, F = flank_of(one)
+        mid, side = one[2]
+        what, snowy = one[4:]
+        lying, lies = lying_on(F, 1.5, None, lip=.32 if what == "Snow" else .2)
+        origin = land.point(float(mid), side * (land.half(float(mid)) + 14), 24)
+        tone, ice = F.colours(snowy), 537 if what == "Snow" else 0
+        variants.append([level(F, tone, lying, lies, ice, 0, line.long, n, m, origin, what) for n, m in ((3400, 650), (950, 200), (360, 0))])
+        spots.append((mid, side))
+        pack.pack("Flank" + "AB"[k], [variants[k]], (260, 560, 1300))
+    return variants, spots
 
 
 def valley():

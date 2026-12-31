@@ -131,7 +131,7 @@ def gorge():
         k = np.floor(B / 19)
         lies = B - (k + .5) * 19
         return d + 4 * g.smooth(g.noise(S / 26, k * 3.7, 94), -.1, .3) * (g.smooth(lies, -.3, .5) - g.smooth(lies, 0, 13)) - 8
-    F = rock.Face(land, 6040, 6222, side, 186, wall, du=.8, dh=.75, low=-90, dip=.05, seed=52, small=13, step=1.3, close=26, far=330)
+    F = rock.Face(land, 6040, 6222, side, 186, wall, du=.8, dh=.75, low=-90, dip=.05, seed=52, small=13, step=1.3, close=26, far=330, ragged=34)
     tone = F.colours(.55)
     near = np.exp(-((F.S - line(F.H)) / 15) ** 2)  # rock is black where the spray keeps it wet
     tone = tone * (1 - .42 * near[..., None] * np.array([1, .97, .92]))

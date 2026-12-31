@@ -12,6 +12,7 @@ local part = Kit.part
 
 local STONE, WARM = C(169, 171, 174), C(172, 167, 154)
 local SNOW, TURF, OLD = C(233, 238, 243), C(112, 120, 76), C(128, 122, 84)
+local REST = 0.82 -- how level the ground must be for a block to stay on it
 local WIND = math.atan2(-5, 11) -- the way the flags blow: turns a drift's tail downwind
 
 -- Faces made in art/alps/rock.py for one place each: how far down the road, and on which side.
@@ -32,9 +33,11 @@ local FACES = {
 	BendD = { { 8352, -1 } },
 	ValleyA = { { 7640, -1 }, { 7736, -1 } },
 	ValleyB = { { 7824, -1 }, { 7920, -1 } },
+	FlankA = { { 3620, -1 } },
+	FlankB = { { 7624, 1 } },
 }
 -- How far out the land they cover lies, where it is not right beside the road.
-local OUT = { Across = 145, Quarry = 100, Valley = 150 }
+local OUT = { Across = 145, Quarry = 100, Valley = 150, Flank = 75 }
 
 -- Found by art/alps/place.py, where the slope is right and riders see it:
 -- { along the road, x, z, turned, tilted, size, variant }
@@ -173,9 +176,9 @@ return function(ctx: any)
 		end
 		ctx.claim(p, 3.4 * size)
 		local up = ctx.normal(p)
-		-- Half upright, half with the slope, and deeper in it the steeper it is.
-		local top = V(0, 1, 0):Lerp(up, lean or 0.5).Unit
-		local tilt = CFrame.fromMatrix(p - V(0, (1 - up.Y) * 4 * size, 0), top:Cross(V(0, 0, 1)).Unit, top)
+		-- Mostly with the slope, and deeper in it the steeper it is.
+		local top = V(0, 1, 0):Lerp(up, lean or 0.75).Unit
+		local tilt = CFrame.fromMatrix(p - V(0, (0.2 + (1 - up.Y) * 6) * size, 0), top:Cross(V(0, 0, 1)).Unit, top)
 		local snowy = ctx.snowAt(h) > 0.5
 		rock("Boulders", s, if snowy then "BoulderSnow" else "Boulder", tilt * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0), size, rng:NextInteger(1, 8), { V(6, 4, 5.4), V(0, 1.4, 0) }, if snowy then { V(5, 0.7, 4.6), V(0, 3.5, 0) } else nil)
 		if snowy and size > 0.8 then -- the wind drops its snow behind it
@@ -185,14 +188,18 @@ return function(ctx: any)
 		return true
 	end
 
-	-- Blocks that broke off and rolled: they rest below, the largest furthest away.
+	-- Blocks that broke off and rolled on until the slope let them rest, the largest furthest away.
 	local function fallen(s: number, foot: Vector3, down: Vector3, wide: number, count: number, size: number)
-		for k = 1, count do
+		for _ = 1, count do
 			local far = rng:NextNumber()
 			local p = foot + down * (4 + 34 * far) * size + down:Cross(V(0, 1, 0)) * rng:NextNumber(-0.5, 0.5) * wide
-			local n = ctx.normal(V(p.X, ground(p.X, p.Z), p.Z))
-			if n.Y > 0.68 then
-				boulder(s, p, (0.35 + 0.95 * far) * rng:NextNumber(0.7, 1.25) * math.sqrt(size))
+			for _ = 1, 8 do
+				local n = ctx.normal(V(p.X, ground(p.X, p.Z), p.Z))
+				if n.Y > REST then
+					boulder(s, p, (0.35 + 0.95 * far) * rng:NextNumber(0.7, 1.25) * math.sqrt(size))
+					break
+				end
+				p += V(n.X, 0, n.Z).Unit * rng:NextNumber(9, 15)
 			end
 		end
 	end
@@ -246,7 +253,7 @@ return function(ctx: any)
 			end
 			local hollow = (at(16, 0) + at(-16, 0) + at(0, 16) + at(0, -16)) / 4 - p.Y
 			local snow, n = ctx.snowAt(p.Y), ctx.normal(p)
-			if hollow < 0.8 or edge < 11 or n.Y < 0.72 then
+			if hollow < 0.8 or edge < 11 or n.Y < REST then
 				continue
 			end
 			if snow < 0.6 and snow > 0.12 and hollow > 1.4 and rng:NextNumber() < 0.6 and edge > 16 and ctx.free(p, 9) then
