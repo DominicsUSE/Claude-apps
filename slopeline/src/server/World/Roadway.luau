@@ -37,7 +37,7 @@ local EDGES: { { any } } = {
 	{ 2170, 2240, -1, "R", 4 }, { 2300, 2452, -1, "N", 4.2 }, { 2560, 2700, -1, "N", 5.2 }, { 2745, 2812, -1, "N", 3.6 }, { 2950, 3090, 1, "J" },
 	{ 3224, 3292, 1, "P" }, { 3292, 3575, -1, "A" }, { 3310, 3575, 1, "r", 5.6 }, { 3575, 3650, -1, "P" },
 	{ 3612, 3990, -1, "c", 5.6 }, { 3672, 3992, 1, "A" }, { 3992, 4070, 1, "P" },
-	{ 4260, 5160, -1, "J" }, { 4260, 5160, 1, "J" }, { 5160, 5500, -1, "P" }, { 5196, 5490, 1, "R", 3.4 },
+	{ 4260, 5160, -1, "J" }, { 4260, 5160, 1, "J" }, { 5160, 5500, -1, "P" }, { 5196, 5500, 1, "R", 3.4 },
 	{ 5500, 6480, -1, "B" }, { 5500, 6480, 1, "B" }, { 6480, 6530, -1, "P" }, { 6480, 6530, 1, "P" },
 	{ 6884, 7010, -1, "P" }, { 7560, 7922, -1, "P" }, { 7650, 7800, -1, "S" }, { 7610, 7905, 1, "r", 5 }, { 7990, 8400, -1, "R", 5 }, { 8030, 8420, 1, "P" }, { 8130, 8290, 1, "S" }, { 7922, 7972, -1, "P" },
 	{ 8440, 9720, -1, "T" }, { 8440, 9720, 1, "T" },
@@ -132,7 +132,7 @@ local STONE, CAST, GALV, LARCH = rgb(125, 127, 129), rgb(150, 148, 142), rgb(150
 
 -- Seen from far off, and on machines that cannot draw the real thing: a few plain boxes, all of
 -- them hidden by the client where it has drawn the edge itself.
-local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, snow: boolean, open: boolean, i: number, n: number, side: number, edge: CFrame, el: number, bend: number)
+local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, snow: boolean, open: boolean, i: number, n: number, side: number, edge: CFrame, el: number, bend: number, fall: number)
 	local kind, high = verge.kind, verge.high
 	local function box(w: number, h: number, x: number, y: number, color: Color3, material: Enum.Material, long: number?, shadow: boolean?): BasePart
 		local p = part(bucket, V(w, h, long or el), edge * CFrame.new(side * x, y, 0), color, material, { shadow = shadow == true })
@@ -156,7 +156,13 @@ local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, sno
 		box(0.24, 2.9, 0.62, 2.1, GALV, M.Metal, 0.24)
 		return
 	elseif kind == "N" then
-		box(8, high + 3, 4.2, (high - 3) / 2, Kit.Snow, M.Snow, el + bend * 8)
+		-- At its ends the bank runs out down to the road (`fall`: 1 onwards, -1 backwards)
+		local p = box(8, high + 3, 4.2, 0, rgb(214, 218, 222), M.Snow, el + bend * 8)
+		-- Its face leans back a little, no two lengths alike
+		local crest = high * (0.92 + (n * 7 % 5) * 0.04)
+		local lean = CFrame.Angles(-fall * math.atan2(crest, el), 0, -side * (0.13 + (n * 3 % 4) * 0.03))
+		p.CFrame = edge * CFrame.new(side * (0.5 + crest * 0.12), if fall == 0 then crest else crest / 2, 0) * lean * CFrame.new(side * 4, -(high + 3) / 2, 0)
+		box(0.9, 1.1, 0.3, 0, rgb(142, 137, 129), M.Snow)
 		return
 	elseif HOLDS[kind] then
 		box(1.4, high + 1, 1.1 + high * 0.08, (high - 1) / 2, if kind == "R" or kind == "r" then STONE else CAST, if kind == "R" or kind == "r" then M.Slate else M.Concrete, el + bend, true)
@@ -277,15 +283,25 @@ local function buildRoad(course: any, look: Look, parent: Instance)
 			end
 			for _, side in { -1, 1 } do
 				local ea, eb = a + path.R[i] * (side * path.half[i]), b + path.R[j] * (side * path.half[j])
-				if not (onOtherPath(course, path, i, ea, 0.5) or onOtherPath(course, path, j, eb, 0.5)) and not Track.isGap(path, (i - 0.5) * DS) then
+				-- Where the pass road and a side road part, one of them always has an edge
+				local margin = if alpine and path == course.main then -1.4 else 0.5
+				if not (onOtherPath(course, path, i, ea, margin) or onOtherPath(course, path, j, eb, margin)) and not Track.isGap(path, (i - 0.5) * DS) then
 					local edge = between(ea, eb, u)
 					local el = (eb - ea).Magnitude + 0.2
 					swappable(part(bucket, V(0.6, 0.1, el), edge * CFrame.new(-side * 1.6, 0.04, 0), look.line, M.SmoothPlastic, { shadow = false }))
 					if plan then
+						local list, fall = plan[path], 0
+						local verge = list[n][side]
+						for way = -1, 1, 2 do
+							local other = list[n + way]
+							if other and other[side].kind ~= "N" and not HOLDS[other[side].kind] then
+								fall = way
+							end
+						end
 						edging(bucket, function(p)
 							p:SetAttribute("Edge", true)
 							swappable(p)
-						end, plan[path][n][side], Land.snowy(course, edge.Y), path == course.main and not roofed(course, (i - 1) * DS), i, n, side, edge, el, bend)
+						end, verge, Land.snowy(course, edge.Y), path == course.main and not roofed(course, (i - 1) * DS), i, n, side, edge, el, bend, fall)
 					else
 						barrier(bucket, course, look, path, i, n, side, edge, el)
 						shoulder(bucket, course, path, i, side, edge, el, bend)
@@ -544,7 +560,8 @@ local function buildPaint(course: any, look: Look, parent: Instance)
 	while at < course.finishS - 120 do
 		local long, w = rng:NextNumber(5, 13), rng:NextNumber(2.4, 5)
 		if course.def.theme ~= "Neon" and paintable(course, at - long, at + long) then
-			local patch = strip(at, rng:NextNumber(-0.7, 0.7) * Track.halfAt(main, at), w, long, look.road:Lerp(rgb(112, 112, 114), rng:NextNumber(0.1, 0.6)))
+			local lat, age = rng:NextNumber(-0.7, 0.7), rng:NextNumber(0.1, 0.6)
+			local patch = strip(at, lat * Track.halfAt(main, at), w, long, if alpine then TARMAC:Lerp(rgb(68, 69, 72), age) else look.road:Lerp(rgb(112, 112, 114), age))
 			patch.Material = M.Asphalt
 			-- The client's own road surface has its repairs drawn in, so these go when it comes.
 			patch:SetAttribute("Span", spanAt(at))
@@ -608,6 +625,7 @@ local function passSigns(course: any, parent: Instance)
 	local tiles = spans(course, course.main)
 	local model: Model = nil :: any
 	local count = 0
+	local posts: { string } = {} -- told to the clients, who set marker poles along the same edges
 	local chalk, red, blue, brown, white = rgb(224, 221, 212), rgb(158, 51, 41), rgb(34, 72, 120), rgb(96, 66, 44), rgb(232, 230, 222)
 	-- A place for a sign `out` past the edge, looking at whoever comes down the road. Nil if taken.
 	local function spot(s: number, side: number, out: number): (CFrame?, number)
@@ -631,6 +649,7 @@ local function passSigns(course: any, parent: Instance)
 			model = Kit.model(parent, "Signs")
 		end
 		count += 1
+		table.insert(posts, (if side < 0 then "L" else "R") .. math.floor(s + 0.5))
 		local back = Track.point(course.main, math.max(s - 50, 1)).Position
 		return CFrame.lookAt(at, V(back.X, at.Y, back.Z)), if Land.snowy(course, at.Y) then 1 else 0
 	end
@@ -655,7 +674,9 @@ local function passSigns(course: any, parent: Instance)
 		if cf then
 			local m = Kit.model_of(model, "WarnSign", cf, 1, 0, KINDS[kind] + snow)
 			for _, half in { -1, 1 } do
-				part(m, V(0.12, 5, 2.9), cf * CFrame.new(half * 1.45, 8.3, 0) * CFrame.Angles(0, half * math.pi / 2, 0), red, M.Metal, { shape = "Wedge", shadow = false })
+				local turn = CFrame.Angles(0, -half * math.pi / 2, 0) -- both halves highest in the middle
+				part(m, V(0.12, 5, 2.9), cf * CFrame.new(half * 1.45, 8.3, 0) * turn, red, M.Metal, { shape = "Wedge", shadow = false })
+				part(m, V(0.12, 3.1, 1.8), cf * CFrame.new(half * 0.9, 7.9, -0.05) * turn, white, M.Metal, { shape = "Wedge", shadow = false })
 			end
 			post(m, cf, 0, 10)
 		end
@@ -733,6 +754,7 @@ local function passSigns(course: any, parent: Instance)
 	warn(3590, -1, "rocks")
 	warn(7380, 1, "steep")
 	warn(7595, 1, "rocks")
+	parent:SetAttribute("Signposts", table.concat(posts, " "))
 end
 
 -- Chevrons on the outside of corners, warnings before them, distances, names of side roads.
