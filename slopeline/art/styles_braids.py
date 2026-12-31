@@ -8,7 +8,7 @@ from hair import CORE, guide, hairline, scalp, smooth, spline
 from heads import step
 from human import above_hat
 from tress import GRAIN, Style, Volume, combed, lock
-from styles import CAP_GAP, NAPE, links, tie
+from styles import CAP_GAP, links, tie
 from styles_curly import fronted
 
 FINE = .0105  # studs between two samples along a strand: it winds too tightly for the usual step
@@ -787,10 +787,10 @@ def boxbraids():
     # Where the braids go once they have left the head: down the neck, over the collar, onto the shirt.
     # From behind the ear to the middle of the back; a braid goes between them, straight down from
     # where its row ends.
-    FALL = np.array([[(.438, 5.30, .010), (.466, 5.15, .015), (.486, 5.02, .04), (.492, 4.90, .09)],
-                     [(.375, 5.23, .120), (.408, 5.10, .150), (.432, 4.97, .22), (.440, 4.83, .33)],
-                     [(.250, 5.20, .215), (.283, 5.06, .275), (.300, 4.90, .375), (.305, 4.73, .50)],
-                     [(.060, 5.20, .245), (.066, 5.06, .305), (.070, 4.88, .420), (.070, 4.68, .540)]])
+    FALL = np.array([[(.438, 5.30, .010), (.466, 5.15, .015), (.486, 5.02, .05), (.492, 4.90, .13)],
+                     [(.375, 5.23, .120), (.408, 5.10, .150), (.432, 4.97, .24), (.440, 4.83, .38)],
+                     [(.250, 5.20, .215), (.283, 5.06, .275), (.300, 4.90, .40), (.305, 4.73, .54)],
+                     [(.060, 5.20, .245), (.066, 5.06, .305), (.070, 4.88, .445), (.070, 4.68, .580)]])
     SIDE = (((.425, 5.40, -.452), (.440, 5.20, -.472), (.434, 4.98, -.50), (.422, 4.76, -.545)), ((.452, 5.42, -.372), (.474, 5.22, -.378), (.480, 5.04, -.388), (.474, 4.88, -.41)))
 
     def hangs(lines, free, s, seed, long=(.92, 1.0), root=((17, -.004), (21, .004), (24, .012)), close=False):
@@ -829,16 +829,17 @@ def boxbraids():
             rows += [scalped(l, seed + 5 + k, under) for k, l in enumerate(back)]
             foot = [abs(scalp().at(*l[1][-1])[0]) + .015 for l in back]
             which = ((1, .98, 1.0), (5, .98, 1.0)) if s > 0 else ((3, .98, 1.05),)
-            hang = [hangs(l, [[np.interp(-foot[k], -FALL[:, 1, 0], FALL[:, i, j]) for j in range(3)] for i in range(4)], s, seed + 5 + k, (.98, 1.0) if k in [w[0] for w in which] else (.80, .90), close=helmet) for k, l in enumerate(back)]
+            long = ((.80, .89), (.97, .99)) if helmet else ((.70, .80), (.87, .90))  # short enough to stay off the shirt
+            hang = [hangs(l, [[np.interp(-foot[k], -FALL[:, 1, 0], FALL[:, i, j]) for j in range(3)] for i in range(4)], s, seed + 5 + k, long[any(k == w[0] for w in which)], close=helmet) for k, l in enumerate(back)]
             if helmet:
                 rows += [h[0] for h in hang]
                 hang = [h[1] for h in hang]
                 start = np.mean([h["path"][0] for h in hang], 0)
-                own = dict(pivot=start, bones=None, thick=.08)
+                own = dict(pivot=start, bones=None, thick=.10)
                 line = [start, (s * .24, 5.0, .475), (s * .265, 4.90, .53), (s * .285, 4.82, .60)]
             else:
-                own = dict(pivot=scalp().at(s * 150, -42), bones=None, thick=.08)
-                line = [(s * .235, 5.39, .11), (s * .30, 5.30, .40), (s * .305, 5.14, .47), (s * .305, 5.0, .51), (s * .295, 4.88, .56), (s * .285, 4.765, .625)]
+                own = dict(pivot=scalp().at(s * 150, -42), bones=None, thick=.10)
+                line = [(s * .235, 5.39, .11), (s * .30, 5.30, .40), (s * .305, 5.15, .465), (s * .305, 5.03, .50), (s * .298, 4.92, .55), (s * .29, 4.825, .605)]
             # They swing on a line that begins at their roots, or those would come off the head; then it
             # keeps clear of the neck, outside of them, by as much as a slim neck takes them in
             tails += hanging("Back" + name, hang, line, which, (760, 170), **own)
