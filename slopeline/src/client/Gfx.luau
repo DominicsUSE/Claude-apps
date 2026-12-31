@@ -62,7 +62,8 @@ end
 -- bad readings, climbing takes six good ones, and a level that proved too heavy is not retried.
 -- Climbing waits for the end of the run, because changing over costs a few frames.
 function Gfx.govern(g: Governor, fps: number): number
-	if fps < 42 then
+	-- Low has none of the made trees, road or rocks, so only a really slow machine goes there.
+	if fps < (if g.level <= 2 then 28 else 40) then
 		g.slow, g.fast = g.slow + 1, 0
 		if g.slow >= 2 and g.level > 1 then
 			g.level -= 1
@@ -83,20 +84,20 @@ end
 local function apply(level: number)
 	Gfx.level, Gfx.q = level, Gfx.Presets[level]
 	local q = Gfx.q
-	Lighting.LightingStyle = if q.realistic then Enum.LightingStyle.Realistic else Enum.LightingStyle.Soft
-	Lighting.PrioritizeLightingQuality = q.realistic
+	-- LightingStyle, PrioritizeLightingQuality and Terrain.Decoration can only be set in Studio,
+	-- never by a running game: the place file has them.
 	Lighting.GlobalShadows = q.shadows
 	Lighting.AmbientOcclusionIntensity = q.occlusion
-	local terrain = workspace:FindFirstChildOfClass("Terrain")
-	if terrain then
-		terrain.Decoration = q.grass
-	end
 	State.fire("Graphics", q)
 end
 
 function Gfx.init()
 	local governor: Governor? = nil
 	local time, frames = 0, 0
+	-- The first seconds of a ride, and those after a change, go on fetching and making things.
+	-- They are always slow and say nothing about the rest.
+	local SETTLE = 14
+	local rest = SETTLE
 	local function choose()
 		local pick = State.setting("graphics") or 0
 		if pick == 0 then
@@ -122,13 +123,20 @@ function Gfx.init()
 	RunService.Heartbeat:Connect(function(dt)
 		-- Menus and loading say little about how a race will run, so only riding counts.
 		if not governor or State.scene ~= "ride" then
-			time, frames = 0, 0
+			time, frames, rest = 0, 0, SETTLE
+			return
+		end
+		if rest > 0 then
+			rest -= dt
 			return
 		end
 		time += dt
 		frames += 1
 		if time >= 4 then
-			Gfx.govern(governor, frames / time)
+			local was = governor.level
+			if Gfx.govern(governor, frames / time) ~= was then
+				rest = SETTLE
+			end
 			time, frames = 0, 0
 			choose()
 		end

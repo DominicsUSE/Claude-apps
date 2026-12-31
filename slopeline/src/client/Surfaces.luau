@@ -961,10 +961,7 @@ local function soil(wall: BasePart, maps: { [string]: any }, metal: boolean)
 		local t = Instance.new("Texture")
 		t.Face = face
 		t.ColorMapContent = maps.ColorMap
-		t.RoughnessMapContent = maps.RoughnessMap
-		if maps.NormalMap then
-			t.NormalMapContent = maps.NormalMap
-		end
+		-- Only the colour may be set from a game's own scripts; roughness and normals are for plugins.
 		t.StudsPerTileU = if metal then 9 else 22
 		t.StudsPerTileV = if metal then 9 else math.clamp(size.Y, 8, 40)
 		t.OffsetStudsU, t.OffsetStudsV = a, if metal then b else 0

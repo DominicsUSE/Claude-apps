@@ -324,6 +324,14 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 		if h < floor then
 			h = floor + (h - floor) * 0.12
 		end
+		if style.open and best.path == course.main and i >= course.n - 1 then
+			-- The Alpine road ends on a balcony: past it the land drops to the great lake.
+			local p, t = course.main.P[course.n], course.main.T[course.n]
+			local past = ((x - p.X) * t.X + (z - p.Z) * t.Z) / math.sqrt(t.X * t.X + t.Z * t.Z)
+			if past > 12 then
+				h = math.min(h, p.Y - 3 - 118 * Track.smooth((past - 12) / 200) + noise(x / 60, z / 60, 2.2) * 6)
+			end
+		end
 		return h, edge, under, loose
 	end
 	made[course.def.theme] = ground
@@ -342,7 +350,7 @@ end
 
 Land.Styles = {
 	Alpine = {
-		reach = 230, phase = 0.4, base = 0.1, lean = 0.85, drop = 85, hills = 26, ridges = 105,
+		reach = 230, phase = 0.4, base = 0.1, lean = 0.85, drop = 85, hills = 26, ridges = 105, open = true,
 		-- How much bare rock there is, and how steep the land lies, at distances down the road.
 		stone = { { 0, 0.4 }, { 700, 0.35 }, { 1700, 0.6 }, { 2300, 0.35 }, { 3000, 0.45 }, { 3260, 1 }, { 6350, 0.9 }, { 6700, 0.15 }, { 7450, 0.2 }, { 7620, 0.7 }, { 8380, 0.5 }, { 9720, 0.25 } },
 		soft = { { 0, 1 }, { 6300, 1 }, { 6700, 0.7 }, { 7450, 0.7 }, { 7700, 1 }, { 9720, 1 } },

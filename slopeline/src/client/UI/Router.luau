@@ -25,6 +25,7 @@ local SCREENS: { [string]: any } = {
 	Home = { Folder.Home, 0 },
 	Play = { Folder.Play, 1 },
 	Courses = { Folder.CourseSelect, 2 },
+	Chart = { Folder.Chart, 3 },
 	Character = { Folder.Locker, 1, "Rider" },
 	Skateboard = { Folder.Locker, 1, "Board" },
 	Shop = { Folder.Locker, 1, "Shop" },

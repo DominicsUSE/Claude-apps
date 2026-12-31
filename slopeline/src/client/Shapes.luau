@@ -1807,7 +1807,7 @@ local function bones(mesh: any, s: Shape, ps: { number }, offset: Vector3)
 	local function bone(i: number): number
 		if not ids[i] then
 			local r = rig[i]
-			ids[i] = mesh:AddBone({ Name = r.name, ParentId = if r.parent then bone(r.parent) else nil, CFrame = r.bind - offset })
+			ids[i] = mesh:AddBone({ Name = r.name, ParentId = if r.parent then bone(r.parent) else nil, CFrame = r.bind - offset, Virtual = false })
 		end
 		return ids[i]
 	end
@@ -1871,14 +1871,22 @@ local function shaded(mesh: any, s: Shape, c: { number }): { number }
 	return ps
 end
 
--- Makes a MeshPart of a shape. Yields. `keep` leaves the mesh editable and returns it with
--- its UV ids, for surfaces that move. Nil when Roblox will not allow it.
-function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { number }?)
+-- Roblox sets aside room for the largest possible mesh each time one is opened for editing, so
+-- only a few fit at once. Whoever comes when they are taken waits here for a turn.
+local TURNS, PATIENCE = 3, 20
+local open = 0
+
+local function cast(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { number }?)
 	local offset = Shapes.centre(s)
 	if Shapes.failed then
 		return nil, offset
 	end
 	local ok, mesh = pcall(AssetService.CreateEditableMesh, AssetService)
+	local deadline = os.clock() + PATIENCE
+	while ok and not mesh and os.clock() < deadline do -- the room of the last one is not free at once
+		task.wait(0.15)
+		ok, mesh = pcall(AssetService.CreateEditableMesh, AssetService)
+	end
 	if not ok then
 		Shapes.failed = true
 		return nil, offset
@@ -1907,7 +1915,7 @@ function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { num
 	end
 	local content = Content.fromObject(mesh)
 	local fixed = false
-	if not keep and not skin then -- a baked mesh no longer bends
+	if not keep then -- frees the editable copy, which has a small budget; bones survive baking
 		local fine, result, cheap = pcall(AssetService.CreateDataModelContentAsync, AssetService, content)
 		if fine and result == MADE then
 			content, fixed = cheap, true
@@ -1918,6 +1926,9 @@ function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { num
 		mesh:Destroy()
 	end
 	if not made then
+		if not fixed then
+			mesh:Destroy()
+		end
 		return nil, offset
 	end
 	if skin then
@@ -1927,7 +1938,9 @@ function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { num
 		if not fine or not bends then
 			Shapes.stiff = true
 			part:Destroy()
-			mesh:Destroy()
+			if not fixed then
+				mesh:Destroy()
+			end
 			return nil, offset
 		end
 		-- The mesh follows Bone instances that carry the names of its bones
@@ -1951,6 +1964,21 @@ function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { num
 	part.CanCollide, part.CanTouch, part.CanQuery = false, false, false
 	part.DoubleSided = s.c ~= nil -- one looks up sleeves and into hoods
 	return part, offset, if keep then mesh else nil, if keep then ts else nil
+end
+
+-- Makes a MeshPart of a shape. Yields. `keep` leaves the mesh editable and returns it with
+-- its UV ids, for surfaces that move. Nil when Roblox will not allow it.
+function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { number }?)
+	while open >= TURNS do
+		task.wait()
+	end
+	open += 1
+	local fine, part, offset, mesh, ids = pcall(cast, s, keep)
+	open -= 1
+	if not fine then
+		error(part, 0)
+	end
+	return part, offset, mesh, ids
 end
 
 return Shapes

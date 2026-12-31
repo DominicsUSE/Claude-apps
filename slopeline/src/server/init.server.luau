@@ -18,6 +18,7 @@ local Courses = require(Shared.Courses)
 local Net = require(Shared.Net)
 local Rules = require(Shared.Rules)
 local CourseWorld = require(script.CourseWorld)
+local Highlands = require(script.Highlands)
 local Hub = require(script.Hub)
 local Profiles = require(script.Profiles)
 local Riders = require(script.Riders)
@@ -405,13 +406,25 @@ ReplicatedStorage:SetAttribute("Boot", "Ready")
 Sessions.start()
 Times.start()
 
+local far: any = nil
 for _, id in Courses.Order do
-	local ok, err = pcall(CourseWorld.build, Courses.get(id), world)
+	local ok, err, ground = pcall(CourseWorld.build, Courses.get(id), world)
 	if ok then
+		if id == "Alpine" then
+			far = ground
+		end
 		Sessions.Ready[id] = true
 		ReplicatedStorage:SetAttribute("Ready_" .. id, true)
 	else
 		warn(`Slopeline: {id} could not be built:`, err)
 		ReplicatedStorage:SetAttribute("Failed_" .. id, true)
+	end
+end
+
+-- Last of all, the country beyond the Alpine roadside; nobody has to wait for it.
+if far then
+	local ok, err = pcall(Highlands.build, Courses.get("Alpine"), far)
+	if not ok then
+		warn("Slopeline: the high country could not be laid:", err)
 	end
 end
