@@ -4,6 +4,7 @@
 -- plain geometry and know nothing of Roblox; `Shapes.bake` turns one into a MeshPart.
 
 local AssetService = game:GetService("AssetService")
+local RunService = game:GetService("RunService")
 
 local Shapes = {}
 
@@ -813,6 +814,25 @@ function Shapes.seam(s: Shape, cf: CFrame, x0: number, x1: number, u0: number, u
 	return s
 end
 
+-- Lets the game draw a frame when making a mesh takes too long. However many are being made at
+-- once, together they get one short slice of each frame. Everything that calls this runs in a thread.
+local SLICE = 0.005
+local frame, opened, since = 0, -1, 0
+RunService.Heartbeat:Connect(function()
+	frame += 1
+end)
+local function breathe()
+	while true do
+		if opened ~= frame then
+			opened, since = frame, os.clock()
+		end
+		if os.clock() - since < SLICE then
+			return
+		end
+		task.wait()
+	end
+end
+
 ---------------------------------------------------------------- beside the road
 -- Rails, walls, gutters and banked snow. All of it is swept or set along the true edge of the
 -- road, in shades of real colour, so one mesh of one material holds everything of its kind.
@@ -866,6 +886,7 @@ end
 function Shapes.sweep(s: Shape, edges: { Edge }, cut: (e: Edge, k: number) -> { { number } }, round: boolean?): Shape
 	local last: { number }? = nil
 	for k, e in edges do
+		breathe()
 		local c = cut(e, k)
 		local m = #c
 		local row = {}
@@ -1146,6 +1167,7 @@ function Shapes.masonry(s: Shape, at: EdgeAt, s0: number, s1: number, o: Wall): 
 			return (k + lot(row, o.seed + 5) + (lot(k, row * 7.3 + o.seed) - 0.5) * 0.7) * long
 		end
 		local y0 = floor0
+		breathe()
 		floor0 = if row == 0 then high else floor0 + high
 		local ceiling = floor0
 		for k = floor(s0 / long) - 2, math.ceil(s1 / long) + 1 do
@@ -1624,15 +1646,6 @@ end
 
 local MADE = Enum.CreateContentResult.Success
 local WEAVE = 1.6 -- how often a material repeats in a stud on sculpted things
-
--- Lets the game draw a frame when filling a big mesh takes too long. Bakers all run in threads.
-local since = 0
-local function breathe()
-	if os.clock() - since > 0.005 then
-		task.wait()
-		since = os.clock()
-	end
-end
 
 -- Gives a mesh the bones its shape names, and each point its share of them.
 local function bones(mesh: any, s: Shape, ps: { number }, offset: Vector3)

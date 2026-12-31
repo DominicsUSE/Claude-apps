@@ -32,6 +32,8 @@ export type Group = {
 	keys: { string },
 	roofed: boolean,
 	d: number,
+	busy: boolean?, -- being made
+	rest: number?, -- when to try again, after Roblox had no room for it
 	road: BasePart?,
 	film: BasePart?,
 	parts: { BasePart },
@@ -52,7 +54,7 @@ local tar: Color3?, chalk: Color3? = nil, nil
 local runs: { [any]: { [number]: { Run } } } = {} -- the edges of the alpine road, once the server has told
 local ground: any = nil -- how high the land lies at x, z
 local walls: { [BasePart]: { Texture } } = {}
-local building, trip = false, 0
+local making, trip = 0, 0
 local nextLook, nextWall, nextFlow = 0, 0, 0
 
 Surfaces.live = 0 -- stretches of road shown in detail
@@ -382,8 +384,11 @@ end
 local ROUGH, SNOWY, TURF = 0x857C6A, 0xDFE4E9, 0x787A55
 local AIR = { 0x96463C, 0xD8D3C6, 0xD8D3C6 }
 
--- One mesh of each material for everything beside this stretch.
-local function beside(group: Group): { BasePart }
+-- A mesh to be made: its shape, its name, what it is made of, and how it looks on it.
+type Job = { shape: any, name: string, material: Enum.Material?, skin: string?, tint: Color3?, color: Color3?, clear: number?, shadow: boolean? }
+
+-- One shape of each material for everything beside this stretch.
+local function beside(group: Group): { Job }
 	local path = group.path
 	local own = runs[path]
 	local out = {}
@@ -547,15 +552,7 @@ local function beside(group: Group): { BasePart }
 		local shape: any = m[1]
 		if #shape.f > 0 then
 			shape.weave = m[4]
-			local part, offset = Shapes.bake(shape)
-			if part then
-				part.Name = m[2] :: string
-				part.CFrame = CFrame.new(offset)
-				part.Material = m[3] :: any
-				part.Color = Color3.new(1, 1, 1)
-				part.CastShadow = m[2] ~= "verge" and m[2] ~= "marker"
-				table.insert(out, part)
-			end
+			table.insert(out, { shape = shape, name = m[2], material = m[3], shadow = m[2] ~= "verge" and m[2] ~= "marker" } :: any)
 		end
 	end
 	return out
@@ -626,7 +623,7 @@ end
 
 -- Sand and grit lying along each edge of the coast road: in over the tarmac by a wandering
 -- amount, heaped behind the rail. Not where the edge is a bridge, a wall, or another road.
-local function banks(group: Group): { BasePart }
+local function banks(group: Group): { Job }
 	local out = {}
 	local path = group.path
 	if path ~= course.main or course.def.theme ~= "Coastal" then
@@ -646,15 +643,7 @@ local function banks(group: Group): { BasePart }
 			end
 		end
 		if shape then
-			local part, offset = Shapes.bake(shape)
-			if part then
-				part.Name = "bank"
-				part.CFrame = CFrame.new(offset)
-				part.Material = Enum.Material.Ground
-				part.Color = Color3.fromRGB(176, 152, 114)
-				part.CastShadow = false
-				table.insert(out, part)
-			end
+			table.insert(out, { shape = shape, name = "bank", material = Enum.Material.Ground, color = Color3.fromRGB(176, 152, 114) } :: any)
 		end
 	end
 	return out
@@ -670,40 +659,73 @@ local function aged(group: Group): Color3
 	return Color3.fromRGB(80, 80, 82):Lerp(Color3.fromRGB(104, 103, 100), old):Lerp(Color3.new(1, 1, 1), 0.34)
 end
 
+-- Makes all the meshes of a stretch at once. Roblox takes its time over each, and a fast rider
+-- would be past before they were done one after another. Nil if any of them fails.
+local function bake(jobs: { Job }): { BasePart }?
+	local made: { BasePart }, left = {}, #jobs
+	for k, job in jobs do
+		task.spawn(function()
+			local ok, why = pcall(function()
+				if job.skin then
+					local part = put(job.shape, job.skin, job.tint)
+					if part then
+						part.Transparency = job.clear or 0
+						made[k] = part
+					end
+					return
+				end
+				local part, offset = Shapes.bake(job.shape)
+				if part then
+					part.CFrame = CFrame.new(offset)
+					part.Material = job.material :: Enum.Material
+					part.Color = job.color or Color3.new(1, 1, 1)
+					part.CastShadow = job.shadow == true
+					part.Name = job.name
+					made[k] = part
+				end
+			end)
+			if not ok then
+				warn("Slopeline road surface: " .. tostring(why))
+			end
+			left -= 1
+		end)
+	end
+	while left > 0 do
+		task.wait()
+	end
+	for k in jobs do
+		if not made[k] then
+			for _, p in made do
+				p:Destroy()
+			end
+			return nil
+		end
+	end
+	return made
+end
+
 local function build(group: Group)
 	local mine = trip
 	local sink = if group.path ~= course.main then -0.1 else 0
 	local rows = whole(group)
-	local road = put(Shapes.ribbon(rows, 4, TILE.asphalt, sink, 4), "asphalt", aged(group))
-	if not road then
-		return
-	end
-	local made = { road }
-	local film: BasePart? = nil
-	local function add(p: BasePart?)
-		if p then
-			table.insert(made, p)
-		end
-		return p
-	end
+	local jobs: { Job } = {
+		{ shape = Shapes.ribbon(rows, 4, TILE.asphalt, sink, 4), name = "asphalt", skin = "asphalt", tint = aged(group) },
+		{ shape = Shapes.ribbon(rows, 4, TILE.puddle, sink + 0.08, 0), name = "puddle", skin = "puddle", clear = 1 },
+	}
 	local paint = marks(group, rows, sink + 0.065, lines(group, sink + 0.06))
 	if paint then
-		add(put(paint, "line", chalk))
+		table.insert(jobs, { shape = paint, name = "line", skin = "line", tint = chalk })
 	end
 	if Gfx.q.wear then
-		add(put(worn(group, rows, sink + 0.035), "wear"))
+		table.insert(jobs, { shape = worn(group, rows, sink + 0.035), name = "wear", skin = "wear" })
 	end
-	film = add(put(Shapes.ribbon(rows, 4, TILE.puddle, sink + 0.08, 0), "puddle"))
-	if film then
-		film.Transparency = 1
-	end
-	for _, bank in banks(group) do
-		add(bank)
-	end
-	for _, piece in beside(group) do
-		add(piece)
-	end
-	if mine ~= trip then -- the course changed while Roblox was working
+	table.move(banks(group), 1, 2, #jobs + 1, jobs)
+	table.move(beside(group), 1, 9, #jobs + 1, jobs)
+	local made = if mine == trip then bake(jobs) else nil
+	if not made then
+		group.rest = os.clock() + 4
+		return
+	elseif mine ~= trip then -- the course changed while Roblox was working
 		for _, p in made do
 			p:Destroy()
 		end
@@ -712,7 +734,7 @@ local function build(group: Group)
 	for _, p in made do
 		p.Parent = folder
 	end
-	group.parts, group.road, group.film = made, road, film
+	group.parts, group.road, group.film = made, made[1], made[2]
 	Surfaces.live += 1
 	for _, key in group.keys do
 		hide(key, true)
@@ -870,7 +892,9 @@ end
 
 ---------------------------------------------------------------- keeping up with the camera
 
-local function look(eye: Vector3)
+local LANES = 3 -- stretches made at the same time
+
+local function look(eye: Vector3, ahead: Vector3)
 	local q = Gfx.q
 	local best: Group? = nil
 	if course.def.theme == "Alpine" then
@@ -888,12 +912,14 @@ local function look(eye: Vector3)
 		ready = Paint.skin("wear") ~= nil
 	end
 	for _, group in groups do
-		group.d = (group.at - eye).Magnitude
+		-- What lies behind the camera counts as twice as far, so the road ahead is always made first
+		local to = group.at - eye
+		group.d = to.Magnitude * (if to:Dot(ahead) < 0 then 2 else 1)
 		if group.road then
 			if group.d > q.road + 70 then
 				drop(group)
 			end
-		elseif ready and group.d < q.road and (not best or group.d < best.d) then
+		elseif ready and not group.busy and group.d < q.road and os.clock() > (group.rest or 0) and (not best or group.d < best.d) then
 			best = group
 		end
 	end
@@ -923,19 +949,16 @@ local function look(eye: Vector3)
 		end
 	end
 	Surfaces.flowing = flows
-	-- One at a time: Roblox makes meshes in the background and the camera only needs the next.
-	if not building and not Shapes.failed and (best or pour) then
-		building = true
+	local job = best or pour
+	if making < LANES and not Shapes.failed and job and not job.busy then
+		making += 1
+		job.busy = true
+		local mine = trip
 		task.spawn(function()
-			local ok, why = pcall(function()
-				if best then
-					build(best)
-				else
-					startFlow(pour :: Group)
-				end
-			end)
-			building = false
-			if not ok then
+			local ok, why = pcall(if best then build else startFlow, job)
+			making -= 1
+			job.busy = nil
+			if not ok and mine == trip then
 				warn("Slopeline road surface: " .. tostring(why))
 			end
 		end)
@@ -944,10 +967,11 @@ end
 
 local function step()
 	local now = os.clock()
-	local eye = workspace.CurrentCamera.CFrame.Position
+	local view = workspace.CurrentCamera.CFrame
+	local eye = view.Position
 	if course and now > nextLook then
-		nextLook = now + 0.1
-		look(eye)
+		nextLook = now + 0.05
+		look(eye, view.LookVector)
 	end
 	if now > nextWall then
 		nextWall = now + 0.7
