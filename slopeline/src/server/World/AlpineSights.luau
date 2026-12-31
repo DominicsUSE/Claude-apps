@@ -5,6 +5,7 @@
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Track = require(Shared.Track)
 local Kit = require(script.Parent.Parent.Kit)
+local Arena = require(script.Parent.Arena)
 local Common = require(script.Parent.Common)
 local Landmarks = require(script.Parent.Landmarks)
 
@@ -178,6 +179,7 @@ local function stops(ctx: any)
 	end
 	watcher(ctx, extras, 409, -27, 0)
 	watcher(ctx, extras, 411.4, -27.6, 0.3)
+	Arena.dress(extras)
 	-- The plough has cleared the road this morning and waits beside its shed.
 	local at = plumb(course, 368, -33)
 	local cf = CFrame.lookAt(V(at.X, ctx.ground(at.X, at.Z) - 0.1, at.Z), V(at.X, ctx.ground(at.X, at.Z) - 0.1, at.Z) + at.LookVector) * CFrame.Angles(0, -0.12, 0)
@@ -209,6 +211,7 @@ local function stops(ctx: any)
 		if k == 1 then
 			watcher(ctx, people, s + 9, -26.4, 0.5)
 		end
+		Arena.dress(people)
 	end
 end
 

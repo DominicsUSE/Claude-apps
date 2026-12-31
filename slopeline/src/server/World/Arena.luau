@@ -3,6 +3,7 @@
 
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Track = require(Shared.Track)
+local Road = require(Shared.Road)
 local Kit = require(script.Parent.Parent.Kit)
 local Common = require(script.Parent.Common)
 
@@ -10,14 +11,23 @@ local part = Kit.part
 local rgb = Color3.fromRGB
 local M = Enum.Material
 local V = Vector3.new
-local between, facing, plumb = Common.between, Common.facing, Common.plumb
-
+local between, facing, finishing, plumb = Common.between, Common.facing, Common.finishing, Common.plumb
 
 type Look = { [string]: any }
 
 local function terrace(course: any, model: Instance, s0: number, s1: number, side: number, wide: number)
 	for s = s0, s1, 20 do
 		part(model, V(wide, 3, 21), plumb(course, s, side * (Track.halfAt(course.main, s) + 1.4 + wide / 2)) * CFrame.new(0, -1.4, 0), rgb(150, 150, 150), M.Pavement, { shadow = false })
+	end
+end
+
+-- People of the mountains wear wool and loden: every coat and cap in a model loses half its colour.
+local function dress(model: Instance)
+	for _, p in model:GetDescendants() do
+		if p:IsA("BasePart") and (p.Name == "Top" or p.Name == "Hat") then
+			local h, s, v = p.Color:ToHSV()
+			p.Color = Color3.fromHSV(h, s * 0.55, v * 0.86)
+		end
 	end
 end
 
@@ -33,6 +43,9 @@ local function spectators(course: any, parent: Instance, s0: number, s1: number,
 	end
 	for _, side in { -1, 1 } do
 		terrace(course, model, s0 - 10, s1 + 10, side, 16)
+	end
+	if course.def.theme == "Alpine" then
+		dress(model)
 	end
 end
 
@@ -85,7 +98,43 @@ local function pennant(course: any, model: Instance, s: number, lat: number, var
 	part(m, V(7.8, 5.4, 0.2), cf * CFrame.new(4.1, 17, 0), CLOTH[variant], M.Fabric)
 end
 
+-- Printed boards along both edges of the finish, all of one length, no name beside itself.
+local BOARDS = { rgb(60, 75, 88), rgb(211, 202, 182), rgb(63, 81, 70), rgb(52, 56, 60), rgb(120, 66, 58), rgb(159, 173, 180), rgb(198, 188, 164), rgb(46, 67, 80) }
+local RUN = { 1, 2, 5, 6, 3, 7, 4, 8 }
+
+local function boards(course: any, parent: Instance)
+	local main = course.main
+	local from, to = math.huge, 0
+	for _, span in Road.spans(course, main) do
+		local a, b = (span[1] - 1) * Track.DS, (span[2] - 1) * Track.DS
+		if finishing(course, (a + b) / 2) then
+			from, to = math.min(from, a), math.max(to, b)
+		end
+	end
+	local count = math.round((to - from) / 16)
+	local long = (to - from) / count
+	for _, side in { -1, 1 } do
+		local model
+		local function edge(s: number): Vector3
+			return Track.point(main, s, side * (Track.halfAt(main, s) + 0.3), 0).Position
+		end
+		for k = 1, count do
+			if k % 10 == 1 then
+				model = Kit.model(parent, "Boards")
+			end
+			local a, b = edge(from + (k - 1) * long), edge(from + k * long)
+			local x = (b - a).Unit * side
+			local back = x:Cross(Vector3.yAxis).Unit
+			local cf = CFrame.fromMatrix((a + b) / 2, x, back:Cross(x), back)
+			local variant = RUN[(k + (if side > 0 then 3 else 0)) % #RUN + 1]
+			local m = Kit.model_of(model, "KettleBoards", cf, 1, 0, variant)
+			part(m, V(long, 3.6, 0.3), cf * CFrame.new(0, 1.95, 0.1), BOARDS[variant], M.SmoothPlastic, { shadow = false })
+		end
+	end
+end
+
 local function meadow(course: any, parent: Instance, rng: Random)
+	boards(course, parent)
 	local f = course.finishS
 	local half = function(s: number): number
 		return Track.halfAt(course.main, s)
@@ -132,6 +181,7 @@ local function meadow(course: any, parent: Instance, rng: Random)
 		part(podium, V(4.8, b[2], 4.4), p * CFrame.new(b[1], b[2] / 2, 0), rgb(138, 106, 76), M.Wood)
 	end
 	part(podium, V(25, 11, 0.5), p * CFrame.new(0, 8, 4.8), rgb(95, 107, 112), M.WoodPlanks)
+	dress(model)
 end
 
 -- Two shelters at the top, a flag at each corner of the start, a string of cloth over the line.
@@ -282,4 +332,4 @@ local function startArea(course: any, look: Look, parent: Instance, rng: Random)
 	spectators(course, parent, s + 24, s + 100, 16, rng)
 end
 
-return { arena = arena, spectators = spectators, startArea = startArea, truss = truss }
+return { arena = arena, dress = dress, spectators = spectators, startArea = startArea, truss = truss }
