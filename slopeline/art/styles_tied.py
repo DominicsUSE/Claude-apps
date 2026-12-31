@@ -170,8 +170,8 @@ def bun():
                tails=[dict(name="Tie", role="tie", hair=tie(T + way * .012, way, .078, .046), budget=(200, 50), pivot=T, opts=dict(color=band)),
                      dict(name="TailFine", hair=Fine(strays(T, 6)), pivot=T)])
     # Through the opening of a cap: the neck of the knot is as narrow as the opening asks
-    T2, way2 = CAP_GAP + [0, 0, -.02], np.array([0, .06, 1.0])
-    C2 = CAP_GAP + [.004, .0, .064]
+    T2, way2 = CAP_GAP + [0, 0, -.068], np.array([0, .06, 1.0])
+    C2 = CAP_GAP + [.004, .0, .010]
     chain = links([T2, C2, C2 + [0, 0, .09]], 3)
     cap = dict(hair=Style(flat(.8), pulled(scalp().at(180, -6, .02), 62, .5), trim=True, apart=neck(T2, way2)), tails=[
         dict(name="TailBun", hair=Style(None, wound(C2, way2, .118, .066, 8, first=(0, 1, 0), rope=.092), size=.011, fill=.014), budget=(1200, 260), pivot=T2, opts=dict(map="over_strands", chain=chain, loose=.12)),

@@ -542,11 +542,17 @@ class Eared(Fit):
     let the tips of them through."""
 
     def limit(self, p):
-        by = np.clip(1.8 - np.abs(np.abs(polar(p)[0]) - 93) / 14, 0, 1) * np.clip(-self.rim(p) / .08, 0, 1) ** 1.4  # slowly, or it comes through a brim
+        by = np.clip(1.8 - np.abs(np.abs(polar(p)[0]) - 93) / 14, 0, 1) * np.clip(-self.rim(p) / .11, 0, 1) ** 1.5  # slowly, or it comes through a brim
         return super().limit(p) + .075 * by
 
 
-OVER = {k: Eared(f.rim, f.room, f.spring, f.wall, f.keep, f.bare) for k, f in (("hat", HAT), ("cap", FITS["cap"]))}
+def _brim(p):
+    """How far something is outside the underside of a bucket hat's brim, which hangs close to the temples."""
+    under = np.interp(-FITS["hat"].rim(p), [0, .04, .06, .08, .10, .12, .15, .2], [.021, .028, .036, .053, .066, .082, .16, .5])
+    return scalp().near_gap(p)[0] - under
+
+
+OVER = {"hat": Eared(HAT.rim, HAT.room, HAT.spring, _brim, HAT.keep, HAT.bare), "cap": Eared(*[getattr(FITS["cap"], k) for k in ("rim", "room", "spring", "wall", "keep", "bare")])}
 
 
 class Shed(Curly):
@@ -877,10 +883,9 @@ class Cloud:
             j = np.arange(n)
             mid, free = _middle(np.c_[(ring - high[i]) @ a, (ring - high[i]) @ b], rng)
             free = max(free, .002)
-            if self.roof or big[i] <= 1.2:  # a tall tip on a small foot would be a thorn
-                foot = ring.mean(0)
-                stand, most = high[i] - foot, (.42 if self.roof else .62) * np.linalg.norm(ring - foot, axis=1).mean()
-                high[i] = foot + stand * min(1, most / max(np.linalg.norm(stand), 1e-9))
+            foot = ring.mean(0)  # a tall tip on a small foot would be a thorn
+            stand, most = high[i] - foot, (.42 if self.roof else .62 if big[i] <= 1.2 else .8) * np.linalg.norm(ring - foot, axis=1).mean()
+            high[i] = foot + stand * min(1, most / max(np.linalg.norm(stand), 1e-9))
             mid = mid + rng.normal(size=2) * .14 * free
             tip = high[i] + a * mid[0] + b * mid[1]
             v, f, tone = [tip[None]], [], [np.array([1.1])]
@@ -914,7 +919,9 @@ class Cloud:
         out, rim = copy(self), FITS[fit].rim
         # Closer at the temples and over the ears, where it would stand out like a flap
         near = lambda p: np.interp(np.abs(polar(p)[0]), [50, 66, 100, 122], [.6, .38, .4, 1])
-        out.roof, out.gone, out.tall = lambda p: np.maximum(room(fit)(p) * near(p), np.where((rim(p) > .07) | (np.abs(polar(p)[0]) < 48), .026, .036)), lambda p: (rim(p) > .035) & ~bare(p), .09
+        # In the opening of a cap there is room for a ponytail: one tuft that took it all would be a horn
+        limit = lambda p: np.where(rim(p) > 0, np.minimum(room(fit)(p), .06), room(fit)(p))
+        out.roof, out.gone, out.tall = lambda p: np.maximum(limit(p) * near(p), np.where((rim(p) > .07) | (np.abs(polar(p)[0]) < 48), .026, .036)), lambda p: (rim(p) > .035) & ~bare(p), .09
         return out
 
     def mesh(self, near=None, far=None, under=None):

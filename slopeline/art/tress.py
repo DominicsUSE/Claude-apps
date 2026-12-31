@@ -346,6 +346,14 @@ class Fit:
         wall = np.full(len(q), -9.0) if self.wall is None else self.wall(q)
         return q + n * np.minimum(lift, .4)[:, None], np.maximum(r * .7, 1), wall
 
+    def sink(self, v):
+        """From afar a hat has few faces, and they cut its corners: what it covers goes down to the scalp."""
+        d, n = scalp().near_gap(v)
+        down = np.maximum(d - .004, 0) * .9 * np.clip((self.rim(v) + .03) / .03, 0, 1)
+        if self.bare:  # a little where one can look in
+            down = np.where(self.bare(v), np.minimum(down, .012), down)
+        return v - n * down[:, None]
+
     def hides(self, p):
         gone = self.rim(p) > self.keep
         return gone & ~self.bare(p) if self.bare else gone

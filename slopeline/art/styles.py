@@ -217,6 +217,8 @@ def build(name, only=None):
             continue
         one = made.get(fit) or made["open"]
         near, far = one["hair"].mesh(*one.get("budget", (4400, 900) if fit == "open" else (1900, 420)), under=under)
+        if under is not None:
+            far = (under.sink(far[0]), *far[1:])
         parts.append(H.lay(near, far, "hair", "SmoothPlastic", when=fit, map="over_strands"))
         for t in one.get("tails", []):
             near, far = t["hair"].mesh(*t.get("budget", (1300, 320)))
