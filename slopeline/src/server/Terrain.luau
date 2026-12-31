@@ -48,8 +48,11 @@ function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, pai
 				local h, e, under, loose = ground(ox + a * 4 + 2, oz + b * 4 + 2)
 				local k = a * 20 + b + 43
 				heights[k], edges[k], roads[k], rubble[k] = h, e, under, loose or 0
-				if e < limit and a >= 0 and a < 16 and b >= 0 and b < 16 then
-					low, high = math.min(low, h), math.max(high, h)
+				if e < limit and a >= -1 and a <= 16 and b >= -1 and b <= 16 then
+					low = math.min(low, h) -- the next chunk too: a cliff on the border goes down to it
+					if a >= 0 and a < 16 and b >= 0 and b < 16 then
+						high = math.max(high, h)
+					end
 				end
 			end
 		end
@@ -78,8 +81,9 @@ function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, pai
 						local mat = paint(ox + a * 4, h, oz + b * 4, slope, e, dx, dz, hollow, rubble[k])
 						local cells = h / 4 - y0
 						local road = roads[k]
-						-- Hollow far below the surface: nobody sees it and it halves the work.
-						for y = math.max(1, math.floor(cells) - 5 - math.ceil(slope)), math.min(ny, math.ceil(cells)) do
+						-- Hollow far below the lowest land beside it: nobody sees it and it halves the work.
+						local drop = h - math.min(h, heights[k + 20], heights[k - 20], heights[k + 1], heights[k - 1])
+						for y = math.max(1, math.floor(cells) - 5 - math.ceil(drop / 4)), math.min(ny, math.ceil(cells)) do
 							local at = (y0 + y) * 4
 							if road and at > road - 5 and at < road + 36 then
 								continue -- the bore of a tunnel
