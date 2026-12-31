@@ -33,8 +33,11 @@ local function flat(v: Vector3): Vector3
 	return V(v.X, 0, v.Z)
 end
 
--- Something the client runs vehicles along; see Life. `P1`, `P2`.. are places on the way down, `Q1`.. on the way back.
-local function line(parent: Instance, kind: string, down: { Vector3 }, up: { Vector3 }?): Model
+local GAUGE, HALL = 9.5, 25 -- from the middle of a mast to its ropes; from the mouth of a station to the axle of its wheel
+
+-- Something the client runs vehicles along; see Life. `P1`, `P2`.. are places on the way down, `Q1`.. on the way back,
+-- `Sag1`.. how far each span hangs. The tag comes last, because clients read the rest when they see it.
+local function line(parent: Instance, kind: string, down: { Vector3 }, up: { Vector3 }?, sags: { number }?): Model
 	local m = Instance.new("Model")
 	m.Name = "Line"
 	m.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
@@ -45,12 +48,14 @@ local function line(parent: Instance, kind: string, down: { Vector3 }, up: { Vec
 	for k, p in up or {} do
 		m:SetAttribute("Q" .. k, p)
 	end
+	for k, sag in sags or {} do
+		m:SetAttribute("Sag" .. k, sag)
+	end
+	m:SetAttribute("Hall", if up then HALL else nil)
 	m:AddTag("Line")
 	m.Parent = parent
 	return m
 end
-
-local GAUGE, HALL = 9.5, 25 -- from the middle of a mast to its ropes; from the mouth of a station to the axle of its wheel
 
 -- Two ropes from shoe to shoe. A long span hangs lower than a short one, as rope of one weight does.
 -- Nothing is built where a cabin would touch it, and no tree grows as high as a cabin: `ctx.lane` is
@@ -65,10 +70,9 @@ local function ropes(ctx: any, spots: { Vector3 })
 		down[k], up[#spots + 1 - k] = p + out, p - out
 		sags[k] = 11 * math.min(((after - p).Magnitude / 440) ^ 2, 1)
 	end
-	local m = line(Kit.model(ctx.folder, "CableCar", true), "KettleCabin", down, up)
-	m:SetAttribute("Hall", HALL)
+	table.remove(sags) -- there is no span after the last mast
+	local m = line(Kit.model(ctx.folder, "CableCar", true), "KettleCabin", down, up, sags)
 	for k = 1, #spots - 1 do
-		m:SetAttribute("Sag" .. k, sags[k])
 		for _, side in { down, up } do
 			local a = if side == down then k else #spots - k
 			Kit.wire(m, side[a], side[a + 1], sags[k], 9, 0.4, rgb(48, 50, 56))

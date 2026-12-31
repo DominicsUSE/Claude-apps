@@ -437,7 +437,7 @@ function Land.painter(theme: string, top: number, bottom: number): Painter
 			elseif (loose or 0) > 0.36 + grain * 0.3 then
 				return if noise(x / 9, z / 9, 14.2) > 0.18 then SLATE else GROUND
 			elseif steep > 0.7 + grain * 0.3 then
-				return if grain > 0.14 then ROCK else GRASS
+				return if grain > 0.14 or high > 0.5 then ROCK else GRASS -- no green slopes in the snow
 			elseif hollow > 1.1 and steep < 0.45 and high < 0.5 then
 				return MUD
 			end

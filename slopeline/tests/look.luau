@@ -137,7 +137,9 @@ local function dump(name)
 				ground = function(x, z)
 					local h, edge, under = near(x, z)
 					if edge < Realm.EDGE then return h, edge, under end
-					return Realm.lie(x, z, near), 99, nil
+					local best = math.huge
+					for i = 1, course.n, 16 do local p = course.main.P[i] best = math.min(best, (p.X - x) ^ 2 + (p.Z - z) ^ 2) end
+					return Realm.lie(x, z, near), if best < 1000 ^ 2 then 99 else 1e4, nil -- the players' own country from there
 				end
 			end
 		end
@@ -152,7 +154,10 @@ local function dump(name)
 						for _, o in { { 8, 0 }, { -8, 0 }, { 0, 8 }, { 0, -8 } } do if select(3, ground(x + o[1], z + o[2])) == nil and ground(x + o[1], z + o[2]) < under then edge = 1e4 end end
 					end
 					local dx, dz = ground(x + 2, z) - h, ground(x, z + 2) - h
-					table.insert(d, math.floor(h * 10) / 10) table.insert(d, if edge > (style.reach or 330) then "" else paint(x, h, z, math.max(math.abs(dx), math.abs(dz)) / 2, edge).Name)
+					local slope = math.max(math.abs(dx), math.abs(dz)) / 2
+					-- Beyond the roadside, the lie of the land is told as server/Highlands tells it.
+					local what = if edge == 99 then paint(x, h, z, slope, edge, dx / 2, dz / 2, 0, 0) else paint(x, h, z, slope, edge)
+					table.insert(d, math.floor(h * 10) / 10) table.insert(d, if edge > (style.reach or 330) then "" else what.Name)
 				end
 			end
 			return { x = x0 - half * step, z = z0 - half * step, n = half * 2 + 1, step = step, d = d }
