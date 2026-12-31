@@ -13,7 +13,7 @@ local M = Enum.Material
 local V = Vector3.new
 local DS = Track.DS
 local onOtherPath = Road.covered
-local between, plumb = Common.between, Common.plumb
+local between, inside, plumb = Common.between, Common.inside, Common.plumb
 
 type Look = { [string]: any }
 
@@ -54,7 +54,164 @@ local function portal(model: Instance, course: any, look: Look, s: number, way: 
 	Kit.text(plate, Enum.NormalId.Back, zone.name or (if course.def.theme == "Alpine" then "Kettle Tunnel" elseif neon then "Undercity" else "Lantern Rock"), Kit.Chalk, 0.8)
 end
 
+-- Kettle Tunnel. The bore and its two mouths are models from art/alps/sights.py; the parts stand
+-- just behind them, for the rays that ask what is overhead and for screens without meshes.
+local BORE = { 1, 2, 5, 3, 1, 4, 5, 2, 3, 1 } -- which kind of 48 studs comes when
+local function kettle(course: any, look: Look, parent: Instance, zone: any)
+	local main = course.main
+	local cast, pale, old = rgb(134, 131, 125), rgb(196, 191, 177), rgb(132, 128, 121)
+	local count = math.round((zone.s1 - zone.s0) / 48)
+	local model: Model = nil :: any
+	for k = 0, count - 1 do
+		if k % 4 == 0 then
+			model = Kit.model(parent, "Gallery")
+		end
+		local cf = Track.point(main, zone.s0 + (k + 0.5) * 48)
+		local bore = Kit.model_of(model, "KettleBore", cf, 1, 0, BORE[k % #BORE + 1])
+		part(bore, V(58, 2, 48.2), cf * CFrame.new(0, 30.4, 0), cast:Lerp(Kit.Ink, 0.3), M.Concrete, { query = true, tag = "Wall" })
+		for _, side in { -1, 1 } do
+			part(bore, V(2, 31, 48.2), cf * CFrame.new(side * 28.1, 14.6, 0), cast, M.Concrete, { query = true, tag = "Wall" })
+			part(bore, V(0.4, 7.4, 48.2), cf * CFrame.new(side * 27.2, 4, 0), pale, M.Concrete, { shadow = false })
+			part(bore, V(1, 15, 48.2), cf * CFrame.new(side * 21.6, 24.6, 0) * CFrame.Angles(0, 0, side * math.rad(52)), cast:Lerp(Kit.Ink, 0.16), M.Concrete, { shadow = false })
+			part(bore, V(5, 1, 48.2), cf * CFrame.new(side * 24.7, 0.1, 0), cast, M.Concrete, { shadow = false })
+		end
+		for _, z in { 12, -12 } do -- one row of lamps, off the middle
+			part(model, V(1.2, 0.3, 5.4), cf * CFrame.new(-8.5, 25.1, z), rgb(255, 214, 156), M.Neon, { shadow = false, tag = "Lamp" })
+		end
+	end
+	-- Coming in: the old stone mouth, with a wall stepping down either side to hold the cutting.
+	local function mouth(kind: string, s: number, stone: Color3, wings: { { number } }): (Model, CFrame)
+		local cf = plumb(course, s)
+		local m = Kit.model_of(Kit.model(parent, "Gallery"), kind, cf, 1, 0.9)
+		part(m, V(76, 18, 7), cf * CFrame.new(0, 38, -3.6), stone, M.Rock, { query = true })
+		part(m, V(77, 2, 6), cf * CFrame.new(0, 48, -2), Kit.Snow, M.Snow, { shadow = false })
+		for _, w in wings do
+			local side, x, wide, tall = if w[1] < 0 then -1 else 1, math.abs(w[1]), w[2], w[3]
+			part(m, V(wide, tall + 14, 6), cf * CFrame.new(side * (x + wide / 2), (tall - 14) / 2, -3), stone:Lerp(Kit.Ink, 0.08), M.Rock, { query = true })
+		end
+		for k = -4, 4 do
+			local a = k * 0.33
+			part(m, V(9.4, 4.4, 7), cf * CFrame.Angles(0, 0, -a) * CFrame.new(0, 30.6 - 3 * math.abs(a), -2.4), stone:Lerp(Kit.Chalk, if k % 2 == 0 then 0.18 else 0.06), M.Rock, { shadow = false })
+		end
+		return m, cf
+	end
+	local _, upper = mouth("KettlePortalUpper", zone.s0, old, { { -27, 11, 44 }, { 27, 11, 44 }, { -38, 24, 32 }, { 38, 24, 34 }, { 62, 24, 20 } })
+	local glass = Kit.model(parent, "Gallery")
+	for _, side in { -1, 1 } do
+		part(glass, V(1.1, 2, 1.1), upper * CFrame.new(side * 34.6, 21.9, 5.2), rgb(255, 206, 140), M.Neon, { shadow = false, tag = "Lamp" })
+	end
+	-- Going out: concrete, and a roof on columns that throws slides over the road.
+	local m, lower = mouth("KettlePortalLower", zone.s1, cast, { { -27, 11, 46 }, { 27, 11, 46 }, { -38, 24, 34 }, { 38, 24, 34 } })
+	local along = Track.point(main, zone.s1 + 20)
+	part(m, V(62, 2.4, 40), along * CFrame.new(1, 30.6, 0), cast, M.Concrete, { query = true, tag = "Wall" })
+	part(m, V(60, 4, 39), along * CFrame.new(0, 33.4, 0), Kit.Snow, M.Snow, { shadow = false })
+	part(m, V(2.4, 38, 40), along * CFrame.new(-28.8, 10.6, 0), cast, M.Concrete, { query = true })
+	for _, z in { -13, -26.5, -38.6 } do
+		part(m, V(3.4, 42, 3), lower * CFrame.new(29, 8 + 0.13 * z, z), cast, M.Concrete)
+	end
+end
+
+-- The avalanche gallery stands where the side road keeps clear of its wall. The road bends and
+-- falls evenly there, so one model of two bays, 49 studs, fits all along.
+local BAYS = { 4, 5, 6, 1, 2, 3, 1, 2, 3, 7, 4 }
+local function shelter(course: any, parent: Instance)
+	local main = course.main
+	local cast = rgb(146, 143, 137)
+	local from, long = 4468, 49
+	local model = Kit.model(parent, "Gallery")
+	for k, kind in BAYS do
+		if k == 6 then
+			model = Kit.model(parent, "Gallery")
+		end
+		local cf = Track.point(main, from + (k - 0.5) * long)
+		local m = Kit.model_of(model, "KettleGallery", cf, 1, 0.7, kind)
+		part(m, V(62, 2.4, long + 1.4), cf * CFrame.new(-0.4, 28.3, 0) * CFrame.Angles(0, 0, math.rad(2.6)), cast:Lerp(Kit.Ink, 0.12), M.Concrete, { query = true, tag = "Wall" })
+		part(m, V(2, 40, long + 1.4), cf * CFrame.new(29, 8, 0), cast, M.Concrete, { query = true, tag = "Wall" })
+		part(m, V(2.8, 22, long + 0.6), cf * CFrame.new(-28.9, -8.4, 0), cast, M.Concrete)
+		for _, z in { -long / 4, long / 4 } do
+			part(m, V(2.7, 23, 3.1), cf * CFrame.new(-29, 13.6, z), cast, M.Concrete)
+			part(m, V(58, 2, 2), cf * CFrame.new(-1, 25.4, z) * CFrame.Angles(0, 0, math.rad(2.6)), cast, M.Concrete, { shadow = false })
+		end
+		part(m, V(61, 3, long + 1), cf * CFrame.new(-0.4, 31, 0) * CFrame.Angles(0, 0, math.rad(2.6)), Kit.Snow, M.Snow, { shadow = false })
+		part(model, V(1.1, 0.3, 4.6), cf * CFrame.new(-6, 25.9, 0), rgb(236, 240, 238), M.Neon, { shadow = false, tag = "Lamp" })
+		if kind < 4 then -- the slope filled up against it
+			part(m, V(20, 3, long + 1), cf * CFrame.new(38, 28, 0) * CFrame.Angles(0, 0, math.rad(-24)), Kit.Snow, M.Snow, { shadow = false })
+		end
+	end
+	for k = 1, 2 do
+		local cf = Track.point(main, from + (k - 1) * #BAYS * long)
+		local m = Kit.model_of(model, "KettleGalleryHead", cf, 1, 0.7, k)
+		part(m, V(64.6, 11, 4), cf * CFrame.new(-0.7, 30.6, 0) * CFrame.Angles(0, 0, math.rad(2.6)), cast, M.Concrete)
+		part(m, V(6.2, 40, 4), cf * CFrame.new(-29.9, 6, 0), cast, M.Concrete)
+		part(m, V(4.6, 40, 4), cf * CFrame.new(29.3, 6, 0), cast, M.Concrete)
+	end
+end
+
+-- Kettle Gorge Bridge: four concrete arches of 192 studs under the deck, granite pylons at its
+-- ends. The road keeps its own slab; all this hangs below and beside it.
+local ARCHES = { 5608, 5800, 5992, 6184, 6376 }
+local function gorge(course: any, parent: Instance)
+	local main = course.main
+	local cast, granite = rgb(146, 143, 137), rgb(128, 124, 116)
+	local function side(m: Instance, s: number, long: number)
+		local cf = Track.point(main, s)
+		for _, x in { -1, 1 } do
+			part(m, V(6.2, 3.6, long), cf * CFrame.new(x * 30.7, -0.9, 0), cast, M.Concrete)
+			part(m, V(0.3, 3.8, long), cf * CFrame.new(x * 33.35, 3.4, 0), rgb(150, 156, 160), M.Metal, { shadow = false })
+		end
+		part(m, V(52, 2.6, long), cf * CFrame.new(0, -5.8, 0), cast:Lerp(Kit.Ink, 0.15), M.Concrete, { shadow = false })
+	end
+	for k = 1, #ARCHES do
+		local s = ARCHES[k]
+		local model = Kit.model(parent, "Bridge")
+		local snowy = k < 3
+		local cf = plumb(course, s)
+		local pier = Kit.model_of(model, "KettleBridgePier", cf, 1, 0, if snowy then 1 else 2)
+		part(pier, V(40, 38, 8), cf * CFrame.new(0, -28, 0), cast, M.Concrete)
+		part(pier, V(46, 36, 19), cf * CFrame.new(0, -64, 0), granite, M.Rock)
+		part(pier, V(78, 7, 8), cf * CFrame.new(0, -7, 0), cast, M.Concrete)
+		for _, x in { -1, 1 } do
+			part(pier, V(7.2, 7, 13), cf * CFrame.new(x * 36.8, 1, 0), cast, M.Concrete)
+		end
+		if k < #ARCHES then
+			for _, way in { 1, -1 } do -- from this pier up to the crown, and down to the next
+				local from = if way == 1 then s else ARCHES[k + 1]
+				local at = from + way * 48
+				local half = Kit.model_of(model, "KettleBridge", plumb(course, at), 1, 0, (if k == 1 then 0 else 2) + (if way == 1 then 1 else 2))
+				side(half, at, 96.8)
+				local last: Vector3? = nil
+				for _, x in { 96, 64, 32, 0 } do -- studs from the crown
+					local p = Track.point(main, from + way * (96 - x)).Position - V(0, 13 + 40 * (x / 96) ^ 2, 0)
+					if last then
+						part(half, V(36, 4.6, (p - last).Magnitude + 1), between(last, p, Vector3.yAxis), cast, M.Concrete)
+					end
+					last = p
+				end
+				for _, x in { 40, 72 } do
+					local tall = 40 * (x / 96) ^ 2 + 4
+					part(half, V(33, tall, 2.4), plumb(course, from + way * (96 - x)) * CFrame.new(0, -7.4 - tall / 2, 0), cast:Lerp(Kit.Ink, 0.08), M.Concrete, { shadow = false })
+				end
+			end
+		end
+	end
+	for _, e in { { "KettleBridgeHead", 5538, 5608, 1 }, { "KettleBridgeFoot", 6438, 6376, -1 } } do
+		local way = e[4]
+		local m = Kit.model_of(Kit.model(parent, "Bridge"), e[1], plumb(course, (e[2] + e[3]) / 2), 1, 0)
+		side(m, (e[2] + e[3]) / 2 - way * 14, 98)
+		part(m, V(68, 48, 12), plumb(course, e[2]) * CFrame.new(0, -29, 0), granite, M.Rock)
+		for _, x in { -1, 1 } do
+			local by = plumb(course, e[2] - way * 14, x * (Track.halfAt(main, e[2] - way * 14) + 13))
+			part(m, V(7.8, 26, 7.8), by * CFrame.new(0, 13, 0), granite, M.Granite)
+			part(m, V(9.4, 26, 9.4), by * CFrame.new(0, -11.4, 0), granite, M.Granite)
+		end
+	end
+end
+
 local function tunnel(course: any, look: Look, parent: Instance, zone: any)
+	if course.def.theme == "Alpine" then
+		kettle(course, look, parent, zone)
+		return
+	end
 	local neon = course.def.theme == "Neon"
 	local model: Model = nil :: any
 	local count = math.max(math.round((zone.s1 - zone.s0) / 24), 1)
@@ -110,6 +267,8 @@ local function buildZones(course: any, look: Look, parent: Instance)
 		local kind = zone.kind
 		if kind == "tunnel" then
 			tunnel(course, look, parent, zone)
+		elseif kind == "gallery" and course.def.theme == "Alpine" then
+			shelter(course, parent)
 		elseif kind == "gallery" then
 			local model = Kit.model(parent, "Gallery")
 			local s = zone.s0 + 40
@@ -125,12 +284,11 @@ local function buildZones(course: any, look: Look, parent: Instance)
 					part(model, V(2.4, 32, step + bend), cf * CFrame.new(wall * (half + 1.4), 11, 0), look.stone, M.Concrete, { query = true, tag = "Wall" })
 					part(model, V(3, 44, 3), cf * CFrame.new(-wall * (half + 1.4), 5, 0), look.stone, M.Concrete)
 					part(model, V(1.4, 0.4, 8), cf * CFrame.new(0, 25.6, 0), look.light, M.Neon, { shadow = false, tag = "Lamp" })
-					if course.def.theme == "Alpine" then -- what slid off the mountain lies on the roof
-						part(model, V(half * 2 + 5, 2.2, step + bend), cf * CFrame.new(wall * 0.6, 29, 0) * CFrame.Angles(0, 0, wall * 0.05), Kit.Snow, M.Snow, { shadow = false })
-					end
 				end
 				s += step
 			end
+		elseif kind == "bridge" and course.def.theme == "Alpine" then
+			gorge(course, parent)
 		elseif kind == "bridge" then
 			local model = Kit.model(parent, "Bridge")
 			local count = math.max(math.floor((zone.s1 - zone.s0) / 240), 2)
@@ -199,7 +357,8 @@ local function buildSupports(course: any, look: Look, parent: Instance, ground: 
 			local p = path.P[i]
 			local floor = if ground then ground(p.X, p.Z) else p.Y - 220
 			local clear = p.Y - 4 - floor
-			if clear > 9 and not Track.isGap(path, (i - 1) * DS) then
+			local own = course.def.theme == "Alpine" and path == course.main and inside(course, (i - 1) * DS, "bridge") -- has its arches
+			if clear > 9 and not own and not Track.isGap(path, (i - 1) * DS) then
 				local u = path.U[i]
 				local cf = CFrame.lookAt(p, p + V(path.T[i].X, 0, path.T[i].Z))
 				part(model, V(path.half[i] * 1.5, 2.6, 4), between(p - u * 5, p - u * 5 + path.T[i], u), look.stone, M.Concrete)

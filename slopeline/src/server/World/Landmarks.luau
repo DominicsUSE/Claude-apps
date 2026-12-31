@@ -1,12 +1,11 @@
 --!nonstrict
--- The places a course is remembered for: cable cars, viewpoints, the valley under a bridge, power lines.
+-- The places a course is remembered for: cable cars, viewpoints, power lines, sails.
 
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Track = require(Shared.Track)
 local Land = require(Shared.Land)
 local Road = require(Shared.Road)
 local Kit = require(script.Parent.Parent.Kit)
-local Arena = require(script.Parent.Arena)
 local Common = require(script.Parent.Common)
 
 local part = Kit.part
@@ -14,13 +13,12 @@ local rgb = Color3.fromRGB
 local M = Enum.Material
 local V = Vector3.new
 local onOtherPath = Road.covered
-local truss = Arena.truss
-local clearance, facing, home, inside, plumb, roofed = Common.clearance, Common.facing, Common.home, Common.inside, Common.plumb, Common.roofed
+local clearance, facing, inside, plumb, roofed = Common.clearance, Common.facing, Common.inside, Common.plumb, Common.roofed
 
 type Look = { [string]: any }
 
 -- A line the client runs something along: gondolas on cables, or a train on rails.
-local function cableway(parent: Instance, points: { Vector3 }, apart: number, sag: number, kind: string)
+local function cableway(parent: Instance, points: { Vector3 }, apart: number, sag: number, kind: string, pieces: number?)
 	local line = Instance.new("Model")
 	line.Name = "Line"
 	line.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
@@ -34,7 +32,7 @@ local function cableway(parent: Instance, points: { Vector3 }, apart: number, sa
 		for k = 1, #points - 1 do
 			local out = (points[k + 1] - points[k]):Cross(Vector3.yAxis).Unit
 			for _, side in { -1, 1 } do
-				Kit.wire(line, points[k] + out * (side * apart), points[k + 1] + out * (side * apart), sag, 5, 0.4, rgb(48, 50, 56))
+				Kit.wire(line, points[k] + out * (side * apart), points[k + 1] + out * (side * apart), sag, pieces or 5, 0.4, rgb(48, 50, 56))
 			end
 		end
 	end
@@ -70,103 +68,6 @@ local function lookout(course: any, look: Look, parent: Instance, ground: any, s
 	end
 end
 
--- Down in the valley beside a bridge: a stone railway viaduct with a train on it, and a village
--- round its clock tower.
-local function valley(course: any, look: Look, parent: Instance, ground: any, zone: any, rng: Random)
-	local theme = course.def.theme
-	local middle = (zone.s0 + zone.s1) / 2
-	local function low(side: number): number
-		local p = Track.point(course.main, middle, side * 200, 0).Position
-		return (ground(p.X, p.Z))
-	end
-	local side = if low(1) < low(-1) then 1 else -1
-	local a, b = Track.point(course.main, zone.s0 + 40, side * 118, 0).Position, Track.point(course.main, zone.s1 - 40, side * 150, 0).Position
-	local deck = b.Y - 34
-	a, b = V(a.X, deck, a.Z), V(b.X, deck, b.Z)
-	local way = (b - a).Unit
-	local bay = 46
-	local n = math.floor((b - a).Magnitude / bay)
-	-- Carry on either way until the hillside takes the line in, or the road is too near.
-	local first, last = 0, n
-	local function open(k: number): boolean
-		local p = a + way * (k * bay)
-		local h, edge = ground(p.X, p.Z)
-		return h < deck - 5 and edge < 220 and clearance(course, p) > 34
-	end
-	while first > -7 and open(first - 1) do
-		first -= 1
-	end
-	while last < n + 7 and open(last + 1) do
-		last += 1
-	end
-	local model = Kit.model(parent, "Viaduct", true)
-	local stone = rgb(150, 142, 130)
-	for k = first, last do
-		local p = a + way * (k * bay)
-		local cf = CFrame.lookAt(p, p + way)
-		local h = math.max(ground(p.X, p.Z), deck - 190)
-		if open(k) then
-			part(model, V(8, deck - h + 8, 9), cf * CFrame.new(0, -(deck - h + 8) / 2 - 2, 0), stone, M.Brick)
-			part(model, V(10, 3, 11), cf * CFrame.new(0, -21, 0), stone:Lerp(Kit.Chalk, 0.15), M.Cobblestone, { shadow = false })
-		end
-		if k < last then
-			part(model, V(10, 5, bay + 0.2), cf * CFrame.new(0, -2.5, -bay / 2), stone, M.Brick)
-			for _, x in { -5, 5 } do
-				part(model, V(0.8, 2, bay + 0.2), cf * CFrame.new(x, 0.8, -bay / 2), stone:Lerp(Kit.Chalk, 0.2), M.Cobblestone, { shadow = false })
-			end
-			if theme == "Alpine" then
-				part(model, V(8.6, 0.5, bay), cf * CFrame.new(0, 0.1, -bay / 2), Kit.Snow, M.Snow, { shadow = false })
-			end
-			-- Each arch is stepped wedges: steep by the pier, flatter by the crown.
-			for _, w in { { 4.5, 6, 14, 5 }, { 10.5, 7, 6.5, 5 }, { 16.5, 6, 2.4, 5 } } do
-				for _, from in { 1, -1 } do
-					local z = if from == 1 then -w[1] - w[2] / 2 + 3 else -bay + w[1] + w[2] / 2 - 3
-					part(model, V(8, w[3], w[2] + 0.1), cf * CFrame.new(0, -w[4] - w[3] / 2, z) * CFrame.Angles(math.pi, if from == 1 then math.pi else 0, 0), stone:Lerp(Kit.Ink, 0.08), M.Brick, { shape = "Wedge", shadow = false })
-				end
-			end
-		end
-	end
-	for _, k in { first, last } do -- where the line goes into the hill
-		local p = a + way * (k * bay)
-		part(model, V(24, 30, 6), CFrame.lookAt(p, p + way) * CFrame.new(0, 4, 0), stone, M.Cobblestone)
-	end
-	cableway(model, { a + way * (first * bay), a + way * (last * bay) }, 0, 0, "Train")
-
-	local homes: { Vector3 } = {}
-	local village = Kit.model(parent, "Village", true)
-	local heart: Vector3? = nil
-	for _ = 1, 260 do
-		if #homes >= 24 then
-			break
-		end
-		local s = middle + rng:NextNumber(-0.42, 0.42) * (zone.s1 - zone.s0)
-		local which = if rng:NextNumber() < 0.75 then side else -side
-		local p = Track.point(course.main, s, which * rng:NextNumber(75, 225), 0).Position
-		local h, edge = ground(p.X, p.Z)
-		local at = V(p.X, h, p.Z)
-		local fits = h > -1e6 and edge > 52 and edge < 208 and math.abs(ground(p.X + 14, p.Z) - h) < 9 and math.abs(ground(p.X, p.Z + 14) - h) < 9
-		local to = p - a
-		fits = fits and (V(to.X, 0, to.Z) - way * to:Dot(way)).Magnitude > 28 -- not under the trains
-		for _, q in homes do
-			fits = fits and (q - at).Magnitude > 34
-		end
-		if fits then
-			table.insert(homes, at)
-			-- Everything looks down the slope.
-			local fall = V(h - ground(p.X + 8, p.Z), 0, h - ground(p.X, p.Z + 8))
-			local cf = CFrame.lookAt(at, at + (if fall.Magnitude > 0.5 then fall.Unit else way))
-			if not heart and #homes > 5 then
-				heart = at
-				Kit.tower(village, cf, 46, home(theme, rng))
-			else
-				Kit.chalet(village, cf, rng:NextNumber(18, 26), rng:NextNumber(18, 26), rng:NextInteger(1, 2), home(theme, rng, false, true), rng)
-			end
-			local by = CFrame.new(at) * CFrame.Angles(0, rng:NextNumber(0, 6), 0) * CFrame.new(20, 0, 0)
-			Kit.pine(village, V(by.X, (ground(by.X, by.Z)), by.Z), rng:NextNumber(0.8, 1.4), rng, 0.6)
-		end
-	end
-end
-
 -- Poles and wires down one side of the road, where nothing else is in the way.
 local function utilities(course: any, look: Look, parent: Instance, ground: any)
 	local model: Model = nil :: any
@@ -197,25 +98,9 @@ end
 
 local function landmarks(course: any, look: Look, parent: Instance, ground: any)
 	local theme = course.def.theme
-	if theme == "Alpine" then
-		-- A cable car line that shadows the whole descent.
-		local model = Kit.model(parent, "CableCar", true)
-		local red = rgb(168, 48, 44)
-		local tops: { Vector3 } = {}
-		for s = 200, course.finishS + 200, 470 do
-			local cf = plumb(course, s, -(Track.halfAt(course.main, s) + 78))
-			local base = V(cf.X, math.max(ground(cf.X, cf.Z), cf.Y - 90), cf.Z)
-			local top = base + V(0, 66, 0)
-			truss(model, base - V(0, 14, 0), top, cf.LookVector, 5, red)
-			local arm = cf.Rotation + top
-			part(model, V(22, 1.6, 2.4), arm, red, M.Metal)
-			for _, x in { -9.5, 9.5 } do -- wheels under each end of the arm
-				part(model, V(1, 1.3, 6), arm * CFrame.new(x, 1.2, 0), rgb(70, 74, 80), M.Metal, { shadow = false })
-			end
-			table.insert(tops, top + V(0, 2.2, 0))
-		end
-		cableway(model, tops, 9.5, 11, "Cabin")
-		elseif theme == "Coastal" then
+	if theme == "Alpine" then -- AlpineSights has them
+		return
+	elseif theme == "Coastal" then
 		local model = Kit.model(parent, "Lighthouse", true)
 		for _, spot in { { 2350, 1, 120 }, { 7000, -1, 130 } } do
 			local p = Track.point(course.main, spot[1], spot[2] * spot[3], 0).Position
@@ -275,4 +160,4 @@ local function landmarks(course: any, look: Look, parent: Instance, ground: any)
 	end
 end
 
-return { cableway = cableway, landmarks = landmarks, lookout = lookout, utilities = utilities, valley = valley }
+return { cableway = cableway, landmarks = landmarks, lookout = lookout, utilities = utilities }

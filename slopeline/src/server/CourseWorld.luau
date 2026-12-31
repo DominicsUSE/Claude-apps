@@ -17,7 +17,7 @@ local Structures = require(script.Parent.World.Structures)
 local arena, spectators, startArea = Arena.arena, Arena.spectators, Arena.startArea
 local Looks, inside = Common.Looks, Common.inside
 local backdrop = Horizon.backdrop
-local landmarks, lookout, utilities, valley = Landmarks.landmarks, Landmarks.lookout, Landmarks.utilities, Landmarks.valley
+local landmarks, lookout, utilities = Landmarks.landmarks, Landmarks.lookout, Landmarks.utilities
 local scenery = Roadside.scenery
 local buildGates, buildPaint, buildRamps, buildRoad, buildSigns = Roadway.buildGates, Roadway.buildPaint, Roadway.buildRamps, Roadway.buildRoad, Roadway.buildSigns
 local buildSupports, buildZones = Structures.buildSupports, Structures.buildZones
@@ -72,15 +72,13 @@ function CourseWorld.build(course: any, parent: Instance)
 			end
 			utilities(course, look, folder, ground)
 			for _, zone in course.zones do
-				if zone.kind == "vista" then
+				if zone.kind == "vista" and course.def.theme ~= "Alpine" then
 					for s = zone.s0 + 170, zone.s1 - 60, 620 do
 						local l, r = Track.point(course.main, s, -70, 0).Position, Track.point(course.main, s, 70, 0).Position
 						if not inside(course, s, "bridge", 30) and not inside(course, s, "boardwalk", 30) then
 							lookout(course, look, folder, ground, s, if ground(l.X, l.Z) < ground(r.X, r.Z) then -1 else 1, rng)
 						end
 					end
-				elseif zone.kind == "bridge" and course.def.theme == "Alpine" then
-					valley(course, look, folder, ground, zone, rng)
 				end
 			end
 		end,
