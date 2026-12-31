@@ -298,6 +298,11 @@ local function plant(n: number, parts: { BasePart }, places: { CFrame })
 			Wind.add(p, root, offset, m.flex, m.rate)
 		end
 	end
+	-- How much lower a mountain plant stands on a slope, so that its lower side still meets the ground.
+	local function deep(kind: string, slope: number): number
+		local m = MESHES[kind]
+		return if m.wild and not m.lies then KINDS[kind][2].X * 0.4 * math.min(slope, 1) else 0
+	end
 	-- What lies on the ground here, whichever way a kind is shown.
 	local function lay(kind: string, x: number, h: number, z: number, turn: number, up: Vector3)
 		local m = MESHES[kind]
@@ -306,7 +311,7 @@ local function plant(n: number, parts: { BasePart }, places: { CFrame })
 			tilt = CFrame.fromMatrix(Vector3.zero, up:Cross(Vector3.zAxis).Unit, up) * tilt
 		end
 		if originals[kind] ~= simple[kind] then
-			grow(kind, Vector3.new(x, h, z), tilt)
+			grow(kind, Vector3.new(x, h - deep(kind, math.sqrt(math.max(1 - up.Y * up.Y, 0)) / up.Y), z), tilt)
 		else
 			put(kind, CFrame.new(x, h, z) * tilt * CFrame.new(0, KINDS[kind][5], 0))
 		end
@@ -366,7 +371,7 @@ local function plant(n: number, parts: { BasePart }, places: { CFrame })
 						local right = up:Cross(Vector3.zAxis).Unit
 						tilt = CFrame.fromMatrix(Vector3.zero, right, up) * tilt
 					end
-					grow(kind, Vector3.new(x, h + (if m.sunk then k[5] else 0), z), tilt)
+					grow(kind, Vector3.new(x, h + (if m.sunk then k[5] else 0) - deep(kind, slope), z), tilt)
 					if m.among then
 						grow(m.among, Vector3.new(x, h, z), tilt)
 					end
