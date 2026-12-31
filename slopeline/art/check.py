@@ -239,7 +239,7 @@ def measure(name, hats=HATS):
                         if (name, worn is not None) in SEEN:  # many locks: loose is one that touches no other
                             own = [(np.array(b.vertices), np.array(b.faces)) for b in body] + [(h.scalp().v, h.scalp().f)]
                             trees = [BVHTree.FromPolygons(a.tolist(), b.tolist()) for a, b in own]
-                            free = [k for k, (a, _) in enumerate(own[:-1]) if not any(t.find_nearest(Vector(p), .03)[0] for j, t in enumerate(trees) if j != k for p in a[::3])]
+                            free = [k for k, (a, _) in enumerate(own[:-1]) if not any(t.find_nearest(Vector(p), .03)[0] for j, t in enumerate(trees) if j != k for p in a)]
                         say(where, "loose bits beside the hair", len(free))
                     size = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
                     say(where, f"{who}: faces of no size", int((size < 1e-7).sum()))
