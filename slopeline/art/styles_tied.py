@@ -213,7 +213,7 @@ def bun():
     # In the opening of a cap: its lowest turn rests on the edge of the cloth all round, so that one sees no way in
     way2 = np.array([0, .16, 1.0])
     cap = dict(hair=Style(flat(.8), pulled(scalp().at(180, -6, .02), 62, .5), trim=True), budget=(1700, 420), wisps=True, tails=[
-        dict(name="TailBun", hair=Coil(CAP_GAP + [.004, -.005, -.050], way2, .100, .088, 8, first=(0, 1, 0), rope=.090), budget=(1400, 260), pivot=CAP_GAP, still=True)])
+        dict(name="TailBun", hair=Coil(CAP_GAP + [.012, .001, -.042], way2, .098, .086, 8, first=(0, 1, .2), lean=(.016, .010), rope=.110, ply=4, pitch=5.0), budget=(1400, 260), pivot=CAP_GAP, still=True)])
     into = KNOT + [0, .01, .03]
     low = dict(hair=Fronted(flat(.7), swept(into, 73, .7), fill=.016, trim=towards(into)), budget=(1140, 220), wisps=True, tails=tucked(9, (0, .004, .004), 1.06, budget=(740, 185)))
     lid = dict(hair=Style(flat(.7), swept(into, 73, .7), fill=.016, trim=towards(into)), budget=(1240, 240), wisps=True, tails=tucked(10, when="nape"))
