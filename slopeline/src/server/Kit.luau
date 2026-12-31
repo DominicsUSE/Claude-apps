@@ -324,6 +324,7 @@ function Kit.bench(parent: Instance, cf: CFrame, wood: Color3, collide: boolean?
 	part(parent, Vector3.new(9, 1.6, 0.4), cf * CFrame.new(0, 3.6, 1.2), wood, M.WoodPlanks)
 	for _, x in { -3.6, 3.6 } do
 		part(parent, Vector3.new(0.6, 2, 2.2), cf * CFrame.new(x, 1, 0), Kit.Ink, M.Metal, { shadow = false })
+		part(parent, Vector3.new(0.5, 2.2, 0.3), cf * CFrame.new(x, 3.2, 1.45), Kit.Ink, M.Metal, { shadow = false }) -- holds the back
 	end
 end
 

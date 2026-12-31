@@ -64,7 +64,7 @@ end
 local function feather(model: Instance, cf: CFrame, color: Color3)
 	part(model, V(0.25, 15, 0.25), cf * CFrame.new(0, 7, 0), Kit.Chalk, M.Metal, { shadow = false })
 	part(model, V(0.12, 10.5, 3.2), cf * CFrame.new(0, 9, 1.7) * CFrame.Angles(math.rad(-6), 0, 0), color, M.Fabric)
-	part(model, V(0.14, 1.6, 3.2), cf * CFrame.new(0, 6, 1.4) * CFrame.Angles(math.rad(-6), 0, 0), Kit.Chalk, M.Fabric, { shadow = false })
+	part(model, V(0.2, 1.6, 3.2), cf * CFrame.new(0, 6, 1.4) * CFrame.Angles(math.rad(-6), 0, 0), Kit.Chalk, M.Fabric, { shadow = false })
 end
 
 -- A lattice beam or leg from a to b.
