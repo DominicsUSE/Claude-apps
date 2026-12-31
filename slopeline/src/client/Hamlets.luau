@@ -132,9 +132,72 @@ local function wall(s: any, ground: (number, number) -> number, a: Vector3, b: V
 	end
 end
 
+-- Meadows round a village, each shut in by dry-stone walls that neighbours share, low and laid along
+-- the ground. None where it is steep, wooded or under water; and each has its gateway toward the houses.
+local function fields(s: any, site: any, realm: any, rng: Random, snowy: boolean)
+	local COUNT = 11
+	local side, top = if snowy then STONE:Lerp(SNOW, 0.3) else STONE, if snowy then SNOW else STONE:Lerp(MOSS, 0.5)
+	local function spot(a: number, d: number): Vector3
+		local x, z = site.x + math.cos(a) * d, site.z + math.sin(a) * d
+		return V(x, realm.height(x, z), z)
+	end
+	local function dike(from: { number }, to: { number }, gap: number?)
+		local n = math.ceil((spot(from[1], from[2]) - spot(to[1], to[2])).Magnitude / 13)
+		local last = spot(from[1], from[2])
+		for k = 1, n do
+			local t = k / n
+			local at = spot(from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t)
+			if k ~= gap then
+				local out = ((at - last) * V(1, 0, 1)).Unit:Cross(Vector3.yAxis)
+				local up, down, half = V(0, 2.3, 0), V(0, -2, 0), out * 0.8
+				face(s, out, ink(side), last + down + half, at + down + half, at + up + half, last + up + half)
+				face(s, -out, ink(side), last + down - half, at + down - half, at + up - half, last + up - half)
+				face(s, Vector3.yAxis, ink(top), last + up + half, at + up + half, at + up - half, last + up - half)
+			end
+			last = at
+		end
+	end
+	local function mown(a: number, d: number): boolean
+		local p, q, r = spot(a, d), spot(a, d + 12), spot(a + 12 / d, d)
+		return (q.Y - p.Y) ^ 2 + (r.Y - p.Y) ^ 2 < 9 ^ 2 and realm.wood(p.X, p.Z) < 0.35 and not realm.lake(p.X, p.Z)
+	end
+	-- The bounds that run out from the houses go on for as long as there is grass.
+	local lines: { any } = {}
+	for k = 1, COUNT do
+		local a, near = (k + rng:NextNumber(-0.28, 0.28)) / COUNT * pi * 2, site.r + rng:NextNumber(32, 42)
+		local far, most = near, near + rng:NextNumber(48, 96)
+		while far < most and mown(a, far) do
+			far += 8
+		end
+		lines[k] = { a = a, near = near, far = far }
+	end
+	local good = {}
+	for k, l in lines do
+		local m = lines[k % COUNT + 1]
+		local turn = if k == COUNT then pi * 2 else 0
+		good[k] = l.far - l.near > 20 and m.far - m.near > 20
+		for u = 0.25, 0.75, 0.25 do
+			for v = 0, 1, 0.5 do
+				good[k] = good[k] and mown(l.a + (m.a + turn - l.a) * u, (l.near + (m.near - l.near) * u) * (1 - v) + (l.far + (m.far - l.far) * u) * v)
+			end
+		end
+	end
+	for k, l in lines do
+		local m = lines[k % COUNT + 1]
+		local turn = if k == COUNT then pi * 2 else 0
+		if good[k] or good[(k - 2) % COUNT + 1] then
+			dike({ l.a, l.near }, { l.a, l.far })
+		end
+		if good[k] then
+			dike({ l.a, l.near }, { m.a + turn, m.near }, 3)
+			dike({ l.a, l.far }, { m.a + turn, m.far })
+		end
+	end
+end
+
 local KINDS: { [string]: any } = {}
 
-function KINDS.village(s, glow, puffs, site, ground, rng)
+function KINDS.village(s, glow, puffs, site, ground, rng, realm)
 	local snowy = site.y > 900
 	church(s, glow, V(site.x, ground(site.x, site.z), site.z), rng:NextNumber(0, 6.28), 0.8, if snowy then SNOW else SLATES[1])
 	for k = 1, 30 do
@@ -145,16 +208,7 @@ function KINDS.village(s, glow, puffs, site, ground, rng)
 			table.insert(puffs, top)
 		end
 	end
-	for k = 1, 14 do -- field walls run out from the last houses
-		local a = k / 14 * pi * 2 + 0.2
-		local p, q = site.r * 1.15 + 14, site.r * 1.5 + 30
-		local from, to = V(site.x + math.cos(a) * p, 0, site.z + math.sin(a) * p), V(site.x + math.cos(a + 0.12) * q, 0, site.z + math.sin(a + 0.12) * q)
-		for t = 0, 0.8, 0.2 do
-			local m, n = from:Lerp(to, t), from:Lerp(to, t + 0.2)
-			local u, w = V(m.X, ground(m.X, m.Z) + 1, m.Z), V(n.X, ground(n.X, n.Z) + 1, n.Z)
-			box(s, CFrame.lookAt((u + w) / 2, w), V(1.6, 4, (w - u).Magnitude), OLD)
-		end
-	end
+	fields(s, site, realm, rng, snowy)
 end
 
 function KINDS.town(s, glow, puffs, site, ground, rng)
@@ -341,7 +395,7 @@ end
 -- Everything for one place: its walls, its lit windows, and where smoke rises.
 function Hamlets.build(site: any, realm: any): any
 	local solid, glow, puffs = new(), new(), {}
-	KINDS[site.kind](solid, glow, puffs, site, realm.height, Random.new(#site.name * 91 + site.r))
+	KINDS[site.kind](solid, glow, puffs, site, realm.height, Random.new(#site.name * 91 + site.r), realm)
 	return { solid = solid, glow = glow, smoke = puffs }
 end
 
