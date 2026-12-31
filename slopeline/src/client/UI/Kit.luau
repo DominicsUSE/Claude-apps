@@ -585,37 +585,6 @@ function Kit.trace(parent: Instance, x: number, y: number, w: number, h: number,
 	return holder, at
 end
 
--- The road seen from above, start on the left, drawn as one line.
-function Kit.route(parent: Instance, x: number, y: number, w: number, h: number, course: any, color: Color3, weight: number)
-	local holder = box(parent, x, y, w, h, nil, nil, { Name = "Route" })
-	local P = course.main.P
-	local first, last = course.startS / 4 + 1, course.finishS / 4 + 1
-	local count = 46
-	local a, b = P[math.floor(first)], P[math.floor(last)]
-	local along = Vector3.new(b.X - a.X, 0, b.Z - a.Z).Unit
-	local across = Vector3.new(-along.Z, 0, along.X)
-	local pts = {}
-	local lowX, highX, lowY, highY = math.huge, -math.huge, math.huge, -math.huge
-	for k = 0, count do
-		local p = P[math.floor(first + (last - first) * k / count)] - a
-		local u, v = p:Dot(along), p:Dot(across)
-		pts[k] = V2(u, v)
-		lowX, highX = math.min(lowX, u), math.max(highX, u)
-		lowY, highY = math.min(lowY, v), math.max(highY, v)
-	end
-	local fit = math.min(w / math.max(highX - lowX, 1), h / math.max(highY - lowY, 1))
-	local left, top = (w - (highX - lowX) * fit) / 2, (h - (highY - lowY) * fit) / 2
-	for k = 0, count do
-		pts[k] = V2(left + (pts[k].X - lowX) * fit, top + (pts[k].Y - lowY) * fit)
-	end
-	for k = 1, count do
-		Kit.stick(holder, pts[k - 1], pts[k], weight, color)
-	end
-	for _, k in { 0, count } do
-		box(holder, 0, 0, weight * 2.6, weight * 2.6, if k == 0 then Kit.Chalk else Kit.Hi, weight * 3, { AnchorPoint = V2(0.5, 0.5), Position = UDim2.fromOffset(pts[k].X, pts[k].Y), ZIndex = 2 })
-	end
-end
-
 -- Fixed-width characters, so running clocks do not jitter. Returns a setter and the labels.
 function Kit.digits(parent: Instance, x: number, y: number, count: number, size: number, color: Color3?, align: string?): ((string) -> (), { TextLabel }, Frame)
 	local cell = Kit.width("0", size, Kit.Display)
