@@ -149,44 +149,80 @@ return function(blocks: any, RECIPES: any)
 		end
 	end
 
-	-- A spray of young leaves on its twigs in the left of the map, and beside it a strand that hangs.
-	local SPRAY = 0.596
+	-- For the broadleaves: four sprays of young leaves, each seen from its end, and beside them two
+	-- twigs of a birch that hang. Every one stays clear of its edge, so no card shows where it was cut.
+	local SPRAY, TWIG = 0.3, 0.2
 	local function sprays(ink: buffer, wood: buffer, s: number, rng: Random, pause: () -> ())
-		local mid, wide = s * SPRAY / 2, s * SPRAY
-		for k = 1, 9 do
-			local a = k / 9 * 6.283 + rng:NextNumber(-0.3, 0.3)
-			local x, y = mid, mid
-			for q = 1, 5 do
-				a += rng:NextNumber(-0.35, 0.35)
-				local nx, ny = x + cos(a) * wide * 0.08, y + sin(a) * wide * 0.08
-				stroke(wood, s, x, y, nx, ny, s * 0.004 * (1.3 - q * 0.2), s * 0.0032 * (1.2 - q * 0.2), 0.8)
+		local function leaf(x: number, y: number, way: number, l: number, v: number, slim: number)
+			local mx, my = x + cos(way) * l * 0.42, y + sin(way) * l * 0.42
+			stroke(ink, s, x, y, mx, my, s / 800, l * slim, v)
+			stroke(ink, s, mx, my, x + cos(way) * l, y + sin(way) * l, l * slim, s / 1000, v)
+		end
+		for k = 0, 3 do
+			local mx, my, r = s * SPRAY * (k % 2 + 0.5), s * SPRAY * (k // 2 + 0.5), s * SPRAY * 0.485
+			-- Leaves in the shade behind, close to the middle
+			for _ = 1, 110 do
+				local a, d = rng:NextNumber(0, 6.283), sqrt(rng:NextNumber()) * r * 0.62
+				leaf(mx + cos(a) * d, my + sin(a) * d, rng:NextNumber(0, 6.283), r * rng:NextNumber(0.14, 0.2), rng:NextNumber(0.34, 0.52), 0.26)
+			end
+			local arms, turn = 6 + k % 2, rng:NextNumber(0, 6.283)
+			for arm = 1, arms do
+				local a = turn + arm / arms * 6.283 + rng:NextNumber(-0.3, 0.3)
+				local long = r * rng:NextNumber(0.5, 0.86)
+				local x, y = mx, my
+				for q = 1, 7 do
+					a += rng:NextNumber(-0.2, 0.2)
+					local nx, ny = x + cos(a) * long / 7, y + sin(a) * long / 7
+					stroke(wood, s, x, y, nx, ny, s * 0.0024 * (1.2 - q * 0.12), s * 0.002 * (1.2 - q * 0.13), 0.8)
+					x, y = nx, ny
+					local side = if q % 2 == 0 then 1 else -1
+					-- A side twig with leaves of its own, then those on the arm itself
+					local b, bx, by = a + side * rng:NextNumber(0.6, 1.1), x, y
+					for j = 1, 3 do
+						local step = long * 0.13 * (1.1 - q * 0.08)
+						bx += cos(b) * step
+						by += sin(b) * step
+						leaf(bx, by, b + (if j % 2 == 0 then 0.8 else -0.8) * rng:NextNumber(0.4, 1.2), r * rng:NextNumber(0.13, 0.19), rng:NextNumber(0.5, 0.94), 0.25)
+						leaf(bx, by, b + rng:NextNumber(-0.7, 0.7), r * rng:NextNumber(0.13, 0.19), rng:NextNumber(0.5, 0.94), 0.25)
+					end
+					leaf(x, y, a - side * rng:NextNumber(0.5, 1.2), r * rng:NextNumber(0.14, 0.2), rng:NextNumber(0.62, 1), 0.25)
+				end
+				for j = -1, 1 do -- and a last few at the tip
+					leaf(x, y, a + j * 0.75, r * rng:NextNumber(0.12, 0.17), rng:NextNumber(0.7, 1), 0.25)
+				end
+			end
+			pause()
+		end
+		for k = 0, 1 do
+			local mid, head, tall, half = s * (2 * SPRAY + TWIG * (k + 0.5)), s * 0.006, s * 0.575, s * TWIG * 0.46
+			local x, y = mid, head
+			local n = 44
+			for q = 1, n do
+				local t = q / n
+				local nx, ny = mid + sin(t * 4 + k * 2) * s * 0.006, head + tall * 0.94 * t
+				stroke(wood, s, x, y, nx, ny, s * 0.0026 * (1.1 - t * 0.7), s * 0.0024 * (1.1 - t * 0.7), 0.9)
 				x, y = nx, ny
-			end
-		end
-		local function leaf(x: number, y: number, way: number, l: number, v: number)
-			local mx, my = x + cos(way) * l * 0.45, y + sin(way) * l * 0.45
-			stroke(ink, s, x, y, mx, my, s / 700, l * 0.27, v)
-			stroke(ink, s, mx, my, x + cos(way) * l, y + sin(way) * l, l * 0.27, s / 900, v)
-		end
-		for k = 1, 760 do
-			local a, d = rng:NextNumber(0, 6.283), sqrt(rng:NextNumber()) * wide * 0.43
-			d *= 0.8 + 0.2 * sin(a * 5 + 1) * sin(a * 3) -- a ragged outline
-			-- The last ones lie on top and catch the light.
-			leaf(mid + cos(a) * d, mid + sin(a) * d, a + rng:NextNumber(-1.1, 1.1), wide * rng:NextNumber(0.034, 0.056), 0.36 + 0.64 * k / 760 * rng:NextNumber(0.6, 1))
-			if k % 24 == 0 then
-				pause()
-			end
-		end
-		for k = 1, 9 do
-			local x, y = s * (0.62 + (k - 0.5) / 9 * 0.36), s * rng:NextNumber(0.01, 0.05)
-			local long = s * rng:NextNumber(0.34, 0.54)
-			local sway = rng:NextNumber(-0.05, 0.05)
-			for q = 0, 40 do
-				local u = q / 40
-				local px, py = x + sin(u * 3) * sway * s * 0.4, y + long * u
-				stroke(wood, s, px, py, px, py + long / 40, s * 0.0022, s * 0.0016, 0.8)
-				for side = -1, 1, 2 do
-					leaf(px, py, pi / 2 + side * rng:NextNumber(0.3, 1.1), s * rng:NextNumber(0.018, 0.03), rng:NextNumber(0.5, 1))
+				local side = if q % 2 == 0 then 1 else -1
+				if t > 0.07 and rng:NextNumber() < 0.72 then
+					-- Side twigs leave at an angle and bend down, longest a third of the way along
+					local a = pi / 2 - side * rng:NextNumber(0.8, 1.25) * (1 - t * 0.35)
+					local long = half * (0.4 + 0.85 * sin(pi * min(t * 0.8 + 0.22, 1))) * rng:NextNumber(0.6, 1.25)
+					local bx, by = x, y
+					local steps = max(floor(long / (s * 0.017)), 2)
+					for j = 1, steps do
+						a += (pi / 2 - a) * 0.13
+						local ex, ey = bx + cos(a) * long / steps, by + sin(a) * long / steps
+						if abs(ex - mid) > half or ey > head + tall then
+							break
+						end
+						stroke(wood, s, bx, by, ex, ey, s * 0.0014, s * 0.0011, 0.8)
+						bx, by = ex, ey
+						for _ = 1, 2 do
+							leaf(bx, by, a + (if j % 2 == 0 then 1 else -1) * rng:NextNumber(0.2, 1.1), s * rng:NextNumber(0.019, 0.027), rng:NextNumber(0.5, 1), 0.3)
+						end
+					end
+				elseif t > 0.12 then
+					leaf(x, y, pi / 2 - side * rng:NextNumber(0.4, 1.1), s * rng:NextNumber(0.018, 0.025), rng:NextNumber(0.5, 1), 0.3)
 				end
 			end
 			pause()
@@ -287,7 +323,8 @@ return function(blocks: any, RECIPES: any)
 		end
 	end
 
-	-- A crown of leaves: clouds of them, `spots` lists { across, down, how wide, how high }.
+	-- A crown of leaves: clouds of them, `spots` lists { across, down, how wide, how high }. Each is
+	-- light on top and dark beneath, which is what tells it from the one behind.
 	local function clouds(a: Art, k: number, rng: Random, pause: () -> (), spots: { { number } }, leaf: number, stem: ((a: Art, mid: number, head: number, half: number, tall: number, left: number, right: number) -> ())?)
 		local s = a.s
 		local mid, head, half, tall, left, right = plot(s, k)
@@ -295,19 +332,78 @@ return function(blocks: any, RECIPES: any)
 			stem(a, mid, head, half, tall, left, right)
 		end
 		for n, q in spots do
-			local front = n / #spots
 			local x, y, rx, ry = mid + q[1] * half, head + q[2] * tall, q[3] * half, q[4] * half
-			local light = 0.42 + 0.3 * front + rng:NextNumber(-0.06, 0.06)
-			local count = floor(rx * ry / (leaf * s) ^ 2 * 2.1) + 12
+			local light = 0.5 + 0.22 * n / #spots + rng:NextNumber(-0.07, 0.07)
+			local count = floor(rx * ry / (leaf * s) ^ 2 * 2) + 12
 			for j = 1, count do
-				local c, d = rng:NextNumber(0, 6.283), sqrt(rng:NextNumber())
+				local c = rng:NextNumber(0, 6.283)
+				local d = sqrt(rng:NextNumber()) * (0.86 + 0.2 * sin(c * 5 + n) * sin(c * 2 + n * 1.7))
 				local px, py = x + cos(c) * d * rx, y + sin(c) * d * ry
-				local up = 0.5 - sin(c) * d * 0.5 - cos(c) * d * 0.12
-				local v = light * (0.62 + 0.62 * up) + rng:NextNumber(-0.07, 0.07)
+				local up = 0.5 - sin(c) * d * 0.5 - cos(c) * d * 0.14
+				local v = light * (0.24 + 1.24 * up) + rng:NextNumber(-0.07, 0.07)
 				local way, l = rng:NextNumber(0, 6.283), leaf * s * rng:NextNumber(0.6, 1.15)
 				brush(a, left, right, px, py, px + cos(way) * l, py + sin(way) * l, l * 0.42, l * 0.16, v, v, up, up)
 			end
 			if n % 4 == 0 then
+				pause()
+			end
+		end
+	end
+
+	-- A birch: a white stem that runs to the top, thin boughs that climb away from it, and twigs that
+	-- hang from their ends with small leaves. The sky shows all through.
+	local function birch(a: Art, k: number, rng: Random, pause: () -> ())
+		local s = a.s
+		local mid, head, half, tall, left, right = plot(s, k)
+		local function stemAt(v: number): number
+			return mid + sin(v * 5 + 1) * half * 0.05
+		end
+		for q = 0, 30 do
+			local v = q / 31
+			local ink = if rng:NextNumber() < 0.26 * (0.4 + v) then -0.5 else -2
+			brush(a, left, right, stemAt(v), head + v * tall, stemAt(v + 0.032), head + (v + 0.032) * tall, s * (0.0008 + 0.0042 * v), s * (0.0009 + 0.0042 * v), ink, ink, 0, 0)
+		end
+		local boughs = {}
+		for n = 1, 34 do
+			local v = 0.1 + 0.8 * n / 34 + rng:NextNumber(-0.015, 0.015)
+			local c = n * 2.4 + rng:NextNumber(-0.4, 0.4)
+			table.insert(boughs, { v, sin(c), cos(c) })
+		end
+		table.sort(boughs, function(p, q)
+			return p[3] < q[3]
+		end)
+		for n, b in boughs do
+			local v, z = b[1], b[3]
+			local wide = half * min(0.3 + v * 1.7, 1.32 - v * 0.66) * rng:NextNumber(0.5, 1.12)
+			local x0, y0 = stemAt(v), head + v * tall
+			local x, y = x0, y0
+			local light = 0.74 + 0.16 * z
+			for q = 1, 9 do
+				local u = q / 9
+				local nx, ny = x0 + b[2] * wide * u, y0 - wide * (1.7 * u - 0.75 * u * u) * (1.15 - 0.45 * abs(b[2]))
+				if q < 7 then
+					brush(a, left, right, x, y, nx, ny, s * 0.0012 * (1.1 - u), s * 0.0011 * (1.1 - u), -0.6, -0.6, 0, 0)
+				end
+				x, y = nx, ny
+				for _ = 1, if u < 0.3 then rng:NextInteger(0, 1) elseif u < 0.6 then 2 else 3 do
+					-- One hanging twig, leaf by leaf
+					local px, py = x + rng:NextNumber(-0.05, 0.05) * half, y
+					local long = tall * rng:NextNumber(0.045, 0.125) * (0.6 + 0.5 * v)
+					local sway = b[2] * rng:NextNumber(0, 0.5)
+					local steps = max(floor(long / (s * 0.0075)), 2)
+					for j = 1, steps do
+						px += sway * long / steps * (1 - j / steps)
+						py += long / steps
+						if py < head + tall * 0.99 then
+							local ink = light * (1.15 - 0.55 * j / steps) + rng:NextNumber(-0.1, 0.1)
+							local way, l = rng:NextNumber(0.5, 2.6), s * rng:NextNumber(0.004, 0.0068)
+							local lx = px + rng:NextNumber(-1, 1) * s * 0.006
+							brush(a, left, right, lx, py, lx + cos(way) * l, py + sin(way) * l, l * 0.4, l * 0.16, ink, ink, 1, 1)
+						end
+					end
+				end
+			end
+			if n % 6 == 0 then
 				pause()
 			end
 		end
@@ -349,7 +445,7 @@ return function(blocks: any, RECIPES: any)
 
 	-- `tone(v, m, top)`: the colour of something this light, with a little drift, and snow by `top`.
 	type Tone = (v: number, m: number, top: number) -> (number, number, number)
-	local function finish(a: Art, mottle: buffer, pause: () -> (), tone: Tone, light: number?): { [string]: buffer }
+	local function finish(a: Art, mottle: buffer, pause: () -> (), tone: Tone, light: number?, load: { number }?): { [string]: buffer }
 		local s, ink, cover, top = a.s, a.ink, a.cover, a.top
 		return {
 			ColorMap = each(s, pause, function(at, x, y)
@@ -361,7 +457,17 @@ return function(blocks: any, RECIPES: any)
 					return pack(r, g, b, smooth(0.15, 0.55, readf(cover, at)))
 				end
 				local r, g, b = tone(v, m, 0.85 - (y / s / ROW) % 1)
-				return pack(r, g, b, smooth(0.1, 0.34, abs(v)))
+				local on = smooth(0.1, 0.34, abs(v))
+				if load and y > s * ROW then
+					local down = y - s * (ROW + 0.004)
+					local deep = load[max(floor(x - down * 0.3), 0) + 1] + (m - 0.5) * s * 0.07 -- how far below the edge of the snow
+					local snow = smooth(-1, 1, deep - down)
+					if snow > 0 then
+						local thick = 0.8 + 0.2 * smooth(0, s * 0.03, deep - down) + (m - 0.5) * 0.12 -- its rim is in shade
+						r, g, b, on = r + (0.86 * thick - r) * snow, g + (0.895 * thick - g) * snow, b + (0.95 * thick - b) * snow, max(on, snow)
+					end
+				end
+				return pack(r, g, b, on)
 			end),
 			NormalMap = normals(ink, s, 1.2, pause),
 			RoughnessMap = each(s, pause, function(at)
@@ -389,7 +495,7 @@ return function(blocks: any, RECIPES: any)
 
 	local function spruce(v: number, m: number): (number, number, number)
 		local k = shade(v, m, 0.25)
-		return 0.195 + 0.24 * k, 0.26 + 0.275 * k, 0.21 + 0.18 * k
+		return 0.225 + 0.24 * k, 0.295 + 0.275 * k, 0.225 + 0.18 * k
 	end
 
 	local function rime(tone: Tone, least: number, most: number, by: number): Tone
@@ -415,8 +521,8 @@ return function(blocks: any, RECIPES: any)
 		crown(a, 2, rng, pause, { reach = function(u) -- an old one that lost its top
 			return min(0.34 + u * 0.85, 0.62 + (1 - u) * 2.2) * (0.84 + 0.16 * sin(u * 23 + 1))
 		end, storey = 0.066, each = 6, gaps = 0.34, hang = 0.4, droop = 0.6, lift = 0.4, from = 0.03, stem = 1.7 })
-		crown(a, 3, rng, pause, { reach = function(u) -- silver fir, level storeys and a flat top
-			return min(0.27 + u * 0.95, 0.62 + (1 - u) * 2.2)
+		crown(a, 3, rng, pause, { reach = function(u) -- silver fir, level storeys and a rounded top
+			return min(0.1 + u ^ 0.7 * 0.92, 0.62 + (1 - u) * 2.2)
 		end, storey = 0.074, each = 9, gaps = 0.12, hang = 0.24, droop = 0.12, lift = 0.1, from = 0.02 })
 		return a
 	end
@@ -425,9 +531,24 @@ return function(blocks: any, RECIPES: any)
 		return finish(spruces(size, rng, pause), noise(size, 9, 9, 3, rng, pause), pause, spruce)
 	end
 
-	-- The same with snow lying along the boughs, thinning toward the ends of the twigs.
+	-- How far down a bough's fringe the snow reaches at each place along it, for the lower of the two
+	-- rows: that one is a bough that still carries its load, the other has shed it.
+	local function laden(s: number, rng: Random, most: number): { number }
+		local a, b, c = rng:NextNumber(0, 6), rng:NextNumber(0, 6), rng:NextNumber(0, 6)
+		local out = table.create(s, 0)
+		for x = 0, s - 1 do
+			local t = x / s
+			-- Round pads side by side, each on its own fan of twigs
+			local pads = 0.42 + 0.46 * sqrt(abs(sin(t * 15 + a + 0.7 * sin(t * 9 + b)))) + 0.1 * sin(t * 47 + c)
+			out[x + 1] = s * ROW * most * pads * smooth(0, 0.16, t) * (1 - 0.7 * smooth(0.35, 0.9, t)) * (1 - smooth(0.86, 0.93, t))
+		end
+		return out
+	end
+
+	-- The same with snow: a little along every bough, thinning toward the ends of the twigs, and
+	-- thick over the twigs of those that are laden.
 	function RECIPES.spruce_snow(size, rng, pause)
-		return finish(spruces(size, rng, pause), noise(size, 11, 11, 4, rng, pause), pause, rime(spruce, 0.72, 1.25, 0.6))
+		return finish(spruces(size, rng, pause), noise(size, 11, 11, 4, rng, pause), pause, rime(spruce, 0.72, 1.25, 0.6), nil, laden(size, rng, 0.6))
 	end
 
 	-- Larches green in spring: #7E8F55 in the light.
@@ -469,7 +590,7 @@ return function(blocks: any, RECIPES: any)
 		return finish(larches(size, rng, pause, true), noise(size, 9, 9, 3, rng, pause), pause, rime(function(v, m)
 			local k = abs(v) * 0.75 + m * 0.35
 			return 0.33 + 0.26 * k, 0.29 + 0.235 * k, 0.25 + 0.21 * k
-		end, 0.72, 1.2, 0))
+		end, 0.72, 1.2, 0), nil, laden(size, rng, 0.2))
 	end
 
 	-- Stone pine, and below the pass its cousin the Scots pine. Mountain pine wears the same needles.
@@ -518,30 +639,30 @@ return function(blocks: any, RECIPES: any)
 		twigs(a.ink, wood, pause)
 		local function limbs(spread: number, low: number)
 			return function(b: Art, mid: number, top: number, half: number, tall: number, left: number, right: number)
-				for n = 1, 7 do
-					local x = (n - 4) / 3
-					brush(b, left, right, mid + x * half * 0.05, top + tall * 0.95, mid + x * half * spread, top + tall * (low + abs(x) * 0.1), size * 0.003, size * 0.0012, -0.6, -0.6, 0, 0)
+				for n = 1, 5 do
+					local x = (n - 3) / 2
+					brush(b, left, right, mid + x * half * 0.05, top + tall * 0.95, mid + x * half * spread, top + tall * (low + abs(x) * 0.2), size * 0.0032, size * 0.001, -0.6, -0.6, 0, 0)
 				end
 			end
 		end
-		clouds(a, 0, rng, pause, filled(rng, 44, 0.3, 0.8, function(v)
-			return min(sqrt(max(1 - (1 - v * 1.7) ^ 2, 0)), 1.35 - v * 0.6)
-		end), 0.008, limbs(0.6, 0.3))
-		clouds(a, 1, rng, pause, filled(rng, 46, 0.25, 0.85, function(v)
-			return min(0.25 + v * 1.7, 1.3 - v * 0.7)
-		end), 0.008, limbs(0.45, 0.25))
-		clouds(a, 2, rng, pause, filled(rng, 44, 0.2, 1.7, function(v) -- birch: narrow clouds that hang
-			return min(0.2 + v * 1.4, 1.2 - v * 0.45)
-		end), 0.0068, limbs(0.3, 0.12))
-		clouds(a, 3, rng, pause, filled(rng, 34, 0.3, 0.8, function(v)
-			return min(0.4 + v * 1.6, 1.15 - v * 0.3)
+		clouds(a, 0, rng, pause, filled(rng, 34, 0.34, 0.66, function(v)
+			return sin(pi * min(v * 0.86 + 0.08, 1)) ^ 0.6
+		end), 0.0078, limbs(0.6, 0.3))
+		clouds(a, 1, rng, pause, filled(rng, 36, 0.32, 0.62, function(v)
+			return sin(pi * min(v ^ 0.85 * 0.88 + 0.06, 1)) ^ 0.65
+		end), 0.0078, limbs(0.45, 0.25))
+		birch(a, 2, rng, pause)
+		clouds(a, 3, rng, pause, filled(rng, 24, 0.36, 0.66, function(v)
+			return sin(pi * min(v ^ 0.9 * 0.84 + 0.1, 1)) ^ 0.6
 		end), 0.0085, limbs(0.6, 0.35))
 		return finish(a, noise(size, 10, 10, 3, rng, pause), pause, function(v, m)
-			if v < 0 then
+			if v < -1 then -- a birch's stem
+				return 0.8, 0.79, 0.74
+			elseif v < 0 then
 				return 0.33 + m * 0.1, 0.27 + m * 0.08, 0.22 + m * 0.07
 			end
-			local k = 0.4 + v * 0.46 + m * 0.18
-			return 0.86 * k, 0.9 * k, 0.66 * k
+			local k = 0.31 + v * 0.58 + m * 0.18
+			return 0.86 * k, 0.9 * k, 0.64 * k
 		end, 1.8)
 	end
 end

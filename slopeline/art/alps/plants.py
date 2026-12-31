@@ -282,11 +282,61 @@ def beechling(seed):
     return b.done(color=base, mat="LeafyGrass")
 
 
+def sheet(seed, wide, long, rows, ragged, tone):
+    """Something flat on the ground whose rim dives under it, so its edge is where the land cuts it.
+    rows: how far out each ring lies and how high. tone(ring, spokes): the shades of a ring."""
+    rng = np.random.default_rng(seed)
+    n = 40
+    a = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    phase = rng.uniform(0, 6, 3)
+    rim = 1 + ragged * (np.sin(a * 2 + phase[0]) + .7 * np.sin(a * 3 + phase[1]) + .6 * np.sin(a * 7 + phase[2]) + rng.uniform(-.5, .5, n))
+    v, t = [np.array([[0, rows[0][1], 0]])], [tone(0, 1, rng)]
+    for k, (u, y) in enumerate(rows[1:], 1):
+        w = u * (1 + (rim - 1) * min(u * 1.2, 1))
+        v.append(np.stack([np.sin(a) * w * long, y + rng.uniform(-.02, .02, n), np.cos(a) * w * wide], 1))
+        t.append(tone(k, n, rng))
+    f = [(0, 1 + k, 1 + (k + 1) % n) for k in range(n)]
+    for j in range(len(rows) - 2):
+        for k in range(n):
+            p, q, r, s = 1 + j * n + k, 1 + j * n + (k + 1) % n, 1 + (j + 1) * n + (k + 1) % n, 1 + (j + 1) * n + k
+            f += [(p, r, q), (p, s, r)]
+    return np.concatenate(v), f, np.concatenate(t), np.stack([np.sin(a) * rim * long, 0 * a, np.cos(a) * rim * wide], 1), rng
+
+
+def trodden(seed):
+    """Earth that hooves keep bare: pocked, damp in the middle, with sods left standing at its rim."""
+    base = "8A7460"
+    soils = [ratio(c, base) for c in ("463B30", "52453A", "5E5042", "4C4035")]
+
+    def tone(ring, n, rng):
+        return np.array([soils[rng.integers(4)] * rng.uniform(.86, 1.1) * (.9 + .05 * ring) for _ in range(n)])
+    v, f, t, rim, rng = sheet(seed, 2.9, 3.6, ((0, .05), (.3, .11), (.55, .06), (.8, .09), (1, -.02), (1.18, -.4)), .17, tone)
+    b = Build()
+    b.add(v, f, UP, t)
+    for k in range(46):
+        at = rim[rng.integers(len(rim))] * (rng.uniform(.9, 1.12) if k % 5 else rng.uniform(.5, .85))
+        for _ in range(5):
+            blade(b, at + rng.normal(0, .17, 3) * [1, 0, 1], out_of(rng.uniform(0, 6.28), rng.uniform(.5, .9)), rng.uniform(.35, .85), .13, .5, ratio("4F6236", base), ratio("7F8C52", base))
+    return b.done(color=base, mat="Ground")
+
+
+def windrow(seed):
+    """Snow the wind laid down behind nothing much: long, low, steeper to one side. Its rim takes the
+    light as the snow round it does, so that only the swell of it shows."""
+    v, f, t, _, _ = sheet(seed, 3.2, 7.5, ((0, 1.05), (.25, .98), (.5, .66), (.75, .26), (1, -.1), (1.15, -.5)), .09, lambda ring, n, rng: np.full((n, 3), 1.0))
+    v[:, 2] -= v[:, 1].clip(0) * 1.1  # the crest hangs to the lee
+    swell = np.stack([v[:, 0] / 7.5 ** 2 * 1.6, np.ones(len(v)), v[:, 2] / 3.2 ** 2 * 1.6], 1)
+    fade = np.clip(1.25 - np.hypot(v[:, 0] / 7.5, v[:, 2] / 3.2), 0, 1)[:, None]
+    b = Build()
+    b.add(v, f, unit(swell * [1, 0, 1] * fade + UP), t)
+    return b.done(color="EEF2F6", mat="Snow")
+
+
 KINDS = {
-    "tussock": lambda: sod(1, 64, .55, 1.9, .9, "B9AE78", "6E7347", "B4A873"),
+    "tussock": lambda: sod(1, 64, .55, 1.9, .9, "B9AE78", "7E8055", "B4A873"),
     "straw": lambda: sod(2, 52, .6, 2.2, 1.3, "C2B484", "857B55", "BBAC7C", heads=(5, "A8966A", 2.6)),
-    "meadow": lambda: sod(3, 72, .8, 1.5, .8, "8E9C5C", "4F6236", "87965A"),
-    "hay": lambda: sod(4, 60, .8, 1.8, .7, "8E9C5C", "566A3B", "93A062", heads=(9, "A7986C", 2.7)),
+    "meadow": lambda: sod(3, 72, .8, 1.5, .8, "8E9C5C", "617243", "87965A"),
+    "hay": lambda: sod(4, 60, .8, 1.8, .7, "8E9C5C", "66774A", "93A062", heads=(9, "A7986C", 2.7)),
     "fern": lambda: fern(5, 9, 2.5, "7F9553", "6C8547"),
     "blueberry": lambda: bush(6, 22, 150, 1.2, 1.0, "86965A", "667C44", "9A6A4C", "6A5B48", size=.27),
     "alpenrose": lambda: bush(7, 12, 170, 1.55, 1.35, "7F8F56", "55703F", "6F8448", "6A5B48", size=.36, blossom=(9, "B0586A")),
@@ -304,6 +354,9 @@ KINDS = {
     "seedling2": lambda: seedling(19, 5.0, 1.8, "spruce"),
     "snowling": lambda: seedling(19, 4.6, 1.7, "spruce_snow"),
     "beechling": lambda: beechling(20),
+    "rush": lambda: sod(21, 58, .75, 2.5, .3, "76804F", "3F4C2C", "68763F", wisp=.09),
+    "earth": lambda: trodden(22),
+    "windrow": lambda: windrow(23),
 }
 
 if __name__ == "__main__":

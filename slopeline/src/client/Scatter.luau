@@ -93,6 +93,9 @@ for kind, k in {
 	seedling2 = { SHAPE.CornerWedge, V(2.4, 4.6, 2.4), rgb(64, 88, 62), M.LeafyGrass, 2.2, false, false, 19, 0.06, 2.2 },
 	snowling = { SHAPE.CornerWedge, V(2.4, 4.2, 2.4), rgb(150, 166, 162), M.LeafyGrass, 2, false, false, 20, 0.03, 2 },
 	beechling = { SHAPE.Block, V(1.6, 1.8, 1.6), rgb(134, 154, 88), M.LeafyGrass, 2, false, false, 21, 0.14, 2.6 },
+	rush = { SHAPE.CornerWedge, V(1.2, 2.2, 1.2), rgb(84, 98, 54), M.Grass, 0.9, false, true, 22, 0.26, 2.6 },
+	earth = { SHAPE.Block, V(5.6, 0.3, 4.6), rgb(86, 72, 58), M.Ground, 0, false, false, 23, nil, nil, true },
+	windrow = { SHAPE.Ball, V(5, 5, 5), rgb(238, 243, 248), M.Snow, -2.2, false, false, 24, nil, nil, true },
 } do
 	KINDS[kind] = k
 	MESHES[kind] = { wild = k[8], flex = k[9], rate = k[10], lies = k[11] }
@@ -100,6 +103,27 @@ end
 
 -- What gathers at the foot of a tree
 local UNDER = { Spruce = "needles", SpruceLoaded = "needles", Fir = "needles", Larch = "needles", LarchDusted = "needles", StonePine = "needles", StonePineLoaded = "needles", Maple = "leaves", Beech = "leaves", Birch = "leaves" }
+
+-- What comes up beside the things people have put on the meadow: the scythe does not reach the foot
+-- of a fence, and cattle tread the ground bare where they drink and where they are let out.
+-- `box` is half as wide and long as the thing; it all grows within `past` of that, `many` in all.
+local BY: { [string]: any } = {
+	Farmfence = { box = V(8, 0, 0.2), past = 1, many = 11, { "hay", 0.5 }, { "straw", 0.72 }, { "meadow", 0.9 }, { "tussock", 1 } },
+	Drystone = { box = V(8, 0, 1), past = 1.6, many = 11, { "hay", 0.45 }, { "fern", 0.6 }, { "straw", 0.8 }, { "moss", 1 } },
+	Villagewell = { box = V(4, 0, 4), past = 4, many = 7, { "earth", 1 } },
+	Stable = { box = V(7.5, 0, 15.5), past = 4, many = 9, front = true, { "earth", 1 } },
+	Stadel = { box = V(6, 0, 7), past = 1.8, many = 10, { "hay", 0.6 }, { "straw", 1 } },
+	Brook = { box = V(1.2, 0, 0), past = 5, many = 5, { "rush", 0.62 }, { "hay", 0.86 }, { "buttercup", 1 } },
+}
+BY.BrookBelow = BY.Brook
+
+-- The colours of the land on the mountain, and what Roblox gives them everywhere else
+local LAND = {
+	[M.LeafyGrass] = { rgb(110, 127, 75), rgb(115, 132, 74) },
+	[M.Grass] = { rgb(128, 133, 87), rgb(106, 127, 63) },
+	[M.Ground] = { rgb(92, 76, 59), rgb(102, 92, 59) },
+	[M.Mud] = { rgb(76, 78, 52), rgb(58, 46, 36) },
+}
 
 local folder: Folder = nil :: any
 local simple: { [string]: BasePart } = {}
@@ -113,6 +137,7 @@ local ground: any, paint: any = nil, nil
 local at, nextLook = 0, 0
 local alpine = false
 local feet: { [number]: { any } } = {} -- the trees beside each stretch of a mountain road
+local yards: { [number]: { any } } = {} -- and the fences, troughs and brooks
 
 local pull: (n: number, parts: { BasePart }, places: { CFrame }) -> ()
 local move: (parts: { BasePart }, places: { CFrame }) -> ()
@@ -225,12 +250,21 @@ local function choose(material: Enum.Material, x: number, z: number, r: number):
 end
 
 -- The same for the mountain, by how far down the road it is: s counts the villages, the woods
--- and the meadows off, and `out` is how far from the road.
-local function chooseWild(material: Enum.Material, s: number, out: number, x: number, z: number, r: number): string?
+-- and the meadows off, and `out` is how far from the road. slope: how steep it is just here.
+-- sunny: how much it leans to the sun.
+local function chooseWild(material: Enum.Material, s: number, out: number, x: number, z: number, r: number, slope: number, sunny: number): string?
 	local patch = Noise.fbm(x / 45, z / 45, 33.1, 2)
 	local drift = Noise.fbm(x / 26, z / 26, 71.9, 2) -- flowers keep to small places
 	local wooded = (s > 470 and s < 1600) or (s > 2230 and s < 3180) or (s > 7540 and s < 8420)
-	if material == M.Snow then
+	if material == M.Rock or material == M.Slate or material == M.Basalt then
+		-- Only the ledges hold any soil, and only there does a stone come to rest.
+		if slope > 0.55 then
+			return nil
+		end
+		return if r < 0.24 then "stone1" elseif r < 0.44 then "stone2" elseif r < 0.55 then "moss" elseif r < 0.66 then "straw" else nil
+	elseif slope > 1.1 then
+		return nil
+	elseif material == M.Snow then
 		if s > 2230 and patch > 0.06 and r < 0.6 then
 			-- Where the wind or the sun has thinned the snow, the ground shows through in clumps.
 			return if r < 0.2 then "straw" elseif r < 0.3 then "tussock" elseif r < 0.38 then "alpenrose" elseif r < 0.46 then "blueberry" elseif r < 0.54 then "stone2" else "moss"
@@ -238,11 +272,9 @@ local function chooseWild(material: Enum.Material, s: number, out: number, x: nu
 			if out > 6 and r < 0.4 and Noise.fbm(x / 19, z / 19, 44.6, 1) > 0.22 then
 				return "snowling" -- young spruce come up in troops, where one old tree fell
 			end
-			return if r < 0.07 then "drift" elseif r < 0.12 then "stone1" elseif r < 0.17 then "snowling" elseif r < 0.28 then "branch" elseif r < 0.37 then "bough" elseif r < 0.44 then "cones" elseif r < 0.5 then "stalks" elseif r < 0.56 and out > 8 then "needles" else nil
+			return if r < 0.05 then "windrow" elseif r < 0.12 then "stone1" elseif r < 0.17 then "snowling" elseif r < 0.28 then "branch" elseif r < 0.37 then "bough" elseif r < 0.44 then "cones" elseif r < 0.5 then "stalks" elseif r < 0.56 and out > 8 then "needles" else nil
 		end
-		return if r < 0.13 then "drift" elseif r < 0.21 then "stone1" elseif r < 0.3 then "stone2" elseif r < 0.44 then "stalks" elseif r < 0.48 and s < 3000 then "snowling" else nil
-	elseif material == M.Rock or material == M.Slate then
-		return if r < 0.24 then "stone1" elseif r < 0.44 then "stone2" elseif r < 0.55 then "moss" elseif r < 0.66 then "straw" else nil
+		return if r < 0.13 then "windrow" elseif r < 0.21 then "stone1" elseif r < 0.3 then "stone2" elseif r < 0.44 then "stalks" elseif r < 0.48 and s < 3000 then "snowling" else nil
 	elseif s < 6500 then -- the first bare ground, and the gorge
 		return if r < 0.24 then "tussock" elseif r < 0.44 then "straw" elseif r < 0.55 then "blueberry" elseif r < 0.62 then "alpenrose" elseif r < 0.7 then "moss" elseif r < 0.76 then "stone2" elseif r < 0.8 then "stone1" elseif r < 0.86 and drift > 0.1 then "gentian" elseif r < 0.9 then "seedling" else nil
 	elseif wooded and patch < 0.24 then
@@ -250,14 +282,23 @@ local function chooseWild(material: Enum.Material, s: number, out: number, x: nu
 			return if r < 0.5 then "meadow" elseif r < 0.7 then "fern" elseif r < 0.8 then "stone2" else "hay"
 		end
 		return if r < 0.24 then "fern" elseif r < 0.4 then "blueberry" elseif r < 0.5 then "moss" elseif r < 0.62 then "leaves" elseif r < 0.7 then "beechling" elseif r < 0.76 then "seedling2" elseif r < 0.82 then "branch" elseif r < 0.86 then "stone1" elseif r < 0.95 then "meadow" else nil
+	elseif material == M.Mud then
+		return if r < 0.55 then "rush" elseif r < 0.7 then "hay" elseif r < 0.76 and drift > 0 then "buttercup" else nil
+	elseif sunny > 0.22 + patch * 0.3 then -- the dry side of a hump: thin, pale, and first in seed
+		return if r < 0.34 then "tussock" elseif r < 0.62 then "straw" elseif r < 0.7 then "stone2" elseif drift > 0.1 and r < 0.8 then "clover" else nil
 	end
-	-- Meadow. It is only just turning green up on the alm.
-	if drift > 0.16 and r < 0.4 then
-		return if s < 7100 and r < 0.12 then "gentian" elseif Noise.fbm(x / 90, z / 90, 15.2, 1) > 0 then "buttercup" else "clover"
-	elseif material == M.Ground then
-		return if r < 0.4 then "straw" elseif r < 0.6 then "tussock" elseif r < 0.7 then "stone2" else nil
+	-- Meadow in parcels: one is cut short, the next left for hay with its flowers, another grazed.
+	local parcel = Noise.fbm(x / 130, z / 130, 5.7, 1)
+	if parcel > 0.1 then
+		return if r < 0.6 then "meadow" elseif r < 0.63 then "clover" else nil
+	elseif parcel < -0.08 then
+		if drift > 0.08 and r < 0.55 then
+			return if s < 7100 and r < 0.14 then "gentian" elseif Noise.fbm(x / 70, z / 70, 15.2, 1) > 0 then "buttercup" else "clover"
+		end
+		return if r < 0.72 then "hay" elseif r < 0.84 then "straw" elseif r < 0.96 then "meadow" else nil
 	end
-	return if r < 0.42 then "meadow" elseif r < 0.78 then "hay" elseif r < 0.88 then (if s < 7540 then "tussock" else "meadow") elseif r < 0.9 then "stone2" else nil
+	-- Cattle leave the coarse tufts and what grows round their old droppings.
+	return if r < 0.34 then "meadow" elseif r < 0.56 then "tussock" elseif r < 0.66 then "hay" elseif r < 0.7 then "stone2" elseif drift > 0.16 and r < 0.8 then "buttercup" else nil
 end
 
 -- Shortcuts leave the main road, so a spot beside one road can be over another.
@@ -333,6 +374,25 @@ local function plant(n: number, parts: { BasePart }, places: { CFrame })
 			end
 		end
 	end
+	for _, yard in yards[n] or {} do
+		local by, cf = yard.by, yard.at
+		for _ = 1, math.ceil(by.many * math.min(Gfx.q.plants / 20, 1)) do
+			-- A place round its rim, more often along the longer sides
+			local w, d, past = by.box.X, by.box.Z, rng:NextNumber() ^ 1.5 * by.past
+			local t, side, r = rng:NextNumber(-1, 1), if rng:NextNumber() < 0.5 then -1 else 1, rng:NextNumber()
+			local spot = if by.front then V(t * w, 0, -d - past) elseif rng:NextNumber() < w / (w + d) then V(t * w, 0, side * (d + past)) else V(side * (w + past), 0, t * d)
+			local p = cf * spot
+			local h, edge = ground(p.X, p.Z)
+			if edge > 7 and math.abs(h - cf.Y) < 4 and paint(p.X, h, p.Z, 0, edge) ~= M.Snow then
+				for _, kind in ipairs(by) do
+					if r < kind[2] then
+						lay(kind[1], p.X, h, p.Z, rng:NextNumber(0, 6.28), Vector3.new(h - (ground(p.X + 2, p.Z)), 2, h - (ground(p.X, p.Z + 2))).Unit)
+						break
+					end
+				end
+			end
+		end
+	end
 	local count = Gfx.q.plants
 	for side = -1, 1, 2 do
 		for _ = 1, if ground then count else 3 do
@@ -360,7 +420,19 @@ local function plant(n: number, parts: { BasePart }, places: { CFrame })
 			local dx, dz = (ground(x + 2, z)) - h, (ground(x, z + 2)) - h
 			local slope = math.max(math.abs(dx), math.abs(dz)) / 2
 			local on = paint(x, h, z, slope, edge)
-			local kind = if alpine then chooseWild(on, s, edge - 4, x, z, r) else choose(on, x, z, r)
+			local kind = if alpine then chooseWild(on, s, edge - 4, x, z, r, slope, -(dx * 0.94 + dz * 0.34) / 2) else choose(on, x, z, r)
+			if kind == "windrow" then
+				-- Snow drifts on snow, where it can lie: with all of its rim on it, and along the wind.
+				turn = 0.6 + turn * 0.08
+				for k = 0, 3 do
+					local ax, az = x + math.cos(turn + k * 1.571) * 7, z - math.sin(turn + k * 1.571) * 7
+					local y, e = ground(ax, az)
+					if slope > 0.45 or e < 5 or math.abs(y - h) > 3.5 or paint(ax, y, az, 0, e) ~= M.Snow then
+						kind = nil
+						break
+					end
+				end
+			end
 			if kind and slope < 2.5 then
 				local k = KINDS[kind]
 				if originals[kind] ~= simple[kind] then
@@ -455,33 +527,49 @@ local function step()
 	move(parts, places)
 end
 
--- Notes a tree with the stretch of road it stands beside.
+-- Notes a tree, or something of BY, with the stretch of road it stands beside.
 local function root(model: Instance)
-	local kind, cf = UNDER[model.Name], model:GetAttribute("At")
-	if not alpine or not kind or typeof(cf) ~= "CFrame" or (model:GetAttribute("Scale") or 1) < 0.6 then
+	local kind, by, cf = UNDER[model.Name], BY[model.Name], model:GetAttribute("At")
+	if not alpine or not (kind or by) or typeof(cf) ~= "CFrame" or (model:GetAttribute("Scale") or 1) < 0.6 then
 		return
 	end
-	local main, p = course.main, cf.Position
-	local best, i = 110, nil
-	for step, around in { 12, 1 } do
-		local from, to = main.i0, main.i1
-		if step == 2 then
-			from, to = math.max(i - 12, from), math.min(i + 12, to)
-		end
-		for k = from, to, around do
-			local d = (main.P[k] - p).Magnitude
-			if d < best then
-				best, i = d, k
+	local main = course.main
+	local function note(into: { [number]: { any } }, p: Vector3, what: any)
+		local best, i = 110, nil
+		for step, around in { 12, 1 } do
+			local from, to = main.i0, main.i1
+			if step == 2 then
+				from, to = math.max(i - 12, from), math.min(i + 12, to)
+			end
+			for k = from, to, around do
+				local d = (main.P[k] - p).Magnitude
+				if d < best then
+					best, i = d, k
+				end
+			end
+			if not i then
+				return
 			end
 		end
-		if not i then
-			return
+		if best < (if kind then 75 else 95) then
+			local n = (i - main.i0) * Track.DS // STRETCH
+			into[n] = into[n] or {}
+			table.insert(into[n], what)
 		end
 	end
-	if best < 75 then
-		local n = (i - main.i0) * Track.DS // STRETCH
-		feet[n] = feet[n] or {}
-		table.insert(feet[n], { at = p, kind = kind })
+	if kind then
+		note(feet, cf.Position, { at = cf.Position, kind = kind })
+	elseif by == BY.Brook then -- a line of pools laid end to end
+		for _, reach in model:GetChildren() do
+			if reach:IsA("BasePart") and reach.Size.Z > 6 then
+				for along = 4 - reach.Size.Z / 2, reach.Size.Z / 2, 8 do
+					local at = reach.CFrame * CFrame.new(0, 0, along)
+					note(yards, at.Position, { at = at, by = by })
+				end
+			end
+		end
+	else
+		note(yards, cf.Position, { at = cf, by = by })
 	end
 end
 
@@ -496,6 +584,9 @@ function Scatter.load(id: string)
 		paint = Land.painter(course.def.theme, course.top, course.bottom)
 	end
 	if alpine then
+		for material, colours in LAND do
+			workspace.Terrain:SetMaterialColor(material, colours[1])
+		end
 		for _, model in CollectionService:GetTagged("Grown") do
 			root(model)
 		end
@@ -507,8 +598,14 @@ end
 
 function Scatter.unload()
 	pullAll()
+	if alpine then
+		for material, colours in LAND do
+			workspace.Terrain:SetMaterialColor(material, colours[2])
+		end
+	end
 	course, ground, paint, alpine = nil, nil, nil, false
 	table.clear(feet)
+	table.clear(yards)
 end
 
 function Scatter.init()
