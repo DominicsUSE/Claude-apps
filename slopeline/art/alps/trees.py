@@ -757,21 +757,18 @@ def krummholz(seed, wide, tall, load=False):
             high = tall * (.55 + .45 * size) * (1 - .8 * u ** 1.6)
             root = [x + np.sin(a) * r0, high * .35 - .35 - u * .5, z + np.cos(a) * r0]
             boughs.append(Bough(root, a + rng.normal(0, .4), max(wide * .3 * size, high * .8) * rng.uniform(.85, 1.2), .15 + .55 * (1 - u), 1.25, rng.uniform(1.35, 1.9), rng.uniform(.95, 1.22) * (.82 + .22 * high / tall), rng.normal(0, .3)))
-    tips = np.array([q.line(1)[0][-1] for q in boughs])
-    t = dict(rng=rng, seed=seed, boughs=boughs, body=(tips, .8), base=-.8, end=tips[:, 1].max() + .4, stem=lambda y: np.stack([0 * y, y, 0 * y], -1), cells=(3,))
     sway, hang = dict(flex=.02, rate=1.2), (-.75, -1.0)
     leaf = dict(color="FFFFFF", mat="Grass", skin="pine_snow" if load else "pine", snowy="pine_snow")
     levels = []
     for k in range(4):
         b, w = Build(), Build()
-        if k < 3:
-            for q in boughs if k == 0 else thinned(boughs, (.7, .3)[k - 1], (1.2, 1.5)[k - 1]):
-                fringe(b, q, 2 if k == 0 else 1, rng, hang=hang)
+        # No painted crown stands in for a bush, a flat one would show its storeys as planks.
+        for q in boughs if k == 0 else thinned(boughs, (.8, .5, .1)[k - 1], (1.25, 1.5, 2.6)[k - 1]):
+            fringe(b, q, 2 if k == 0 else 1, rng, hang=hang)
         if load and k < 2:  # the snow it caught, from which its shoots look out
             for x, z, size in domes:
                 drifted(w, x, z, wide * .62 * size, tall * .62 * size, rng, 12 if k == 0 else 7)
         if k:
-            cards(b, t, placing(), tone=(.72, .95, 1.02)[k - 1], shrink=(.85, .95, 1)[k - 1])
             b.join(w, SNOW_UV)
         look = sway if k < 2 else {}
         level = [b.done(**leaf, **look)] + ([w.done(color="EEF2F6", mat="Snow", **look)] if w.count and k == 0 else [])
