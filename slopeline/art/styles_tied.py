@@ -1,8 +1,10 @@
 """Hair that is wound up and pinned."""
 import numpy as np
-from hair import guide
-from tress import Style, Volume, combed, lock
+from hair import LINE, guide, hairline, scalp, spline
+from heads import step
+from tress import GRAIN, Style, Volume, combed, lock
 from styles import CAP_GAP, NAPE, links, pulled, tie
+from styles_curly import fronted
 
 
 def wound(at, way, wide, high, seed, first=(1, 0, 0), turns=.88, rope=.104, lean=(.0, .0), over=True):
@@ -46,24 +48,96 @@ def wisps(rows, seed, wide=.044, thick=.030):
     return out
 
 
-def fan(rows, T, before, seed, k):
+class Fine:
+    """Single strands that lie on the skin along the hairline, too thin for a solid: each a flat
+    blade, pointed at both ends. rows: (path, width)."""
+
+    def __init__(self, rows, seed=1, tone=.9):
+        self.rows, self.seed, self.tone = rows, seed, tone
+
+    def mesh(self, near=None, far=None, under=None):
+        rng = np.random.default_rng(self.seed)
+        V, F, N, T, U, o = [], [], [], [], [], 0
+        for path, wide in self.rows:
+            m = 6
+            p = spline(path, m)
+            n = scalp().near_gap(p)[1]
+            t = np.gradient(p, axis=0)
+            t /= np.linalg.norm(t, axis=1, keepdims=True)
+            s = np.cross(t, n)
+            w = wide / 2 * np.array([.08, .7, 1, 1, .8, .1])[:, None]
+            V.append(np.stack([p - s * w, p + n * w * .45, p + s * w], 1).reshape(-1, 3))
+            N.append(np.stack([n - s * .5, n, n + s * .5], 1).reshape(-1, 3))
+            for i in range(m - 1):
+                a = i * 3 + o
+                F += [(a, a + 1, a + 4), (a, a + 4, a + 3), (a + 1, a + 2, a + 5), (a + 1, a + 5, a + 4), (a + 2, a, a + 3), (a + 2, a + 3, a + 5)]
+            F += [(o, o + 2, o + 1), (o + 3 * m - 3, o + 3 * m - 2, o + 3 * m - 1)]
+            T.append(np.full(3 * m, self.tone * rng.uniform(.9, 1.1)))
+            run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))] / GRAIN[1]
+            U.append(np.c_[np.tile(rng.uniform(0, 1) + np.array([-.5, 0, .5]) * wide / GRAIN[0], m), np.repeat(run, 3)])
+            o += 3 * m
+        v, f, n = np.concatenate(V), np.array(F), np.concatenate(N)
+        if np.einsum("ij,ij->i", np.cross(v[f[0::32, 1]] - v[f[0::32, 0]], v[f[0::32, 2]] - v[f[0::32, 0]]), n[f[0::32, 0]]).sum() < 0:
+            f = f[:, ::-1]
+        return (v, f, n / np.linalg.norm(n, axis=1, keepdims=True), np.concatenate(T), np.concatenate(U)), None
+
+
+# A forehead is round on top when nothing hangs over it
+ROUND = np.r_[[(0, 33.2), (7, 34.6), (17, 34.4), (27, 31.6), (36, 27), (46, 20.5)], LINE[4:]]
+
+
+class Drawn(Volume):
+    """Hair drawn tight: it rises from the skin without a lip, a little behind where the first hairs grow."""
+
+    def __init__(self, points, soft=.10, back=1.4, line=ROUND, **kw):
+        line = line.copy()
+        line[line[:, 0] < 60, 1] += back
+        super().__init__(points, line=line, soft=soft, **kw)
+        x = np.clip(self.into / soft, 0, 1)
+        front = step(np.cos(np.radians(np.arange(-180, 181)))[:, None], .25, .6)
+        slow = .004 + (self.high - .004) * (x * x * (3 - 2 * x))
+        self.grid = np.where(self.into > 0, self.grid * (1 - front) + slow * front, self.grid)
+
+
+def fan(rows, T, before, seed, k, uneven=0.0):
     """Hair combed from the hairline to one point, in a single fan from ear to ear, so that no seam
-    shows over the forehead. rows: three points each for the right half, the left mirrors them."""
+    shows over the forehead. rows: three points each for the right half, the left mirrors them.
+    uneven: how far apart in front the places are where one lock and the next begin, in studs."""
     g = [guide((s * a[0], a[1], .004), (s * b[0], b[1], .028 * k), (s * c[0], c[1], .045 * k), ("at", *(before + [s * .015, 0, 0])), ("at", *T)) for s, half in ((-1, rows[::-1]), (1, rows)) for a, b, c in half]
     thin = np.interp(np.linspace(0, 1, 11), [0, .1, .35, 1], [.25, .6, 1, 1])  # drawn flat at the hairline
+    if uneven:  # combed from the tie to the hairline, where each ends at a place of its own
+        long = np.linalg.norm(np.diff(g[len(g) // 2][:, :3], axis=0), axis=1).sum()
+        return combed([q[::-1] for q in g], 62, .092, .028 * thin[::-1], seed, jitter=.006, length=(1 - uneven / long, 1), vary=.14, m=12, taper=(.4, .55, .8, 1, 1.05, 1, .85, .45), bed=.5, root=.85, tip=.9)
     return combed(g, 54, .105, .030 * thin, seed, jitter=.006, length=(1, 1), vary=.12, m=11, taper=(.6, 1, 1.05, 1, .8, .55, .4), bed=.5, root=.88, tip=.85)
 
 
-def raised(T, way, seed, lift=1.0):
+def raised(T, way, seed, lift=1.0, uneven=0.0):
     """The hair of the whole head drawn up, each lock by the shortest way over the skull."""
     unit = lambda q: q / np.linalg.norm(q)
     aim, rows = unit(T - [0, 5.68, -.19]), []
-    for phi, el in [(3, 28), (14, 28.5), (28, 28), (40, 24), (50, 15), (57, 2), (64, -10), (84, 1), (97, 1), (108, -14), (118, -30), (135, -39), (155, -44), (177, -46)]:
+    for phi, el in [(x, hairline(x, ROUND) - .6) for x in (3, 14, 24, 32, 41)] + [(50, 15), (57, 2), (64, -10), (84, 1), (97, 1), (108, -14), (118, -30), (135, -39), (155, -44), (177, -46)]:
         a, e = np.radians(phi), np.radians(el)
         d = np.array([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)])
         over = [unit((1 - t) * d + t * aim) for t in (.32, .66)]
         rows.append([(phi, el)] + [(np.degrees(np.arctan2(q[0], -q[2])), np.degrees(np.arcsin(q[1])) - 4.5 * (phi > 40)) for q in over])
-    return fan(rows, T, T - np.asarray(way) * .035, seed, lift)
+    return fan(rows, T, T - np.asarray(way) * .035, seed, lift, uneven)
+
+
+def strays(T, seed, count=22):
+    """The first hairs in front: fine ones that start a little before the rest, and at the temples a
+    few too short to reach the tie."""
+    rng = np.random.default_rng(seed)
+    unit = lambda q: q / np.linalg.norm(q)
+    aim, out = unit(T - [0, 5.68, -.19]), []
+    for phi in np.linspace(-56, 56, count) + rng.uniform(-1.5, 1.5, count):
+        a, e = np.radians(phi), np.radians(hairline(phi, ROUND) - rng.uniform(-3, .9))
+        d = np.array([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)])
+        long, bend = rng.uniform(.13, .26), rng.normal() * 1.5
+        way = [unit((1 - t * long) * d + t * long * aim) for t in (0, .35, .7, 1)]
+        out.append((np.array([scalp().at(np.degrees(np.arctan2(q[0], -q[2])) + bend * t, np.degrees(np.arcsin(q[1])), h) for q, t, h in zip(way, (0, .4, .7, 0), (.0, .004, .010, .012))]), rng.uniform(.010, .018)))
+    for s, q in ((1, [(51, 15), (54, 10), (56.5, 7), (56, 3.5)]), (1, [(44, 23.5), (49, 18.5), (52, 13), (52.5, 10)]), (-1, [(-49, 18), (-52.5, 12.5), (-54.5, 9), (-54, 6)]), (-1, [(-55, 7), (-58, 1.5), (-59.5, -3), (-58.5, -6)])):
+        out.append((np.array([scalp().at(*x, h) for x, h in zip(q, (.004, .004, .002, .001))]), .015))
+    return out
 
 
 def swept(T, seed, lift=1.0):
@@ -73,6 +147,13 @@ def swept(T, seed, lift=1.0):
             ((57, 2), (84, 12), (122, -4)), ((64, -10), (83, 7), (123, -8)), ((84, 1), (104, 1), (127, -13)), ((97, 1), (112, -4), (132, -17)), ((108, -14), (121, -17), (141, -23)),
             ((118, -30), (133, -30), (150, -31)), ((135, -39), (146, -37), (158, -35)), ((155, -44), (163, -41), (169, -37)), ((177, -46), (178, -43), (179, -38))]
     return fan(rows, T, T + [0, .01, -.04], seed, lift)
+
+
+class Fronted(Style):
+    """A Style of which one sees the front in the opening of a cap worn backwards."""
+
+    def mesh(self, near, far, under=None, **kw):
+        return super().mesh(near, far, fronted(under), **kw)
 
 
 def bun():
@@ -85,8 +166,10 @@ def bun():
     band = "8C5A6B"
     T, way = np.array([.005, 6.165, .055]), np.array([.03, .95, .29])
     way = way / np.linalg.norm(way)
-    top = dict(hair=Style(flat(1), raised(T + way * .02, way, 71) + loose() + wound(T + way * .122, way, .156, .100, 7, first=(1, 0, .3), lean=(.016, .01), rope=.110), fill=.016),
-               tails=[dict(name="Tie", role="tie", hair=tie(T + way * .012, way, .078, .046), budget=(200, 50), pivot=T, opts=dict(color=band))])
+    close = Drawn([(0, 90, .05), (0, 62, .036), (0, 38, .026), (180, 60, .05), (180, 20, .036), (180, -35, .014), (90, 40, .036), (-90, 40, .034), (110, 0, .02), (-110, 0, .02)], soft=.13, wave=1.5, seed=21)
+    top = dict(hair=Style(close, raised(T + way * .02, way, 71, uneven=.05) + loose() + wound(T + way * .122, way, .156, .100, 7, first=(1, 0, .3), lean=(.016, .01), rope=.110), fill=.016),
+               tails=[dict(name="Tie", role="tie", hair=tie(T + way * .012, way, .078, .046), budget=(200, 50), pivot=T, opts=dict(color=band)),
+                     dict(name="TailFine", hair=Fine(strays(T, 6)), pivot=T)])
     # Through the opening of a cap: the neck of the knot is as narrow as the opening asks
     T2, way2 = CAP_GAP + [0, 0, -.02], np.array([0, .06, 1.0])
     C2 = CAP_GAP + [.004, .0, .084]
@@ -95,6 +178,6 @@ def bun():
         dict(name="TailBun", hair=Style(None, wound(C2, way2, .128, .062, 8, first=(0, 1, 0), rope=.092), size=.011, fill=.014), budget=(1200, 260), pivot=T2, opts=dict(map="over_strands", chain=chain, loose=.12)),
         dict(name="Tie", role="tie", hair=tie(T2, way2, .055, .036), budget=(200, 50), pivot=T2, opts=dict(color=band, chain=chain, link=1))])
     way3 = np.array([0, -.22, 1.0])
-    low = dict(hair=Style(flat(.7), swept(NAPE + [0, 0, .015], 73, .7) + loose(3) + wound(NAPE + [.006, -.076, .036], way3, .106, .045, 9, first=(0, 1, 0), rope=.080), fill=.016))
+    low = dict(hair=Fronted(flat(.7), swept(NAPE + [0, 0, .015], 73, .7) + loose(3) + wound(NAPE + [.006, -.076, .036], way3, .106, .045, 9, first=(0, 1, 0), rope=.080), fill=.016))
     lid = dict(hair=Style(flat(.7), swept(NAPE + [0, 0, .02], 73, .7) + wound(NAPE + [.004, -.030, .022], (0, -.12, 1.0), .092, .032, 10, first=(0, 1, 0), rope=.070), fill=.016))
     return {"open": top, "cap": cap, "hat": low, "lid": lid}
