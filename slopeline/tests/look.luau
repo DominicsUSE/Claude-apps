@@ -161,7 +161,7 @@ local function dump(name)
 		if not hub then land.far = sheet(16, 95, 534) end
 	end
 	-- Emitters as they run, so that what is in the air can be judged too.
-	local fx = {} -- left out when empty, under a roof: it would be written as an object, not a list
+	local fx = {}
 	local function keys(seq) if not seq then return { { 0, 0 }, { 1, 0 } } end local o = {} for _, k in seq.Keypoints do table.insert(o, { k.Time, k.Value }) end return o end
 	for _, e in W:GetDescendants() do
 		if e:IsA("ParticleEmitter") and e.Enabled and e.Rate > 0 then
@@ -175,14 +175,18 @@ local function dump(name)
 	local v = Ride.st and Ride.st.vel or Mock.camera.CFrame.LookVector * 0
 	local sun = L:GetSunDirection()
 	local air, t = L.SlopelineAir, W.Terrain
-	fs.writeFile(`{OUT}/{name}.json`, serde.encode("json", {
+	local text = serde.encode("json", {
 		parts = list, meshes = meshes, lamps = lamps, land = land, cam = { Mock.camera.CFrame:GetComponents() }, fov = Mock.camera.FieldOfView, rain = Mood.sky.rain, snow = Mood.sky.snow,
 		sea = if style and style.sea then Land.seaLevel(course) else nil, water = t.WaterColor:ToHex(), waves = t.WaterWaveSize,
 		sun = { sun.X, sun.Y, sun.Z }, bright = L.Brightness, shift = L.ColorShift_Top:ToHex(), ambient = L.Ambient:ToHex(), outdoor = L.OutdoorAmbient:ToHex(), exposure = L.ExposureCompensation, bloom = L.SlopelineBloom.Intensity,
 		air = { air.Density, air.Color:ToHex(), air.Decay:ToHex(), air.Haze }, shadows = L.GlobalShadows, cloud = Mood.sky.cloud,
 		offset = air.Offset, glare = air.Glare, contrast = grade.Contrast, saturation = grade.Saturation, soft = L.ShadowSoftness, ao = L.AmbientOcclusionIntensity, ed = L.EnvironmentDiffuseScale, es = L.EnvironmentSpecularScale,
-		clouds = sky.Enabled, cover = sky.Cover, thick = sky.Density, puff = sky.Color:ToHex(), fx = if #fx > 0 then fx else nil, vel = { v.X, v.Y, v.Z },
-	}))
+		clouds = sky.Enabled, cover = sky.Cover, thick = sky.Density, puff = sky.Color:ToHex(), fx = fx, vel = { v.X, v.Y, v.Z },
+	})
+	if #fx == 0 then -- under a roof; an empty table would be written as an object
+		text = string.gsub(text, '"fx":{}', '"fx":[]')
+	end
+	fs.writeFile(`{OUT}/{name}.json`, text)
 	print("shot", name, #list .. " parts", #meshes .. " meshes", "s=" .. (if hub then 0 else math.floor(Ride.st.s)))
 end
 -- AT="s,s,..." jumps down the course instead of riding all of it.
