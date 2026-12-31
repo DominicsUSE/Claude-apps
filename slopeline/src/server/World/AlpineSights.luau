@@ -108,8 +108,8 @@ local function railway(ctx: any)
 		local p = a + way * (k * BAY)
 		local cf = CFrame.lookAt(p, p + way)
 		-- The piers stand upright under the sloping line.
-		local foot = p.Y - ground(p.X, p.Z)
 		local up = CFrame.lookAt(V(0, 0, 0), V(way.X, 0, way.Z)) + cf * V(0, -29, 0) + V(0, 29.7, 0)
+		local foot = up.Y - ground(up.X, up.Z)
 		local deep = math.min(foot, 134) - 29
 		if deep > 0 then
 			local pier = Kit.model_of(model, "KettleViaductPier", up, 1, 0, k % 2 + 1)
