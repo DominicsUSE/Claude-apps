@@ -270,6 +270,7 @@ function on.Start(run)
 	endRide()
 	State.run = run
 	Mood.set(run.course)
+	Country.show(run.course)
 	Dynamics.load(run.course)
 	Scatter.load(run.course)
 	Surfaces.load(run.course)
@@ -370,6 +371,7 @@ function on.Hub()
 	Overlay.lobby(nil)
 	endRide()
 	Mood.set("Hub")
+	Country.show("Hub")
 	if State.scene ~= "walk" and State.scene ~= "loading" then
 		nav.home()
 	end
