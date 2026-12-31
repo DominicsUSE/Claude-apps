@@ -4,7 +4,7 @@ is, and how much air is in it."""
 import copy
 import sys
 import numpy as np
-from scipy.ndimage import gaussian_filter, gaussian_filter1d, label, map_coordinates, minimum_filter
+from scipy.ndimage import binary_fill_holes, gaussian_filter, gaussian_filter1d, label, map_coordinates, minimum_filter
 from scipy.spatial import cKDTree
 import geology as g
 import make as mk
@@ -84,10 +84,31 @@ def sheet_of(F, W, on, tone, u0, u1, count, origin, alpha=None, mat="SmoothPlast
     return rock.light(pack.piece(v, f, shine(F, v), c, WATER, mat, alpha=alpha))
 
 
-def threads(F, W, line, wide, spans, count, seed, origin, step=3.0, thick=1.0):
+def bands(F, W, rows):
+    """Narrow bands of water down a face, as one piece's points, triangles and tones. rows: for each band its heights from
+    the top, where it lies along the face there, how far it reaches to each side, how far it stands out, and its tone."""
+    V, T, C, base = [], [], [], 0
+    for h, s, own, out, tone in rows:
+        x = np.stack([s - own, s + .2 * own, s + own], 1)
+        d = map_coordinates(W, [(x - F.s[0]) / F.du, (h[:, None] + 0 * x - F.h[0]) / F.dh], order=1, mode="nearest")
+        d = d - np.asarray(out).reshape(-1, 1) - np.minimum(.45 * own, .5)[:, None] * np.array([0, 1, 0])
+        c, r = (np.stack([np.interp(x, F.s, v[:, q]) for q in range(3)], -1) for v in (F.c, F.r))
+        q = c + r * (np.interp(x, F.s, F.half) + d)[..., None]
+        q[..., 1] = c[..., 1] + h[:, None]
+        i, j = np.meshgrid(np.arange(len(h) - 1), np.arange(2), indexing="ij")
+        o = (base + i * 3 + j).ravel()
+        V.append(q.reshape(-1, 3)), C.append(np.repeat(tone, 3))
+        T += [np.stack([o, o + 3, o + 1], 1), np.stack([o + 1, o + 3, o + 4], 1)]
+        base += 3 * len(h)
+    v, f = np.concatenate(V), np.concatenate(T)
+    face = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    return v, f if (face @ -F.r[len(F.r) // 2]).sum() > 0 else f[:, ::-1], np.concatenate(C)
+
+
+def threads(F, W, line, wide, spans, count, seed, origin, step=3.0):
     """Slender strings of drops that hang beside a fall and before it, each pointed at both ends.
     spans: the heights (foot, lip) between which water falls free."""
-    rng, V, T, C = np.random.default_rng(seed), [], [], []
+    rng, rows = np.random.default_rng(seed), []
     tall = np.array([b - a for a, b in spans], float)
     for k in range(count):
         a, b = spans[rng.choice(len(spans), p=tall / tall.sum())]
@@ -95,29 +116,10 @@ def threads(F, W, line, wide, spans, count, seed, origin, step=3.0, thick=1.0):
         top = b + 1 - rng.uniform(0, b - a - long + .1) * rng.uniform(.3, 1)
         h = np.arange(top, top - long, -step)
         side = rng.choice([-1, 1]) * rng.uniform(.62, 1.22) if rng.random() < .75 else rng.uniform(-.7, .7)
-        s = line(h) + side * wide(h) + .5 * g.noise(h / 14, 0 * h + k, seed)
-        d = map_coordinates(W, [(s - F.s[0]) / F.du, (h - F.h[0]) / F.dh], order=1, mode="nearest")
-        d = np.minimum.accumulate(d) - rng.uniform(.2, .7)
         t = np.linspace(0, 1, len(h))
-        own = thick * rng.uniform(.35, 1.1) * np.sin(np.pi * t ** .6) ** .7 + .03
-        x = np.stack([s - own, s + .2 * own, s + own], 1)
-        out = np.stack([d, d - .45 * own, d], 1)
-        c, r = (np.stack([np.interp(x, F.s, v[:, q]) for q in range(3)], -1) for v in (F.c, F.r))
-        half = np.interp(x, F.s, F.half)
-        q = c + r * (half + out)[..., None]
-        q[..., 1] = c[..., 1] + h[:, None]
-        n = sum(len(v) for v in V)
-        i, j = np.meshgrid(np.arange(len(h) - 1), np.arange(2), indexing="ij")
-        o = (n + i * 3 + j).ravel()
-        V.append(q.reshape(-1, 3))
-        T += [np.stack([o, o + 3, o + 1], 1), np.stack([o + 1, o + 3, o + 4], 1)]
-        C.append(np.repeat((1 - .1 * t)[:, None], 3, 1).ravel() * rng.uniform(.88, 1))
-    v, f = np.concatenate(V) - origin, np.concatenate(T)
-    out = -F.r[len(F.r) // 2]
-    face = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
-    if (face @ out).sum() < 0:
-        f = f[:, ::-1]
-    return pack.piece(v, f, shine(F, v), FOAM * .96 * np.concatenate(C)[:, None], WATER, "SmoothPlastic", alpha=.15)
+        rows.append((h, line(h) + side * wide(h) + .5 * g.noise(h / 14, 0 * h + k, seed), rng.uniform(.35, 1.1) * np.sin(np.pi * t ** .6) ** .7 + .03, rng.uniform(.2, .7), (1 - .1 * t) * rng.uniform(.88, 1)))
+    v, f, c = bands(F, np.minimum.accumulate(W[:, ::-1], 1)[:, ::-1], rows)
+    return pack.piece(v - origin, f, shine(F, v), FOAM * .96 * c[:, None], WATER, "SmoothPlastic", alpha=.15)
 
 
 FALLS = ((94, 172), (12, 84), (-56, 1))  # the heights between which the fall across the gorge drops free
@@ -131,28 +133,29 @@ def gorge():
         return c0 + 5 * g.noise(H / 60, 0 * H, 91) + 4 * g.smooth(H, 70, 90) - 5 * g.smooth(H, 0, 12)
 
     def wall(S, H, B):
-        u = S - c0
-        h = H + 5 * g.noise(S / 38, S * 0, 92) + 7 * np.abs(u / 60) ** 2 + 2.5 * np.exp(-(u / 9) ** 2)
-        d = np.interp(h, [-92, -60, -57, 0, 9, 11, 82, 92, 94, 166, 176, 196], [46, 74, 86, 89, 126, 132, 137, 182, 190, 196, 236, 262])
+        u = S - line(H)
+        # Riders see it from far down the bridge, from where S is low. So the rock is turned that way, and on that side a
+        # shoulder stands before every ledge: what is seen is the water that falls, not how it runs from one lip to the next.
+        h = H - 23 * g.smooth(-u, 5, 16) * g.smooth(u, -62, -34) - 6 * g.smooth(u, 7, 22) + 4 * g.noise(S / 38, S * 0, 92) * g.smooth(np.abs(u), 8, 24)
+        d = np.interp(h, [-92, -60, -57, 0, 11, 13, 83, 93, 95, 171, 180, 196], [34, 38, 42, 53, 88, 91, 103, 143, 147, 163, 204, 230])
+        d = d - .7 * np.clip(u, -20, 24)
         d = d + 60 * g.smooth(np.abs(u) + 12 * g.noise(H / 26, S / 60, 93) + 9 * g.noise(H / 8, S / 30, 90), 30, 86) ** 1.2
         # The notch the water has cut: shallow at each lip, and hollowed out below it, so that it falls clear of the rock.
-        clear = sum(g.smooth(h, foot - 1, foot + 7) - g.smooth(h, lip - 9, lip - 3) for foot, lip in FALLS)
-        d = d + (4.5 + 13 * clear) * np.exp(-((S - line(H)) / 15) ** 4)
-        k = np.floor(B / 19)
-        lies = B - (k + .5) * 19
-        return d + 4 * g.smooth(g.noise(S / 26, k * 3.7, 94), -.1, .3) * (g.smooth(lies, -.3, .5) - g.smooth(lies, 0, 13)) - 8
-    F = rock.Face(land, 6040, 6222, side, 252, wall, step=.75, low=-90, dip=.05, seed=52, close=26, far=rock.RIM, above=rock.ABOVE, ragged=34, deep=240, large=(23, 9, 12), small=(9, 4, 4.6))
+        clear = sum(g.smooth(H, foot - 1, foot + 7) - g.smooth(H, lip - 9, lip - 3) for foot, lip in FALLS)
+        return d + (3 + 5 * clear) * np.exp(-((u + 2) / 13) ** 4)
+    F = rock.Face(land, 6040, 6222, side, 252, wall, step=.75, low=-90, dip=.05, seed=52, close=26, far=rock.RIM, above=rock.ABOVE, ragged=34, deep=240, **rock.TALL)
     F.paint(.55, warm=.1)
     near = np.exp(-((F.S - line(F.H)) / 15) ** 2)  # rock is black where the spray keeps it wet
     F.look *= 1 - .42 * near[..., None] * np.array([1, .97, .92])
     bare = rock.thawed(F, 1.4 * np.exp(-((F.S - line(F.H)) / 24) ** 2))  # and none is left near the water
 
     def wide(H):  # drawn together at each lip, and wider the further it has fallen
-        h, w = zip(*sorted(p for foot, lip in FALLS for p in ((foot, 11.5), ((foot + lip) / 2, 9.5), (lip - 10, 7.5), (lip, 7))))
+        h, w = zip(*sorted(p for foot, lip in FALLS for p in ((foot, 12.5), ((foot + lip) / 2, 9.5), (lip - 10, 6), (lip, 4.5))))
         return np.interp(H, h, w) * (1 + .22 * g.noise(H / 17, 0 * H, 96))
     P = copy.copy(F)  # one lip for the whole width of it, whatever blocks there are in it
     P.D = gaussian_filter(minimum_filter(F.D, (int(9 / F.du), 1)), (5 / F.du, .7 / F.dh))
-    W, on, air, thread = spill(P, line, wide, 178, -86, 97)
+    W, on, air, thread = spill(P, line, wide, 178, -86, 97, .3)
+    on = binary_fill_holes(on)  # it frays at its sides, not in the middle
     for foot, lip in FALLS:
         print("\t{ %d, %.1f, %d, %d }," % (line(np.array(float(foot))), min(depths(F, W, line, (foot + 3, (foot + lip) / 2))), foot, lip))
     pale = np.array([.92, .96, .97])
@@ -161,7 +164,7 @@ def gorge():
     mid = 6132
     origin = land.point(float(mid), side * (land.half(float(mid)) + 110), 20)
     levels = []
-    for (n, k, w, clear), lying, how in zip(((5400, 500, 1500, 0), (1600, 220, 560, .8), (560, 100, 260, 4)), F.laid(bare=bare, slope=2.8), rock.LEVELS):
+    for (n, k, w, clear), lying, how in zip(((5400, 500, 1500, .5), (1600, 220, 560, 1.5), (560, 100, 260, 4)), F.laid(bare=bare, slope=2.8), rock.LEVELS):
         out = rock.level(F, lying, None, 6040, 6222, n, k, origin, "Snow", how)
         # Rock of fewer faces stands out further here and there, and must not cut the water into pieces.
         out.append(sheet_of(F, W - clear, on, color, 6090, 6170, w, origin, alpha=.06))
@@ -228,6 +231,33 @@ def channel(c, r, half, wide, seed, count):
     return stones(spots, seed, count), (v, f, DEEP * 1.6 + (FOAM - DEEP * 1.6) * air[:, None])
 
 
+def trickle(F, W, line, top, seed, origin, step, strands):
+    """A little water on a steep face: wet streaks that darken the rock, and among them a few white strands that run dry
+    and begin again below. strands: how many of these side by side."""
+    h = np.arange(top, -.4, -step)
+    way = lambda n, wide: g.noise(h / wide, 0 * h + n * 5.3, seed + n)
+    grown = g.smooth(top - h, -.5, 12)  # there is more of it the further down
+
+    def side_by_side(count, apart, thick, dry, out, tone):
+        rows = []
+        for k in range(count):
+            at = line(h) + .8 * way(3, 15) + (k - (count - 1) / 2) * apart * (.35 + 1.1 * np.abs(way(5, 19))) * (.4 + .6 * grown) + .4 * way(10 + k, 8)
+            run = way(20 + k, 18) + .25 * way(30 + k, 5) + (.32 if k == count // 2 else dry)
+            own = thick * (1 + .6 * way(40 + k, 6)) * g.smooth(run, -.15, .25) * (.35 + .65 * grown)
+            on = np.flatnonzero(own > .12 * thick)
+            for one in np.split(on, np.flatnonzero(np.diff(on) > 1) + 1):
+                if len(one) > 2:
+                    one = np.r_[max(one[0] - 1, 0), one, min(one[-1] + 1, len(h) - 1)]
+                    own[one[[0, -1]]] = .02
+                    rows.append((h[one], at[one], own[one], out + .02 * k, 1 + tone * way(50 + k, 5)[one]))
+        return bands(F, W, rows)
+    made = []
+    for q, color, alpha in ((side_by_side(2 * strands - 1, 1.5, .95, .04, 0, .25), (.20, .235, .24), .45), (side_by_side(strands, .9, .20, -.02, .55, .18), (.68, .76, .79), .3)):
+        v, f, c = q
+        made.append(rock.light(pack.piece(v - origin, f, shine(F, v), np.array(color) * c[:, None], WATER, "SmoothPlastic", alpha=alpha)))
+    return made
+
+
 def cascade(F, at, top, wide, seed, frozen=False):
     """A thin fall down a face beside the road, or the ice it has left. Levels like those in `rock`, and its origin."""
     side = F.side
@@ -239,16 +269,10 @@ def cascade(F, at, top, wide, seed, frozen=False):
     origin = land.point(float(mid), side * (land.half(float(mid)) + 14), 24)
     i = int(np.argmin(np.abs(F.s - at)))
     (vs, fs, ns, cs), (vw, fw, cw) = channel(F.c[i], F.r[i], F.half[i], wide + 2.2, seed, 24)
-    W, on, air, thread = spill(F, line, lambda H: 0 * H + wide * 2, top, .1, seed, split=.8)
-    strands = braid(F, line, wide, seed, *((5, (.5, 1.5)) if frozen else (7, (.12, .75))))
-    on &= strands < 1
-    if not frozen:  # it comes apart into long slits
-        on &= g.noise(F.S / .8 + .4 * g.noise(F.H / 7, F.S / 5, seed + 5), F.H / 22, seed + 6) > -.08 - .3 * g.smooth(F.H, top - 5, top)
-    air = np.clip(air + .35 * (1 - strands), 0, 1)
-    W = W - .22 * np.sqrt(np.clip(1 - strands ** 2, 0, 1))
-    print("\t{ %d, %d, %d, %s }," % (at, side, top, ", ".join(map(str, depths(F, W, line, (2, top / 2, top - 3))))))
-    pieces = []
     if frozen:
+        W, on, air, _ = spill(F, line, lambda H: 0 * H + wide * 2, top, .1, seed, split=.8)
+        strands = braid(F, line, wide, seed)
+        W, on, air = W - .22 * np.sqrt(np.clip(1 - strands ** 2, 0, 1)), on & (strands < 1), np.clip(air + .35 * (1 - strands), 0, 1)
         S, H = F.S, F.H
         # Columns that grew from different ledges, thick at the foot where the water runs out over the ice.
         u = braid(F, line, wide, seed + 60, 6, (1.3, 3.2)) / (1 + .9 * g.smooth(-H, -14, 0))
@@ -257,22 +281,24 @@ def cascade(F, at, top, wide, seed, frozen=False):
         ice = W - body * (.5 + 1.7 * np.maximum(pipe, 0) + 2.6 * g.smooth(-H, -9, -1)) + .5 * (body == 0)
         ion = (u < 1 - .55 * np.maximum(-pipe, 0) * g.smooth(H, 4, 16)) & (H < top) & (H > -1)
         tone = .72 + .28 * g.smooth(pipe, -.3, .8) - .12 * g.smooth(g.noise(S / 5, H / 13, seed + 9), 0, .6)
-        pieces.append((ice, ion, tone[..., None] * (1 + g.smooth(g.noise(S / 6, H / 20, seed + 10), 0, .5)[..., None] * np.array([-.10, -.01, .0])), "Ice", None, "D2DFE6"))
-        on &= (np.abs(S - line(H)) < 1.5)
-        W = np.minimum(W, ice - .15)
-    pale = np.array([.66, .74, .75])
-    color = pale + (FOAM * .9 - pale) * np.clip(air + .15, 0, 1)[..., None]
-    pieces.append((W, on, color, "SmoothPlastic", None if frozen else .6, WATER))  # wet rock shows through what runs
+        pale = np.array([.66, .74, .75])
+        pieces = [(ice, ion, tone[..., None] * (1 + g.smooth(g.noise(S / 6, H / 20, seed + 10), 0, .5)[..., None] * np.array([-.10, -.01, .0])), "Ice", "D2DFE6"),
+            (np.minimum(W, ice - .15), on & (np.abs(S - line(H)) < 1.5), pale + (FOAM * .9 - pale) * np.clip(air + .15, 0, 1)[..., None], "SmoothPlastic", WATER)]
+    else:
+        F.D = gaussian_filter(minimum_filter(F.D, (int(1.2 / F.du), 1)), (.8 / F.du, .4 / F.dh))  # it does not follow every crack
+        W = spill(F, line, lambda H: 0 * H + wide, top, .1, seed)[0]
+    print("\t{ %d, %d, %d, %s }," % (at, side, top, ", ".join(map(str, depths(F, W, line, (2, top / 2, top - 3))))))
     levels = []
-    for near, n in ((True, 1900), (True, 600), (False, 160)):
+    for n, step, strands in ((1900, .8, 3), (600, 2.0, 2), (160, 6.0, 1)):
         out = []
-        for D, keep, tone, mat, alpha, color_ in pieces:
-            q = F.cut(D, tone, F.s[0], F.s[-1], int(n * (1.4 if frozen else 1)), keep=keep, near=60, soft=1 if frozen else 2)
-            v, f, nn, c = rock.creased(q[0] - origin, q[1], q[2], 40 if frozen else 60)
-            out.append(rock.light(pack.piece(v, f, nn if frozen else shine(F, v), np.clip(c, 0, 1), color_, mat, alpha=alpha)))
-        if near and not frozen:
-            out.append(threads(F, W, line, lambda H: 0 * H + wide * .55, ((0, top * .52), (top * .48, top)), 64 if n > 600 else 24, seed + 20, origin, 3.5 if n > 600 else 7.0, .36))
-        if near:
+        if frozen:
+            for D, keep, tone, mat, color in pieces:
+                v, f, c = F.cut(D, tone, F.s[0], F.s[-1], int(n * 1.4), keep=keep, near=60, soft=1)
+                v, f, nn, c = rock.creased(v - origin, f, c, 40)
+                out.append(rock.light(pack.piece(v, f, nn, np.clip(c, 0, 1), color, mat)))
+        else:  # the coarser the rock, the further out it has to run, or it would be lost in it
+            out += trickle(F, W - {3: 0, 2: .5, 1: 1.6}[strands], line, top, seed, origin, step, strands)
+        if n > 160:
             out.append(rock.light(pack.piece(vs - origin, fs, ns, cs * BRIGHT, ROCK, "Rock")))
             out.append(rock.light(pack.piece(vw - origin, fw, np.tile([0, 1.0, 0], (len(vw), 1)), np.clip(cw, 0, 1), WATER, "SmoothPlastic")))
         levels.append(out)
