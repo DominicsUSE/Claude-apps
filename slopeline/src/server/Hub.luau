@@ -198,14 +198,14 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 	local market = Kit.model(folder, "Market", true)
 	StandIns.put(market, "Villagewell", O * CFrame.new(0, 0, 66), WINTER, 1, 1.2)
 	local stalls = {
-		{ -40, 58, "dark", hex("8A443B"), { hex("9A4B3F"), hex("B08B4A"), hex("6F7D52") } },
-		{ -26, 68, "grey", hex("55684F"), { hex("A07C55"), hex("C7B48E"), hex("6E5340") } },
-		{ 34, 64, "brown", hex("556A7A"), { hex("C9CED2"), hex("5F7C92"), hex("A9AE6A") } },
-		{ 47, 54, "pale", hex("8F7440"), { hex("7F4E60"), hex("CFC3A6"), hex("56705F") } },
+		{ -40, 58, hex("66564A"), hex("8A443B"), { hex("9A4B3F"), hex("B08B4A"), hex("6F7D52") } },
+		{ -26, 68, hex("7D6E5E"), hex("55684F"), { hex("A07C55"), hex("C7B48E"), hex("6E5340") } },
+		{ 34, 64, hex("6E6157"), hex("556A7A"), { hex("C9CED2"), hex("5F7C92"), hex("A9AE6A") } },
+		{ 47, 54, hex("8A7B69"), hex("8F7440"), { hex("7F4E60"), hex("CFC3A6"), hex("56705F") } },
 	}
 	for _, m in stalls do
 		local at = O * CFrame.new(m[1], 0.1, m[2])
-		stall(market, CFrame.lookAt(at.Position, V(Hub.Centre.X, at.Y, Hub.Centre.Z + 20)), StandIns.TIMBER[m[3]], m[4], m[5], rng)
+		stall(market, CFrame.lookAt(at.Position, V(Hub.Centre.X, at.Y, Hub.Centre.Z + 20)), m[3], m[4], m[5], rng)
 	end
 	local posts: { Vector3 } = {}
 	for _, p in { { -52, 40 }, { -20, 80 }, { 20, 80 }, { 52, 38 } } do
@@ -290,6 +290,7 @@ local function displayBoard(parent: Instance, equipped: { [string]: string }, cf
 	for _, d in model:GetDescendants() do
 		if d:IsA("BasePart") then
 			d.Anchored = true
+			d.CastShadow = false -- they hang against a wall
 		end
 	end
 	model.Parent = parent
@@ -451,8 +452,9 @@ function Hub.build(parent: Instance): { [string]: any }
 	-- Benches, fire, fans
 	local extras = Kit.model(folder, "Extras", true)
 	for _, b in { { -24, 14, 20 }, { 26, 18, -24 }, { -22, 34, 60 }, { 24, 38, -60 } } do
-		local bench = StandIns.put(extras, "Logbench", O * CFrame.new(b[1], 0, b[2]) * CFrame.Angles(0, math.rad(b[3]), 0), WINTER, 1, 1.25);
-		(bench:FindFirstChildWhichIsA("BasePart") :: BasePart).CanCollide = true
+		local cf = O * CFrame.new(b[1], 0, b[2]) * CFrame.Angles(0, math.rad(b[3]), 0)
+		local bench = StandIns.put(extras, "Logbench", cf, WINTER, 1, 1.25)
+		part(bench, V(6.6, 1.8, 1.2), cf * CFrame.new(0, 0.9, 0), DARK, M.Wood, { collide = true, shadow = false })
 	end
 	round(extras, 30, -8, 0.16, 7, SETTS, M.Cobblestone)
 	for k = 0, 7 do
