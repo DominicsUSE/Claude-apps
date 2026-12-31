@@ -212,9 +212,14 @@ def build(name, only=None):
         made = {"open": dict(hair=made)}
     parts = []
     for fit, under in FITS.items():
-        if (only and fit not in only) or (fit == "lid" and fit not in made):  # helmets take what goes under a hat
+        if (only and fit not in only) or (fit == "lid" and fit not in made) or made.get(fit) is False:  # helmets take what goes under a hat, and so does what is False
             continue
         one = made.get(fit) or made["open"]
+        for m in one.get("more", []):  # what lies on the head beside it, with options of its own
+            near, far = m["hair"].mesh(*m["budget"], under=under)
+            parts.append(H.lay(near, far, "hair", "SmoothPlastic", when=fit, **m["opts"]))
+        if one["hair"] is None:
+            continue
         near, far = one["hair"].mesh(*one.get("budget", (4400, 900) if fit == "open" else (1900, 420)), under=under)
         if under is not None:
             far = (under.sink(far[0]), *far[1:])

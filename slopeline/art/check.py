@@ -70,6 +70,13 @@ def fitted(parts, face):
     for p in parts:
         q = copy.copy(p)
         at = np.array([p.opts["pivot"]]) if p.opts.get("pivot") else None  # what hangs from a point moves with it
+        if p.opts.get("near"):  # clipped hair: its shade says how much skin shows, and it follows the head all over
+            import heads as H, studio as st
+            d, lin = H.dyes(face), lambda c: (np.asarray(c, float) / 255) ** 2.2
+            skin, dye = (np.array(H.rgb(d[k]), float) for k in ("skin", "hair"))
+            q.levels = [lev and (h.neared(lev[0], face), *lev[1:3], lin(skin + (dye - skin) * lev[3][:, 1:2]) * lev[3][:, :1] ** 2.2 / lin(dye), *lev[4:]) for lev in p.levels]
+            out.append(q)
+            continue
         q.levels = [lev and (lev[0] + (h.slimmed(at, face) - at) if at is not None else h.slimmed(lev[0], face), *lev[1:]) for lev in p.levels]
         out.append(q)
     return out
@@ -169,7 +176,9 @@ def measure(name, hats=HATS):
                 o += len(v[-1])
             v = np.concatenate(v)
             lid = BVHTree.FromPolygons(v.tolist(), np.concatenate(f).tolist())
-        for p in cut(name, worn):
+        parts = cut(name, worn)
+        long_ = [p.levels[0] for p in parts if p.role == "hair" and not p.opts.get("near") and not p.opts.get("name")]
+        for p in parts:
             who = p.opts.get("name", "hair")
             for level, lev in enumerate(p.levels):
                 if lev is None:
@@ -184,6 +193,10 @@ def measure(name, hats=HATS):
                         edge = edge[h.scalp().near_gap(v)[0][edge].max(1) > -.02]
                     if worn and who == "hair":  # hair was left out where the hat hides it: only there may it be open
                         edge = edge[rim[edge].min(1) < .03]
+                    if p.opts.get("near"):  # clipped hair may end under longer hair, if that covers all of its edge
+                        over = [BVHTree.FromPolygons(l[0].tolist(), l[1].tolist()) for l in long_]
+                        ways = [(Vector(x), Vector((x - h.CORE) / np.linalg.norm(x - h.CORE))) for x in v[edge].mean(1)]
+                        edge = edge[[not any(o.ray_cast(x + w * .001, w, .5)[0] for o in over) for x, w in ways]] if len(edge) else edge
                     say(where, f"{who}: open edges in sight", len(edge), v[edge[:3]].mean(1).round(2).tolist() if len(edge) else "")
                     say(where, f"{who}: edges with three faces", int((many > 2).sum()) if (many > 2).sum() > len(e) * .002 else 0)
                     import trimesh
