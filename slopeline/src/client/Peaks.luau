@@ -47,7 +47,6 @@ local function woods(pause: () -> ()): { { vector } }
 		local r, tall, mark = rng:NextNumber(2.2, 3.9), rng:NextNumber(0.65, 1), rng:NextNumber()
 		for y = math.floor(cy - r), math.floor(cy + r) + 1 do
 			for x = math.floor(cx - r), math.floor(cx + r) + 1 do
-				-- The side towards the morning sun is the light one.
 				local d = Vector2.new(x - cx, y - cy).Magnitude / r
 				local h, at = (1 - d) * tall, (y % size) * size + x % size + 1
 				if h > high[at] then
@@ -61,6 +60,7 @@ local function woods(pause: () -> ()): { { vector } }
 		for x = 0, size - 1 do
 			local at = y * size + x + 1
 			local h, east = high[at], high[y * size + (x + 1) % size + 1]
+			-- The side towards the morning sun is the light one.
 			out[1][at] = V(math.clamp(0.72 + h * 0.62 + (h - east) * 0.9, 0.5, 1.5), own[at], 0)
 		end
 		pause()
@@ -348,9 +348,9 @@ local function look()
 				drop(peak)
 			end
 		elseif (peak.item or d < SIGHT) and not (peak.parts and peak.cells == want) then
-			local ready = peak.kept[want]
-			if ready then
-				show(peak, ready, want)
+			local made = peak.kept[want]
+			if made then
+				show(peak, made, want)
 			elseif peak.size.Y / (d + 200) > most then
 				best, most, fine = peak, peak.size.Y / (d + 200), want
 			end

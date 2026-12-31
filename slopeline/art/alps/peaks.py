@@ -982,7 +982,7 @@ def mesh():
         i0, i1, j0, j1 = box
         cell = (slice(i0, i1 + 1), slice(j0, j1 + 1))
         first = sum(closest > r for r in REACH)
-        levels, limits = [], []
+        levels = []
         for k in range(first, 3):
             view = np.maximum(np.where(seen > 1e8, 9000, seen), REACH[k - 1] if k else 260)[cell]
             # Under the game's own land only height matters, and further off it may lie deeper.
@@ -1206,7 +1206,7 @@ def plain(places, top, roof, col, white, wood, seen):
     tall = view * .05 * (1.5 - 1.15 * crest)
     pts, f = follow(h, tall, np.where(room < 1e8, room - h, 1e6), np.zeros((0, 2), np.int64), PLAIN)
     x, z, y = X0 + pts[:, 0] * m * STEP, Z0 + pts[:, 1] * m * STEP, h[pts[:, 0], pts[:, 1]]
-    looks, rows = [], []
+    rows = []
     for a, b, c in f:
         # What most of the ground under it is: snow, wood, or whatever colour it has.
         w = np.random.default_rng(1).dirichlet((1, 1, 1), 60)
