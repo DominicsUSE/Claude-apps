@@ -316,7 +316,7 @@ def trodden(seed):
     for k in range(46):
         at = rim[rng.integers(len(rim))] * (rng.uniform(.9, 1.12) if k % 5 else rng.uniform(.5, .85))
         for _ in range(5):
-            blade(b, at + rng.normal(0, .17, 3) * [1, 0, 1], out_of(rng.uniform(0, 6.28), rng.uniform(.5, .9)), rng.uniform(.35, .85), .13, .5, ratio("4F6236", base), ratio("7F8C52", base))
+            blade(b, at + rng.normal(0, .17, 3) * [1, 0, 1], out_of(rng.uniform(0, 6.28), rng.uniform(.5, .9)), rng.uniform(.35, .85), .13, .5, ratio("4F6236", base), ratio("7F8C52", base), 1)
     return b.done(color=base, mat="Ground")
 
 
