@@ -103,6 +103,70 @@ function Realm.lake(x: number, z: number): number?
 	return if id > 0 then Atlas.levels[id] else nil
 end
 
+-- The road and its side roads as points, 16 studs apart: what the far land must stay under.
+function Realm.lanes(course: any): { Vector3 }
+	local list = {}
+	local function add(path: any)
+		for i = 1, #path.P, 4 do
+			table.insert(list, path.P[i])
+		end
+	end
+	add(course.main)
+	for _, path in course.branches do
+		add(path)
+	end
+	return list
+end
+
+-- The roadside keeps its own ground up to EDGE studs from the road. Over the next JOIN studs one
+-- becomes the other.
+Realm.EDGE, Realm.JOIN = 230, 40
+
+-- The land as the server lays it. `ground` is the roadside's own, which says how far the road is.
+function Realm.lie(x: number, z: number, ground: (number, number) -> (number, number)): number
+	local g, e = ground(x, z)
+	if e < Realm.EDGE then
+		return g
+	end
+	local h = Realm.height(x, z)
+	if e < Realm.EDGE + Realm.JOIN then
+		local t = (e - Realm.EDGE) / Realm.JOIN
+		h = g + (h - g) * t * t * (3 - 2 * t)
+	end
+	return h
+end
+
+local SINK = 11 -- the far land lies this far under the near terrain it continues
+local NEAR = 900 -- that terrain reaches a little further than this
+
+-- The height of a corner of the far land, drawn in squares of `step` studs. `lanes` are the points
+-- of the road near by, `ground` is the roadside's own. Such squares know nothing of ditches, tunnels
+-- and cuttings, so where real terrain covers them a corner takes the lowest ground around it, and
+-- goes below the road wherever its squares touch that.
+function Realm.far(x: number, z: number, step: number, lanes: { Vector3 }, ground: (number, number) -> (number, number)): number
+	local y = Realm.height(x, z)
+	local lake = Realm.lake(x, z)
+	y = if lake and y < lake + 0.5 then lake - 0.7 else y - SINK
+	local reach, best, low = (38 + step * 1.42) ^ 2, math.huge, math.huge
+	for _, p in lanes do
+		local d = (p.X - x) ^ 2 + (p.Z - z) ^ 2
+		best = math.min(best, d)
+		if d < reach then
+			low = math.min(low, p.Y - 10)
+		end
+	end
+	if best < NEAR ^ 2 and not lake then
+		local half = step / 2
+		local beside = best < (Realm.EDGE + Realm.JOIN + 40 + step) ^ 2
+		for a = -half, half, half do
+			for b = -half, half, half do
+				low = math.min(low, (if beside then Realm.lie(x + a, z + b, ground) else Realm.height(x + a, z + b)) - SINK)
+			end
+		end
+	end
+	return math.min(y, low)
+end
+
 -- Snow lies above this height; the line wanders as the near terrain's does.
 function Realm.snowline(x: number, z: number): number
 	return 910 - Noise.fbm(x / 70, z / 70, 1.7, 2) * 170

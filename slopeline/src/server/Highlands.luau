@@ -14,8 +14,7 @@ local Highlands = {}
 local M = Enum.Material
 local AIR, WATER, SAND, MUD, ROCK = M.Air, M.Water, M.Sand, M.Ground, M.Rock
 local REACH = 1000 -- studs from the road
-local EDGE = 230 -- where the roadside's own terrain ends (Land.Styles.Alpine.reach)
-local JOIN = 40 -- studs over which one becomes the other
+local EDGE, JOIN = Realm.EDGE, Realm.JOIN
 
 Highlands.chunks = 0
 
@@ -80,15 +79,16 @@ function Highlands.build(course: any, ground: Land.Ground)
 	end)
 
 	local started = os.clock()
-	local hs, es, ws, wet = table.create(289, 0), table.create(289, 0), table.create(289, false), table.create(289, false)
+	-- One column more on every side, to tell how the land lies.
+	local hs, es, ws, wet = table.create(324, 0), table.create(324, 0), table.create(324, false), table.create(324, false)
 	for _, chunk in queue do
 		local ox, oz = chunk[1] * 64, chunk[2] * 64
 		local near = water[chunk[4]]
 		local low, high, fresh, any = math.huge, -math.huge, true, false
-		for a = 0, 16 do
-			for b = 0, 16 do
+		for a = -1, 16 do
+			for b = -1, 16 do
 				local x, z = ox + a * 4 + 2, oz + b * 4 + 2
-				local k = a * 17 + b + 1
+				local k = a * 18 + b + 20
 				local g, e = 0, math.huge
 				if chunk[3] < EDGE + JOIN + 160 then
 					g, e = ground(x, z)
@@ -99,7 +99,7 @@ function Highlands.build(course: any, ground: Land.Ground)
 				local h
 				if e < EDGE then
 					h = g
-					if a < 16 and b < 16 then
+					if a >= 0 and a < 16 and b >= 0 and b < 16 then
 						fresh = false
 					end
 				else
@@ -133,9 +133,10 @@ function Highlands.build(course: any, ground: Land.Ground)
 					end
 				end
 				hs[k], ws[k], wet[k] = h, level or false, bed
-				if e >= EDGE and a < 16 and b < 16 then
+				low = math.min(low, h) -- the next square too: a cliff on the border goes down to it
+				if e >= EDGE and a >= 0 and a < 16 and b >= 0 and b < 16 then
 					any = true
-					low, high = math.min(low, h), math.max(high, h, level or h)
+					high = math.max(high, h, level or h)
 				end
 			end
 		end
@@ -158,14 +159,16 @@ function Highlands.build(course: any, ground: Land.Ground)
 			for a = 0, 15 do
 				local mx, ox2 = mats[a + 1], occs[a + 1]
 				for b = 0, 15 do
-					local k = a * 17 + b + 1
+					local k = a * 18 + b + 20
 					if es[k] >= EDGE then
 						local h, level = hs[k], ws[k]
-						local dx, dz = (hs[k + 17] - h) / 4, (hs[k + 1] - h) / 4
+						local dx, dz = (hs[k + 18] - h) / 4, (hs[k + 1] - h) / 4
 						local slope = math.max(math.abs(dx), math.abs(dz))
 						local mat = if wet[k] then (if slope > 0.8 then ROCK else MUD) elseif level and h < level + 1.5 then SAND else paint(ox + a * 4, h, oz + b * 4, slope, 99, dx, dz, 0, 0)
 						local cells = h / 4 - y0
-						for y = math.max(1, math.floor(cells) - 5 - math.ceil(slope)), math.min(ny, math.ceil(cells)) do
+						-- Solid down past the lowest land beside it, hollow below that.
+						local drop = h - math.min(h, hs[k + 18], hs[k - 18], hs[k + 1], hs[k - 1])
+						for y = math.max(1, math.floor(cells) - 5 - math.ceil(drop / 4)), math.min(ny, math.ceil(cells)) do
 							mx[y][b + 1] = mat
 							ox2[y][b + 1] = math.clamp(cells - (y - 1), 0, 1)
 						end

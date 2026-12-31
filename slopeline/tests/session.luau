@@ -7,6 +7,8 @@ Mock.virtualServerClock = true
 G.shared = Mock.mount(Mock.service("ReplicatedStorage"), Mock.ROOT .. "/src/shared", "Shared")
 G.serverScript = Mock.mount(Mock.service("ServerScriptService"), Mock.ROOT .. "/src/server", "Server")
 G.server = Mock.environment("server")
+-- The high country takes half a minute to lay and has a test of its own, tests/highland. HIGH=1 lays it here too.
+if not require("@lune/process").env.HIGH then G.server.cache[G.serverScript.Highlands] = { build = function() end } end
 G.server.run(G.serverScript)
 
 function G.join(name, id)

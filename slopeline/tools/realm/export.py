@@ -21,7 +21,7 @@ for n,kind,x,zz,r,lev in SITES:
         k=5; q=(h+0*X)[j-k:j+k+1,i-k:i+k+1]+seen[j-k:j+k+1,i-k:i+k+1]*4; q=np.where(land[j-k:j+k+1,i-k:i+k+1],q,-1e9); a,b=np.unravel_index(q.argmax(),q.shape); j,i=j-k+a,i-k+b; x,zz=float(xs[i]),float(zs_[j])
     d=np.hypot(X-x,Z-zz); m=d<r*.7; y=float(np.percentile(h[m&~sea],62)) if (m&~sea).any() else float(h[j,i]); y=max(y,LAKE+7)
     if kind in('town','village'):
-        g=gaussian_filter(h,3); t=np.where(d<r,y*lev+g*(1-lev),0); t=np.maximum(t,LAKE+4)
+        g=gaussian_filter(h,3); t=np.maximum(y*lev+g*(1-lev),LAKE+4) # beyond the circle too, or the blend digs a trench round the place
     else: t=np.full_like(h,y)
     k=1-ss(r*.85,r*1.5+30,d); k=np.where(fixed|sea|lake,0,k); h=h*(1-k)+t*k
     sites.append(dict(name=n,kind=kind,x=round(x),z=round(zz),y=round(y,1),r=r)); print(sites[-1],'seen',seen[j-3:j+4,i-3:i+4].mean().round(1),'D',D[j,i].round())

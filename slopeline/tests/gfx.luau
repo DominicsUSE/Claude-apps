@@ -59,6 +59,8 @@ Mood.set(id)
 a.nav("play", id, "Free")
 G.autopilot(a, {})
 check(G.waitFor("live", function() return Ride.phase == "live" end, 20), "riding")
+local dress = a.mod("Wardrobe").of(a.player.Character)
+if not off then check(dress and dress.shown and #dress.shown > 20 and dress.level == 0, "the rider is fully dressed when the run starts") end
 -- The camera has to be where the rider is for distances to mean anything.
 local function run(t) Mock.run(t, 1 / 30) end
 local function census(name)
@@ -84,12 +86,12 @@ for level = 1, 5 do
 	local q = Gfx.q
 	local r = {
 		shadows = L.GlobalShadows, ao = L.AmbientOcclusionIntensity, road = Surfaces.live, dirty = Surfaces.dirty, lamps = Lamps.lit, sway = Wind.moving,
-		near = Foliage.counts[0], mid = Foliage.counts[1], grass = W.Terrain.Decoration, bloom = L.SlopelineBloom.Intensity, clouds = W.Terrain.SlopelineClouds.Enabled, dof = L.SlopelineFocus.Enabled, plants = census("SlopelineScatter"),
+		near = Foliage.counts[0], mid = Foliage.counts[1], bloom = L.SlopelineBloom.Intensity, clouds = W.Terrain.SlopelineClouds.Enabled, dof = L.SlopelineFocus.Enabled, plants = census("SlopelineScatter"),
 	}
 	local shadowed = 0
 	for _, p in W:GetChildren() do if p.Name == "Lamplight" and p.SpotLight.Shadows then shadowed += 1 end end
 	seen[level] = r
-	print(string.format("  %-9s shadows=%s ao=%.2f road=%d walls=%d lamps=%d/%d sway=%d trees near=%d mid=%d grass=%s bloom=%.2f clouds=%s focus=%s plants=%d", q.name, tostring(r.shadows), r.ao, r.road, r.dirty, r.lamps, shadowed, r.sway, r.near, r.mid, tostring(r.grass), r.bloom, tostring(r.clouds), tostring(r.dof), r.plants))
+	print(string.format("  %-9s shadows=%s ao=%.2f road=%d walls=%d lamps=%d/%d sway=%d trees near=%d mid=%d bloom=%.2f clouds=%s focus=%s plants=%d", q.name, tostring(r.shadows), r.ao, r.road, r.dirty, r.lamps, shadowed, r.sway, r.near, r.mid, r.bloom, tostring(r.clouds), tostring(r.dof), r.plants))
 	assert(shadowed <= q.lightShadows and r.lamps <= q.lights and r.dirty <= q.walls and r.sway <= q.sway, "over the preset's limits")
 end
 check(#Mock.errors == 0, "every preset runs")
@@ -163,15 +165,15 @@ end
 G.call(a.mod("UI/Router").nav.leave)
 run(4)
 check(census("SlopelineRoad") == 0 and hidden() == 0, "leaving takes the surfaces away and shows the boxes again")
-local open
--- Clothes that bend stay open: a baked mesh has no bones. One that is being baked closes soon.
-for _ = 1, 20 do
-	open = 0
-	for _, m in raw do if m.class == "EditableMesh" and not m.destroyed and not m.b then open += 1 end end
-	if open <= 2 then break end
+for _ = 1, 20 do -- one that is being baked closes soon
+	if Mock.open <= 2 then break end
 	run(1)
 end
-check(open <= 2, "no editable mesh is left open (" .. open .. ")")
+check(Mock.open <= 2, "no editable mesh is left open (" .. Mock.open .. ")")
+check(Mock.crowd <= Mock.room, "at most " .. Mock.crowd .. " meshes were open at once")
+local held, room = 0, 0
+for _, i in raw do if i.class == "EditableImage" and not i.destroyed then held += 1 room += i.size.X * i.size.Y * 4 end end
+print(string.format("  %d images stay open for the skins, %.0f MB", held, room / 2 ^ 20))
 print(string.format("  %d meshes and %d images made in all", Mock.meshes, Mock.images))
 print(if fails == 0 then "ALL PASS" else fails .. " FAILED")
 process.exit(if fails == 0 then 0 else 1)
