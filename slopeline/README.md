@@ -45,6 +45,10 @@ What real Roblox Studio taught, and what the code keeps to:
   17 MB at High and 70 MB at Ultra and Cinematic.
 - Roblox sets aside a lot of memory for every open `EditableMesh`, so `Shapes.bake` makes three at a
   time. Road and riders go first.
+- A device can run out of room for images and meshes. What does not fit is left out, the plain part stays
+  in its place, and the game asks again later.
+- Meshes are filled in one call each. If the output warns that they are filled point by point, Roblox
+  refused that call and the world takes longer to appear.
 - A running game may not set `LightingStyle`, `PrioritizeLightingQuality` or `Terrain.Decoration`.
   `build.luau` writes the first two into the place file.
 - A surface map hides the colours of its mesh, so `Foliage` tints the map instead.
@@ -131,6 +135,7 @@ play the scripts inside the built place instead of those in `src/`; do that befo
 - `lune run tests/scatter.luau Coastal`: roadside plants stay on the ground, off the road and get reused.
 - `lune run tests/gfx.luau Neon`: every graphics preset, rain, levels of detail and clean-up. Add
   `off` to run it with Roblox's mesh and image setting turned off.
-- `lune run tests/look.luau out Neon 4 0.8 12`: writes what is on screen, for a viewer to draw.
+- `lune run tests/look.luau out Neon 4 0.8 12`: writes what is on screen, for a viewer to draw. With
+  `HUB=menu` in front it looks through the camera of the menu.
 - `lune run tests/game.luau Alpine`: two clients and the server play a full race, buy things,
   try to cheat and lose the save service.
