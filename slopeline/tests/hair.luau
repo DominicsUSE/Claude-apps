@@ -61,7 +61,7 @@ for name, s in STANCES do
 end
 local function look(style, hat)
 	local r = table.clone(Catalog.unpack(Catalog.Riders[1].wear))
-	r.Hair, r.Headwear = style, hat
+	r.Hair, r.Headwear, r.Build = style, hat, "Average" -- the build whose trunk is measured below
 	return r
 end
 for _, style in styles do
@@ -128,11 +128,11 @@ for _, style in styles do
 						local e = V3.new(x.X / 0.52, x.Y / 0.58, x.Z / 0.58)
 						if e.Magnitude < 0.97 then note("in the head", k, e.Magnitude, -1) end
 						-- The trunk as it was measured in a shirt
-						local b = d.limbs.UpperTorso.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - V3.new(0, -0.15, -0.04)
-						e = V3.new(b.X / 0.78, b.Y / 1.05, b.Z / 0.48)
-						if e.Magnitude < 0.98 then note("in the back", k, e.Magnitude, -1) end
-						b -= V3.new(0, 0.57, 0.02)
-						e = V3.new(b.X / 1.03, b.Y / 0.34, b.Z / 0.37)
+						local b = d.limbs.UpperTorso.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - V3.new(0, -0.26, -0.03)
+						local deep = (math.abs(b.X / 0.79) ^ 3 + math.abs(b.Y / 0.98) ^ 3 + math.abs(b.Z / 0.48) ^ 3) ^ (1 / 3)
+						if deep < 0.98 then note("in the back", k, deep, -1) end
+						b -= V3.new(0, 0.68, 0.04)
+						e = V3.new(b.X / 1.03, b.Y / 0.34, b.Z / 0.38)
 						if e.Magnitude < 0.72 then note("in the shoulder", k, e.Magnitude, -1) end -- for a frame, where it slips over the ridge
 						if s.roof then
 							local off = head.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - s.roof[1]
@@ -150,8 +150,6 @@ for _, style in styles do
 				end
 			end
 			for what, w in wrong do
-				-- While the rider goes down into a stance a lock may touch the shirt for a few frames, by two hundredths of a stud
-				if pose and what == "in the back" and w[1] <= 6 and w[2] > 0.95 then continue end
 				fail(style, hat, name, what, `{w[1]} times, at worst {w[2] * 1000 // 1 / 1000} at link {w[3]}`)
 			end
 			swung[name] = math.max(swung[name] or 0, far)

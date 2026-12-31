@@ -422,7 +422,7 @@ def waves():
         return Curtain(Volume([(p, e, max(h * tall(e), .008)) for p, e, h in heights], soft=.09, seed=8), locks, size=SIZE, fill=.04, knit=.018, chains=chains, part=part)
     # Under a hat it has been pressed flat and falls straight down from the rim, with a body that comes back slowly
     low = made(lambda el: float(np.interp(el, [-30, -5, 20, 40], [.85, .72, .5, .45])))
-    hang = dict(loose=.6, thick=.085, ears=True)
+    hang = dict(loose=.6, thick=.09, ears=True)
     # Under a helmet it is gathered low, folded up and pinned, so that nothing hangs out
     flat = Volume([(0, 90, .03), (12, 50, .012), (0, 35, .018), (180, 60, .035), (180, 20, .035), (180, -35, .016), (90, 40, .03), (-90, 40, .03), (110, 0, .024), (-110, 0, .024)], soft=.09, seed=9)
     return {"open": dict(hair=made(), opts=hang, budget=(5600, 1200)),

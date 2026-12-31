@@ -20,13 +20,14 @@ local ROOM = 0.07 -- between the middle of a tail and what it slides over
 local BRIM = 0.75 -- how far out brims and peaks go: past them hair may rise again
 
 -- What hair slides over, each an ellipsoid in the space of a limb. Measured off the clothes: hair that
--- is held further off than that stands behind the back like a board
--- across: hair slides off it to the front or the back, not along it
+-- is held further off than that stands behind the back like a board, and closer it sinks into the shirt
+-- way: "flat" for a trunk, which is broader and flatter than an ellipsoid; "across" for what hair slides off
+-- to the front or the back, not along it
 local BODY: { { any } } = {
 	{ "Head", V(0, 0.2, -0.17), V(0.56, 0.62, 0.62) },
 	{ "Head", V(0, -0.42, 0.02), V(0.33, 0.5, 0.36) },
-	{ "UpperTorso", V(0, -0.15, -0.04), V(0.8, 1.05, 0.5) },
-	{ "UpperTorso", V(0, 0.42, -0.02), V(1.05, 0.36, 0.39), true }, -- the shoulders
+	{ "UpperTorso", V(0, -0.26, -0.03), V(0.81, 1, 0.5), "flat" },
+	{ "UpperTorso", V(0, 0.42, 0.01), V(1.05, 0.36, 0.4), "across" }, -- the shoulders
 	{ "UpperTorso", V(0, 0.62, -0.02), V(0.62, 0.34, 0.37) }, -- and where they meet the neck
 }
 local TRUNK = 3
@@ -36,8 +37,12 @@ local HOOD = { "UpperTorso", V(0, 0.2, 0.28), V(0.7, 0.6, 0.39) } -- pushed back
 local BAG = { "UpperTorso", V(0, -0.22, 0.5), V(0.62, 0.86, 0.46) }
 
 -- How far out of an ellipsoid a point of its limb is: 1 on its surface
-local function depth(own: Vector3, size: Vector3, room: number): number
-	return V(own.X / (size.X + room), own.Y / (size.Y + room), own.Z / (size.Z + room)).Magnitude
+local function depth(own: Vector3, size: Vector3, room: number, way: string?): number
+	local x, y, z = own.X / (size.X + room), own.Y / (size.Y + room), own.Z / (size.Z + room)
+	if way == "flat" then
+		return (math.abs(x) ^ 3 + math.abs(y) ^ 3 + math.abs(z) ^ 3) ^ (1 / 3)
+	end
+	return math.sqrt(x * x + y * y + z * z)
 end
 
 -- chain: points along the hair from its tie, in the space of the head. loose: how freely it swings,
@@ -51,7 +56,7 @@ function Strand.new(chain: { Vector3 }, opts: { loose: number?, roof: { Vector3 
 	s.body = table.clone(BODY)
 	if girth then
 		local b = BODY[TRUNK] :: any
-		s.body[TRUNK] = { b[1], b[2] + V(0, 0, girth[1]), b[3] * V(1, 1, girth[2]) }
+		s.body[TRUNK] = { b[1], b[2] + V(0, 0, girth[1]), b[3] * V(1, 1, girth[2]), b[4] }
 	end
 	if o.hood then
 		table.insert(s.body, HOOD)
@@ -93,16 +98,23 @@ function Strand.new(chain: { Vector3 }, opts: { loose: number?, roof: { Vector3 
 	return s
 end
 
-local function outside(p: Vector3, limb: CFrame, mid: Vector3, size: Vector3, room: number, least: number, across: boolean?): Vector3
+local function outside(p: Vector3, limb: CFrame, mid: Vector3, size: Vector3, room: number, least: number, way: string?): Vector3
 	local own = limb:PointToObjectSpace(p) - mid
-	local r = depth(own, size, room)
+	local r = depth(own, size, room, way)
 	if r >= least or r < 1e-4 then
 		return p
 	end
-	if across then
+	if way == "across" then
 		local x = own.X / (size.X + room)
 		local wide = math.sqrt((1 - x * x) / math.max(r * r - x * x, 1e-6))
 		return limb * (own * V(1, wide, wide) + mid)
+	end
+	if way == "flat" then
+		-- Straight out of the surface. Away from the middle would be along the back rather than off it, and the
+		-- length of the link would undo that
+		local x, y, z = own.X / (size.X + room), own.Y / (size.Y + room), own.Z / (size.Z + room)
+		local out = V(x * math.abs(x) / (size.X + room), y * math.abs(y) / (size.Y + room), z * math.abs(z) / (size.Z + room)) / (r * r)
+		return limb * (own + out * ((least - r) / out:Dot(out)) + mid)
 	end
 	return limb * (own * (least / r) + mid)
 end
@@ -145,7 +157,7 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 	end
 	-- How far hair may bend counts from the way it hangs off the head. In a tuck the chest lies nearly flat under
 	-- a level head: it may bend that much further there, or the limit would hold it inside the back
-	local bow = if s.bend then math.max(math.acos(math.clamp(head.UpVector:Dot(trunk.UpVector), -1, 1)) - 0.5, 0) else 0
+	local bow = if s.bend then math.max(math.acos(math.clamp(head.UpVector:Dot(trunk.UpVector), -1, 1)) - 0.25, 0) else 0
 	local todo = math.clamp(math.ceil(dt / STEP), 1, 6)
 	local h = dt / todo
 	for _ = 1, todo do
@@ -162,7 +174,7 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 			to = last + (if way.Magnitude > 1e-4 then way.Unit else tip) * long[k]
 			-- Out of the head, the back and the brim, then back to its length from the link before it, until
 			-- one no longer undoes the other
-			for _ = 1, 4 do
+			for _ = 1, 8 do
 				local before = to
 				local world = to + at
 				for i, b in body do

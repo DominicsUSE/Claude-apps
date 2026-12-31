@@ -67,8 +67,8 @@ for _, r in rigs do
 	for k = 1, 60 do
 		if SET == "ride" or SET == "tuck" then -- on the move, so that hair blows: it ends where it stood
 			root.CFrame = home * CF.new((60 - k) * 60 / 30, 0, 0) -- they stand sideways and look along the board
-			Mock.solveJoints(r.model)
 		end
+		Mock.solveJoints(r.model) -- hair falls over the body as it stands now
 		Poser.pose(r.rig, if e.hold then "roll" else r.stance, e.steer or 0, nil, 0, 60, 1 / 30, k / 30, 10)
 	end
 	if e.hold then for k = 1, math.max(math.floor(e.hold * 60), 1) do r.rig.push = r.rig.push if r.stance == "push" then r.rig.push = e.hold end Poser.pose(r.rig, r.stance, e.steer or 0, nil, 0, 60, 1 / 60, 2 + k / 60, 20) end end
