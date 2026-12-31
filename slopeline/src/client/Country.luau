@@ -385,7 +385,8 @@ local function tile(set: Set, s: any, ox: number, oz: number, size: number, n: n
 		s.n[k] = V(h(i - 1, j) - h(i + 1, j), step * 2, h(i, j - 1) - h(i, j + 1)).Unit
 		if inked then
 			local _, r, g, b = Crags.lone(cx, cz, 8)
-			s.c[k] = math.floor(r / 1.275) * 65536 + math.floor(g / 1.275) * 256 + math.floor(b / 1.275) -- 200 is plain
+			local deep = (0.3 + 0.7 * math.min(g / 200, 1)) / 1.275 -- rock is drawn too dark: its corners run into the snow beside it
+			s.c[k] = math.floor(r * deep) * 65536 + math.floor(g * deep) * 256 + math.floor(b * deep) -- 200 is plain
 		else
 			s.t[k] = V2(Crags.spot(patch, cx, cz))
 		end
@@ -1115,7 +1116,7 @@ local function build()
 			return math.max((Crags.seen(sight, x, z)), 0.012) / off
 		end
 	end
-	summit.weigh = heed(6)
+	summit.weigh = heed(4.5)
 	plan(summit, Z0 - BLOCK * 4, function(x, z)
 		local way = V(x - EYE.X, 0, z - EYE.Z)
 		return way.Magnitude * (1.6 - (if way.Magnitude > 1 then way.Unit:Dot(GAZE) else 1))
