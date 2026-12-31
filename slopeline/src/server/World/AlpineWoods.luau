@@ -20,11 +20,12 @@ local TREES: { [string]: any } = {
 	Fir = { look = "tiers", color = rgb(52, 74, 60), { 68, 22, 10, 1.35 }, { 56, 8, 10, 1.2 }, { 34, 2, 8, 0.7 } },
 	Larch = { look = "tiers", color = rgb(116, 133, 80), bare = rgb(128, 117, 106), { 64, 20, 10, 1.25 }, { 52, 8, 10, 1.1 }, { 28, 3, 6.5, 0.5 }, { 50, 14, 12, 1.9 } },
 	StonePine = { look = "tiers", color = rgb(56, 78, 62), { 41, 5, 9, 1.35 }, { 31, 1.5, 7, 0.95 }, { 48, 23, 9.5, 1, look = "balls" }, { 36, 13, 9.5, 1, look = "balls" } },
-	MountainPine = { look = "bush", color = rgb(60, 84, 60), { 5, 0, 7, 0 }, { 6, 0, 9, 0 }, { 4, 0, 5, 0 } },
-	Maple = { look = "balls", color = rgb(98, 118, 68), { 50, 11, 20, 2.3 }, { 38, 9, 13, 1.3 } },
-	Beech = { look = "balls", color = rgb(104, 128, 70), { 60, 19, 13.5, 1.6 }, { 50, 8, 12, 1.3 }, { 27, 4, 7, 0.55 } },
-	Birch = { look = "balls", color = rgb(116, 136, 78), { 44, 13, 7.5, 0.7 }, { 34, 8, 6.5, 0.6 } },
-	Rowan = { look = "balls", color = rgb(90, 112, 66), { 23, 6, 6.5, 0.5 }, { 14, 1.5, 6, 0.4 } },
+	WindSpruce = { look = "tiers", color = rgb(58, 80, 60), { 22, 1, 7.5, 0.7 }, { 16.5, 1, 7, 0.62 }, { 9, 0.5, 6.2, 0.45 } },
+	MountainPine = { look = "bush", color = rgb(60, 84, 60), { 4, 0, 6.5, 0 }, { 4.7, 0, 9, 0 }, { 2.9, 0, 5, 0 } },
+	Maple = { look = "balls", color = rgb(98, 118, 68), { 48, 11, 20, 1.75 }, { 38, 9, 14, 1.1 } },
+	Beech = { look = "balls", color = rgb(104, 128, 70), { 57, 19, 14, 1.3 }, { 47, 8, 13, 1.1 }, { 26, 4, 7.5, 0.55 } },
+	Birch = { look = "balls", color = rgb(116, 136, 78), { 46, 12, 9.5, 0.56 }, { 35, 7, 8, 0.42 } },
+	Rowan = { look = "balls", color = rgb(90, 112, 66), { 22, 6, 7.5, 0.34 }, { 14, 1.5, 7, 0.22 } },
 }
 TREES.SpruceLoaded, TREES.LarchDusted, TREES.StonePineLoaded, TREES.MountainPineLoaded = TREES.Spruce, TREES.Larch, TREES.StonePine, TREES.MountainPine
 
@@ -47,9 +48,9 @@ local WOODS = {
 	{ 1500, 1690, 0.4, 0.8, { Spruce = 6, Larch = 2, StonePine = 1 }, { "SpruceStand" } },
 	{ 1690, 2230, 0.25, 0.6, { Spruce = 5, StonePine = 2 }, { "SpruceStand" } },
 	{ 2230, 3180, 0.6, 0.9, { Larch = 16, Spruce = 5, StonePine = 1 }, { "LarchStand" } },
-	{ 3180, 4180, 0.12, 0.3, { Larch = 2, StonePine = 5, Spruce = 1 }, { "LarchStand" } },
-	{ 4180, 5200, 0.11, 0.3, { Larch = 4, StonePine = 5 }, { "LarchStand" } },
-	{ 5200, 5500, 0.08, 0.25, { StonePine = 3, Larch = 1 }, { "SpruceStand" } },
+	{ 3180, 4180, 0.12, 0.3, { Larch = 1, StonePine = 4, WindSpruce = 4 }, { "LarchStand" } },
+	{ 4180, 5200, 0.11, 0.3, { Larch = 2, StonePine = 4, WindSpruce = 5 }, { "LarchStand" } },
+	{ 5200, 5500, 0.08, 0.25, { StonePine = 2, WindSpruce = 4 }, { "SpruceStand" } },
 	{ 5500, 6500, 0.32, 0.7, { Spruce = 4, Fir = 3, StonePine = 2, Larch = 1 }, { "SpruceStand" } },
 	{ 6500, 7540, 0.024, 0.5, { Larch = 5, Maple = 2, Birch = 1 }, { "SpruceStand", "LarchStand" } },
 	{ 7540, 8420, 0.7, 1, { Beech = 6, Spruce = 4, Fir = 4, Maple = 1, Birch = 1, Rowan = 1 }, { "MixedStand" } },
@@ -64,7 +65,10 @@ local HOMES = {
 }
 
 -- Which of a species is the young one
-local YOUNG = { Spruce = 4, Fir = 3, Larch = 3, StonePine = 2, Maple = 2, Beech = 3, Birch = 2, Rowan = 2 }
+local YOUNG = { Spruce = 4, Fir = 3, Larch = 3, StonePine = 2, WindSpruce = 3, Maple = 2, Beech = 3, Birch = 2, Rowan = 2 }
+
+-- Up by the pass one wind shapes everything: which way, as a turn, the long side of a tree points there.
+local WIND = 0.6
 
 -- Land kept open: from, to, side, how far out it begins and ends. Avalanches run down the first
 -- and the fourth; the others are glades, and the landing where the timber is stacked.
@@ -145,7 +149,7 @@ return function(ctx: any)
 			return "LarchDusted", cover
 		end
 		-- The larch wood stands in the sun: its snow has slid off or is about to.
-		local load = if s < 1900 then 0.86 elseif s < 3200 then 0.38 - (s - 2230) / 3200 else 0.12
+		local load = if kind == "MountainPine" then 1 elseif s < 1900 then 0.86 elseif s < 3200 then 0.38 - (s - 2230) / 3200 else 0.12
 		if cover > 0.6 and rng:NextNumber() < load and TREES[kind .. "Loaded"] then
 			return kind .. "Loaded", cover
 		end
@@ -190,8 +194,11 @@ return function(ctx: any)
 	local function plant(s: number, kind: string, variant: number, at: Vector3, scale: number, yaw: number, far: boolean?)
 		local model, snow = snowed(kind, s, at)
 		local cf
-		if kind == "MountainPine" then -- lies on the slope as it grew
-			local up = (ctx.normal(at) + V(0, 0.5, 0)).Unit
+		if kind == "WindSpruce" then
+			yaw = WIND + rng:NextNumber(-0.25, 0.25)
+		end
+		if kind == "MountainPine" then -- creeps along the slope and turns up out of it
+			local up = (ctx.normal(at) + V(0, 0.7, 0)).Unit
 			local right = up:Cross(Vector3.zAxis).Unit
 			cf = CFrame.fromMatrix(at, right, up)
 		else -- a few degrees off upright, most often away from the slope
@@ -219,11 +226,14 @@ return function(ctx: any)
 			end
 			return if r < 0.58 then 1 elseif r < 0.7 then 5 elseif r < 0.88 then 3 else 4
 		elseif kind == "Larch" then
-			return if age > 0.22 then 3 elseif r < 0.42 then 1 elseif r < 0.74 then 2 elseif r < 0.9 then 4 else 3
+			local old = if s > 3180 and s < 5500 then 0.74 else 0.9 -- the great broken ones do not stand in the wind
+			return if age > 0.22 then 3 elseif r < 0.42 then 1 elseif r < 0.74 then 2 elseif r < old then 4 else 3
 		elseif kind == "Fir" or kind == "Beech" then
 			return if age > 0.22 then 3 elseif edgewood then (if r < 0.7 then 2 else 3) else (if r < 0.7 then 1 else 2)
 		elseif kind == "StonePine" then -- stone pines up to the pass, Scots pines on the dry cliffs below it
 			return if s < 5500 then (if r < 0.6 then 1 else 2) else (if r < 0.5 then 3 else 4)
+		elseif kind == "WindSpruce" then
+			return if r < 0.35 then 1 elseif r < 0.7 then 2 else 3
 		end
 		return if r < 0.55 then 1 else 2
 	end
@@ -485,17 +495,37 @@ return function(ctx: any)
 	end
 
 	---------------------------------------------------------------- mountain pine, where trees give up
-	for s0 = 3180, 5520, 13 do
+	-- It spreads by layering, so it comes as thickets: one bush grown out of the other, along the slope
+	-- more than up it.
+	for s0 = 3180, 5520, 20 do
 		for _, side in { -1, 1 } do
-			for _ = 1, 3 do
-				local s, first = s0 + rng:NextNumber(-7, 7), near(s0, side)
-				local out = first - 1 + rng:NextNumber() ^ 1.4 * 110
-				local at, edge = ctx.beside(s, side, out)
-				local up = ctx.normal(at).Y
-				local scale = rng:NextNumber(0.75, 1.3)
-				if edge > 8 + 6 * scale and up > 0.52 and Noise.fbm(at.X / 40, at.Z / 40, 81.7, 2) > -0.05 and ctx.free(at, 5 * scale) then
-					ctx.claim(at, 4.5 * scale)
-					plant(s, "MountainPine", rng:NextInteger(1, 3), at - V(0, 0.4, 0), scale, rng:NextNumber(0, 6.28))
+			for _ = 1, 2 do
+				local s, first = s0 + rng:NextNumber(-10, 10), near(s0, side)
+				local mid, edge = ctx.beside(s, side, first - 1 + rng:NextNumber() ^ 1.4 * 110)
+				if edge < 14 or ctx.normal(mid).Y < 0.62 or Noise.fbm(mid.X / 40, mid.Z / 40, 81.7, 2) < -0.05 or not ctx.free(mid, 9) then
+					continue
+				end
+				local n = ctx.normal(mid)
+				local level = if n.X * n.X + n.Z * n.Z > 0.003 then V(-n.Z, 0, n.X).Unit else Vector3.xAxis
+				local thicket, big = {}, rng:NextNumber(0.85, 1.35)
+				for k = 1, rng:NextInteger(4, 7) do
+					local from = if #thicket == 0 then mid else thicket[rng:NextInteger(1, #thicket)].at
+					local variant, scale = if k == 1 then 2 else rng:NextInteger(1, 3), big * (if k == 1 then 1 else rng:NextNumber(0.6, 0.95))
+					local step = if k == 1 then 0 else TREES.MountainPine[variant][3] * scale * rng:NextNumber(0.9, 1.25)
+					local d = level * rng:NextNumber(-1, 1) + n:Cross(level) * rng:NextNumber(-0.5, 0.5)
+					local p = from + (d * V(1, 0, 1)).Unit * step
+					local h, e = ground(p.X, p.Z)
+					p = V(p.X, h, p.Z)
+					if e > 8 + 7 * scale and ctx.normal(p).Y > 0.6 and ctx.free(p, 4 * scale) then
+						table.insert(thicket, { at = p, variant = variant, scale = scale })
+					end
+				end
+				if #thicket < 3 then
+					continue
+				end
+				for _, bush in thicket do
+					ctx.claim(bush.at, 4 * bush.scale)
+					plant(s, "MountainPine", bush.variant, bush.at - V(0, 0.4, 0), bush.scale, rng:NextNumber(0, 6.28))
 				end
 			end
 		end

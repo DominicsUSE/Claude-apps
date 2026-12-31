@@ -12,8 +12,8 @@ from pack import pack, piece
 
 UP = np.array([0.0, 1.0, 0.0])
 ROW = .3  # how the maps are laid out, see src/client/PaintLeaves.luau
-SPRAY = (.298, .285)
-STRAND = (.612, .992, .012, .56)
+SPRAY = .3  # four of them, two by two
+TWIG = (.6, .2, .006, .59)  # two hanging twigs side by side: left edge, width, top, foot
 CROWNS = (.62, .966)
 BARK_UV, SNOW_UV = (.25, .99), (.75, .99)
 
@@ -113,14 +113,15 @@ class Bough:
 
 
 def fringe(b, bough, steps, rng, hang=(1.15, 0.55), row=None):
-    """The bough's twigs: two painted sheets falling from its spine like a roof, steep near the trunk."""
+    """The bough's twigs: two painted sheets falling from its spine like a roof, steep near the trunk.
+    row: which of the map's two rows both wear; in the snowy maps the second is thick with snow."""
     p, way = bough.line(steps)
     side = unit(np.cross(way, UP))
     over = np.cross(side, way)
     u = np.linspace(0, 1, steps + 1)
     fall = hang[0] + (hang[1] - hang[0]) * u
     out = unit(np.array([np.sin(bough.azimuth), 0.25, np.cos(bough.azimuth)]))
-    first = rng.integers(2) if row is None else row
+    first = rng.integers(2)
     for s in (-1, 1):
         wide = bough.wide * rng.uniform(.85, 1.12)
         edge = side * s * np.cos(fall)[:, None] - over * np.sin(fall)[:, None]
@@ -129,27 +130,9 @@ def fringe(b, bough, steps, rng, hang=(1.15, 0.55), row=None):
         n = unit(face * .8 + out * .45 + UP * .25)
         shade = bough.light * (.7 + .35 * np.minimum(u * 1.6, 1))
         tone = np.stack([shade, shade * .84], 1).reshape(-1, 1)
-        r = (first + (s > 0)) % 2
+        r = row if row is not None else (first + (s > 0)) % 2
         uv = np.stack([np.repeat(u, 2), np.tile([r * ROW + .008, r * ROW + .285], steps + 1)], 1)
         b.add(v, grid(steps + 1, 2, flip=s < 0), np.repeat(n, 2, 0), np.repeat(tone, 3, 1), uv)
-
-
-def snowcap(b, bough, steps, rng, wide, thick, start=.16):
-    """Snow lying along a bough: lumps that cling to the spine and thin out before the tip."""
-    p, way = bough.line(8)
-    u = np.linspace(start + rng.uniform(0, .24), rng.uniform(.72, 1.0), steps + 1)
-    at = np.stack([np.interp(u, np.linspace(0, 1, 9), p[:, k]) for k in range(3)], 1)
-    w = np.stack([np.interp(u, np.linspace(0, 1, 9), way[:, k]) for k in range(3)], 1)
-    side = unit(np.cross(w, UP))
-    over = np.cross(side, w)
-    lump = np.r_[.35, rng.uniform(.55, 1.35, steps - 1), .12]
-    left, right = (wide * lump * rng.uniform(.65, 1.3, (2, steps + 1)))[:, :, None]
-    tall = (thick * np.minimum(lump, 1))[:, None]
-    off = side * (rng.normal(0, .16, steps + 1) * wide)[:, None]
-    v = np.stack([at - side * left - over * left * .8, at + off + over * tall, at + side * right - over * right * .8], 1).reshape(-1, 3)
-    n = np.stack([unit(-side + over * .35), unit(over + UP), unit(side + over * .35)], 1).reshape(-1, 3)
-    tone = np.tile([.74, 1.0, .74], steps + 1)
-    b.add(v, grid(steps + 1, 3), n, np.repeat(tone[:, None], 3, 1))
 
 
 def spruce(seed, tall, crown, wide, girth, whorl=1.65, each=5, lean=0.0, light_side=0.0, gaps=0.12, top=1.0, droop=.0, dead=24, cells=(0, 1)):
@@ -193,8 +176,10 @@ BARK = "8A7B6E"
 
 def trunk(t, sides, rings, snow, flare=.55, **sway):
     b, girth, tall, stem = Build(), t["girth"], t["tall"], t["stem"]
-    y = np.r_[-6, .2, 1.5, 4, np.linspace(10, t["end"], rings)]
-    r = girth * np.r_[1.7, 1.28, 1.1, 1.0, (1 - np.linspace(10, t["end"], rings) / tall) ** .8 * .95 + .02]
+    small = min(tall / 25, 1)
+    up = np.linspace(10 * small, t["end"], rings)
+    y = np.r_[-6, np.array([.2, 1.5, 4]) * small, up]
+    r = girth * np.r_[1.7, 1.28, 1.1, 1.0, (1 - up / tall) ** .8 * .95 + .02]
     windward = 2.2
     old, moss, white = ratio("75675B", BARK), ratio("59603F", BARK), ratio("EEF2F6", BARK)
 
@@ -276,7 +261,7 @@ def cards(b, t, put, planes=3, tone=1.0, shrink=1.0):
 
 
 def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7, open=False):
-    """All four levels. core: how dark it is inside the crown. open: one sees through it, as through a bare tree. load: how thickly snow lies on the boughs. snowy: the map worn where it snows."""
+    """All four levels. core: how dark it is inside the crown. open: one sees through it, as through a bare tree. load: the share of its boughs that are laden with snow. snowy: the map worn where it snows."""
     rng = t["rng"]
     sway = dict(flex=flex, rate=rate)
     tips = np.array([q.line(1)[0][-1] for q in t["boughs"]])
@@ -287,21 +272,19 @@ def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7, open=Fa
     levels, put = [], placing()
     upto = min(t["crown"] / t["tall"] + .12, .9)  # further up a plain trunk would show through the crown
     for near in (True, False):
-        b, w = Build(), Build()
-        for q in t["boughs"] if near else thinned(t["boughs"], .85 if open else .5 if load else .75, 1.1 if open else 1.2):
+        b = Build()
+        for q in t["boughs"] if near else thinned(t["boughs"], .85 if open else .75, 1.1 if open else 1.2):
             k = (3 if near else 2) if q.long > t["reach"] * .5 else (2 if near else 1)
-            fringe(b, q, k, rng, hang=hang)
+            laden = 1 if rng.random() < load else None
+            fringe(b, q, k, rng, hang=hang, row=laden)
             if hang[0] < 0 and near:  # brushes that stand up need a second, flatter pair to fill the bough
                 fringe(b, Bough(q.root, q.azimuth, q.long * .96, q.low, q.high, q.wide * 1.1, q.light * .86, q.bend), max(k - 1, 1), rng, hang=(-.15, -.35))
-            if load and rng.random() < .86 and (near or q.long > t["reach"] * .45):
-                snowcap(w, q, k if near else 1, rng, q.wide * (.17 if near else .22) * load, (.3 + .07 * q.long) * load)
         if near:
-            levels.append([trunk(t, 9, 8, load > 0, **sway), b.done(**leaf, **sway)] + ([w.done(color="EEF2F6", mat="Snow", **sway)] if load else []))
+            levels.append([trunk(t, 9, 8, load > 0, **sway), b.done(**leaf, **sway)])
             continue
         if not open:
             cards(b, t, put, tone=core, shrink=.68)
         stick(b, t, 5, 3, 1.05, put, .97 if open else upto)
-        b.join(w, SNOW_UV)
         levels.append([b.done(**leaf, **sway)])
     b = Build()
     planes = 2 if open else 3
@@ -367,26 +350,31 @@ def cembra(seed, tall, crown, wide, girth, blunt=.3, lobes=.14, **more):
     return t
 
 
-def spray(b, at, way, r, rng, tone, heart):
-    """One bent card of leaves facing `way`."""
+def spray(b, at, way, r, rng, tone, heart, bend=.35):
+    """One bent card of leaves facing `way`, wearing one of the four painted sprays any way round."""
     way = unit(way)
     side = unit(np.cross(way, unit(rng.normal(size=3))))
     other = np.cross(side, way)
     x, y = np.repeat([-1.0, 1], 3), np.tile([-1.0, 0, 1], 2)
-    v = at + side * x[:, None] * r + other * y[:, None] * r + way * ((np.abs(y) * -.45 + .2) * r)[:, None]
+    v = at + side * x[:, None] * r + other * y[:, None] * r + way * ((np.abs(y) * -bend + bend * .4) * r)[:, None]
     n = unit(unit(v - heart) * .75 + way * .6 + UP * .2)
-    b.add(v, grid(2, 3), n, np.repeat([tone], 6, 0), np.stack([x * SPRAY[1] + SPRAY[0], y * SPRAY[1] + SPRAY[0]], 1))
+    k = rng.integers(4)
+    u, w = (x, y) if rng.random() < .5 else (y, x)
+    uv = np.stack([(k % 2 + .5 + u * .497) * SPRAY, (k // 2 + .5 + w * .497) * SPRAY], 1)
+    b.add(v, grid(2, 3), n, tone if np.ndim(tone) > 1 else np.repeat([tone], 6, 0), uv)
 
 
-def strand(b, at, way, wide, long, rng, tone, heart):
-    """Twigs that hang straight down, as a birch's do."""
-    side = unit(np.cross(unit(way * [1, 0, 1] + [.001, 0, 0]), UP)) * (1 if rng.random() < .5 else -1)
-    out = unit(way * [1, 0, 1] + [.001, 0, 0])
-    y = np.repeat([0.0, .5, 1.0], 2)
-    x = np.tile([-1.0, 1.0], 3)
-    v = at + side * x[:, None] * wide / 2 - UP * y[:, None] * long + out * (np.sin(y * 2.4) * long * .12)[:, None]
-    uv = np.stack([STRAND[0] + (STRAND[1] - STRAND[0]) * (x * .5 + .5), STRAND[2] + (STRAND[3] - STRAND[2]) * y], 1)
-    b.add(v, grid(3, 2), unit(unit(v - heart) * .8 + out * .5), np.stack([tone * k for k in np.repeat([1.05, .95, .85], 2)]), uv)
+def hanging(b, line, wide, across, tone, heart, rng):
+    """A birch twig along `line`, on a ribbon that is `wide` across."""
+    line = np.asarray(line, float)
+    way = unit(np.gradient(line, axis=0))
+    side = unit(across - way * (way @ across)[:, None])
+    k, u = rng.integers(2), np.linspace(0, 1, len(line))
+    v = np.stack([line - side * wide / 2, line + side * wide / 2], 1).reshape(-1, 3)
+    left, right = (.02, .98) if rng.random() < .5 else (.98, .02)
+    uv = np.stack([TWIG[0] + TWIG[1] * (k + np.tile([left, right], len(u))), TWIG[2] + (TWIG[3] - TWIG[2]) * np.repeat(u, 2)], 1)
+    n = unit(unit(v - heart) + UP * .35)
+    b.add(v, grid(len(line), 2), n, np.repeat(tone * np.linspace(1.06, .9, len(line))[:, None], 2, 0), uv)
 
 
 def brush(b, at, way, r, rng, light, twigs=3):
@@ -407,14 +395,13 @@ def spread(points, count, rng):
     return mid, reach
 
 
-def rounded(seed, tall, clear, radius, girth, puffs=95, size=3.2, limbs=6, tint=(1, 1, 1), bark="6E6256", lobes=.25, squash=1.0, lean=0.0, hollow=.45, stems=1, foot=1.2, layers=0, droop=0.0, peel=False, gold=None, leader=.28, cells=(0,)):
-    """A tree with a round head: trunk, limbs, and sprays of leaves gathered where the limbs end.
-    clear: height of the lowest limb. layers: above 0 the sprays lie in that many flat clouds.
-    gold: colour of the upper bark. peel: birch bark. leader: how far up its crown the trunk stays one."""
+def scots(seed, tall, clear, radius, girth, layers, puffs=85, size=2.4, limbs=8, lobes=.35, lean=0.0, leader=.5):
+    """A Scots pine: a bare red trunk and an open head of tufts that lie in flat clouds, `layers` of
+    them. clear: height of the lowest limb. leader: how far up its crown the trunk stays one."""
     rng = np.random.default_rng(seed)
     high = tall - clear
     mid = np.array([lean * tall * .8, clear + high * .5, 0])
-    axes = np.array([radius, high * .5 * squash, radius])
+    axes = np.array([radius, high * .5, radius])
     phase = rng.uniform(0, 6.28, 6)
     want, got = puffs, []
     gap = size * .72
@@ -423,11 +410,10 @@ def rounded(seed, tall, clear, radius, girth, puffs=95, size=3.2, limbs=6, tint=
             d = unit(rng.normal(size=3))
             a = np.arctan2(d[0], d[2])
             bulge = 1 + lobes * (np.sin(a * 3 + phase[0]) * .6 + np.sin(a * 2 + d[1] * 4 + phase[1]) * .7 + np.sin(d[1] * 5 + phase[2]) * .5)
-            r = rng.uniform(hollow, 1) ** .5 * bulge
+            r = rng.uniform(.45, 1) ** .5 * bulge
             p = mid + d * axes * r * [1, 1, 1]
-            if layers:
-                step = high / layers
-                p[1] = clear + (np.floor((p[1] - clear) / step) + .5 + rng.normal(0, .13)) * step
+            step = high / layers
+            p[1] = clear + (np.floor((p[1] - clear) / step) + .5 + rng.normal(0, .13)) * step
             if p[1] < clear * .82 or d[1] < -.75:
                 continue
             if all(((p - q) * [1, 1.25, 1] @ (p - q)) > gap * gap for q in got):
@@ -451,16 +437,17 @@ def rounded(seed, tall, clear, radius, girth, puffs=95, size=3.2, limbs=6, tint=
     def stem(y):
         y = np.asarray(y, float)
         return np.stack([lean * y, y, 0 * y], -1)
-    return dict(rng=rng, seed=seed, cells=cells, stem=stem, body=(got, size * .7), base=max(got[:, 1].min() - size * .6, .2), tall=tall, clear=clear, mid=mid, axes=axes, puffs=got, size=size, tint=np.array(tint, float), girth=girth, forks=forks, lean=lean, bark=bark, stems=stems, foot=foot, droop=droop, peel=peel, gold=gold, end=tall)
+    return dict(rng=rng, seed=seed, cells=(2,), stem=stem, body=(got, size * .7), base=max(got[:, 1].min() - size * .6, .2), tall=tall, clear=clear, mid=mid, axes=axes, puffs=got, size=size, tint=np.array([1, 1.02, .92]),
+                girth=girth, forks=forks, lean=lean, bark="6B5A4C", gold="8E6B52", stems=1, foot=0, end=tall)
 
 
-def rounded_wood(t, sides, fine, painted=None, **look):
-    """Trunk and limbs of a round-headed tree. fine: 2 with twigs, 1 limbs, 0 the bare trunk.
+def limbed(t, sides, fine, painted=None, **look):
+    """Trunk and limbs of a tree with a round head. fine: 2 with twigs, 1 limbs, 0 the bare trunk.
     painted: the colour of the bark in the map it will share with its leaves."""
     rng = np.random.default_rng(t["seed"] + 7)
     b = Build()
     bark = hexed(t["bark"])
-    base = painted or ("F2EEE4" if t["peel"] else "B8A48E")
+    base = painted or "B8A48E"
     plain = bark / hexed(base)
     gold = None if not t["gold"] else hexed(t["gold"]) / hexed(base)
 
@@ -468,9 +455,6 @@ def rounded_wood(t, sides, fine, painted=None, **look):
         c = plain * (.92 + .16 * np.sin(a * 4 + y * 1.1 + k))
         if gold is not None:
             c = c + (gold - c) * np.clip((y / t["tall"] - .3) * 3.2, 0, 1)
-        if t["peel"]:
-            dark = (np.sin(y * 2.7 + np.sin(a * 2 + k) * 1.3) > .72) or y < 1.6
-            c = c * (.38 if dark else 1)
         return c * (.75 + .25 * np.clip(y / 5, 0, 1))
     top = max(h for h, _ in t["forks"])
     if not fine:  # further up a plain trunk would show through the crown
@@ -483,7 +467,6 @@ def rounded_wood(t, sides, fine, painted=None, **look):
         u = np.clip(y / t["tall"], 0, 1)
         p = np.stack([t["lean"] * y + off[0] * (t["foot"] * .5 + y * .16) + .02 * t["tall"] * np.sin(u * 6 + s) * u, y, off[2] * (t["foot"] * .5 + y * .16)], 1)
         r = t["girth"] * (1 if s == 0 else .75) * np.r_[1.5, 1.32, (1 - .55 * np.linspace(0, 1, n)[1:])]
-        k0 = [None] + list(y)
         tube(b, p, r, sides, lambda k, a, y=y, s=s: tone_at(y[k], a, s), lobes=.4 if fine == 2 else 0, seed=t["seed"])
     if fine:
         for k, (h, e) in enumerate(t["forks"]):
@@ -507,105 +490,293 @@ def rounded_wood(t, sides, fine, painted=None, **look):
     return b if painted else b.done(color=base, mat="Wood", **look)
 
 
-def rounded_leaves(t, near, skin, load=0.0, snowy=None, trunk=None, **look):
-    """The sprays of level `near`: 0 two to a place, 1 one each, 2 a few large ones. The lighter two
-    stand round the picture of the crown. Returns their snow as well."""
+def tufts(b, t, near):
+    """The needles of a Scots pine at level `near`: 0 whole tufts, 1 thinner ones, 2 a few large ones."""
     rng = np.random.default_rng(t["seed"] + near * 31)
-    b, w = Build(), Build()
     size, count = t["size"], len(t["puffs"])
     mids, reach = (t["puffs"], np.zeros(count)) if near < 2 else spread(t["puffs"], max(count // 7, 9), rng)
     heart = t["mid"] - [0, t["axes"][1] * .5, 0]
-    pine = skin == "pine"
     for p, far in zip(mids, reach):
-        way = unit((p - heart) / t["axes"]) + UP * .35 + rng.normal(0, .25, 3)
-        way = unit(way - UP * t["droop"] * 1.3)
+        way = unit(unit((p - heart) / t["axes"]) + UP * .35 + rng.normal(0, .25, 3))
         out = np.linalg.norm((p - t["mid"]) / t["axes"])
         up = (p[1] - t["clear"]) / max(t["tall"] - t["clear"], 1)
         shade = np.clip(.5 + .3 * up + .28 * min(out, 1), .45, 1.08) * rng.uniform(.9, 1.08)
         r = (size * rng.uniform(.85, 1.2) + far * .35) * (1, 1.12, 1.15)[near]
-        if pine:
-            brush(b, p, way, r * .8, rng, shade, twigs=(4, 2, 2)[near])
-        else:
-            for k in range(2 if near == 0 else 1):
-                tone = t["tint"] * shade * rng.uniform(.88, 1.06)
-                if t["droop"] and up < .8 and (k or near and rng.random() < .5):
-                    strand(b, p + UP * r * .3, way, r * 1.25, r * rng.uniform(1.4, 2.2), rng, tone, heart)
-                else:
-                    spray(b, p + rng.normal(0, .1 if near else .3, 3) * r, unit(way + rng.normal(0, .3 if near else .55, 3)), r, rng, tone, heart)
-        if load and up > .1 and rng.random() < .8:
-            cushion(w, p + UP * r * .2, r * .5 * load, rng)
-    if near:
-        cards(b, t, placing(), tone=t["tint"] * (.66 if near == 1 else .9), shrink=.8 if near == 1 else .95)
-    if trunk:
-        b.join(trunk, BARK_UV)
-    if near:
-        b.join(w, SNOW_UV)
-    out = [b.done(color="FFFFFF", mat="Grass", skin=snowy if snowy and load else skin, snowy=snowy, **look)]
-    if load and not near:
-        out.append(w.done(color="EEF2F6", mat="Snow", **look))
-    return out
+        brush(b, p, way, r * .8, rng, shade, twigs=(4, 2, 2)[near])
 
 
-def cushion(b, at, r, rng):
-    """A pad of snow, six-sided and domed."""
-    a = np.arange(6) * np.pi / 3 + rng.uniform(0, 1)
-    ring = np.stack([np.sin(a) * r * rng.uniform(.7, 1.2, 6), np.full(6, -r * .32), np.cos(a) * r * rng.uniform(.7, 1.2, 6)], 1)
-    v = np.vstack([[[0, r * .3, 0]], ring]) + at
-    b.add(v, [(0, 1 + k, 1 + (k + 1) % 6) for k in range(6)], unit(np.vstack([[UP], ring * [1, 0, 1] / r + UP * .5])), np.r_[1.0, np.full(6, .86)][:, None] * np.ones(3))
+def leafy(seed, tall, clear, radius, girth, clumps=24, size=.36, limbs=8, tint=(1, 1, 1), bark="6E6256", low=.5, flat=.72, lean=0.0, stems=1, foot=1.2, leader=.35, lobes=.16, cells=(0,), cards=13):
+    """A broadleaf: limbs that fork from the trunk and carry clouds of leaves at their ends, light on
+    top and dark below, with the sky between them. size: how wide a cloud is, as a share of the
+    crown. low: how far down its crown it is widest. flat: how much lower than wide a cloud is."""
+    rng = np.random.default_rng(seed)
+    high = tall - clear
+    phase = rng.uniform(0, 6.28, 4)
+    r0 = radius * size
+
+    def reach(u, a):  # u: 0 at the foot of the crown, 1 at its top
+        w = np.sin(np.pi * np.clip(u, 0, 1) ** (np.log(.5) / np.log(low))) ** .62
+        return radius * w * (1 + lobes * (np.sin(a * 2 + phase[0] + u * 3) + .7 * np.sin(a * 3 + phase[1] - u * 4)))
+    got, gap = [], r0 * 1.7
+    while len(got) < clumps:
+        for _ in range(400):
+            u, a = rng.uniform(.06, .95), rng.uniform(0, 2 * np.pi)
+            edge = max(reach(u, a) - r0 * .75, 0)
+            r = edge * rng.uniform(.55, 1) ** .5 if rng.random() < .85 else edge * rng.uniform(0, .5)
+            y = clear + r0 * flat * .6 + u * (high - r0 * flat * 1.5)
+            p = np.array([np.sin(a) * r + lean * y, y, np.cos(a) * r])
+            if all(((p - q) * [1, 1.35, 1]) @ ((p - q) * [1, 1.35, 1]) > gap * gap for q in got):
+                got.append(p)
+                if len(got) == clumps:
+                    break
+        gap *= .93
+    got = np.array(got)
+    ends, _ = spread(got, limbs, rng)
+    ends = got[np.unique(np.argmin(((got[None] - ends[:, None]) ** 2).sum(-1), 1))]
+    ends = np.unique(np.vstack([ends, got[np.argmax(got[:, 1])]]), axis=0)
+    forks = [(clear * rng.uniform(.75, 1.0) + max(e[1] - clear, 0) * leader * rng.uniform(.6, 1.4), e) for e in ends]
+    sizes = r0 * rng.uniform(.66, 1.28, clumps) * (1.08 - .3 * (got[:, 1] - clear) / high)
+
+    def stem(y):
+        y = np.asarray(y, float)
+        return np.stack([lean * y, y, 0 * y], -1)
+    mid = np.array([lean * tall * .7, clear + high * .5, 0])
+    return dict(rng=rng, seed=seed, cells=cells, stem=stem, body=(got, r0 * .8), base=max(got[:, 1].min() - r0 * flat, .2), tall=tall, clear=clear, mid=mid, radius=radius,
+                puffs=got, sizes=sizes, flat=flat, cards=cards, size=r0, tint=np.array(tint, float), girth=girth, forks=forks, lean=lean, bark=bark, stems=stems, foot=foot, gold=None, end=tall)
 
 
-def rounded_tree(t, skin, snowy=None, flex=.014, rate=.9, load=0.0):
+def clouds(b, t, near):
+    """The leaves of a broadleaf at level `near`: every cloud a shell of sprays, fewer and larger further off."""
+    rng = np.random.default_rng(t["seed"] + 31 * near)
+    heart = t["mid"] - [0, (t["tall"] - t["clear"]) * .35, 0]
+    count, grow = ((t["cards"], .54), (max(t["cards"] // 3, 3), .92), (1, 1.12))[near]
+    for c, r in zip(t["puffs"], t["sizes"]):
+        up = np.clip((c[1] - t["clear"]) / (t["tall"] - t["clear"]), 0, 1)
+        out = min(np.hypot(*(c - t["mid"])[[0, 2]]) / t["radius"], 1)
+        light = (.74 + .2 * up + .12 * out) * rng.uniform(.88, 1.12)
+        turn = rng.uniform(0, 6.28)
+        for k in range(count):
+            y = 1 - (k + .5) / count * 1.5 if count > 1 else .55  # the under side is left mostly open
+            a = turn + k * 2.39996
+            d = np.array([np.sin(a) * np.sqrt(max(1 - y * y, 0)), y, np.cos(a) * np.sqrt(max(1 - y * y, 0))])
+            at = c + d * r * [1, t["flat"], 1] * (rng.uniform(.5, 1.0) if near == 0 else .5 if near == 1 else 0)
+            way = unit(d + rng.normal(0, .4, 3)) if count > 1 else unit(unit(c - heart) + UP * .5 + rng.normal(0, .3, 3))
+            size = r * grow * rng.uniform(.75, 1.2)
+            spray(b, at, way, size, rng, t["tint"], c - UP * r * .5)
+            # Light on what looks up, dark in under the cloud and in the heart of the tree
+            v = b.v[-1]
+            h = np.clip((v[:, 1] - c[1]) / (r * t["flat"]), -1.2, 1.2)
+            b.t[-1] = t["tint"] * (light * np.clip(.79 + .3 * h, .4, 1.14))[:, None]
+            b.n[-1] = unit(unit(v - c + UP * r * .25) * .6 + unit(v - heart) * .5 + UP * .15)
+
+
+def crowned(t, skin, leaves, inner, flex=.014, rate=.9, **more):
+    """All four levels of a tree with a round head. leaves: puts those of a level on it. inner: the
+    tones of the picture of its crown at the second, third and last level, nothing where it has none."""
     levels = []
     for k in range(4):
         sway = dict(flex=flex, rate=rate) if k < 3 else {}
-        wood = rounded_wood(t, (8, 5, 4, 3)[k], (2, 1, 0, 0)[k], None if k == 0 else PAINTED[skin], **sway)
+        wood = limbed(t, (8, 5, 4, 3)[k], (2, 1, 0, 0)[k], None if k == 0 else PAINTED[skin], **sway)
+        b = Build()
         if k < 3:
-            leaves = rounded_leaves(t, k, skin, load if k < 2 else 0, snowy, wood if k else None, **sway)
-            levels.append(([] if k else [wood]) + leaves)
-        else:
-            b = Build()
-            cards(b, t, placing(), tone=t["tint"] * .96)
+            leaves(b, t, k)
+        if k and inner[k - 1]:
+            cards(b, t, placing(), tone=t["tint"] * inner[k - 1], shrink=(.8, .95, 1)[k - 1])
+        if k:
             b.join(wood, BARK_UV)
-            levels.append([b.done(color="FFFFFF", mat="Grass", skin=snowy if snowy and load else skin, snowy=snowy)])
+        levels.append(([] if k else [wood]) + [b.done(color="FFFFFF", mat="Grass", skin=skin, **more, **sway)])
     return levels
 
 
-def krummholz(seed, wide, tall, load=0.0):
-    """Mountain pine: stems that creep outward, press along the ground and turn up at their ends,
-    so close together that they make one cushion."""
+def broadleaf(t, **sway):
+    return crowned(t, "leaves", clouds, (None, .86, 1), **sway)
+
+
+def birch(seed, tall, clear, wide, girth, boughs=32, tint=(1, 1, 1), lean=.02, flex=.022, rate=1.2):
+    """A silver birch: one slender white stem to the top, thin boughs that climb from it at a steep
+    angle and arch over, and from their outer halves the fine twigs that hang."""
     rng = np.random.default_rng(seed)
-    phase = rng.uniform(0, 6.28, 3)
+    phase = rng.uniform(0, 6.28, 2)
+
+    def stem(y):
+        y = np.asarray(y, float)
+        u = np.clip(y / tall, 0, 1)
+        return np.stack([lean * y + tall * .014 * np.sin(u * 5 + phase[0]) * u, y, tall * .014 * np.sin(u * 4 + phase[1]) * u], -1)
+    limbs = []
+    for k in range(boughs):
+        u = (k + rng.uniform(.1, .9)) / boughs
+        h = clear + (tall * .93 - clear) * u ** 1.05
+        a = k * 2.39996 + rng.normal(0, .35) + phase[0]
+        long = wide * min(.66 + 1.3 * u, 1.36 - 1.02 * u) * rng.uniform(.66, 1.18)
+        rise = np.radians(rng.uniform(52, 70) + 8 * u)
+        p, line, steps = stem(h), [stem(h)], 4
+        for q in range(steps):
+            e = rise - np.radians(62) * ((q + .5) / steps) ** 2.2
+            b2 = a + phase[1] * .02 * q
+            p = p + np.array([np.sin(b2) * np.cos(e), np.sin(e), np.cos(b2) * np.cos(e)]) * long * 1.45 / steps
+            line.append(p)
+        limbs.append((u, a, long, np.array(line)))
+    twigs = []
+    for u, a, long, line in limbs:
+        out = np.array([np.sin(a), 0, np.cos(a)])
+        side = np.array([out[2], 0, -out[0]])
+        n = int(np.clip(round(long * 2.3), 7, 18))
+        for k in range(n):
+            t0 = .16 + .84 * ((k + rng.uniform(0, .8)) / n) ** .85
+            at = np.array([np.interp(t0, np.linspace(0, 1, len(line)), line[:, i]) for i in range(3)])
+            s = 1 if k % 2 else -1
+            way = unit(out * rng.uniform(.1, 1.0) + side * s * rng.uniform(.2, 1.3) * (1.1 - t0 * .5) + UP * rng.uniform(-.1, .9))
+            size = rng.uniform(2.8, 4.9) * (1 - .3 * u) * (.75 + .4 * t0) * tall / 44
+            twigs.append((at, way, size, u, t0))
+        if u > .55:  # toward the top the ends of the boughs still point at the sky
+            twigs.append((line[-2], unit(out * .5 + UP), rng.uniform(3, 4.5) * tall / 44 * .8, u, 1.0))
+    twigs.append((stem(tall * .9), unit(UP + [.1, 0, .05]), tall * .1, 1.0, 1.0))
+    ends = np.array([x[3][-1] for x in limbs])
+    t = dict(seed=seed, stem=stem, cells=(2,), body=(ends, wide * .16), base=clear * .72, end=tall * .97, tall=tall, girth=girth)
+    heart = np.array([lean * tall * .6, clear + (tall - clear) * .35, 0])
+    base = "F4F1E8"
+    white, black, tan = ratio("E6E1D5", base), ratio("38332F", base), ratio("8C7666", base)
+
+    def wood(level):
+        b = Build()
+        hues = (white, black, tan) if level == 0 else [c * hexed(base) / hexed(PAINTED["leaves"]) for c in (white, black, tan)]
+        rings = (np.r_[-5, 0, .5, 1.2, 2, 3, 4.2, 6, 9, np.linspace(13, tall * .96, 7)], np.r_[-5, 0, 2.6, 4.5, np.linspace(clear, tall * .95, 4)], np.r_[-5, 2.5, tall * .9], np.r_[-5, tall * .8])[level]
+        # Old bark at the foot is cracked and black, and gives way to white in tongues.
+        edge = rng.uniform(1.6, 3)
+
+        def tone(k, a):
+            y = rings[k]
+            dark = np.clip((edge + 1.3 * np.sin(a * 3 + seed) - y) * 1.1, 0, 1) if level < 2 else 0
+            c = hues[0] * (.94 + .07 * np.sin(a * 2 + y)) * (1 - .22 * np.clip(y / tall - .6, 0, 1))
+            c = c + (hues[2] - c) * np.clip((y / tall - .72) * 2.6, 0, 1)
+            return c + (hues[1] * 1.5 - c) * dark
+        r = girth * np.r_[1.5, 1.2, (1 - np.clip(rings[2:] / tall, 0, 1)) ** .85 + .06]
+        if level > 1:
+            r = r * 1.1
+        tube(b, stem(rings), r, (9, 6, 4, 3)[level], tone)
+        if level == 0:
+            for _ in range(64):  # the black marks: broad lens shapes where a bough was, and thin lines
+                y = 2 + (tall * .72 - 2) * rng.uniform(0, 1) ** 1.25
+                a, big = rng.uniform(0, 6.28), rng.random() < .35
+                rr = girth * ((1 - y / tall) ** .85 + .06) * 1.035
+                span, high = (rng.uniform(.5, .85), rng.uniform(.12, .3)) if big else (rng.uniform(.3, .8), rng.uniform(.035, .07))
+                ring = lambda da, dy: stem(y + dy) + np.array([np.sin(a + da), 0, np.cos(a + da)]) * rr
+                v = [ring(-span, -high * .6), ring(0, -high), ring(span, -high * .6), ring(0, high)]
+                d = np.array([np.sin(a), 0, np.cos(a)])
+                b.add(v, [(0, 1, 3), (1, 2, 3)], d, hues[1] * rng.uniform(.9, 1.5))
+        if level < 2:
+            for u, a, long, line in limbs if level == 0 else [x for x in limbs[::2] if x[0] < .85]:
+                pick_ = line if level == 0 else line[[0, 2, 4]]
+                w = np.linspace(1, .16, len(pick_)) * girth * (.27 - .13 * u)
+                tube(b, pick_, w, 3, lambda k, x, w=w: hues[2] * (.75 + .1 * np.sin(x)) if k else hues[2] * .95)
+        return b
+
+    levels = []
+    for level in range(4):
+        b, sway = Build(), dict(flex=flex, rate=rate) if level < 3 else {}
+        rg = np.random.default_rng(seed + 11 * level)
+        keep = twigs if level == 0 else [x for k, x in enumerate(twigs) if k % (3 if level == 1 else 7) == 0] if level < 3 else []
+        for at, way, size, u, t0 in keep:
+            size = size * (1, 1.4, 1.75)[level]
+            q = np.linspace(0, 1, (3, 3, 2)[level])[:, None]
+            flat = way * [1, 0, 1]
+            climb = way[1]
+            if climb > .8:  # a leading shoot stands up
+                line = at + way * size * q
+            else:
+                line = at + flat * size * (.8 * q - .3 * q ** 2) + UP * size * (climb * .7 * q - (.8 + climb * .4) * q ** 1.9)
+            across = unit(np.cross(flat + [1e-3, 0, 0], UP) + rg.normal(0, .55, 3))
+            light = (.72 + .22 * u + .16 * min(np.linalg.norm((line[-1] - stem(line[-1][1]))[[0, 2]]) / wide, 1)) * rg.uniform(.86, 1.12)
+            if climb > .8:
+                line = line[::-1]
+            hanging(b, line, size * .5, across, np.array(tint) * light, heart, rg)
+        if level > 1:
+            cards(b, t, placing(), 3, np.array(tint) * (.92 if level == 2 else 1.04), .95 if level == 2 else 1.0)
+        w = wood(level)
+        if level:
+            b.join(w, BARK_UV)
+        levels.append(([] if level else [w.done(color=base, mat="Plaster", **sway)]) + [b.done(color="FFFFFF", mat="Grass", skin="leaves", **sway)])
+    return levels
+
+
+def flagged(seed, tall, wide, girth, lean=.07, hardy=.26, cells=(1,)):
+    """A spruce at the last edge of the wood. The wind blows to +X: up there its boughs grow long only
+    on the side away from it, and the lowest ones, which the snow covers in winter, spread out thick
+    all round."""
+    rng = np.random.default_rng(seed)
+    phase = rng.uniform(0, 6.28)
+
+    def stem(y):
+        u = np.clip(np.asarray(y, float) / tall, 0, 1)
+        return np.stack([lean * tall * u ** 1.7, y, tall * .03 * np.sin(u * 4 + phase) * u], -1)
+    boughs, sticks = [], []
+    for k in range(26):
+        a, u = k * 2.39996 + phase, (k + .5) / 26
+        lee = .5 + .5 * np.sin(a)
+        long = wide * (.62 + .5 * lee) * (1 - .3 * u) * rng.uniform(.8, 1.15)
+        low = -.2 + .45 * u + rng.normal(0, .07)
+        boughs.append(Bough(stem(.5 + u * hardy * tall), a + rng.normal(0, .15), long, low, low + .5, long * .46, rng.uniform(.86, 1.08), rng.normal(0, .15)))
+    y = hardy * tall
+    while y < tall - .5:
+        u = (y - hardy * tall) / (tall * (1 - hardy))
+        for k in range(7 if u < .8 else 5):
+            a = np.pi / 2 + (np.clip(rng.normal(0, .8), -1.5, 1.5) if k % 2 == 0 else np.pi + rng.uniform(-1.7, 1.7))
+            lee = .5 + .5 * np.cos(a - np.pi / 2)
+            long = max(wide * .92 * (1 - u) ** .8 * (.36 + .64 * lee ** 1.5) * rng.uniform(.6, 1.12), 1.0)
+            low = -.05 + .5 * u + rng.normal(0, .08)
+            boughs.append(Bough(stem(y + rng.uniform(-.4, .4)), a, long, low, low + .4, max(long * .44, .95), rng.uniform(.84, 1.06), rng.normal(0, .12)))
+        if rng.random() < .4:  # what the wind left on the other side
+            sticks.append((stem(y), -np.pi / 2 + rng.normal(0, .8), wide * rng.uniform(.14, .3), rng.uniform(-.2, .3)))
+        y += 1.3 * (1 - .35 * u) * rng.uniform(.85, 1.15)
+    return dict(rng=rng, seed=seed, cells=cells, reach=max(q.long for q in boughs), stem=stem, tall=tall, end=tall, crown=1.5, girth=girth, boughs=boughs, sticks=sticks)
+
+
+def drifted(b, x, z, r, high, rng, sides):
+    """A round heap of snow with an uneven foot below the ground."""
+    a = np.arange(sides + 1) % sides * 2 * np.pi / sides
+    wave = 1 + .16 * np.sin(a * 2 + rng.uniform(0, 6)) + .1 * np.sin(a * 3 + rng.uniform(0, 6))
+    rows = [(.12, 1), (.5, .84), (.82, .42), (1.05, -.5)]
+    v = np.concatenate([np.stack([x + np.sin(a) * r * out * wave, np.full(len(a), high * up), z + np.cos(a) * r * out * wave], 1) for out, up in rows])
+    n = np.concatenate([np.stack([np.sin(a) * out, np.full(len(a), 1.1), np.cos(a) * out], 1) for out, _ in rows])
+    b.add(v, grid(len(rows), sides + 1, flip=True), unit(n), np.repeat([1.0, .98, .95, .86], sides + 1))
+
+
+def krummholz(seed, wide, tall, load=False):
+    """Mountain pine: stems that creep outward, press along the ground and turn up at their ends,
+    so close together that they make one thicket of several low domes, down into the grass all round."""
+    rng = np.random.default_rng(seed)
+    domes = [(0.0, 0.0, 1.0)] + [(np.sin(a) * wide * .62, np.cos(a) * wide * .62, rng.uniform(.5, .78)) for a in rng.uniform(0, 6.28) + np.array([0, 2.2, 4.1])]
     boughs = []
-    for k in range(46):
-        a, u = k * 2.39996 + rng.normal(0, .2), (k + .5) / 46
-        edge = wide * (1 + .28 * np.sin(a * 2 + phase[0]) + .18 * np.sin(a * 3 + phase[1]))
-        r0 = np.sqrt(u) * edge * .62
-        high = tall * (1 - .55 * u) * (1 + .22 * np.sin(a * 3 + u * 5 + phase[2]))
-        root = [np.sin(a) * r0, max(high * .3, .1) - .2, np.cos(a) * r0]
-        boughs.append(Bough(root, a + rng.normal(0, .5), max(edge * .4, high * .85) * rng.uniform(.85, 1.15), .1 + .35 * (1 - u), 1.15, rng.uniform(1.5, 2.1), rng.uniform(.8, 1.08), rng.normal(0, .3)))
+    for x, z, size in domes:
+        n = int(26 * size + 6)
+        for k in range(n):
+            a, u = k * 2.39996 + rng.normal(0, .25), (k + .5) / n
+            r0 = np.sqrt(u) * wide * .5 * size
+            high = tall * (.55 + .45 * size) * (1 - .8 * u ** 1.6)
+            root = [x + np.sin(a) * r0, high * .35 - .35 - u * .5, z + np.cos(a) * r0]
+            boughs.append(Bough(root, a + rng.normal(0, .4), max(wide * .3 * size, high * .8) * rng.uniform(.85, 1.2), .15 + .55 * (1 - u), 1.25, rng.uniform(1.35, 1.9), rng.uniform(.95, 1.22) * (.82 + .22 * high / tall), rng.normal(0, .3)))
     tips = np.array([q.line(1)[0][-1] for q in boughs])
-    t = dict(rng=rng, seed=seed, boughs=boughs, body=(tips, .8), base=-.5, end=tips[:, 1].max() + .4, stem=lambda y: np.stack([0 * y, y, 0 * y], -1), cells=(3,))
+    t = dict(rng=rng, seed=seed, boughs=boughs, body=(tips, .8), base=-.8, end=tips[:, 1].max() + .4, stem=lambda y: np.stack([0 * y, y, 0 * y], -1), cells=(3,))
     sway, hang = dict(flex=.02, rate=1.2), (-.75, -1.0)
     leaf = dict(color="FFFFFF", mat="Grass", skin="pine_snow" if load else "pine", snowy="pine_snow")
     levels = []
     for k in range(4):
         b, w = Build(), Build()
         if k < 3:
-            for q in boughs if k < 2 else thinned(boughs, .3, 1.5):
-                fringe(b, q, 3 - k, rng, hang=hang)
-                if load and k < 2 and rng.random() < .75:
-                    p = q.line(4)[0][3]
-                    cushion(w, p + UP * .5, rng.uniform(.7, 1.2) * load, rng)
+            for q in boughs if k == 0 else thinned(boughs, (.7, .3)[k - 1], (1.2, 1.5)[k - 1]):
+                fringe(b, q, 2 if k == 0 else 1, rng, hang=hang)
+        if load and k < 2:  # the snow it caught, from which its shoots look out
+            for x, z, size in domes:
+                drifted(w, x, z, wide * .62 * size, tall * .62 * size, rng, 12 if k == 0 else 7)
         if k:
-            cards(b, t, placing(), tone=(.62, .85, .92)[k - 1], shrink=(.85, .95, 1)[k - 1])
+            cards(b, t, placing(), tone=(.72, .95, 1.02)[k - 1], shrink=(.85, .95, 1)[k - 1])
             b.join(w, SNOW_UV)
         look = sway if k < 2 else {}
         level = [b.done(**leaf, **look)] + ([w.done(color="EEF2F6", mat="Snow", **look)] if w.count and k == 0 else [])
         if k == 0:  # the bare feet of the stems, where one looks in under the cushion
             s = Build()
-            for q in thinned(boughs, .25):
-                out = np.array([np.sin(q.azimuth), 0, np.cos(q.azimuth)])
-                line = np.array([[0, -1.0, 0], q.root * [.6, 0, .6] + UP * .25, q.root, q.line(2)[0][1]])
+            for q in thinned(boughs, .16):
+                line = np.array([[q.root[0] * .3, -1.2, q.root[2] * .3], q.root * [.7, 0, .7] + UP * .2, q.root, q.line(2)[0][1]])
                 tube(s, line, [.34, .3, .24, .12], 4, np.repeat([ratio("6A5B50", "B8A48E")], 4, 0))
             level.insert(0, s.done(color="B8A48E", mat="Wood", **look))
         levels.append(level)
@@ -624,7 +795,7 @@ def spruces(load):
         conifer(spruce(5, 62, 7, 10.8, 1.2, light_side=.75, whorl=2.1), flex=f, **look),
         conifer(spruce(8, 55, 4, 6.4, .95, whorl=1.9), flex=f, **look),
         conifer(spruce(14, 27, 1.5, 6.2, .5, whorl=1.5, dead=6), flex=f * 1.4, **look),
-        conifer(spruce(17, 84, 21, 11.5, 1.75, whorl=2.4, gaps=.3, top=.82, dead=34, cells=(2,)), flex=f * .8, **look),
+        conifer(spruce(17, 84, 21, 11.5, 1.75, whorl=2.4, gaps=.17, top=.82, dead=34, cells=(2,)), flex=f * .8, **look),
     ]
 
 
@@ -638,44 +809,58 @@ def pines(load):
     """Stone pines: a grown one, a young one full to the ground. Scots pines: tall and leaning, on
     cliffs lower down, where no snow stays on them."""
     look = dict(flex=.008 if load else .013, load=load, snowy="pine_snow")
-    red = dict(bark="6B5A4C", gold="8E6B52", tint=(1, 1.02, .92), cells=(2,))
     stone = [
-        conifer(cembra(31, 41, 5, 8.6, 1.35, blunt=.36, lobes=.17, cells=(1,)), "pine", **look),
-        conifer(cembra(33, 31, 1.5, 6.8, .95, cells=(0,)), "pine", **look),
+        conifer(cembra(31, 41, 5, 8.6, 1.35, blunt=.24, lobes=.17, cells=(1,)), "pine", **look),
+        conifer(cembra(33, 31, 1.5, 6.8, .95, blunt=.2, cells=(0,)), "pine", **look),
     ]
-    return stone if load else stone + [
-        rounded_tree(rounded(32, 48, 23, 9.5, 1.05, puffs=85, size=2.4, limbs=8, lobes=.35, layers=4, lean=.06, leader=.55, **red), "pine", **look),
-        rounded_tree(rounded(34, 36, 13, 9.5, 1.0, puffs=75, size=2.4, limbs=7, lobes=.4, layers=3, lean=.14, leader=.45, **red), "pine", **look),
-    ]
+    return stone if load else stone + [crowned(t, "pine", tufts, (.66, .9, .96), flex=.013, snowy="pine_snow") for t in (
+        scots(32, 48, 23, 9.5, 1.05, layers=4, lean=.06, leader=.55), scots(34, 36, 13, 9.5, 1.0, layers=3, puffs=75, limbs=7, lobes=.4, lean=.14, leader=.45))]
 
 
 def bushes(load):
-    return [krummholz(s, w, h, load) for s, w, h in ((51, 7, 4.2), (52, 9, 5.2), (53, 5, 3))]
+    return [krummholz(s, w, h, load) for s, w, h in ((51, 7, 3.6), (52, 9.5, 4.6), (53, 5, 2.6))]
+
+
+def windswept():
+    """The last spruces under the rock. They hold out in troops that grew from the layered boughs of
+    one tree: a troop of three, one of two, and a low one that is mostly its skirt."""
+    def one(*a, **m):
+        return conifer(flagged(*a, **m), "spruce", "spruce_snow", flex=.01)
+
+    def troop(*trees):
+        return [[p for tree, x, z in trees for p in moved(tree[k], x, z)] for k in range(4)]
+
+    def moved(level, x, z):
+        return [dict(p, v=p["v"] + [x, 0, z]) for p in level]
+    return [
+        troop((one(61, 22, 6.2, .7), 0, 0), (one(64, 16, 5.4, .55), 3.4, 2.6), (one(65, 10.5, 5, .42), -2.6, 3.2)),
+        troop((one(62, 16.5, 6.4, .62, lean=.12), 0, 0), (one(66, 9, 5, .4, hardy=.4), 3.6, -2.2)),
+        one(63, 9, 6.2, .45, lean=.1, hardy=.45),
+    ]
 
 
 MODELS = {
     "Spruce": lambda: spruces(0),
-    "SpruceLoaded": lambda: spruces(1.0),
+    "SpruceLoaded": lambda: spruces(.8),
     "Fir": lambda: [conifer(q, "spruce", "spruce_snow") for q in (fir(21, 68, 22, 9.8, 1.35), fir(22, 56, 8, 10.5, 1.2, light_side=.5), fir(23, 34, 2, 8, .7))],
     "Larch": lambda: larches("larch", "larch_bare", flex=.02, rate=1.0),
     "LarchDusted": lambda: larches("larch_bare", None, bare=True, load=.4, core=.85, flex=.012, rate=.9, open=True),
     "StonePine": lambda: pines(0),
     "StonePineLoaded": lambda: pines(1.0),
-    "MountainPine": lambda: bushes(0),
-    "MountainPineLoaded": lambda: bushes(1.1),
+    "WindSpruce": windswept,
+    "MountainPine": lambda: bushes(False),
+    "MountainPineLoaded": lambda: bushes(True),
     "Maple": lambda: [
-        rounded_tree(rounded(41, 50, 11, 20, 2.3, puffs=230, size=3.3, limbs=9, tint=MAPLE, bark="6F675D", lobes=.22, cells=(0, 1)), "leaves"),
-        rounded_tree(rounded(45, 38, 9, 13, 1.3, puffs=170, size=2.9, limbs=8, tint=MAPLE, bark="6F675D", lobes=.25), "leaves")],
+        broadleaf(leafy(41, 50, 11, 19, 1.75, clumps=42, size=.29, limbs=10, tint=MAPLE, bark="6F675D", low=.44, cells=(0,))),
+        broadleaf(leafy(45, 38, 9, 13, 1.1, clumps=30, size=.33, limbs=8, tint=MAPLE, bark="6F675D", low=.46, cells=(0,)))],
     "Beech": lambda: [
-        rounded_tree(rounded(42, 60, 19, 13.5, 1.6, puffs=190, size=3.0, limbs=8, tint=BEECH, bark="85837C", lobes=.25, leader=.45, cells=(1, 0)), "leaves"),
-        rounded_tree(rounded(46, 50, 8, 12, 1.3, puffs=180, size=2.9, limbs=9, tint=BEECH, bark="85837C", lobes=.3, leader=.5, cells=(1,)), "leaves"),
-        rounded_tree(rounded(47, 27, 4, 7, .55, puffs=90, size=2.2, limbs=7, tint=BEECH, bark="85837C", lobes=.3, leader=.5, cells=(1,)), "leaves")],
-    "Birch": lambda: [
-        rounded_tree(rounded(43, 44, 13, 7.5, .7, puffs=120, size=2.0, limbs=7, tint=BIRCH, bark="DAD5C9", peel=True, lobes=.3, droop=.35, leader=.6, cells=(2,)), "leaves", flex=.022, rate=1.2),
-        rounded_tree(rounded(48, 34, 8, 6.5, .5, puffs=95, size=1.8, limbs=6, tint=BIRCH, bark="DAD5C9", peel=True, lobes=.3, droop=.35, stems=2, foot=1.6, leader=.6, cells=(2,)), "leaves", flex=.022, rate=1.2)],
+        broadleaf(leafy(42, 60, 19, 13.5, 1.3, clumps=36, size=.34, limbs=9, tint=BEECH, bark="85837C", flat=.58, leader=.5, cells=(1, 0))),
+        broadleaf(leafy(46, 50, 8, 12, 1.1, clumps=36, size=.34, limbs=9, tint=BEECH, bark="85837C", flat=.58, low=.42, leader=.55, cells=(1,))),
+        broadleaf(leafy(47, 27, 4, 7, .55, clumps=26, size=.42, limbs=8, tint=BEECH, bark="85837C", flat=.6, low=.42, leader=.55, cells=(1,), cards=9))],
+    "Birch": lambda: [birch(43, 44, 12, 8.5, .56, tint=BIRCH), birch(48, 34, 7, 7, .42, boughs=26, lean=-.05, tint=BIRCH)],
     "Rowan": lambda: [
-        rounded_tree(rounded(44, 23, 6, 6.5, .42, puffs=80, size=1.7, limbs=6, tint=ROWAN, bark="7E776D", stems=3, foot=1.4, cells=(3,)), "leaves", flex=.02, rate=1.2),
-        rounded_tree(rounded(49, 14, 1.5, 6, .25, puffs=62, size=1.6, limbs=7, tint=ROWAN, bark="7E776D", stems=5, foot=2, lobes=.35, cells=(3,)), "leaves", flex=.025, rate=1.4)],
+        broadleaf(leafy(44, 23, 6, 6.8, .34, clumps=21, size=.4, limbs=7, tint=ROWAN, bark="7E776D", stems=3, foot=1.4, leader=.5, cells=(3,), cards=9), flex=.02, rate=1.2),
+        broadleaf(leafy(49, 14, 1.5, 6, .22, clumps=18, size=.4, limbs=7, tint=ROWAN, bark="7E776D", stems=5, foot=2, leader=.4, lobes=.25, cells=(3,), cards=9), flex=.025, rate=1.4)],
 }
 # What turns the painted leaves into each tree's own green
 MAPLE, BEECH, BIRCH, ROWAN = (.68, .75, .66), (.73, .81, .68), (.79, .84, .71), (.62, .7, .63)
