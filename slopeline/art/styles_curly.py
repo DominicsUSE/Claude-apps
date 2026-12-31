@@ -26,7 +26,7 @@ def _edge(p):
 
 # A cap worn backwards has its opening over the forehead: hair has to be seen in it
 _FRONT = lambda p: np.linalg.norm((p - [0, 5.97, -.6]) / [.27, .12, .2], axis=1)
-HAT = Fit(rim=_edge, room=lambda p: .02 + .003 * np.clip(2.2 - 2 * _FRONT(p), 0, 1), bare=lambda p: _FRONT(p) < 1, keep=.13)
+HAT = Fit(rim=_edge, room=lambda p: .02 + .003 * np.clip(2.2 - 2 * _FRONT(p), 0, 1), bare=FITS["hat"].bare, keep=.13)
 
 
 def fronted(under):
@@ -537,10 +537,30 @@ def curls():
     return out
 
 
+class Eared(Fit):
+    """The same fit, with room for hair that lies over the ears: pressed as low as elsewhere, it would
+    let the tips of them through."""
+
+    def limit(self, p):
+        by = np.clip(1.8 - np.abs(np.abs(polar(p)[0]) - 93) / 14, 0, 1) * np.clip(.35 - self.rim(p) / .05, 0, 1)
+        return super().limit(p) + .055 * by
+
+
+OVER = {k: Eared(f.rim, f.room, f.spring, f.wall, f.keep, f.bare) for k, f in (("hat", HAT), ("cap", FITS["cap"]))}
+
+
+class Shed(Curly):
+    """What of the curls hangs out from under a hat."""
+
+    def mesh(self, near, far, under=None, soften=None):
+        k = next((k for k in OVER if under is FITS[k]), None)
+        return super().mesh(near, far, OVER.get(k, under), soften)
+
+
 def room(fit):
     """How high hair may be under each kind of hat. The shell of a helmet comes down over the ears and
     the nape, and is closest at the ears."""
-    limit = HAT.limit if fit == "hat" else FITS[fit].limit
+    limit = OVER.get(fit, FITS[fit]).limit
     if fit != "lid":
         return limit
     return lambda p: np.minimum(limit(p), np.interp(np.abs(polar(p)[0]), [40, 60, 80, 100, 114, 180], [.04, .042, .028, .030, .062, .068]))
@@ -561,15 +581,18 @@ def beneath(fit, lie):
     if fit == "lid":  # clear of the ears, which straps and pads need
         stop = np.where((np.abs(phi) > 70) & (np.abs(phi) < 108), 5.71, np.maximum(stop, np.where(np.abs(phi) < 80, 5.52, 0)))
     lines = fall(np.c_[phi, root], lean, np.where(long, .6, .42), np.where(long, .10, .15), rng, grow=.05, stop=stop, roof=roof)
+    if fit != "lid":  # by chance alone the skin over the ear can stay bare
+        over = np.array([(p, np.interp(.05, edge(np.array([scalp().at(p, e) for e in els])), els)) for p in (84, 94, 104, -84, -94, -104)])
+        lines += fall(over, np.tile([0, -.8, .05], (6, 1)), np.array([.46, .40, .52, .50, .38, .44]), .16, rng, grow=.05, stop=np.array([5.36, 5.42, 5.28, 5.30, 5.44, 5.37]), roof=roof)
     # and what is seen in the opening of a cap, behind or in front
     a = {"cap": [(150, 14), (163, 20), (176, 16), (-172, 21), (-160, 13), (-149, 17), (170, 10), (-178, 11)], "hat": [(-32, 40), (-22, 46), (-12, 41), (-2, 47), (7, 41), (16, 47), (26, 40), (34, 44)], "lid": []}[fit]
     if a:
-        lines += fall(np.array(a, float), rng.normal(size=(8, 3)) * [1, .2, 0], rng.uniform(.2, .3, 8), rng.uniform(.045, .075, 8), rng, roof=roof, shy=False)
+        lines += fall(np.array(a, float), rng.normal(size=(8, 3)) * [1, .2, 0], rng.uniform(.2, .3, 8) * (1 if fit == "cap" else .55), rng.uniform(.045, .075, 8), rng, roof=roof, shy=False)
     locks = []
     for k, line in enumerate(lines):
         size = rng.uniform(.8, 1.25)
         locks += coil(line, .047 * size, .135 * size * rng.uniform(.9, 1.3), .088 * size, .038, rng, roof=roof, start=.8, flat=.8)
-    return Curly(vol, locks, fill=.013, knit=.008)
+    return Shed(vol, locks, fill=.013, knit=.008)
 
 
 # ------------------------------------------------------------------ Afro
