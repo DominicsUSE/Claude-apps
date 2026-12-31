@@ -542,8 +542,8 @@ class Eared(Fit):
     let the tips of them through."""
 
     def limit(self, p):
-        by = np.clip(1.8 - np.abs(np.abs(polar(p)[0]) - 93) / 14, 0, 1) * np.clip(.35 - self.rim(p) / .05, 0, 1)
-        return super().limit(p) + .055 * by
+        by = np.clip(1.8 - np.abs(np.abs(polar(p)[0]) - 93) / 14, 0, 1) * np.clip(-self.rim(p) / .08, 0, 1) ** 1.4  # slowly, or it comes through a brim
+        return super().limit(p) + .075 * by
 
 
 OVER = {k: Eared(f.rim, f.room, f.spring, f.wall, f.keep, f.bare) for k, f in (("hat", HAT), ("cap", FITS["cap"]))}
