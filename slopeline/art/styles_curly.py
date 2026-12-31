@@ -522,6 +522,9 @@ def curls():
     under = Curly(close, pads, fill=.013, knit=.03, size=.018)
     under.shade = ((0, .1), (.62, .86))  # any darker and it is a black hole under a light dye
     under = under.mesh(700, 60)[0]
+    # The curls stand between it and the sky. Lit like the outside it would shine through them, a pale patch
+    dim = np.asarray(under[2]) - [0, .8, 0]
+    under = (*under[:2], dim / np.linalg.norm(dim, axis=1, keepdims=True), *under[3:])
     afar = Curly(vol, [l for h in drawn for l in fused(h)], fill=.013, knit=.008, size=.018).mesh(3000, 1300)[1]
     # The longest ones, beside the cheeks and at the nape, hang free and bounce
     free = []
