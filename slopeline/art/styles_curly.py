@@ -520,7 +520,7 @@ def beneath(fit, hang):
                 phi = (phi + 180) % 360 - 180
                 v0, high = start(phi, over), up1 + rng.uniform(-.02, .02)
                 up = np.interp(t, [0, .4, .8, 1], [.01, high * .7, high, high + rng.uniform(-.03, .04)])
-                want.append((np.c_[phi + rng.uniform(-7, 7) * t + np.r_[0, rng.normal(size=4) * 2], v0 + (max(low + rng.uniform(-10, 10), -90 if abs(phi) < 150 else -49) - v0) * t, up], size(), over > 0 and k % 4 == 1, dict(rings=7)))
+                want.append((np.c_[phi + rng.uniform(-7, 7) * t + np.r_[0, rng.normal(size=4) * 2], v0 + (max(low + rng.uniform(-10, 10), -90 if abs(phi) < 150 else -49) - v0) * t, up], size(), over > 0 and k % 4 == 1, dict(rings=10 if abs(phi) < 82 else 7)))  # the first ones stand against the face
     if hang:  # over the lobes of the ears, which stand out
         want += [(np.c_[side * (np.array([84, 88, 91, 93, 95]) + d), [-4, -14, -26, -38, -48 + d / 2], [.05, .10, .13, .14, .12]], .080, False, dict(rings=8)) for side in (-1, 1) for d in (0, 13)]
     if fit == "cap":  # a few lie in the opening at the back, no higher than its edge
