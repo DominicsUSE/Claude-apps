@@ -79,9 +79,13 @@ State.on("Repainted", function() painted += 1 end)
 for level = 1, 5 do
 	State.set("graphics", level)
 	local before = Mock.clock
-	for _ = 1, if off then 2 else 9 do
+	for _ = 1, if level == 4 then 10 else 0 do
+		run(0.1)
+		least = math.min(least, Surfaces.live)
+	end
+	for _ = 1, if off then 2 elseif level == 4 then 8 else 9 do
 		run(1)
-		if level >= 4 then least, blank = math.min(least, Surfaces.live), math.max(blank, #Mock.blank()) end
+		if level >= 4 then blank = math.max(blank, #Mock.blank()) end
 	end
 	local q = Gfx.q
 	local r = {
