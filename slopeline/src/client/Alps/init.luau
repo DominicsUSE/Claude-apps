@@ -16,7 +16,8 @@ export type Piece = {
 	color: string?, mat: string?, skin: string?, snowy: string?, role: string?, flex: number?, rate: number?, alpha: number?,
 	points: number, faces: number, tones: number, low: { number }, unit: number, uv: { number }?, at: number,
 }
-export type Item = { variants: { { { Piece } } }, reach: { number }, data: buffer }
+-- `left`: how many of its pieces have not been asked for since the data was unpacked.
+export type Item = { variants: { { { Piece } } }, reach: { number }, name: string, data: buffer?, count: number, left: number }
 
 -- How often a Roblox material repeats in a stud of a model.
 local WEAVE = { Rock = 0.05, Slate = 0.07, Basalt = 0.06, Granite = 0.06, Limestone = 0.06, Snow = 0.06, Ice = 0.05, Glacier = 0.04, Grass = 0.08, LeafyGrass = 0.08, Ground = 0.07, Mud = 0.07, Wood = 0.14, WoodPlanks = 0.11, Cobblestone = 0.1, Brick = 0.12, RoofShingles = 0.12, ClayRoofTiles = 0.1, Concrete = 0.07, Plaster = 0.06 }
@@ -31,30 +32,34 @@ function Alps.has(name: string): boolean
 	return script:FindFirstChild(name) ~= nil
 end
 
+local function unpack(name: string): buffer
+	return EncodingService:DecompressBuffer(EncodingService:Base64Decode(buffer.fromstring(require(script:FindFirstChild(name)) :: any)), Enum.CompressionAlgorithm.Zstd)
+end
+
 function Alps.item(name: string): Item?
 	local got = open[name]
 	if got ~= nil then
 		return got or nil
 	end
-	local module = script:FindFirstChild(name)
-	if not module then
+	if not Alps.has(name) then
 		open[name] = false
 		return nil
 	end
-	local data = EncodingService:DecompressBuffer(EncodingService:Base64Decode(buffer.fromstring(require(module) :: any)), Enum.CompressionAlgorithm.Zstd)
+	local data = unpack(name)
 	local head = buffer.readu32(data, 0)
 	local item = HttpService:JSONDecode(buffer.readstring(data, 4, head))
-	local at = 4 + head
+	local at, count = 4 + head, 0
 	for _, levels in item.variants do
 		for _, level in levels do
 			for _, piece in level do
 				piece.at = at
 				at += room(piece)
+				count += 1
 			end
 		end
 	end
 	assert(at == buffer.len(data), name)
-	item.data = data
+	item.name, item.data, item.count, item.left = name, data, count, count
 	open[name] = item
 	return item
 end
@@ -94,7 +99,14 @@ end
 -- is called now and then.
 function Alps.shape(item: Item, piece: Piece, pause: Pause?): any
 	pause = pause or straight
-	local data, at, count = item.data, piece.at, piece.points
+	if not item.data then
+		item.data, item.left = unpack(item.name), item.count
+	end
+	local data: buffer, at, count = item.data :: buffer, piece.at, piece.points
+	item.left -= 1
+	if item.left == 0 then -- each becomes a mesh once, so that was all
+		item.data = nil
+	end
 	local low, unit = piece.low, piece.unit
 	local q = wide(data, at, count, 3, pause)
 	at += count * 6

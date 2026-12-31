@@ -67,9 +67,10 @@ local folder: Folder = nil :: any
 local trees: { [Model]: Tree } = {}
 local ROUND = 5 -- they are gone through in so many parts, each looked at five times a second
 local rounds: { { [Model]: Tree } } = {}
-local originals: { [string]: { part: BasePart, offset: Vector3, tint: Color3? } } = {}
+local originals: { [string]: { part: BasePart, offset: Vector3, tint: Color3?, item: any? } } = {}
 local asked: { [string]: any } = {}
 local free: { [string]: { BasePart } } = {}
+local SPARE = 20 -- parts kept for each mesh when nothing shows them
 local wears: { [string]: string } = {} -- which painted map the parts under a key wear
 local fading: { any } = {}
 local baking: { any } = {} -- { d: how near the closest tree waiting for it is, run }
@@ -161,14 +162,18 @@ local function original(tree: Tree, k: number, lod: number): any
 			tint = Color3.new(math.min(r / whole, 1), math.min(g / whole, 1), math.min(b / whole, 1))
 		end
 		local part, offset = Shapes.bake(shape)
-		if part then
+		if asked[key] ~= order then -- let go of in the meantime
+			if part then
+				part:Destroy()
+			end
+		elseif part then
 			part.Name = kind
 			part.DoubleSided = item == nil or piece.skin ~= nil
 			if item then
 				part.Color, part.Material = Color3.fromHex(piece.color or "FFFFFF"), Enum.Material[piece.mat or "SmoothPlastic"]
 				part.Transparency = piece.alpha or 0
 			end
-			originals[key] = { part = part, offset = offset, tint = tint }
+			originals[key] = { part = part, offset = offset, tint = tint, item = item }
 		else
 			asked[key] = nil
 		end
@@ -185,9 +190,14 @@ end
 local function takeBack(list: { Standing })
 	for _, s in list do
 		Wind.drop(s.part)
-		s.part.Parent = nil
-		free[s.key] = free[s.key] or {}
-		table.insert(free[s.key], s.part)
+		local spare = free[s.key] or {}
+		free[s.key] = spare
+		if #spare < SPARE then
+			s.part.Parent = nil
+			table.insert(spare, s.part)
+		else
+			s.part:Destroy()
+		end
 	end
 end
 
@@ -372,6 +382,40 @@ local function clear()
 	end
 end
 
+-- Lets go of every mesh made for the models in `Alps`.
+local function forget()
+	clear()
+	for _, list in free do
+		for _, p in list do
+			p:Destroy()
+		end
+	end
+	table.clear(free)
+	for key, source in originals do
+		if source.item then
+			source.part:Destroy()
+			originals[key] = nil
+		end
+	end
+	table.clear(baking)
+	table.clear(asked)
+	table.clear(prepared)
+	for _, tree in trees do
+		if tree.item then
+			coming[`{tree.kind}{tree.variant}`] = tree
+		end
+	end
+end
+
+-- On to another course, which needs none of what was made for the last one.
+local place: string? = nil
+function Foliage.load(id: string)
+	if place and place ~= id then
+		forget()
+	end
+	place = id
+end
+
 -- A map was painted again: what wears it changes over, and spares are made new when needed.
 local function redress(name: string)
 	local function each(list: { Standing })
@@ -451,7 +495,7 @@ function Foliage.init()
 	end)
 	State.on("Graphics", function()
 		if not Gfx.q.meshes then
-			clear()
+			forget()
 		end
 	end)
 	State.on("Repainted", redress)
