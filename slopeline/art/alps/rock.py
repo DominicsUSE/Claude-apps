@@ -138,7 +138,7 @@ class Face:
     """Rock over a stretch of road: a shape fitted to the land, and the solid that breaks out of it. Places on it are
     (along the road, up from it, out from its edge), and `D` is how deep its surface lies for every (along, up)."""
 
-    def __init__(self, land, s0, s1, side, high, wall, step=.6, foot=12.5, low=-4.0, dip=.17, seed=1, close=6.0, big=1.0, follow=False, far=220, above=2, ragged=0, deep=95, out=5.0, part=None, crumb=60, **breaks):
+    def __init__(self, land, s0, s1, side, high, wall, step=.6, foot=12.5, low=-4.0, dip=.17, seed=1, close=6.0, big=1.0, follow=False, far=220, above=2, behind=None, jag=0, ragged=0, deep=95, out=5.0, part=None, crumb=60, **breaks):
         self.du = self.dh = step
         self.side = side
         self.s = np.arange(s0, s1 + step, step)
@@ -165,7 +165,10 @@ class Face:
         if isinstance(land, Hill):
             D0, self.rise = H / land.rise, land.rise
         there = D0 < far + 5
-        self.D0 = np.where(there, D0, np.where(there, D0, 0).max(1, keepdims=True) + above)  # over a ridge there is no hill
+        self.rim = np.inf
+        self.D0 = np.where(there, D0, np.where(there, D0, 0).max(1, keepdims=True) + (above if behind is None else behind))  # over a ridge there is no hill
+        if behind is not None:  # but the rock goes straight up from it
+            D0 = self.D0
         y = c[:, 1:2] + H
         self.y, self.B = y, y + dip * S + g.fbm(S / 80, y / 60, 2, 31) * 9
         # The line the rock is meant to keep: `wall` gives depth for (along, up, among the beds).
@@ -187,7 +190,9 @@ class Face:
         # Its rim runs into the land, along the top and at both ends.
         top = np.where(there, H, -99).max(1)  # the land ends below the top of some faces
         top = gaussian_filter1d(minimum_filter(top, int(5 / step)), 4 / step, mode="nearest")[:, None]
-        tail = (np.minimum(top + above, self.h[-1] - 2) - H) / 9
+        rim = above - jag * (.6 * g.smooth(g.noise(S / 34, S * 0, seed + 70), -.5, .5) + .4 * g.hashed(np.floor(S / 24 + .25 * g.noise(H / 14, S * 0, seed + 71)), seed=seed + 71))  # a skyline of blocks
+        self.rim = np.minimum(top + rim, self.h[-1] - 2)
+        tail = (self.rim - H) / (3 if jag else 9)
         drawn = ragged * g.smooth(g.fbm(H / 30, self.B / 24, 2, seed + 60), -.4, .4)  # its ends keep no straight line
         tail = np.minimum(tail, (S - s0 - drawn) / 14 + .25 * g.noise(H / 11, H * 0, 3))
         tail = np.minimum(tail, (s1 - S - drawn[:, ::-1]) / 14 + .25 * g.noise(H / 11, H * 0, 4))
@@ -336,6 +341,7 @@ class Face:
                 on &= np.abs(self.S - at) > wide * .6
             if bare is not None:
                 on &= ~bare
+            on &= self.H < self.rim + 1  # behind a ridge nothing would stop it: it would go on up into the air
             out.append(np.where(on, S - lift * self.du / .6, far + 3 * lift * self.du / .6))
         return out
 
@@ -960,8 +966,8 @@ def crown():
     """The top of the mountain above the cornice, where the land alone would be a row of spikes against the sky. Its foot
     stands behind the head of the cornice."""
     return fitted("Crown", [
-        (3632, 3880, -1, 2, dict(high=290, low=122, follow=True, wall=benches(27, 24, 8, 4), seed=39, dip=.17, close=30.0, far=RIM, above=44, ragged=16, step=1.0, deep=190, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
-    ], snowy=.78, counts=((3400, 600), (1100, 240), (440, 90)), reach=(260, 520, 1300), least=(.8, 1, 1.6), slope=2)
+        (3576, 3880, -1, 3, dict(high=304, low=112, follow=True, wall=benches(27, 26, 19, 4, 90), seed=39, dip=.17, close=30.0, far=RIM, above=60, behind=6, jag=26, ragged=16, step=1.0, deep=225, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
+    ], snowy=.7, counts=((3400, 600), (1100, 240), (440, 90)), reach=(260, 520, 1300), least=(.8, 1, 1.6), slope=2)
 
 
 class Line:

@@ -161,9 +161,10 @@ def gorge():
     mid = 6132
     origin = land.point(float(mid), side * (land.half(float(mid)) + 110), 20)
     levels = []
-    for (n, k, w), lying, how in zip(((5400, 500, 1500), (1600, 220, 560), (560, 100, 220)), F.laid(bare=bare, slope=2.8), rock.LEVELS):
+    for (n, k, w, clear), lying, how in zip(((5400, 500, 1500, 0), (1600, 220, 560, .8), (560, 100, 260, 4)), F.laid(bare=bare, slope=2.8), rock.LEVELS):
         out = rock.level(F, lying, None, 6040, 6222, n, k, origin, "Snow", how)
-        out.append(sheet_of(F, W, on, color, 6090, 6170, w, origin, alpha=.06))
+        # Rock of fewer faces stands out further here and there, and must not cut the water into pieces.
+        out.append(sheet_of(F, W - clear, on, color, 6090, 6170, w, origin, alpha=.06))
         if w > 300:
             out.append(threads(F, W, line, wide, FALLS, 90 if k > 300 else 40, 98, origin, 4.5 if k > 300 else 8.0))
         levels.append(out)
