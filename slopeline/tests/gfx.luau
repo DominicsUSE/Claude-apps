@@ -88,7 +88,7 @@ for level = 1, 5 do
 	assert(shadowed <= q.lightShadows and r.lamps <= q.lights and r.dirty <= q.walls and r.sway <= q.sway, "over the preset's limits")
 end
 check(#Mock.errors == 0, "every preset runs")
-check(seen[1].style == "Soft" and seen[3].style == "Realistic" and seen[1].ao < seen[3].ao and seen[3].ao < seen[5].ao and seen[5].dof and not seen[4].dof, "lighting follows the preset")
+check(not seen[1].shadows and seen[3].shadows and seen[1].ao < seen[3].ao and seen[3].ao < seen[5].ao and seen[5].dof and not seen[4].dof, "lighting follows the preset")
 if off then
 	check(Paint.failed and seen[5].road == 0 and seen[5].near == 0 and hidden() == 0, "with Roblox's setting off the simple world stays whole")
 	local told = 0

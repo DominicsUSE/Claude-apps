@@ -600,7 +600,7 @@ function Methods.CreateDataModelContentAsync(self, content)
 	mtask.wait(0.01)
 	local o = raw[content.object]
 	assert(not o.destroyed, "object was destroyed")
-	return MADE, { __content = true, fixed = { pixels = o.pixels, size = o.size, v = o.v, n = o.n, t = o.t, f = o.f, c = o.c } }
+	return MADE, { __content = true, fixed = { pixels = o.pixels, size = o.size, v = o.v, n = o.n, t = o.t, f = o.f, c = o.c, b = o.b, j = o.j, w = o.w } }
 end
 local function data(content) return content.fixed or raw[content.object] end
 Mock.contentData = data
@@ -620,11 +620,24 @@ function Methods.CreateMeshPartAsync(self, content, o)
 end
 function Methods.CreateSurfaceAppearanceAsync(self, maps)
 	api("CreateSurfaceAppearanceAsync")
-	for k, c in maps do assert(table.find({ "ColorMap", "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMask" }, k) and c.__content, "surface map " .. k) end
+	for k, c in maps do
+		assert(table.find({ "ColorMap", "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMask" }, k) and c.__content, "surface map " .. k)
+		assert(c.object and not raw[c.object].destroyed, "a surface map must be an image that is open") -- so it was in Studio
+	end
 	mtask.wait(0.01)
 	local sa = Mock.make("SurfaceAppearance", "SurfaceAppearance")
 	raw[sa].props._maps = maps
 	return sa
+end
+-- Skins worn in the world whose images are gone: Roblox shows those blank.
+function Mock.blank()
+	local list = {}
+	for _, d in Methods.GetDescendants(Mock.service("Workspace")) do
+		for _, c in raw[d].props._maps or {} do
+			if raw[c.object].destroyed then table.insert(list, raw[raw[d].parent].props.Name) break end
+		end
+	end
+	return list
 end
 function Methods.HasTag(self, t) return raw[self].tags[t] == true end
 function Methods.RemoveTag(self, t) raw[self].tags[t] = nil if Mock.tagged[t] then Mock.tagged[t][self] = nil end end
