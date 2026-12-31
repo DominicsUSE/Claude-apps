@@ -44,9 +44,10 @@ def seen(X, Y, Z, turn, reach=420):
         d = P - eye[k]
         far = np.linalg.norm(d, axis=1)
         on = np.flatnonzero(far < reach)
-        at = far[on] < nearest[on]
-        faces = (d[on][:, [0, 2]] * up[on]).sum(1) / far[on]
-        nearest[on[at]], where[on[at]], back[on[at]] = far[on[at]], s[k], faces[at] < .1
+        flat = np.linalg.norm(d[on][:, [0, 2]], axis=1)
+        faces = (d[on][:, [0, 2]] * up[on]).sum(1) / flat
+        at = flat < nearest[on]
+        nearest[on[at]], where[on[at]], back[on[at]] = flat[at], s[k], faces[at] < .1
         front = (d[on][:, [0, 2]] @ ahead[k][[0, 2]]) / far[on]
         on = on[(front > .35) & (faces > .1) & (1 / far[on] > best[on])]
         if len(on) == 0:
@@ -83,10 +84,10 @@ def clear(x, z, turn, wide, front, back):
 
 
 def falls(x, y, z, turn, steep, wide, back, most):
-    """Whether the land falls away behind a piece or past its ends, where the hidden side of it would show."""
+    """Whether the land falls away behind a piece or past its ends, or is no longer built there: its hidden side would show."""
     a, b = np.meshgrid(np.array([-.95, -.5, 0, .5, .95]) * wide, np.array([.25, .6, 1]) * back)
-    lies = land.ground(x + a * np.cos(turn) + b * np.sin(turn), z - a * np.sin(turn) + b * np.cos(turn))
-    return (lies < y + b * np.tan(np.radians(steep)) - most).any()
+    at = x + a * np.cos(turn) + b * np.sin(turn), z - a * np.sin(turn) + b * np.cos(turn)
+    return (land.ground(*at) < y + b * np.tan(np.radians(steep)) - most).any() or land.edge(*at).max() > 226
 
 
 def spots(shape, slope, base, sizes, off, variants, avoid=(), step=12.0):
@@ -113,7 +114,7 @@ def spots(shape, slope, base, sizes, off, variants, avoid=(), step=12.0):
             continue
         # And its foot must stand on something, not over the edge of a cut.
         down = 1.1 * front * size
-        if (land.ground(X[k] + a * np.cos(turn[k]) - down * np.sin(turn[k]), Z[k] - a * np.sin(turn[k]) - down * np.cos(turn[k])) < y[k] - down * np.tan(np.radians(base)) - 9 * size).any():
+        if (land.ground(X[k] + a * np.cos(turn[k]) - down * np.sin(turn[k]), Z[k] - a * np.sin(turn[k]) - down * np.cos(turn[k])) < y[k] - down * np.tan(np.radians(np.clip(steep[k], base - 11, base + 11))) - 5 * size).any():
             continue
         # Below the road it must not stand up into the view over the valley.
         if y[k] < land.point(where[k])[1] - 2 and y[k] + tall * size > land.point(where[k])[1] + 1 and land.edge(X[k], Z[k]) < 90:

@@ -919,12 +919,12 @@ def across():
 
 
 # So far from the road the land goes on. Its brow is a cut edge, and rock has to stand before it and so much above.
-RIM, ABOVE = 206, 36
+RIM, ABOVE = 206, 60
 
 
 def thawed(F, dry=0.0):
     """Where the snow in the gorge has gone: low down nearly all of it. dry: how much less of it stays at each place."""
-    return g.noise(F.S / 34, F.D / 22, 95) - .5 + .85 * g.smooth(F.H, 40, 150) - dry < 0
+    return g.noise(F.S / 34, F.D / 22, 95) - .95 + 1.3 * g.smooth(F.H, 40, 150) - dry < 0
 
 
 def ravine():

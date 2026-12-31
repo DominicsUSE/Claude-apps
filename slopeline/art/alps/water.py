@@ -155,15 +155,15 @@ def gorge():
     W, on, air, thread = spill(P, line, wide, 178, -86, 97)
     for foot, lip in FALLS:
         print("\t{ %d, %.1f, %d, %d }," % (line(np.array(float(foot))), min(depths(F, W, line, (foot + 3, (foot + lip) / 2))), foot, lip))
-    pale = np.array([.86, .92, .93])
+    pale = np.array([.92, .96, .97])
     color = pale + (FOAM - pale) * air[..., None]
-    color = color * (1 - .22 * g.smooth(-thread, -.1, .5))[..., None]
+    color = color * (1 - .16 * g.smooth(-thread, -.1, .5))[..., None]
     mid = 6132
     origin = land.point(float(mid), side * (land.half(float(mid)) + 110), 20)
     levels = []
     for (n, k, w), lying, how in zip(((5400, 500, 1500), (1600, 220, 560), (560, 100, 220)), F.laid(bare=bare, slope=2.8), rock.LEVELS):
         out = rock.level(F, lying, None, 6040, 6222, n, k, origin, "Snow", how)
-        out.append(sheet_of(F, W, on, color, 6090, 6170, w, origin, alpha=.12))
+        out.append(sheet_of(F, W, on, color, 6090, 6170, w, origin, alpha=.06))
         if w > 300:
             out.append(threads(F, W, line, wide, FALLS, 90 if k > 300 else 40, 98, origin, 4.5 if k > 300 else 8.0))
         levels.append(out)
