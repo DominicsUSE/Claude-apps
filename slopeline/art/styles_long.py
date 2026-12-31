@@ -62,6 +62,14 @@ class Fine(Style):
     """A style that spends its triangles where locks end: a wisp against skin shows every corner, the crown does not."""
 
     def mesh(self, near, far, under=None, soften=2):
+        if self.volume is not None:
+            return self._cut(under, soften, (near, .03), (far, .01))
+        # From afar a length is one body: slits would leave folds once it has so few triangles
+        plain = copy(self)
+        plain.size, plain.fill = self.size * 1.6, self.fill * 2
+        return self._cut(under, soften, (near, .03)) + plain._cut(under, 6, (far, .003))
+
+    def _cut(self, under, soften, *levels):
         v, f = self._solid(under)
         m = trimesh.Trimesh(v, f, process=False)
         trimesh.smoothing.filter_taubin(m, iterations=soften * 2)
@@ -86,8 +94,10 @@ class Fine(Style):
         care = np.exp(-(cKDTree(tips).query(v)[0] / .05) ** 2)
         # Ends that lie in the hair need no more than the rest of it: only those by the skin, or clear of the head
         care *= np.clip(1.6 - np.abs(g[ids] - .02) / .03, 0, 1) if self.volume is not None else 1
+        if self.cut is not None:  # a fine line needs small triangles all along it
+            care = np.maximum(care, np.exp(-(self.cut.off(v) / .035) ** 2))
         out = []
-        for many, k in ((near, .03), (far, .01)) if self.volume is not None else ((near, .03), (far, .003)):
+        for many, k in levels:
             a, b = thinned(v, f, many, care, k)
             nn, = mk.onto(v, f, a, n)
             nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9)

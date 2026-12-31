@@ -12,6 +12,7 @@ from hair import CORE, LINE, guide, hairline, polar, scalp, spline
 from heads import step
 from tress import DEEP, Fit, Style, Volume, combed, lock
 from styles import FITS, ring
+from styles_long import Fine, clumps, sheet
 from mathutils import Vector
 
 # ------------------------------------------------------------------ clipped hair
@@ -148,7 +149,7 @@ def seen(under, swollen=True, brow=False):
     return Fit(under.rim, more, under.spring, under.wall, under.keep, look)
 
 
-class Pressed(Style):
+class Pressed(Fine):
     """A style that lies well under a hat. brow: it may be seen through the opening of a backwards cap."""
     brow = False
 
@@ -307,7 +308,7 @@ class Nap:
 
 def buzz():
     """Clipped close all over, a little longer on top: velvet, with a sharp line at the brow."""
-    line = np.array([(0, 28), (12, 28.6), (22, 31), (31, 35), (38, 35.5), (45, 27), (53, 12), (59, -1), (64, -12), (68, -18), (73, -16), (78, -2), (86, 2), (98, 1), (105, -7), (111, -24), (125, -34), (150, -42), (180, -44)], float)
+    line = np.array([(0, 28), (12, 28.6), (22, 30), (30, 32), (37, 31.5), (44, 26), (52, 13), (59, -1), (64, -12), (68, -18), (73, -16), (78, -2), (86, 2), (98, 1), (105, -7), (111, -24), (125, -34), (150, -42), (180, -44)], float)
 
     def height(phi, el):
         side = np.interp(np.abs(phi), [0, 40, 75, 130, 180], [0, .25, 1, .9, .75])
@@ -419,12 +420,25 @@ def undercut():
                   ((30, 50, .10), (58, 42, .12), (74, 25, .08), (80, 8, .05), (82, -2, .038)))
     fat = dict(taper=(.45, .85, 1.05, 1.05, 1, .78, .28), bed=.34, m=9, rib=.16)
     ends = np.array([1, 1, 1, 1, .95, .8, .55])  # a lock thins out before it stops, or it looks sawn off
-    p = combed(fan, 15, .185, .076 * ends, 42, jitter=.016, length=(.80, 1.06), roll=16, vary=.24, ends=(.0, 1), **fat)
-    p += combed(behind[:3], 9, .17, .056 * ends, 45, jitter=.011, length=(.90, 1.08), roll=8, vary=.18, **fat)
-    p += combed(behind[2:], 5, .14, .030 * ends, 47, jitter=.009, length=(.84, 1.04), roll=5, vary=.18, **dict(fat, bed=.5))
+    p = combed(fan, 15, .185, .072, 42, jitter=.014, length=(.62, .72), roll=14, vary=.2, **dict(fat, taper=(.45, .85, 1.05, 1.05, 1, .9, .7)))
     p += combed(front, 8, .18, .070 * ends, 43, jitter=.014, length=(.80, 1.05), roll=14, tone=1.02, vary=.22, **fat)
     proud = [g + np.outer(np.array([0, .5, 1, 1, 1, .8]) * .024, [0, 0, 0, 1]) for g in fan[:4]]
-    p += combed(proud, 5, .10, .040 * ends, 44, jitter=.014, length=(.84, 1.02), roll=10, tone=1.06, vary=.08, **dict(fat, bed=.3))
+    p += combed(proud, 5, .10, .040 * ends, 44, jitter=.014, length=(.62, .80), roll=10, tone=1.06, vary=.08, **dict(fat, bed=.3))
+    # The long side: five heavy locks across the shaved side, the longest by the temple. Each sweeps back at
+    # its end, so that it lies on the next and the edge is one falling line
+    side = [([(-44, 32, .02), (-10, 50, .17), (30, 53, .19), (56, 37, .155), (69, 13, .078), (78, -10, .034)], .27, .0, 4),
+            ([(-50, 42, .02), (-14, 62, .165), (42, 61, .185), (68, 43, .15), (80, 23, .080), (92, 8, .040)], .24, .0, 4),
+            ([(-60, 50, .02), (-26, 74, .155), (62, 67, .17), (81, 47, .14), (92, 25, .074), (106, 7, .034)], .30, .0, 4),
+            ([(-72, 55, .02), (-66, 80, .135), (92, 71, .15), (99, 52, .125), (109, 34, .066), (122, 20, .034)], .25, .0, 4),
+            ([(-86, 58, .02), (-114, 78, .108), (130, 71, .12), (119, 54, .11), (124, 36, .058), (137, 21, .030)], .28, .0, 4)]
+    # Behind it thins out into the short hair, so that the back has no edge
+    away = [([(-96, 58, .018), (-132, 73, .080), (168, 67, .088), (143, 54, .076), (141, 40, .046), (152, 28, .024)], .27, .0),
+            ([(-104, 57, .018), (-140, 67, .058), (-176, 61, .066), (170, 49, .052), (168, 37, .030), (174, 28, .019)], .24, .0),
+            ([(-111, 56, .018), (-139, 61, .042), (-162, 56, .046), (-174, 46, .035), (-178, 36, .023), (-174, 28, .016)], .22, .0),
+            ([(-116, 53, .018), (-136, 56, .032), (-150, 51, .032), (-158, 43, .025), (-162, 36, .017)], .19, .0)]
+    heavy = (.6, .88, 1, 1.05, 1.05, 1.04, 1.02, .98, .92, .84, .74, .62, .49, .37, .26, .14)
+    p += sheet(side + away[:1], 22, .18, .045, 45, .93) + sheet(away, 10, .17, .026, 46, .90)
+    p += clumps(away, .030, 47, bed=.55) + clumps(side, .056, 48, tone=1.02, tight=.40, taper=heavy)
     flat = [l for l in combed(fan, 14, .185, .06, 42, length=(.5, .6), **fat) + combed(behind, 10, .17, .05, 45, length=(.9, 1), **fat)]
     out = combed(fringe, 8, .115, .038, 46, jitter=.010, length=(.84, 1.06), roll=8, vary=.2, tone=1.03, **dict(fat, taper=(.6, .9, 1.05, 1.05, 1, .8, .34)))
     make = lambda locks: Shorn(reaching(top(), locks), locks, size=SIZE, fill=.02, knit=.010)
@@ -437,14 +451,21 @@ class Parting:
     """A line where hair falls to either side, down to the skin. line: (phi, el) from the brow back; wide: half its
     width at the skin along it."""
 
-    def __init__(self, line, wide=(.015, .016, .0155, .005, -.012, -.02), slope=.42):
+    def __init__(self, line, wide=(.009, .009, .009, .009, .008, .003, -.012, -.03), slope=.14):
         d = spline(dirs(*np.array(line, float).T), 160)
         self.wide, self.slope, self.tree = np.interp(np.linspace(0, 1, 160), np.linspace(0, 1, len(wide)), wide), slope, cKDTree(d / np.linalg.norm(d, axis=1, keepdims=True))
 
-    def __call__(self, q):
+    def _near(self, q):
         d = q - CORE
-        r = np.maximum(np.linalg.norm(d, axis=1), 1e-6)
-        a, j = self.tree.query(d / r[:, None])
+        return self.tree.query(d / np.maximum(np.linalg.norm(d, axis=1), 1e-6)[:, None])
+
+    def off(self, q):
+        """How far q lies beside the line, in studs. Where the hair has closed over it, that is far."""
+        a, j = self._near(q)
+        return a * .47 + (self.wide[j] < .002)
+
+    def __call__(self, q):
+        a, j = self._near(q)
         high = scalp().near_gap(q)[0]
         return np.minimum(self.wide[j] + self.slope * np.maximum(high, 0) - a * .47, high + .03)
 
@@ -454,31 +475,33 @@ def sidepart():
     vol = Volume([(0, 90, .10), (-26, 32, .03), (-33, 55, .05), (-50, 70, .06), (0, 38, .085), (12, 50, .115), (30, 62, .115), (60, 60, .105), (60, 38, .075), (90, 45, .09), (90, 24, .045), (110, 30, .062), (72, 30, .065),
                   (180, 74, .105), (118, 76, .125), (126, 62, .112), (142, 60, .10), (-145, 62, .098), (-148, 40, .088), (180, 48, .085), (180, 20, .05), (180, -8, .026), (180, -35, .014), (140, 40, .082), (-140, 42, .078), (135, 8, .035), (-135, 8, .035), (120, -15, .018), (-120, -15, .018),
                   (-50, 40, .045), (-75, 38, .05), (-90, 58, .06), (-90, 18, .042), (-106, 22, .05), (62, 5, .018), (-62, 5, .018), (90, 7, .020), (-90, 7, .022), (-80, 15, .036), (-101, 13, .038), (100, 13, .034)], soft=.055, seed=7)
-    over = rows(((-24, 31, .012), (-10, 38, .09), (15, 43, .135), (45, 36, .10), (70, 17, .035)),
+    over = rows(((-25.5, 31, .014), (-12, 38, .09), (15, 43, .135), (45, 36, .10), (70, 17, .035)),
                 ((-26, 36, .014), (-7, 48, .13), (25, 51, .155), (59, 41, .105), (84, 19, .028)),
                 ((-29, 46, .014), (1, 60, .145), (43, 58, .145), (77, 41, .095), (99, 16, .028)),
                 ((-34, 58, .016), (16, 74, .135), (76, 64, .13), (101, 42, .088), (116, 12, .030)),
-                ((-50, 70, .018), (100, 84, .12), (121, 66, .115), (129, 40, .08), (135, 6, .032)))
-    brow = rows(((-21, 29.5, .008), (-8, 36, .085), (16, 41, .13), (45, 34, .095), (68, 16, .035)),
+                ((-50, 70, .018), (100, 84, .12), (121, 66, .115), (129, 40, .08), (135, 8, .036), (139, -18, .014)))
+    brow = rows(((-25, 29.2, .012), (-10, 36, .085), (16, 41, .13), (45, 34, .095), (68, 16, .035)),
                 ((-6, 29.5, .008), (5, 36, .095), (25, 40, .12), (49, 31, .08), (66, 14, .03)),
                 ((12, 29.3, .008), (21, 35, .075), (36, 36, .09), (53, 25, .055), (64, 8, .022)),
                 ((28, 28.5, .006), (36, 32, .05), (46, 27, .05), (56, 14, .032), (62, 0, .014)))
-    under = rows(((-30, 31, .010), (-40, 30, .040), (-50, 21, .045), (-58, 8, .030), (-64, -6, .012)),
-                 ((-34, 43, .012), (-51, 42, .055), (-69, 32, .058), (-81, 18, .038), (-89, 5, .014)),
+    under = rows(((-28, 30, .012), (-39, 31, .036), (-50, 21, .030), (-58, 8, .021), (-65, -8, .010)),
+                 ((-31, 43, .012), (-51, 42, .055), (-69, 32, .058), (-81, 18, .038), (-89, 5, .014)),
                  ((-42, 57, .012), (-71, 56, .065), (-93, 43, .065), (-105, 24, .045), (-111, 3, .02)),
-                 ((-62, 69, .014), (-105, 68, .072), (-122, 52, .07), (-129, 28, .05), (-133, 1, .022)),
-                 ((-95, 79, .018), (-140, 72, .09), (-147, 52, .082), (-150, 26, .058), (-152, -5, .026)))
-    back = rows(((126, 74, .05), (138, 59, .10), (142, 40, .085), (145, 18, .055), (148, -7, .025)),
-                ((168, 76, .05), (170, 60, .095), (171, 42, .082), (171, 18, .055), (171, -10, .027)),
-                ((-130, 79, .04), (-151, 64, .095), (-155, 43, .084), (-158, 18, .057), (-160, -8, .026)))
+                 ((-62, 69, .014), (-105, 68, .072), (-122, 52, .07), (-129, 28, .05), (-133, 3, .026), (-136, -22, .012)),
+                 ((-95, 79, .018), (-140, 72, .09), (-147, 52, .082), (-150, 26, .058), (-152, -2, .030), (-154, -31, .012)))
+    back = rows(((126, 74, .05), (138, 59, .10), (142, 40, .085), (145, 18, .055), (148, -5, .030), (150, -32, .012)),
+                ((168, 76, .05), (170, 60, .095), (171, 42, .082), (171, 18, .055), (171, -7, .032), (171, -38, .012)),
+                ((-130, 79, .04), (-151, 64, .095), (-155, 43, .084), (-158, 18, .057), (-160, -5, .031), (-162, -35, .012)))
     neat = dict(taper=(.6, .95, 1, 1, .92, .68, .12), bed=.5, vary=.16, m=8, rib=.18, roll=5)
-    p = ring(lambda q: hairline(q) + np.interp(abs(q), [40, 60, 110, 180], [12, 24, 30, 44]), lambda q: np.interp(abs(q), [92, 100, 112, 122], [1, 5, 5, 1]), lambda q: np.interp(abs(q), [40, 60, 110, 180], [.02, .02, .022, .03]), 34, .09, .018, 71, turn=10, length=(.86, 1.02), end=.006, taper=(.7, 1, 1.05, .95, .5), tone=.94, phis=np.arange(46, 315, 18), jitter=.010, m=6, bed=.55)
-    p += combed(back, 13, .125, .034, 72, jitter=.011, length=(.8, 1.05), **neat)
-    p += combed(under, 16, .115, .032, 73, jitter=.009, length=(.86, 1.05), **neat)
+    soft = dict(neat, taper=(.6, .95, 1, 1, .95, .8, .55, .3, .12), m=11)  # ends that thin out on the way, some sooner than others
+    # What lies under them is closed and ends in one clean line, as a barber leaves it
+    p = ring(lambda q: hairline(q) + np.interp(abs(q), [40, 60, 110, 180], [12, 24, 30, 44]), lambda q: np.interp(abs(q), [92, 100, 112, 122], [1, 5, 5, 1]), lambda q: np.interp(abs(q), [40, 60, 110, 180], [.02, .02, .022, .03]), 50, .11, .020, 71, turn=10, length=(.97, 1.01), end=.008, taper=(.7, 1, 1.05, 1.0, .75), vary=.08, tone=.97, phis=np.linspace(60, 286, 15), jitter=.010, m=6, bed=.55)
+    p += combed(back, 13, .125, .034, 72, jitter=.011, length=(.70, 1.02), **soft)
+    p += combed(under, 16, .115, .032, 73, jitter=.009, length=(.78, 1.03), **soft)
     p += combed(over, 21, .135, .040, 74, jitter=.010, length=(.92, 1.06), **neat)
     p += combed(brow, 9, .120, .038, 75, jitter=.010, length=(.84, 1.05), tone=1.02, **neat)
     p += combed(over, 7, .045, .022, 76, jitter=.012, length=(.7, 1.0), tone=1.1, **dict(neat, roll=16, bed=.1))
     # Out of place: one lock that fell on the brow with a thin one beside it, and one that will not lie down at the crown
     for path, wide in [(((-6, 38, .105), (3, 37, .125), (9, 31, .095), (13, 24, .040), (15, 18, .016)), .05), (((5, 40, .125), (13, 37, .135), (17, 30, .085), (19, 25, .035)), .035), (((-140, 80, .085), (-170, 73, .100), (178, 64, .104), (172, 55, .100)), .045)]:
         p.append(lock(spline(guide(*path)[:, :3], 9), wide, .026, taper=(.4, .9, 1, .9, .7, .32), bed=.2, rib=.1, tone=1.05))
-    return fits(Pressed(reaching(vol, p), p, size=SIZE, fill=.014, cut=Parting([(-26, 25), (-27, 33), (-30, 46), (-38, 60), (-58, 72), (-100, 79)])))
+    return fits(Pressed(reaching(vol, p), p, size=SIZE, fill=0, cut=Parting([(-26, 25), (-27, 33), (-30, 46), (-38, 60), (-58, 72), (-100, 79)])))
