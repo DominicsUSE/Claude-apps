@@ -446,17 +446,17 @@ return function(blocks: any, RECIPES: any)
 		local function reach(u: number): number
 			return min(u ^ 0.7 * 1.08, 0.7 + (1 - u) * 1.7)
 		end
-		local thin = if bare then 0.3 else 0.75
+		local thin, miss = if bare then 0.22 else 0.75, if bare then 0.2 else 0
 		crown(a, 0, rng, pause, { reach = function(u)
 			return reach(u) * (0.86 + 0.14 * sin(u * 17))
-		end, storey = 0.07, each = 6, gaps = 0.24, hang = 0.34, droop = 0.35, lift = 0.5, thin = thin })
+		end, storey = 0.07, each = 6, gaps = 0.24 + miss, hang = 0.34, droop = 0.35, lift = 0.5, thin = thin })
 		crown(a, 1, rng, pause, { reach = function(u)
 			return reach(u) * (0.8 + 0.2 * sin(u * 24 + 2))
-		end, storey = 0.078, each = 6, gaps = 0.28, hang = 0.36, droop = 0.4, lift = 0.5, thin = thin })
+		end, storey = 0.078, each = 6, gaps = 0.28 + miss, hang = 0.36, droop = 0.4, lift = 0.5, thin = thin })
 		crown(a, 2, rng, pause, { reach = function(u)
 			return min(0.42 + u * 0.8, 0.7 + (1 - u) * 1.7) * (0.76 + 0.24 * sin(u * 19 + 4))
-		end, storey = 0.095, each = 5, gaps = 0.34, hang = 0.32, droop = 0.3, lift = 0.55, thin = thin, from = 0.03, stem = 1.8 })
-		crown(a, 3, rng, pause, { reach = reach, storey = 0.088, each = 6, gaps = 0.2, hang = 0.4, droop = 0.35, lift = 0.5, thin = thin * 1.2 })
+		end, storey = 0.095, each = 5, gaps = 0.34 + miss, hang = 0.32, droop = 0.3, lift = 0.55, thin = thin, from = 0.03, stem = 1.8 })
+		crown(a, 3, rng, pause, { reach = reach, storey = 0.088, each = 6, gaps = 0.2 + miss, hang = 0.4, droop = 0.35, lift = 0.5, thin = thin * 1.2 })
 		return a
 	end
 
