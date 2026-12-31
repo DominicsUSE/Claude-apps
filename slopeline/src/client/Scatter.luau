@@ -235,6 +235,9 @@ local function chooseWild(material: Enum.Material, s: number, out: number, x: nu
 			-- Where the wind or the sun has thinned the snow, the ground shows through in clumps.
 			return if r < 0.2 then "straw" elseif r < 0.3 then "tussock" elseif r < 0.38 then "alpenrose" elseif r < 0.46 then "blueberry" elseif r < 0.54 then "stone2" else "moss"
 		elseif wooded then
+			if out > 6 and r < 0.4 and Noise.fbm(x / 19, z / 19, 44.6, 1) > 0.22 then
+				return "snowling" -- young spruce come up in troops, where one old tree fell
+			end
 			return if r < 0.07 then "drift" elseif r < 0.15 then "stone1" elseif r < 0.2 then "snowling" elseif r < 0.27 then "branch" elseif r < 0.32 then "bough" elseif r < 0.38 then "stalks" else nil
 		end
 		return if r < 0.13 then "drift" elseif r < 0.21 then "stone1" elseif r < 0.3 then "stone2" elseif r < 0.44 then "stalks" elseif r < 0.48 and s < 3000 then "snowling" else nil
@@ -317,7 +320,8 @@ local function plant(n: number, parts: { BasePart }, places: { CFrame })
 			local x, z = at.X + math.cos(a) * far, at.Z + math.sin(a) * far
 			local y, edge = ground(x, z)
 			local snowy = paint(x, y, z, 0, edge) == M.Snow
-			local kind = if snowy then (if r < 0.2 then "cones" elseif r < 0.32 then "bough" elseif r < 0.42 then "branch" else nil)
+			-- Where the snow melted back from the trunk, the first green shows; higher up only what fell on it.
+			local kind = if snowy then (if r < 0.2 then "cones" elseif r < 0.32 then "bough" elseif r < 0.42 then "branch" elseif r < 0.62 and n * STRETCH > 2230 then "blueberry" else nil)
 				elseif r < 0.26 then "cones" elseif r < 0.48 then "fern" elseif r < 0.66 then "moss" elseif r < 0.8 then "blueberry" elseif r < 0.88 then "branch" else nil
 			if kind and edge > 7 and math.abs(y - h) < 3 then
 				lay(kind, x, y, z, a * 5, up)

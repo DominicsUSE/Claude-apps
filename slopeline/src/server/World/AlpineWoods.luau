@@ -18,13 +18,13 @@ local part = Kit.part
 local TREES: { [string]: any } = {
 	Spruce = { look = "tiers", color = rgb(58, 80, 60), { 72, 27, 9, 1.15 }, { 62, 7, 10, 1.2 }, { 55, 4, 6.5, 0.95 }, { 27, 1.5, 6, 0.5 }, { 69, 21, 11, 1.75 } },
 	Fir = { look = "tiers", color = rgb(52, 74, 60), { 68, 22, 10, 1.35 }, { 56, 8, 10, 1.2 }, { 34, 2, 8, 0.7 } },
-	Larch = { look = "tiers", color = rgb(122, 138, 84), { 64, 20, 10, 1.25 }, { 52, 8, 10, 1.1 }, { 28, 3, 6.5, 0.5 }, { 50, 14, 12, 1.9 } },
-	StonePine = { look = "balls", color = rgb(56, 78, 62), { 40, 6, 9, 1.3 }, { 33, 4, 8, 1.1 }, { 48, 23, 9.5, 1 }, { 36, 13, 9.5, 1 } },
+	Larch = { look = "tiers", color = rgb(116, 133, 80), bare = rgb(112, 98, 84), { 64, 20, 10, 1.25 }, { 52, 8, 10, 1.1 }, { 28, 3, 6.5, 0.5 }, { 50, 14, 12, 1.9 } },
+	StonePine = { look = "balls", color = rgb(56, 78, 62), { 41, 5, 9, 1.35 }, { 31, 1.5, 7, 0.95 }, { 48, 23, 9.5, 1 }, { 36, 13, 9.5, 1 } },
 	MountainPine = { look = "bush", color = rgb(60, 84, 60), { 5, 0, 7, 0 }, { 6, 0, 9, 0 }, { 4, 0, 5, 0 } },
-	Maple = { look = "balls", color = rgb(112, 130, 76), { 50, 11, 20, 2.3 }, { 38, 9, 13, 1.3 } },
-	Beech = { look = "balls", color = rgb(122, 142, 80), { 60, 19, 13.5, 1.6 }, { 50, 8, 12, 1.3 }, { 27, 4, 7, 0.55 } },
-	Birch = { look = "balls", color = rgb(136, 152, 90), { 44, 13, 7.5, 0.7 }, { 34, 8, 6.5, 0.6 } },
-	Rowan = { look = "balls", color = rgb(104, 124, 72), { 23, 6, 6.5, 0.5 }, { 14, 1.5, 6, 0.4 } },
+	Maple = { look = "balls", color = rgb(98, 118, 68), { 50, 11, 20, 2.3 }, { 38, 9, 13, 1.3 } },
+	Beech = { look = "balls", color = rgb(104, 128, 70), { 60, 19, 13.5, 1.6 }, { 50, 8, 12, 1.3 }, { 27, 4, 7, 0.55 } },
+	Birch = { look = "balls", color = rgb(116, 136, 78), { 44, 13, 7.5, 0.7 }, { 34, 8, 6.5, 0.6 } },
+	Rowan = { look = "balls", color = rgb(90, 112, 66), { 23, 6, 6.5, 0.5 }, { 14, 1.5, 6, 0.4 } },
 }
 TREES.SpruceLoaded, TREES.LarchDusted, TREES.StonePineLoaded, TREES.MountainPineLoaded = TREES.Spruce, TREES.Larch, TREES.StonePine, TREES.MountainPine
 
@@ -39,23 +39,32 @@ local LAYOUTS = {
 local SLOPES = { 0, 0.35, 0.7, 1.05, 1.4 }
 
 -- The woods down the road: from, to, how full close to the road and further off, the species
--- close by with their shares, and the kind of stand behind them.
+-- close by with their shares, and the kinds of stand behind them. Broadleaf begins at the alm.
 local WOODS = {
-	{ 0, 400, 0.05, 0.6, { Larch = 2, StonePine = 3, Spruce = 2 }, "SpruceStand" },
-	{ 400, 520, 0.55, 0.95, { Spruce = 8, StonePine = 1, Larch = 1 }, "SpruceStand" },
-	{ 520, 1500, 1, 1, { Spruce = 18, StonePine = 1, Larch = 1 }, "SpruceStand" },
-	{ 1500, 1690, 0.4, 0.8, { Spruce = 6, Larch = 2, StonePine = 1 }, "SpruceStand" },
-	{ 1690, 2230, 0.25, 0.6, { Spruce = 5, StonePine = 2 }, "SpruceStand" },
-	{ 2230, 3180, 0.6, 0.9, { Larch = 11, Spruce = 6, StonePine = 1 }, "LarchStand" },
-	{ 3180, 4180, 0.12, 0.3, { Larch = 2, StonePine = 5, Spruce = 1 }, "LarchStand" },
-	{ 4180, 5200, 0.11, 0.3, { Larch = 4, StonePine = 5 }, "LarchStand" },
-	{ 5200, 5500, 0.08, 0.25, { StonePine = 3, Larch = 1 }, "SpruceStand" },
-	{ 5500, 6500, 0.32, 0.7, { Spruce = 3, Fir = 3, StonePine = 2, Birch = 1 }, "MixedStand" },
-	{ 6500, 7540, 0.022, 0.45, { Maple = 4, Larch = 2, Birch = 1 }, "MixedStand" },
-	{ 7540, 8420, 0.7, 1, { Beech = 6, Spruce = 4, Fir = 4, Maple = 1, Birch = 1, Rowan = 1 }, "MixedStand" },
-	{ 8420, 9200, 0.07, 0.8, { Maple = 3, Beech = 2, Birch = 2, Rowan = 2 }, "MixedStand" },
-	{ 9200, 9720, 0.05, 0.8, { Maple = 2, Birch = 1, Rowan = 1 }, "MixedStand" },
+	{ 0, 400, 0.05, 0.6, { Larch = 2, StonePine = 3, Spruce = 2 }, { "SpruceStand" } },
+	{ 400, 520, 0.55, 0.95, { Spruce = 8, StonePine = 1, Larch = 1 }, { "SpruceStand" } },
+	{ 520, 1500, 1, 1, { Spruce = 18, StonePine = 1, Larch = 1 }, { "SpruceStand" } },
+	{ 1500, 1690, 0.4, 0.8, { Spruce = 6, Larch = 2, StonePine = 1 }, { "SpruceStand" } },
+	{ 1690, 2230, 0.25, 0.6, { Spruce = 5, StonePine = 2 }, { "SpruceStand" } },
+	{ 2230, 3180, 0.6, 0.9, { Larch = 16, Spruce = 5, StonePine = 1 }, { "LarchStand" } },
+	{ 3180, 4180, 0.12, 0.3, { Larch = 2, StonePine = 5, Spruce = 1 }, { "LarchStand" } },
+	{ 4180, 5200, 0.11, 0.3, { Larch = 4, StonePine = 5 }, { "LarchStand" } },
+	{ 5200, 5500, 0.08, 0.25, { StonePine = 3, Larch = 1 }, { "SpruceStand" } },
+	{ 5500, 6500, 0.32, 0.7, { Spruce = 4, Fir = 3, StonePine = 2, Larch = 1 }, { "SpruceStand" } },
+	{ 6500, 7540, 0.024, 0.5, { Larch = 5, Maple = 2, Birch = 1 }, { "SpruceStand", "LarchStand" } },
+	{ 7540, 8420, 0.7, 1, { Beech = 6, Spruce = 4, Fir = 4, Maple = 1, Birch = 1, Rowan = 1 }, { "MixedStand" } },
+	{ 8420, 9200, 0.07, 0.8, { Maple = 3, Beech = 2, Birch = 2, Rowan = 2 }, { "MixedStand" } },
+	{ 9200, 9720, 0.05, 0.8, { Maple = 2, Birch = 1, Rowan = 1 }, { "MixedStand" } },
 }
+
+-- The tree a farm keeps by its house: place on the course, side, studs from the road, kind.
+local HOMES = {
+	{ 6996, 1, 60, "Maple", 1 }, { 6938, 1, 40, "Rowan", 1 }, { 7300, -1, 62, "Maple", 2 }, { 7446, 1, 62, "Maple", 1 }, { 7398, 1, 26, "Birch", 2 },
+	{ 7106, -1, 56, "Birch", 1 }, { 7960, -1, 34, "Rowan", 1 }, { 8606, -1, 44, "Maple", 2 }, { 8548, -1, 46, "Rowan", 1 },
+}
+
+-- Which of a species is the young one
+local YOUNG = { Spruce = 4, Fir = 3, Larch = 3, StonePine = 2, Maple = 2, Beech = 3, Birch = 2, Rowan = 2 }
 
 -- Land kept open: from, to, side, how far out it begins and ends. Avalanches run down the first
 -- and the fourth; the others are glades, and the landing where the timber is stacked.
@@ -121,58 +130,80 @@ return function(ctx: any)
 		return 10 + math.max(bend, 0) * 4600
 	end
 
-	local function snowed(kind: string, s: number, y: number): (string, number)
-		local cover = ctx.snowAt(y)
+	-- Larches come into leaf from the valley up: none under the pass, all of them past the larch wood.
+	local function green(at: Vector3, s: number): boolean
+		return s > 2560 + Noise.fbm(at.X / 70, at.Z / 70, 91.3, 2) * 900
+	end
+
+	-- The model a tree wears at a place, and the snow on it. Above 0.35 it shows its winter dress.
+	local function snowed(kind: string, s: number, at: Vector3): (string, number)
+		local cover = ctx.snowAt(at.Y)
+		if kind == "Larch" then
+			if green(at, s) then
+				return kind, math.min(cover, 0.3)
+			end
+			return "LarchDusted", cover
+		end
 		-- The larch wood stands in the sun: its snow has slid off or is about to.
 		local load = if s < 1900 then 0.86 elseif s < 3200 then 0.38 - (s - 2230) / 3200 else 0.12
-		if cover > 0.6 and rng:NextNumber() < load then
-			if kind == "Spruce" or kind == "StonePine" or kind == "MountainPine" then
-				return kind .. "Loaded", cover
-			elseif kind == "Larch" then
-				return "LarchDusted", cover
-			end
+		if cover > 0.6 and rng:NextNumber() < load and TREES[kind .. "Loaded"] then
+			return kind .. "Loaded", cover
 		end
 		return kind, if s > 2230 and rng:NextNumber() < (s - 2230) / 2600 then math.min(cover, 0.3) else cover
 	end
 
-	-- A simple version of a tree from a few parts, never a single point: storeys that turn, or clouds.
+	-- A simple version of a tree from a few parts: a spire, or clouds of leaves on a trunk.
 	local function standIn(m: Model, cf: CFrame, kind: string, variant: number, scale: number, snow: number, far: boolean?)
 		local tree = TREES[kind]
 		local tall, crown, wide, girth = tree[variant][1] * scale, tree[variant][2] * scale, tree[variant][3] * scale, tree[variant][4] * scale
-		local green = tree.color
-		local white = green:Lerp(SNOW, math.clamp(snow - 0.2, 0, 0.8))
+		local leaf = if tree.bare and snow > 0.35 then tree.bare else tree.color
+		local white = leaf:Lerp(SNOW, math.clamp(snow - 0.2, 0, 0.8))
 		if tree.look == "bush" then
 			part(m, V(wide * 1.4, tall * 0.7, wide * 1.1), cf * CFrame.Angles(0.1, 0, 0.12) * CFrame.new(0, tall * 0.2, 0), white, M.LeafyGrass)
 			return
 		end
+		if tree.look == "tiers" and far then
+			crown = -1 -- one that others hide is drawn green to the ground and needs no trunk
+		else
+			part(m, V(girth * 1.7, tall * 0.86 + 5, girth * 1.7), cf * CFrame.new(0, tall * 0.43 - 2.5, 0), if kind == "Birch" then PALE else BARK, M.Wood)
+		end
 		local high = tall - crown
-		part(m, V(girth * 1.7, tall * 0.86 + 5, girth * 1.7), cf * CFrame.new(0, tall * 0.43 - 2.5, 0), if kind == "Birch" then PALE else BARK, M.Wood)
 		if tree.look == "tiers" then
-			local n = if far or tree[variant][1] < 30 then 1 else 2
-			for k = 1, n do
-				local u = (k - 0.5) / n
-				local w = wide * 1.75 * (1.06 - u * 0.86)
-				part(m, V(high / n * 0.74, w, w), cf * CFrame.new(wide * 0.06 * (k % 2), crown + high * (u - 0.06), 0) * CFrame.Angles(0.08, k * 0.95, math.pi / 2 - 0.09), if k == 2 then white else green:Lerp(white, 0.35), M.LeafyGrass, { shape = "Cylinder" })
+			-- Quarters of a pyramid with their points at the trunk. Two that face apart make a ragged
+			-- spire from every side.
+			for k = 0, 1 do
+				local w, h = wide * (1.2 - 0.25 * k), high * (0.9 - 0.06 * k)
+				part(m, V(w, h, w), cf * CFrame.Angles(0, k * 2.9, 0) * CFrame.new(-w / 2, crown + h / 2 + high * 0.16 * k, w / 2), if k == 1 then white else leaf:Lerp(white, 0.35), M.LeafyGrass, { shape = "Corner" })
 			end
 		else
 			local r = math.min(wide * 1.45, high * 0.8)
-			part(m, V(r, r, r), cf * CFrame.new(wide * 0.3, crown + high * 0.42, 0), green, M.LeafyGrass, { shape = "Ball" })
+			part(m, V(r, r, r), cf * CFrame.new(wide * 0.3, crown + high * 0.42, 0), leaf, M.LeafyGrass, { shape = "Ball" })
 			if far then
 				return
 			end
-			part(m, V(r, r, r) * 0.8, cf * CFrame.new(-wide * 0.4, crown + high * 0.68, wide * 0.2), green:Lerp(white, 0.5), M.LeafyGrass, { shape = "Ball" })
+			part(m, V(r, r, r) * 0.8, cf * CFrame.new(-wide * 0.4, crown + high * 0.68, wide * 0.2), leaf:Lerp(white, 0.5), M.LeafyGrass, { shape = "Ball" })
 		end
 	end
 
 	local function plant(s: number, kind: string, variant: number, at: Vector3, scale: number, yaw: number, far: boolean?)
-		local model, snow = snowed(kind, s, at.Y)
-		local cf = CFrame.new(at) * CFrame.Angles(0, yaw, 0)
+		local model, snow = snowed(kind, s, at)
+		local cf
 		if kind == "MountainPine" then -- lies on the slope as it grew
 			local up = (ctx.normal(at) + V(0, 0.5, 0)).Unit
 			local right = up:Cross(Vector3.zAxis).Unit
-			cf = CFrame.fromMatrix(at, right, up) * CFrame.Angles(0, yaw, 0)
+			cf = CFrame.fromMatrix(at, right, up)
+		else -- a few degrees off upright, most often away from the slope
+			local n = ctx.normal(at)
+			local up = V(n.X * 0.05 + rng:NextNumber(-0.035, 0.035), 1, n.Z * 0.05 + rng:NextNumber(-0.035, 0.035)).Unit
+			cf = CFrame.fromMatrix(at, up:Cross(Vector3.zAxis).Unit, up)
 		end
+		cf *= CFrame.Angles(0, yaw, 0)
 		standIn(Kit.model_of(ctx.bucket("Woods", s), model, cf, scale, snow, variant), cf, kind, variant, scale, snow, far)
+	end
+
+	-- How well trees do at a place: tall on deep soil, stunted where it is thin.
+	local function vigour(at: Vector3): number
+		return math.clamp((1 + Noise.fbm(at.X / 95, at.Z / 95, 27.9, 2) * 0.55) * rng:NextNumber(0.74, 1.16), 0.6, 1.25)
 	end
 
 	-- Which of a species: old and tall inside, full to the ground at the edge, young where it is closing up.
@@ -363,7 +394,42 @@ return function(ctx: any)
 		end
 	end
 
+	---------------------------------------------------------------- the trees the farms keep
+	for _, h in HOMES do
+		local kind, variant = h[4], h[5]
+		for _ = 1, 12 do
+			local at, edge = ctx.beside(h[1] + rng:NextNumber(-16, 16), h[2], h[3] + rng:NextNumber(-10, 10))
+			local scale = rng:NextNumber(0.85, 1.1)
+			local reach = TREES[kind][variant][3] * scale
+			if edge > reach + 4 and ctx.free(at, reach * 0.55) and lane(at) > reach + 6 then
+				ctx.claim(at, reach * 0.55)
+				plant(h[1], kind, variant, at - V(0, 0.3, 0), scale, rng:NextNumber(0, 6.28))
+				break
+			end
+		end
+	end
+
 	---------------------------------------------------------------- trees by the road
+	-- Tries to set one tree at a place; `full` is how full the wood is there.
+	local function tree(s: number, kind: string, variant: number, at: Vector3, edge: number, scale: number, full: number): boolean
+		local size = TREES[kind][variant]
+		local reach = size[3] * scale
+		local road = Track.point(main, s, 0, 0).Position
+		if edge < reach + 2 and at.Y + size[2] * scale - road.Y < 25 then
+			return false -- its boughs would hang into the road
+		end
+		-- In a stand they grow up close together and lose what is in the shade; some stand in twos, some with room.
+		local need = if full < 0.3 then reach * 1.1 elseif size[2] > 18 then 4.6 * scale * rng:NextNumber(0.6, 1.5) else reach * rng:NextNumber(0.38, 0.72)
+		if ctx.normal(at).Y < 0.6 or not ctx.free(at, need) or (size[1] * scale > 34 and lane(at) < 13 + reach * 0.5) then
+			return false
+		end
+		ctx.claim(at, need)
+		-- The full side of a tree at the edge faces the light over the road.
+		local yaw = math.atan2(-(road.X - at.X), -(road.Z - at.Z)) + rng:NextNumber(-0.5, 0.5)
+		plant(s, kind, variant, at - V(0, 0.3, 0), scale, if variant == 2 and edge < 30 then yaw else rng:NextNumber(0, 6.28), edge > 45)
+		return true
+	end
+
 	for s0 = 20, course.length - 20, 12 do
 		for _, side in { -1, 1 } do
 			for try = 1, if side == -1 then 18 else 14 do
@@ -373,36 +439,42 @@ return function(ctx: any)
 				-- The last tries go to the wood on both sides of the cable car, too narrow for whole stands.
 				local out = if try > 14 then rng:NextNumber(72, 128) else first + rng:NextNumber() ^ 1.25 * 66
 				local at, edge = ctx.beside(s, side, out)
-				local patch = Noise.fbm(at.X / 85, at.Z / 85, 12.3, 2)
-				if edge < first or rng:NextNumber() > w[3] * math.clamp(1 + patch * 1.5, 0.12, 1.2) or open(s, side, out) then
+				-- Thickets and clearings: large ones, and in them the gaps where a few trees fell.
+				local patch = Noise.fbm(at.X / 105, at.Z / 105, 12.3, 2) * 1.9 + Noise.fbm(at.X / 32, at.Z / 32, 64.1, 1) * 0.9
+				if edge < first or rng:NextNumber() > w[3] * math.clamp(1.05 + patch, 0.06, 1.25) or open(s, side, out) then
 					continue
 				end
 				if side == 1 and out < 19 and s > 440 and s < 6500 then -- the wires run here
 					continue
 				end
-				local up = ctx.normal(at).Y
-				if up < 0.6 then
-					continue
-				end
 				local kind = species(w[5], at)
 				local age = Noise.fbm(at.X / 62, at.Z / 62, 5.5, 2) + (if edge < 24 then 0.05 else 0)
-				local variant = pick(kind, edge < 26, age, s)
-				local size = TREES[kind][variant]
-				local scale = rng:NextNumber(0.78, 1.1)
-				local reach = size[3] * scale
-				local road = Track.point(main, s, 0, 0).Position
-				if edge < reach + 2 and at.Y + size[2] * scale - road.Y < 25 then
-					continue -- its boughs would hang into the road
+				local variant, scale = pick(kind, edge < 26, age, s), vigour(at)
+				if tree(s, kind, variant, at, edge, scale, w[3]) and w[3] > 0.1 and rng:NextNumber() < 0.2 then
+					-- Another from the same seed bed, close by and overtopped.
+					local a, d = rng:NextNumber(0, 6.28), rng:NextNumber(3.2, 5.5)
+					local h, e = ground(at.X + math.cos(a) * d, at.Z + math.sin(a) * d)
+					if e > first then
+						plant(s, kind, if variant == 2 then 1 else variant, V(at.X + math.cos(a) * d, h - 0.3, at.Z + math.sin(a) * d), math.max(scale * rng:NextNumber(0.62, 0.88), 0.6), rng:NextNumber(0, 6.28), e > 45)
+					end
 				end
-				-- In a stand they grow up close together and lose what is in the shade.
-				local need = if w[3] < 0.3 then reach * 1.1 elseif size[2] > 18 then 4.6 * scale else reach * 0.52
-				if not ctx.free(at, need) or (size[1] * scale > 34 and lane(at) < 13 + reach * 0.5) then
-					continue
+			end
+			-- Young ones along the edge of the wood, where there is light, and in its clearings
+			for _ = 1, 2 do
+				local s = math.clamp(s0 + rng:NextNumber(-7, 7), 5, course.length - 5)
+				local w = wood(s)
+				local out = near(s, side) + rng:NextNumber(-1, 26)
+				local at, edge = ctx.beside(s, side, out)
+				if w[3] >= 0.3 and edge > 8 and rng:NextNumber() < w[3] * 0.75 and Noise.fbm(at.X / 24, at.Z / 24, 38.6, 1) > -0.1 and not (side == 1 and out < 16) and not (open(s, side, out) and s < 3200) then
+					local kind = species(w[5], at)
+					local variant = YOUNG[kind]
+					local scale = rng:NextNumber(0.28, 0.62) * 27 / TREES[kind][variant][1]
+					local reach = TREES[kind][variant][3] * scale
+					if edge > reach + 5 and ctx.free(at, reach * 0.6) then
+						ctx.claim(at, reach * 0.6)
+						plant(s, kind, variant, at - V(0, 0.2, 0), scale, rng:NextNumber(0, 6.28))
+					end
 				end
-				ctx.claim(at, need)
-				-- The full side of a tree at the edge faces the light over the road.
-				local yaw = math.atan2(-(road.X - at.X), -(road.Z - at.Z)) + rng:NextNumber(-0.5, 0.5)
-				plant(s, kind, variant, at - V(0, 0.3, 0), scale, if variant == 2 and edge < 30 then yaw else rng:NextNumber(0, 6.28), edge > 45)
 			end
 		end
 		if s0 % 480 < 12 then
@@ -435,7 +507,7 @@ return function(ctx: any)
 				local w = wood(s)
 				local out = rng:NextNumber(74, 212)
 				local at, edge = ctx.beside(s, side, out)
-				local patch = Noise.fbm(at.X / 120, at.Z / 120, 44.4, 2)
+				local patch = Noise.fbm(at.X / 120, at.Z / 120, 44.4, 2) * 1.5
 				if edge < 70 or edge > 214 or rng:NextNumber() > w[4] * math.clamp(1 + patch * 1.4, 0.1, 1.2) or open(s, side, out) or not ctx.free(at, 19) or lane(at) < 38 then
 					continue
 				end
@@ -470,13 +542,15 @@ return function(ctx: any)
 				ctx.claim(at, 19)
 				cf += V(0, low * 0.7 + high * 0.3, 0)
 				local snow = ctx.snowAt(at.Y)
-				if s > 2230 and rng:NextNumber() < (s - 2230) / 2600 then
+				local stand = w[6][if #w[6] > 1 and Noise.fbm(at.X / 90, at.Z / 90, 70.7, 2) > 0 then 2 else 1]
+				local late = if stand == "LarchStand" then green(at, s) else s > 2230 and rng:NextNumber() < (s - 2230) / 2600
+				if late then
 					snow = math.min(snow, 0.3)
 				end
-				local m = Kit.model_of(ctx.bucket("Stands", s), w[6], cf, 1, snow, (band - 1) * 2 + way)
+				local m = Kit.model_of(ctx.bucket("Stands", s), stand, cf, 1, snow, (band - 1) * 2 + way)
 				for k, spot in LAYOUTS[way] do
-					if k == 1 or k == 4 then
-						standIn(m, cf * CFrame.new(spot[1], SLOPES[band] * spot[2], spot[2]) * CFrame.Angles(0, k, 0), if w[6] == "LarchStand" then "Larch" elseif w[6] == "MixedStand" and k == 4 then "Beech" else "Spruce", 1, spot[3], snow)
+					if k == 1 or k == 4 or k == 6 then
+						standIn(m, cf * CFrame.new(spot[1], SLOPES[band] * spot[2], spot[2]) * CFrame.Angles(0, k, 0), if stand == "LarchStand" then "Larch" elseif stand == "MixedStand" and k == 4 then "Beech" else "Spruce", 1, spot[3], snow, true)
 					end
 				end
 			end
