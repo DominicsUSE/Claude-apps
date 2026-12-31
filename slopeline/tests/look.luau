@@ -140,6 +140,7 @@ local function dump(name)
 	for _, e in W:GetDescendants() do
 		if e:IsA("ParticleEmitter") and e.Enabled and e.Rate > 0 then
 			local p, none = e.Parent, { X = 0, Y = 0, Z = 0 }
+			if p:IsA("Attachment") then p = { Name = p.Name, CFrame = p.Parent.CFrame * p.CFrame, Size = none } end
 			local spread, acc = e.SpreadAngle or none, e.Acceleration or none
 			table.insert(fx, { name = p.Name, c = { p.CFrame:GetComponents() }, s = { p.Size.X, p.Size.Y, p.Size.Z }, face = if e.EmissionDirection then e.EmissionDirection.Name else 'Top', volume = true, follows = true, rate = e.Rate, life = { e.Lifetime.Min, e.Lifetime.Max }, speed = { e.Speed.Min, e.Speed.Max }, spread = { spread.X, spread.Y }, acc = { acc.X, acc.Y, acc.Z }, drag = e.Drag or 0, wind = if e.WindAffectsDrag then { W.GlobalWind.X, W.GlobalWind.Y, W.GlobalWind.Z } else nil, size = keys(e.Size), alpha = keys(e.Transparency), squash = keys(e.Squash), along = e.Orientation ~= nil and e.Orientation.Name == "VelocityParallel", color = e.Color.Keypoints[1].Value:ToHex(), emit = e.LightEmission or 0 })
 		end
