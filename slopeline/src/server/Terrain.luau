@@ -38,29 +38,42 @@ function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, pai
 	local terrain = workspace.Terrain
 	local started = os.clock()
 	local count = 0
+	-- The cliffs of the coast are hundreds of studs high, and in narrow boxes there is less air to fill.
+	local wide = if sea then 4 else 16
 	for _, chunk in chunks do
 		local ox, oz = chunk[1] * 64, chunk[2] * 64
+		if sea and select(2, ground(ox + 32, oz + 32)) > limit + 80 then
+			continue -- all of it out at sea
+		end
 		-- Two columns more on every side, to tell how the land lies.
 		local heights, edges, roads, rubble = table.create(400), table.create(400), {}, {}
-		local low, high = math.huge, -math.huge
 		for a = -2, 17 do
 			for b = -2, 17 do
 				local h, e, under, loose = ground(ox + a * 4 + 2, oz + b * 4 + 2)
 				local k = a * 20 + b + 43
 				heights[k], edges[k], roads[k], rubble[k] = h, e, under, loose or 0
-				if e < limit and a >= -1 and a <= 16 and b >= -1 and b <= 16 then
-					low = math.min(low, h) -- the next chunk too: a cliff on the border goes down to it
-					if a >= 0 and a < 16 and b >= 0 and b < 16 then
-						high = math.max(high, h)
+			end
+		end
+		for first = 0, 15, wide do
+			local low, high = math.huge, -math.huge
+			for a = first - 1, first + wide do
+				for b = -1, 16 do
+					local k = a * 20 + b + 43
+					if edges[k] < limit then
+						low = math.min(low, heights[k]) -- the next box too: a cliff on the border goes down to it
+						if a >= first and a < first + wide and b >= 0 and b < 16 then
+							high = math.max(high, heights[k])
+						end
 					end
 				end
 			end
-		end
-		if low <= high then
+			if low > high then
+				continue
+			end
 			local y0 = math.floor((low - 14) / 4)
 			local ny = math.floor(high / 4) + 2 - y0
-			local mats, occs = table.create(16), table.create(16)
-			for a = 0, 15 do
+			local mats, occs = table.create(wide), table.create(wide)
+			for a = first, first + wide - 1 do
 				local mx, ox2 = table.create(ny), table.create(ny)
 				for y = 1, ny do
 					mx[y], ox2[y] = table.create(16, AIR), table.create(16, 0)
@@ -93,10 +106,10 @@ function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, pai
 						end
 					end
 				end
-				mats[a + 1], occs[a + 1] = mx, ox2
+				mats[a - first + 1], occs[a - first + 1] = mx, ox2
 			end
-			local from = Vector3.new(ox, y0 * 4, oz)
-			terrain:WriteVoxels(Region3.new(from, from + Vector3.new(64, ny * 4, 64)), 4, mats, occs)
+			local from = Vector3.new(ox + first * 4, y0 * 4, oz)
+			terrain:WriteVoxels(Region3.new(from, from + Vector3.new(wide * 4, ny * 4, 64)), 4, mats, occs)
 		end
 		count += 1
 		if os.clock() - started > 0.02 then

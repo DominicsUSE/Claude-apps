@@ -76,7 +76,18 @@ local function roadside(course: any, look: Look, bucket: Instance, ground: any, 
 				local big = rng:NextNumber(0.6, if cliff then 2.6 else 1.9)
 				Kit.rock(bucket, if steep then at - V(0, big * 2, 0) else at, big, rng, look.stone, look.stoneMaterial, 0)
 			else
-				Kit.palm(bucket, at, rng:NextNumber(0.7, 1.35), rng)
+				local scale = rng:NextNumber(0.7, 1.35)
+				-- Its crown is to hang neither into the road nor, on the right, into the power line.
+				local free = if side == 1 then 13 + 9 * scale else 14 * scale
+				if edge < free then
+					local out = (at - Track.point(course.main, s).Position) * V(1, 0, 1)
+					local to = at + out.Unit * (free - edge + (edge - 8) * 0.5)
+					local h, clear = ground(to.X, to.Z)
+					if clear > edge then -- not towards the shortcut
+						at = V(to.X, h, to.Z)
+					end
+				end
+				Kit.palm(bucket, at, scale, rng)
 			end
 		end
 	end

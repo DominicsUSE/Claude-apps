@@ -284,7 +284,13 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 			h, loose = slope(x, z, s + math.clamp(between, -2.5, 2.5), d, side, rise, road, i, across)
 		end
 		if strip > 0 then
-			local plain = rolling(x, z, d, style.base + style.lean * (lean + (force - lean) * hold) * side, road, i)
+			local tilt = style.lean * (lean + (force - lean) * hold) * side
+			local plain = rolling(x, z, d, style.base + tilt, road, i)
+			if style.sea and (i == 1 or i == course.n) and math.abs(on) > math.max(math.abs(lat), 6) then
+				-- Past either end of the road the high side and the low side run into each other.
+				local other = rolling(x, z, d, style.base - tilt, road, i)
+				plain += (other - plain) * 0.5 * (1 - Track.smooth(math.abs(lat / on)))
+			end
 			h = if strip == 1 then plain else h + (plain - h) * strip
 		end
 		local under: number? = nil
@@ -324,6 +330,15 @@ function Land.forCourse(course: any, style: any): (Ground, { [number]: { number 
 		if h < floor then
 			h = floor + (h - floor) * 0.12
 		end
+		if style.sea and edge > style.shore then
+			-- The coast runs out: over a crest and down a rock face to the sea bed. The lower the
+			-- road has come, the lower the face, until it is a slope with a beach at its foot. Buttresses
+			-- and gullies move it in and out.
+			local out = edge - style.shore
+			local foot = floor - 16
+			out += (Noise.ridge(x / 130, z / 130, 17.3, 3) - 0.35) * 44 * Track.smooth(out / 60)
+			h = foot + (h - foot) * (1 - Track.smooth(out / (reach - style.shore - 20)))
+		end
 		if style.open and best.path == course.main and i >= course.n - 1 then
 			-- The Alpine road ends on a balcony: past it the land drops to the great lake.
 			local p, t = course.main.P[course.n], course.main.T[course.n]
@@ -355,7 +370,8 @@ Land.Styles = {
 		stone = { { 0, 0.4 }, { 700, 0.35 }, { 1700, 0.6 }, { 2300, 0.35 }, { 3000, 0.45 }, { 3260, 1 }, { 6350, 0.9 }, { 6700, 0.15 }, { 7450, 0.2 }, { 7620, 0.7 }, { 8380, 0.5 }, { 9720, 0.25 } },
 		soft = { { 0, 1 }, { 6300, 1 }, { 6700, 0.7 }, { 7450, 0.7 }, { 7700, 1 }, { 9720, 1 } },
 	},
-	Coastal = { reach = 230, phase = 2.2, base = 0.02, lean = 0.7, drop = 60, hills = 30, ridges = 48, sea = true },
+	-- Past `shore` the land goes down to the sea; everything stands nearer to the road than that.
+	Coastal = { reach = 376, shore = 212, phase = 2.2, base = 0.02, lean = 0.7, drop = 60, hills = 30, ridges = 48, sea = true },
 } :: { [string]: any }
 
 -- Layers of rock laid down flat, then bent. Kept tens of studs thick: a cliff climbs

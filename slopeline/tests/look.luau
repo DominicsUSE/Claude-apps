@@ -8,6 +8,26 @@ local Mock = G.Mock
 local raw = Mock.raw
 Mock.meshApi = true
 local OUT, id, level, rain = process.args[1], process.args[2], tonumber(process.args[3]), tonumber(process.args[4])
+-- The coast is drawn as the server lays it, column by column: { top, what it is, how far down it goes }.
+-- Past its rim the height function goes on, but there is no land. (The mountain is laid in two goes
+-- and drawn from its height functions below.)
+local laid = {}
+if id == "Coastal" and not process.env.HUB then
+	Mock.onVoxels = function(region, mats, occs)
+		local o = region.CFrame.Position - region.Size / 2
+		for a = 1, #mats do for b = 1, 16 do
+			for y = #mats[a], 1, -1 do
+				local occ, what = occs[a][y][b], mats[a][y][b].Name
+				if occ > 0 and what ~= "Water" then
+					local low = y
+					while low > 1 and occs[a][low - 1][b] > 0 do low -= 1 end
+					laid[(o.X / 4 + a - 1) * 65536 + o.Z / 4 + b - 1] = { o.Y + (y - 1 + occ) * 4, what, o.Y + (low - 1) * 4 }
+					break
+				end
+			end
+		end end
+	end
+end
 local W, L = Mock.service("Workspace"), Mock.service("Lighting")
 local RS = Mock.service("ReplicatedStorage")
 G.waitFor("built", function() return RS:GetAttribute("Ready_" .. id) end, 200)
@@ -162,8 +182,63 @@ local function dump(name)
 			end
 			return { x = x0 - half * step, z = z0 - half * step, n = half * 2 + 1, step = step, d = d }
 		end
-		land = sheet(5, 110, 0)
-		if not hub then land.far = sheet(16, 95, 534) end
+		if next(laid) then
+			-- Hill over a tunnel: its roof ends at the mouth, which stays open.
+			local bored = {}
+			local function roof(key)
+				if bored[key] == nil then
+					local x, z = (key + 32768) // 65536, (key + 32768) % 65536 - 32768
+					bored[key] = select(3, ground(x * 4 + 2, z * 4 + 2)) ~= nil
+				end
+				return bored[key]
+			end
+			local function parted(key, own, other)
+				local beside = laid[other]
+				return not beside or math.abs(own[1] - beside[1]) > 20 and roof(key) ~= roof(other)
+			end
+			local function sheet(step, half, hole)
+				local x0, z0, n, d = (eye.X // step - half) * step, (eye.Z // step - half) * step, half * 2 + 1, {}
+				local k = step / 4
+				for a = 0, n - 1 do
+					for b = 0, n - 1 do
+						local key = (x0 / 4 + a * k) * 65536 + z0 / 4 + b * k
+						local own = laid[key]
+						local whole = own and not (parted(key, own, key + k * 65536) or parted(key, own, key + k) or parted(key, own, key + k * 65537))
+						local x, z = math.abs(x0 + a * step - eye.X), math.abs(z0 + b * step - eye.Z)
+						table.insert(d, if own then math.floor(own[1] * 10) / 10 else 0)
+						table.insert(d, if whole and math.max(x, z) >= hole then own[2] else "")
+					end
+				end
+				return { x = x0 + 2, z = z0 + 2, n = n, step = step, d = d }
+			end
+			land = sheet(4, 136, 0)
+			land.far = sheet(8, 190, 536)
+			-- The rim and the mouths of tunnels, as walls as deep as the land is there.
+			local walls = {}
+			for key, own in laid do
+				local x, z = (key + 32768) // 65536, (key + 32768) % 65536 - 32768
+				if math.max(math.abs(x * 4 - eye.X), math.abs(z * 4 - eye.Z)) > 1520 then continue end
+				for _, way in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+					local other = key + way[1] * 65536 + way[2]
+					if not parted(key, own, other) or laid[other] and not roof(key) then continue end
+					local m = walls[own[2]] or { v = {}, n = {}, t = {} }
+					walls[own[2]] = m
+					local cx, cz = x * 4 + 2 + way[1] * 2, z * 4 + 2 + way[2] * 2
+					for _, c in { { -2, 1 }, { -2, 3 }, { 2, 1 }, { 2, 1 }, { -2, 3 }, { 2, 3 } } do
+						table.insert(m.v, cx + way[2] * c[1]) table.insert(m.v, own[c[2]]) table.insert(m.v, cz - way[1] * c[1])
+						table.insert(m.n, way[1]) table.insert(m.n, 0) table.insert(m.n, way[2])
+						table.insert(m.t, c[1] / 4) table.insert(m.t, own[c[2]] / 4)
+					end
+				end
+			end
+			for what, m in walls do
+				table.insert(meshes, m)
+				table.insert(list, { c = { 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 }, s = { 1, 1, 1 }, g = { 1, 1, 1 }, mesh = #meshes, dark = true, h = ({ Sand = "cbb688", Sandstone = "b08a5a", Limestone = "c8b98e", Ground = "5c4c3b" })[what] or "77805a", m = "Rock", a = 0 })
+			end
+		else
+			land = sheet(5, 110, 0)
+			if not hub then land.far = sheet(16, 95, 534) end
+		end
 	end
 	-- Emitters as they run, so that what is in the air can be judged too.
 	local fx = {}

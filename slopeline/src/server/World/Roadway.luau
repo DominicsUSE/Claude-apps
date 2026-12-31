@@ -555,7 +555,7 @@ local function buildPaint(course: any, look: Look, parent: Instance)
 			for ahead = 0, 200, 20 do
 				tight = math.max(tight, math.abs(course.curvature[Track.split(main, math.min(s + ahead, course.length - 8))]))
 			end
-			if tight > 1 / 520 and paintable(course, s - 215, s - 185) then
+			if tight > 1 / 520 and s - 215 > course.startS + 36 and paintable(course, s - 215, s - 185) then -- clear of the word at the start
 				word("SLOW", s - 212, 0, 1.25, 4, white)
 			end
 		end
@@ -799,6 +799,13 @@ local function buildSigns(course: any, look: Look, parent: Instance)
 	end
 	local model: Model = nil :: any
 	local steel = rgb(120, 126, 134)
+	-- The city has no ground for a sign to stand on, so there a plate holds it to the edge of the deck.
+	-- It is long enough for the near leg of a wide sign, which is turned to the rider.
+	local function hold(s: number, side: number, out: number)
+		if course.def.theme == "Neon" then
+			part(model, V(out + 1.4, 0.5, 4), Track.point(course.main, s, side * (Track.halfAt(course.main, s) + out / 2 - 0.4), -1.2), steel, M.Metal, { shadow = false })
+		end
+	end
 	-- A place for a sign beside the road, looking back at whoever is coming. Nil if taken.
 	local function spot(s: number, side: number, out: number, up: number): CFrame?
 		if roofed(course, s, 20) or finishing(course, s) then
@@ -808,6 +815,7 @@ local function buildSigns(course: any, look: Look, parent: Instance)
 		if onOtherPath(course, course.main, (Track.split(course.main, s)), at - V(0, up, 0), 9) then
 			return nil
 		end
+		hold(s, side, out)
 		local back = Track.point(course.main, math.max(s - 50, 1)).Position
 		return CFrame.lookAt(at, V(back.X, at.Y, back.Z))
 	end
@@ -874,6 +882,7 @@ local function buildSigns(course: any, look: Look, parent: Instance)
 		local back = Track.point(course.main, bs - 200).Position
 		local cf = CFrame.lookAt(at.Position, V(back.X, at.Position.Y, back.Z))
 		sign(model, cf, 13, 5, branch.name, rgb(255, 107, 74), Kit.Ink, 14)
+		hold(bs - 40, side, 7)
 		for k = -1, 1 do -- chevrons under the name, pointing down the side road
 			for _, half in { -1, 1 } do
 				part(model, V(2, 0.6, 0.12), cf * CFrame.new(k * 2.4, -3.8 + half * 0.6, -0.1) * CFrame.Angles(0, 0, -side * half * math.rad(-42)), Kit.Hi, M.Neon, { shadow = false })
@@ -910,7 +919,7 @@ local function buildSigns(course: any, look: Look, parent: Instance)
 				sign(model, cf, 11, 4.6, `{if z.kind == "tunnel" then "Tunnel" else "Gallery"} {math.floor((z.s1 - z.s0) / 10) * 10} m`, rgb(34, 82, 148), Kit.Chalk, 12)
 			end
 		elseif z.kind == "vista" then
-			local cf = spot(z.s0 + 40, -1, 7, 6)
+			local cf = spot(z.s0 + 90, -1, 7, 6) -- some begin at a gate, which would hide it
 			if cf then
 				sign(model, cf, 9, 3.4, "Viewpoint", rgb(110, 74, 44), Kit.Chalk, 10)
 			end

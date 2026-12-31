@@ -229,11 +229,12 @@ local function tunnel(course: any, look: Look, parent: Instance, zone: any)
 			continue
 		end
 		local long = step + math.abs(course.curvature[i]) * step * half + 0.4
-		part(model, V(half * 2 + 6, 2.4, long), cf * CFrame.new(0, 27, 0), lining:Lerp(Kit.Ink, 0.25), M.Concrete, { query = true, tag = "Wall" })
+		part(model, V(half * 2 + 6, 2.4, long - 0.1), cf * CFrame.new(0, 27, 0), lining:Lerp(Kit.Ink, 0.25), M.Concrete, { query = true, tag = "Wall" })
 		for _, side in { -1, 1 } do
 			part(model, V(2.4, 32, long), cf * CFrame.new(side * (half + 1.4), 11, 0), lining, M.Concrete, { query = true, tag = "Wall" })
-			-- The corner between wall and roof is cut off, as bored tunnels have it.
-			part(model, V(1.2, 8.6, long), cf * CFrame.new(side * (half - 2.4), 23.2, 0) * CFrame.Angles(0, 0, side * math.rad(48)), lining:Lerp(Kit.Ink, 0.12), M.Concrete, { shadow = false })
+			-- The corner between wall and roof is cut off, as bored tunnels have it. Each of the three ends
+			-- a little before the last, so that no two faces lie in one plane at the mouth.
+			part(model, V(1.2, 8.6, long - 0.2), cf * CFrame.new(side * (half - 2.4), 23.2, 0) * CFrame.Angles(0, 0, side * math.rad(48)), lining:Lerp(Kit.Ink, 0.12), M.Concrete, { shadow = false })
 			-- Pale tiles to the height of a door, so the lights have something to shine on.
 			part(model, V(0.3, 7, long), cf * CFrame.new(side * (half + 0.1), 4.6, 0), if neon then rgb(60, 66, 92) else rgb(206, 204, 194), if neon then M.Metal else M.CeramicTiles, { shadow = false })
 			part(model, V(0.35, 0.7, long), cf * CFrame.new(side * (half + 0.05), 8.4, 0), if neon then (if side < 0 then look.line else look.accent) else rgb(214, 126, 40), if neon then M.Neon else M.SmoothPlastic, { shadow = false })
@@ -338,9 +339,10 @@ local function buildZones(course: any, look: Look, parent: Instance)
 					for _, side in { -1, 1 } do
 						part(model, V(0.7, 12, 0.7), Track.point(course.main, s, side * (half + 1.6), 12), rgb(140, 104, 72), M.Wood)
 					end
+					Kit.wire(model, a, b, 2.4, 6, 0.14, Kit.Ink)
 					for f = 1, 9 do
-						local p = a:Lerp(b, f / 10) - V(0, 2.4 * math.sin(math.pi * f / 10), 0)
-						part(model, V(2.4, 2.2, 0.1), between(p, p + (b - a), Vector3.yAxis) * CFrame.Angles(0, math.pi / 2, 0), ({ Kit.Hi, look.accent, Kit.Chalk })[f % 3 + 1], M.Fabric, { shadow = false })
+						local p = a:Lerp(b, f / 10) - V(0, 9.6 * f / 10 * (1 - f / 10) + 1.1, 0)
+						part(model, V(2.4, 2.2, 0.1), CFrame.lookAt(p, p + (b - a)) * CFrame.Angles(0, math.pi / 2, 0), ({ Kit.Hi, look.accent, Kit.Chalk })[f % 3 + 1], M.Fabric, { shadow = false })
 					end
 				end
 				s += 40
