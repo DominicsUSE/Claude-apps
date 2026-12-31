@@ -142,7 +142,7 @@ local function dump(name)
 		land = { x = x0 - 110 * STEP, z = z0 - 110 * STEP, n = 221, step = STEP, d = land }
 	end
 	-- Emitters as they run, so that what is in the air can be judged too.
-	local fx = {}
+	local fx = {} -- left out when empty, under a roof: it would be written as an object, not a list
 	local function keys(seq) if not seq then return { { 0, 0 }, { 1, 0 } } end local o = {} for _, k in seq.Keypoints do table.insert(o, { k.Time, k.Value }) end return o end
 	for _, e in W:GetDescendants() do
 		if e:IsA("ParticleEmitter") and e.Enabled and e.Rate > 0 then
@@ -162,7 +162,7 @@ local function dump(name)
 		sun = { sun.X, sun.Y, sun.Z }, bright = L.Brightness, shift = L.ColorShift_Top:ToHex(), ambient = L.Ambient:ToHex(), outdoor = L.OutdoorAmbient:ToHex(), exposure = L.ExposureCompensation, bloom = L.SlopelineBloom.Intensity,
 		air = { air.Density, air.Color:ToHex(), air.Decay:ToHex(), air.Haze }, shadows = L.GlobalShadows, cloud = Mood.sky.cloud,
 		offset = air.Offset, glare = air.Glare, contrast = grade.Contrast, saturation = grade.Saturation, soft = L.ShadowSoftness, ao = L.AmbientOcclusionIntensity, ed = L.EnvironmentDiffuseScale, es = L.EnvironmentSpecularScale,
-		clouds = sky.Enabled, cover = sky.Cover, thick = sky.Density, puff = sky.Color:ToHex(), fx = fx, vel = { v.X, v.Y, v.Z },
+		clouds = sky.Enabled, cover = sky.Cover, thick = sky.Density, puff = sky.Color:ToHex(), fx = if #fx > 0 then fx else nil, vel = { v.X, v.Y, v.Z },
 	}))
 	print("shot", name, #list .. " parts", #meshes .. " meshes", "s=" .. (if hub then 0 else math.floor(Ride.st.s)))
 end
