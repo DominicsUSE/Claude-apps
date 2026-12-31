@@ -360,7 +360,9 @@ local function plant(n: number, parts: { BasePart }, places: { CFrame })
 			local road = Track.point(main, s, side * (half + 4 + out ^ 1.7 * 75), 0).Position
 			local x, z = road.X, road.Z
 			local h, edge = ground(x, z)
-			if edge < 7 or h < road.Y - 30 or rng:NextNumber() > 0.7 + Noise.fbm(x / 38, z / 38, 52.3, 2) then
+			-- Along the villages of the mountain the first twelve studs are paved.
+			local bare = if alpine and (s < 420 or s > 8440) then 12.5 else 7
+			if edge < bare or h < road.Y - 30 or rng:NextNumber() > 0.7 + Noise.fbm(x / 38, z / 38, 52.3, 2) then
 				continue
 			end
 			local dx, dz = (ground(x + 2, z)) - h, (ground(x, z + 2)) - h
