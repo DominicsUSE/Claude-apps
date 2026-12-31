@@ -1,0 +1,412 @@
+"""Hair that coils: loose curls and the afro.
+
+A curl is a flat lock wound round a line that falls from the scalp. No two turns of it are alike:
+its width, its pitch and at times its hand wander on the way down, it lies flatter where it rests on
+the head, and it opens at the end. A dark cord runs inside, so between two turns one looks into
+shade and never through.
+"""
+import numpy as np
+from scipy.ndimage import map_coordinates
+from scipy.spatial import cKDTree
+from hair import CORE, LINE, hairline, polar, scalp, smooth, spline
+from heads import step
+from styles import FITS, links
+from tress import Fit, Style, Volume, lock
+
+
+def _edge(p):
+    """Behind, hats come a little lower than the line they share, most of all the bucket hat's brim."""
+    return FITS["hat"].rim(p) + .055 * step(np.abs(polar(p)[0]), 100, 130)
+
+
+# A cap worn backwards has its opening over the forehead: hair has to be seen in it
+_FRONT = lambda p: np.linalg.norm((p - [0, 5.97, -.6]) / [.27, .12, .2], axis=1)
+HAT = Fit(rim=_edge, room=lambda p: .02 + .03 * np.clip(2.2 - 2 * _FRONT(p), 0, 1), bare=lambda p: _FRONT(p) < 1, keep=.13)
+
+
+class Bulk(Volume):
+    """A Volume that says how high the curls on it reach, so that a hat presses all of them."""
+
+    def __init__(self, points, reach, **kw):
+        super().__init__(points, **kw)
+        self.high = Volume(reach, **kw).high
+
+
+class Curly(Style):
+    """A Style with many small locks close together: more of them are asked at every point, the
+    strands are finer, and what lies deep between the curls is darker."""
+
+    fine = (1.5, 1.0)
+    soft = 1
+    shade = ((0, .05, .11), (.46, .86, 1.18))  # tone by height above the hair underneath
+
+    def _locks(self, q, K=34):
+        return super()._locks(q, max(K, 34))
+
+    def mesh(self, near, far, under=None, soften=None):
+        under = HAT if under is FITS["hat"] else under
+        return super().mesh(near, far, under, self.soft if soften is None else soften)
+
+    def _dress(self, v, f, n, under):
+        v, f, n, tone, uv = super()._dress(v, f, n, under)
+        if uv is not None:
+            uv = uv * self.fine
+        if self.volume is not None:
+            at = v if under is None else under.open_up(self, v)[0]
+            phi, el, _ = polar(at)
+            rise = scalp().near_gap(at)[0] - np.maximum(self.volume(phi, el), 0)
+            tone = tone * np.interp(rise, *self.shade)
+        return v, f, n, tone, uv
+
+
+# ------------------------------------------------------------------ one curl
+
+def wander(rng, u, much, turns=1.6):
+    """Slow drift about 1 along a curl."""
+    a, b = rng.uniform(.6, 1.2, 2) * turns
+    p, q = rng.uniform(0, 6.28, 2)
+    return 1 + much * (.65 * np.sin(6.28 * a * u + p) + .35 * np.sin(6.28 * 2.3 * b * u + q))
+
+
+def coil(axis, r, pitch, wide, thick, rng, out=None, roof=None, flat=.72, hand=None, flip=.15, core=.62, tone=1.0, start=.25, open_=1.12, taper=(.5, .9, 1, 1, 1, 1, .95, .75, .22), rib=.2):
+    """One curl. axis: the line it winds round; r: how far; pitch: studs a turn; flat: how much less
+    it stands off the head than it spreads along it; flip: how likely it changes hand on the way;
+    out: which way is off the head; roof(p): how high it may be there, for hair that comes from
+    under a hat."""
+    n = 360
+    C = spline(axis, n)
+    u = np.linspace(0, 1, n)
+    long = np.linalg.norm(np.diff(C, axis=0), axis=1).sum()
+    t = np.gradient(C, axis=0)
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+    if out is None:
+        d, y = scalp().near_gap(C)
+        away = C * [1, 0, 1] + [0, 0, .12]
+        away /= np.maximum(np.linalg.norm(away, axis=1, keepdims=True), 1e-6)
+        k = step(np.maximum(d - .2, (5.35 - C[:, 1]) * .8), 0, .14)[:, None]
+        y = smooth(y * (1 - k) + away * k, 60)
+    else:
+        y = np.tile(np.asarray(out, float), (n, 1))
+    y -= (y * t).sum(1, keepdims=True) * t
+    y /= np.maximum(np.linalg.norm(y, axis=1, keepdims=True), 1e-9)
+    x = np.cross(t, y)
+    hand = hand or rng.choice([-1, 1])
+    turn = np.full(n, float(hand))
+    if rng.uniform() < flip:
+        turn *= np.tanh((rng.uniform(.35, .65) - u) * 14)
+    a = rng.uniform(0, 6.28) + np.cumsum(turn * 6.283 / (pitch * wander(rng, u, .28))) * long / n
+    R = r * wander(rng, u, .22) * np.interp(u, [0, .22, .8, 1], [start, 1, 1, open_])
+    if roof is not None:
+        R = np.minimum(R, roof(C) * .42)
+    off = x * np.cos(a)[:, None] + y * (np.sin(a) * flat)[:, None]
+    P = C + off * R[:, None]
+    back = x * (np.cos(a) * flat)[:, None] + y * np.sin(a)[:, None]
+    slim = .45 + .55 * np.clip(R / r, 0, 1) if roof is not None else np.ones(n)
+    run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    m = max(int(run[-1] / .03), 8)
+    even = lambda q: np.stack([np.interp(np.linspace(0, run[-1], m), run, q[:, i]) for i in range(3)], 1)
+    slim = even(slim[:, None] * [1, 1, 1])[:, 0]
+    L = lock(even(P), wide * rng.uniform(.88, 1.12) * slim, thick * rng.uniform(.9, 1.1) * slim, taper=taper, up=even(back), tone=tone * rng.uniform(.92, 1.08), bed=.5, rib=rib, root=.85, tip=1.08)
+    # Handed on in short lengths: two turns side by side are two locks to the strands on them
+    turns = max(abs(a[-1] - a[0]) / 6.283, .5)
+    cut = np.unique(np.linspace(0, len(L["p"]), max(int(turns * 2.2), 1) + 1).astype(int))
+    parts = [{q: L[q][i:j] for q in L} for i, j in zip(cut[:-1], cut[1:]) if j > i]
+    if core:
+        c = np.interp(np.linspace(0, 1, 12), u, R)
+        parts.append(lock(C[np.linspace(0, n - 1, 12).astype(int)], c * 2 * core, c * 2 * core * flat, taper=(.9, 1, 1, 1, .9, .55), up=y[np.linspace(0, n - 1, 12).astype(int)], tone=.62 * tone, rib=0, bed=.5, root=1, tip=1))
+    return parts
+
+
+# ------------------------------------------------------------------ how it falls
+
+def fall(roots, lean, length, high, rng, heavy=.2, grow=.2, stop=None, shy=True, sway=.3, roof=None, ds=.022):
+    """Lines that hair would hang along. roots: (phi, el) of each; lean: the way it sets off besides
+    straight out; length: studs; high: how far off the scalp it lies once it has risen, a row of
+    numbers for one that changes on the way; heavy: how
+    soon it bows to its weight; stop: the height in space at which each one ends; sway: how far it
+    strays from the straightest way."""
+    length, high = np.asarray(length, float), np.atleast_2d(np.asarray(high, float))
+    p = np.array([scalp().at(a, e, .004) for a, e in roots])
+    n = scalp().near_gap(p)[1]
+    d = n * (.55 - .3 * step(np.array([e for _, e in roots]), 50, 80))[:, None] + lean
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    rows = [p.copy()]
+    beat, ph = rng.uniform(9, 18, len(p)), rng.uniform(0, 6.28, len(p))
+    for k in range(int(length.max() / ds)):
+        g, n = scalp().near_gap(p)
+        tall = high[min(int(k * ds / length.max() * len(high)), len(high) - 1)]
+        want = tall * np.clip((k + 1) * ds / grow, .15, 1) ** .7
+        if roof is not None:
+            want = np.minimum(want, roof(p) * .52)
+        hold = np.interp(p[:, 1], [5.35, 5.5, 6.0, 6.2], [.06, .4, .6, .9])  # over the skull hair rests on hair, below it hangs free
+        d = d + np.array([0, -1, 0]) * heavy * np.clip(.35 + k * ds * 2, 0, 1) + n * np.clip((want - g) * 7, -hold, .9)[:, None]
+        side = np.cross(d, n)
+        d = d + side * (np.cos(beat * k * ds + ph) * sway * beat * ds)[:, None]
+        if shy:  # out of the face
+            phi, el, _ = polar(p)
+            d[:, 2] += .4 * step(56 - np.abs(phi), 0, 10) * step(26 - el, 0, 12)
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        p = p + d * ds
+        g, n = scalp().near_gap(p)
+        p -= n * (np.maximum(g - tall * 1.08, 0) * .5 * step(p[:, 1], 5.5, 5.75))[:, None]
+        rows.append(p.copy())
+    rows = np.array(rows)
+    out = []
+    for i in range(len(roots)):
+        end = max(int(length[i] / ds), 6)
+        if stop is not None:
+            low = np.flatnonzero(rows[:, i, 1] < stop[i])
+            end = min(end, max(low[0], 6)) if len(low) else end
+        out.append(rows[:end + 1, i])
+    return out
+
+
+def spread(count, rng, keep, near=.0):
+    """Places on the scalp about evenly far apart, as (phi, el), where keep(phi, el) says so."""
+    z = rng.uniform(np.sin(np.radians(-50)), 1, 6000)
+    phi, el = rng.uniform(-180, 180, 6000), np.degrees(np.arcsin(z))
+    ok = keep(phi, el)
+    phi, el = phi[ok], el[ok]
+    a, e = np.radians(phi), np.radians(el)
+    d = np.stack([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)], 1)
+    got, far = [0], np.linalg.norm(d - d[0], axis=1)
+    while len(got) < count:
+        far = np.minimum(far, np.linalg.norm(d - d[got[-1]], axis=1))
+        got.append(int((far * rng.uniform(.75, 1, len(far))).argmax()))
+    return np.c_[phi[got], el[got]]
+
+
+def cover(lines, wide, count, first=(), edge=((0, 45, 54, 64, 180), (26, 19, 2, -24, -40)), over=.45):
+    """Which of many possible curls to keep so that the head is covered evenly: each time the one
+    that covers most bare places and lies least on others. wide: how broad each one is, in studs;
+    edge: how far down there has to be hair."""
+    way = lambda p: (p - CORE) / np.linalg.norm(p - CORE, axis=1, keepdims=True)
+    k = np.arange(2600) + .5
+    y = 1 - 2 * k / len(k)
+    a = k * 2.39996
+    d = np.stack([np.sqrt(1 - y * y) * np.sin(a), y, np.sqrt(1 - y * y) * np.cos(a)], 1)
+    phi, el = np.degrees(np.arctan2(d[:, 0], -d[:, 2])), np.degrees(np.arcsin(d[:, 1]))
+    d = d[el > np.interp(np.abs(phi), *edge)]
+    under = np.array([(cKDTree(way(l[2:])).query(d)[0] < w / 2 / .62) for l, w in zip(lines, wide)], float)
+    times = np.zeros(len(d))
+    got = list(first)
+    for g in got:
+        times += under[g]
+    free = np.ones(len(lines), bool)
+    free[got] = False
+    while len(got) < count:
+        gain = under @ (times == 0) - over * (under @ (times > 0)) - .5 * (under @ (times > 1))
+        gain[~free] = -1e9
+        b = int(gain.argmax())
+        if gain[b] < 3:
+            break
+        got.append(b)
+        free[b] = False
+        times += under[b]
+    return got, float((times == 0).mean())
+
+
+# ------------------------------------------------------------------ Curls
+
+PART = .13  # the parting, a little to one side
+
+
+def flow(p, rng, stray=.25):
+    """Away from the parting in front, out from the crown behind."""
+    back = step(p[:, 2] + .2, 0, .25)[:, None]
+    side = np.where(p[:, 0] > PART, 1.0, -1.0)[:, None]
+    out = np.c_[p[:, 0] - .05, np.zeros(len(p)), p[:, 2] + .12]
+    out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), .05)
+    d = (side * [1, 0, -.28]) * (1 - back) + out * back
+    return d * .8 + rng.normal(size=(len(p), 3)) * [stray, 0, stray]
+
+
+def ringlets(at, ends, r, pitch, wide, rng, budget, name, links_=4, loose=.5):
+    """A few curls that hang from one place and swing together."""
+    at = np.array(at, float)
+    locks = []
+    for k, end in enumerate(ends):
+        end = np.array(end, float)
+        a = at + rng.normal(size=3) * [.02, .01, .02]
+        mid = (a + end) / 2 + (end - at) * [.35, 0, .35] + rng.normal(size=3) * [.012, 0, .012]
+        locks += coil([a, mid, end], r * rng.uniform(.85, 1.15), pitch * rng.uniform(.85, 1.25), wide, .036, rng, flat=.92, flip=0, start=.6, open_=.95, core=.7)
+    tip = np.mean(ends, 0)
+    path = [at, (at + tip) / 2 + (tip - at) * [.35, 0, .35], tip]
+    return dict(name=name, hair=Curly(None, locks, fill=.013, knit=.008), budget=budget, pivot=at, opts=dict(map="over_strands", chain=links(path, links_), loose=loose))
+
+
+def curls():
+    rng = np.random.default_rng(7)
+    sides = [(90, 50), (-90, 50)], [(90, 15), (-90, 15)], [(62, 0), (-62, 0)]
+    lie = lambda top, brow, back, low, nape, over, ear, temple: [(0, 90, top), (0, 60, top), (0, 38, brow), (180, 60, back), (180, 20, back), (180, -20, low), (180, -42, nape)] + [(*q, x) for g, x in zip(sides, (over, ear, temple)) for q in g]
+    vol = Bulk(lie(.075, .035, .08, .075, .06, .075, .065, .025), lie(.20, .14, .21, .20, .15, .21, .19, .13), soft=.09, wave=2.2, seed=3)
+    # Many places a curl could grow from; those that grow close together go the same way
+    front = lambda phi, el: (np.abs(phi) < 38) & (el < 56)
+    roots = spread(520, rng, lambda phi, el: (el > hairline(phi) + 4) & ~front(phi, el))
+    fringe = spread(70, rng, lambda phi, el: (el > 36) & front(phi, el))
+    P = np.array([scalp().at(a, e) for a, e in roots])
+    herd = cKDTree(P[:38]).query(P)[1]
+    lean = (flow(P[:38], rng, .32) - flow(P[:38], rng, 0))[herd] + flow(P, rng, .16)
+    phi, el = roots.T
+    high = np.interp(el, [-40, 0, 40, 70, 90], [.07, .10, .13, .12, .10]) * rng.uniform(.88, 1.15, 38)[herd] * rng.uniform(.8, 1.2, len(el))
+    length = np.interp(el, [-40, 0, 40, 90], [.28, .40, .46, .52]) * rng.uniform(.7, 1.25, len(el))
+    stop = np.interp(np.abs(phi), [0, 60, 100, 180], [5.40, 5.33, 5.24, 5.17]) + rng.uniform(-.05, .08, len(el))
+    lines = fall(roots, lean, length, high, rng, stop=stop)
+    # Over the forehead they lean forward, to both sides of the parting, and end above the brows
+    P = np.array([scalp().at(a, e) for a, e in fringe])
+    lean = np.c_[np.where(P[:, 0] > PART, .5, -.42), np.zeros(len(P)), np.full(len(P), -.8)] + rng.normal(size=P.shape) * [.18, 0, .1]
+    k = len(P)
+    high = np.interp(fringe[:, 1], [36, 56], [.07, .13]) * rng.uniform(.9, 1.15, k) * np.interp(np.linspace(0, 1, 9), [0, .55, 1], [1, 1, .5])[:, None]
+    lines = fall(fringe, lean, rng.uniform(.28, .48, k), high, rng, heavy=.24, stop=5.82 + rng.uniform(-.05, .1, k), shy=False) + lines
+    el = np.r_[fringe[:, 1] - 20, el]
+    t = np.clip((el + 10) / 80, 0, 1)  # looser on top, tighter at the sides
+    size = rng.choice([.72, .95, 1.3], len(t), p=[.3, .45, .25]) * rng.uniform(.9, 1.1, len(t))
+    size[:k] = np.minimum(size[:k], .95)
+    tight = rng.uniform(.85, 1.4, len(t))
+    r = (.044 + .016 * t) * size
+    r = np.where(el > 50, np.minimum(r, .062), r)
+    some, _ = cover(lines[:k], 2 * r[:k] - .02, 10, over=.1)
+    got, bare = cover(lines, 2 * r + .02, 80, some, over=.22)
+    more, bare = cover(lines, r + .02, len(got) + 9, got, over=.02)
+    locks = []
+    for j, i in enumerate(more):
+        k = 1 if j < len(got) else .66
+        locks += coil(lines[i], r[i] * k, (.130 + .05 * t[i]) * tight[i] * size[i] ** .7 * k ** .5, (.088 + .018 * t[i]) * size[i] ** .7 * k ** .7, .040 * k ** .5, rng, flat=.74 - .16 * t[i])
+    print("curls", len(got), len(more), "bare", round(bare, 3), "fringe", len(some))
+    hair = Curly(vol, locks, fill=.013, knit=.008)
+    # The longest ones, beside the cheeks and at the nape, hang free and bounce
+    free = []
+    for s in (-1, 1):
+        u = rng.uniform(-.03, .03, 6)
+        free.append(ringlets((s * .50, 5.50, -.27), [(s * .55, 5.19 + u[0], -.31), (s * .55, 5.25 + u[1], -.20)], .046, .13, .078, rng, (440, 110), "Tail" + "RL"[s > 0]))
+        free.append(ringlets((s * .36, 5.38, .22), [(s * .47, 5.13 + u[2], .16), (s * .38, 5.05 + u[3], .30)], .048, .135, .080, rng, (440, 110), "TailBack" + "RL"[s > 0]))
+    free.append(ringlets((.02, 5.34, .36), [(-.12, 5.08, .44), (.04, 5.02, .45), (.17, 5.10, .42)], .048, .135, .080, rng, (640, 150), "TailNape"))
+    out = {"open": dict(hair=hair, tails=free, budget=(6500, 1300))}
+    for fit in ("hat", "cap", "lid"):
+        out[fit] = dict(hair=beneath(fit, lie), tails=free if fit != "lid" else [], budget=(1900, 420))
+    return out
+
+
+def room(fit):
+    """How high hair may be under each kind of hat. The shell of a helmet comes down over the ears and
+    the nape, and is closest at the ears."""
+    limit = HAT.limit if fit == "hat" else FITS[fit].limit
+    if fit != "lid":
+        return limit
+    return lambda p: np.minimum(limit(p), np.interp(np.abs(polar(p)[0]), [40, 60, 80, 100, 114, 180], [.04, .042, .028, .030, .062, .068]))
+
+
+def beneath(fit, lie):
+    """What shows of the curls below the edge of a hat: they start flat under it and spring open."""
+    roof, edge, k = room(fit), FITS[fit].rim, .6 if fit == "lid" else 1
+    rng = np.random.default_rng(23)
+    vol = Bulk(lie(*np.array([.03, .02, .04, .045, .045, .04, .045, .02]) * k), lie(*[.03 * k] * 8), soft=.07, wave=2.2, seed=3)
+    phi = np.r_[np.linspace(52, 308, 23), np.linspace(60, 300, 14)] + rng.uniform(-4, 4, 37)
+    phi = (phi + 180) % 360 - 180
+    els = np.arange(-45, 60, 1.5)
+    root = [np.interp(.05, edge(np.array([scalp().at(a, e) for e in els])), els) for a in phi]
+    long = np.arange(37) < 23
+    lean = np.array([np.cross([0, 1, 0], scalp().at(a, e) - CORE) for a, e in zip(phi, root)]) * rng.uniform(-1.2, 1.2, 37)[:, None] + [0, -.8, 0]
+    stop = np.interp(np.abs(phi), [0, 60, 100, 180], [5.42, 5.35, 5.26, 5.18]) + rng.uniform(-.05, .07, 37) + .07 * ~long + (.08 if fit == "lid" else 0)
+    if fit == "lid":  # clear of the ears, which straps and pads need
+        stop = np.where((np.abs(phi) > 70) & (np.abs(phi) < 108), 5.71, np.maximum(stop, np.where(np.abs(phi) < 80, 5.52, 0)))
+    lines = fall(np.c_[phi, root], lean, np.where(long, .6, .42), np.where(long, .10, .15), rng, grow=.05, stop=stop, roof=roof)
+    # and what is seen in the opening of a cap, behind or in front
+    a = {"cap": [(150, 14), (163, 20), (176, 16), (-172, 21), (-160, 13), (-149, 17), (170, 10), (-178, 11)], "hat": [(-32, 40), (-22, 46), (-12, 41), (-2, 47), (7, 41), (16, 47), (26, 40), (34, 44)], "lid": []}[fit]
+    if a:
+        lines += fall(np.array(a, float), rng.normal(size=(8, 3)) * [1, .2, 0], rng.uniform(.2, .3, 8), rng.uniform(.045, .075, 8), rng, roof=roof, shy=False)
+    locks = []
+    for k, line in enumerate(lines):
+        size = rng.uniform(.8, 1.25)
+        locks += coil(line, .047 * size, .135 * size * rng.uniform(.9, 1.3), .088 * size, .038, rng, roof=roof, start=.8, flat=.8)
+    return Curly(vol, locks, fill=.013, knit=.008)
+
+
+# ------------------------------------------------------------------ Afro
+
+# Hair this full hides most of the sideburn: a short square one is left
+AFRO = LINE.copy()
+AFRO[(AFRO[:, 0] > 55) & (AFRO[:, 0] < 80), 1] = (3, -5, -9, -8, 0)
+PRESSED = AFRO.copy()  # and what a hat pushes down lies over the top of the ears
+PRESSED[(AFRO[:, 0] > 65) & (AFRO[:, 0] < 104), 1] = -5
+
+
+class Fleece(Curly):
+    """Coils too small to follow one by one: softer, with short crimped strands."""
+
+    fine = (2.6, 3.0)
+    shade = ((0, .035, .075), (.42, .8, 1.22))
+
+
+class Crowded(Volume):
+    """A volume kept low by what is worn over it. roof(p): how high hair may be."""
+
+    def __init__(self, points, roof, deep, most=9.0, **kw):
+        super().__init__(points, **kw)
+        phi, el = np.arange(-180, 181, 6), np.arange(-60, 91, 5)
+        q = np.array([scalp().at(a, e) for a in phi for e in el])
+        n = scalp().near_gap(q)[1]
+        h = self(np.repeat(phi, len(el)), np.tile(el, len(phi)))
+        for _ in range(3):  # the higher it stands the further it is from the edge
+            h = np.minimum(np.minimum(h, most), roof(q + n * np.maximum(h, 0)[:, None]) * .8)
+        a, e = np.meshgrid(np.arange(-180, 181), np.arange(-90, 91), indexing="ij")
+        cap = map_coordinates(h.reshape(len(phi), -1), [(a + 180) / 6, (e + 60) / 5], order=1, mode="nearest")
+        self.top = np.minimum(self.grid, np.maximum(cap, .004))
+        self.grid = np.where(self.top > .008, np.maximum(self.top - deep, .006), self.top)
+        self.high = self.high * 0 + .04  # by the edge there is little to press
+
+    def surface(self, phi, el):
+        return self._read(self.top, phi, el)
+
+
+def fleece(vol, count, rng, sizes=(.7, 1, 1.35), odds=(.36, .42, .22), rough=.017, least=.62, line=AFRO, shown=None):
+    """Coils that lie in the surface of a volume, ends sunk, so that only their rings show. shown(p):
+    leaves out those nobody sees."""
+    at = spread(count, rng, lambda phi, el: el > hairline(phi, line) + np.interp(np.abs(phi), [50, 62, 110, 150], [8, 3, 3, 5]))
+    q = np.array([scalp().at(a, e) for a, e in at])
+    if shown is not None:
+        at, q = at[shown(q)], q[shown(q)]
+        count = len(q)
+    n = scalp().near_gap(q)[1]
+    size = rng.choice(sizes, count, p=odds) * rng.uniform(.88, 1.12, count)
+    lump = rng.normal(size=(4, 3)) * 5
+    high = vol.surface(*at.T) + (rng.normal(size=count) * rough + .010 * np.sin(q @ lump.T).sum(1) / 2) * np.clip(vol.surface(*at.T) / .12, 0, 1)
+    size *= np.clip(high / .16, least, 1)
+    brow = step(62 - np.abs(at[:, 0]), 0, 10) * step(52 - at[:, 1], 0, 12)  # over the forehead they stay short
+    a = rng.normal(size=(count, 3))
+    a -= n * (a * n).sum(1, keepdims=True)
+    a /= np.linalg.norm(a, axis=1, keepdims=True)
+    b = np.cross(n, a)
+    r = .046 * size
+    long, bend = rng.uniform(.11, .22, count) * size * (1 - .5 * brow), rng.uniform(-.35, .35, count)
+    s = np.linspace(-1, 1, 7)[None, :, None]
+    p = q[:, None] + a[:, None] * s * (long / 2)[:, None, None] + b[:, None] * s ** 2 * (bend * long)[:, None, None]
+    g, m = scalp().near_gap(p.reshape(-1, 3))
+    lie = high[:, None] - r[:, None] * (.7 + 1.1 * s[..., 0] ** 4)
+    lie = np.maximum(lie.ravel(), .004)
+    phi, el, _ = polar(p.reshape(-1, 3))
+    lie -= (lie + .05) * step(hairline(phi, line) - el, -3, 2)  # past the hairline they go into the skin, not over it
+    p = (p.reshape(-1, 3) + m * (lie - g)[:, None]).reshape(p.shape)
+    locks = []
+    for k in range(count):
+        locks += coil(p[k], r[k], rng.uniform(.095, .13) * size[k], .072 * size[k], .038 * size[k] ** .5, rng, out=n[k], flat=1, start=1, open_=1, flip=0, core=.58, taper=(.9, 1, 1, 1, .9), tone=rng.uniform(.88, 1.06))
+    return locks
+
+
+def afro():
+    """Picked out to a soft round shape: the surface is a dense fleece of small rings of many sizes,
+    higher at the crown and close at the nape, and nowhere quite even."""
+    rng = np.random.default_rng(5)
+    shape = [(0, 90, .33), (0, 62, .31), (0, 46, .23), (0, 34, .13), (180, 55, .33), (180, 20, .29), (180, -12, .23), (180, -40, .13), (75, 50, .31), (-75, 50, .31), (95, 15, .26), (-95, 15, .26), (62, 12, .17), (-62, 12, .17), (125, -20, .20), (-125, -20, .20)]
+    kw = dict(line=AFRO, soft=.17, wave=1.6, seed=5)
+    free = Crowded(shape, lambda p: np.full(len(p), 9.0), .05, **kw)
+    out = {"open": dict(hair=Fleece(free, fleece(free, 390, rng), fill=.013, knit=.006), budget=(6500, 1300))}
+    shape[-6:] = [(95, 15, .28), (-95, 15, .28), (62, 12, .21), (-62, 12, .21), (125, -20, .22), (-125, -20, .22)]
+    for fit in ("hat", "cap", "lid"):
+        rim, line = FITS[fit].rim, AFRO if fit == "lid" else PRESSED
+        vol = Crowded(shape, room(fit), .05, most=.2, line=line, soft=.08, wave=1.6, seed=5)
+        seen = {"hat": lambda q: _FRONT(q) < 1.1, "cap": lambda q: (rim(q) < .3) & (q[:, 2] > .15), "lid": lambda q: False}[fit]
+        hair = Fleece(vol, fleece(vol, 210, np.random.default_rng(6), sizes=(.85, 1.1, 1.35), least=.66, line=line, shown=lambda q: (rim(q) < .07) | seen(q)), fill=.02, knit=.012)
+        hair.soft = 2
+        out[fit] = dict(hair=hair, budget=(1900, 420))
+    return out
