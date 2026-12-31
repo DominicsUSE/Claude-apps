@@ -6,6 +6,8 @@
 local AssetService = game:GetService("AssetService")
 local RunService = game:GetService("RunService")
 
+local State = require(script.Parent.State)
+
 local Shapes = {}
 
 local V, V2 = Vector3.new, Vector2.new
@@ -819,12 +821,14 @@ function Shapes.seam(s: Shape, cf: CFrame, x0: number, x1: number, u0: number, u
 end
 
 -- Lets the game draw a frame when making a mesh takes too long. However many are being made at
--- once, together they get one short slice of each frame, and `first`, the road, most of it.
--- Everything that calls this runs in a thread.
-local SLICE, REST = 0.005, 0.002
+-- once, together they get one short slice of each frame, longer while no run is on, and `first`,
+-- the road, most of it. Everything that calls this runs in a thread.
+local SLICE, IDLE, REST = 0.005, 0.01, 0.4
+local slice = IDLE
 local frame, opened, since, rushed = 0, -1, 0, -9
 RunService.Heartbeat:Connect(function()
 	frame += 1
+	slice = if State.racing() then SLICE else IDLE
 end)
 local function breathe(first: boolean?)
 	while true do
@@ -834,7 +838,7 @@ local function breathe(first: boolean?)
 		if first then
 			rushed = frame
 		end
-		if os.clock() - since < (if first or frame - rushed > 1 then SLICE else REST) then
+		if os.clock() - since < (if first or frame - rushed > 1 then slice else slice * REST) then
 			return
 		end
 		task.wait()

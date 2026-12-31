@@ -602,7 +602,7 @@ local function make(name: string, size: number, again: boolean): Set?
 	local began = os.clock()
 	local pixels = Paint.render(name, size, function()
 		-- Work harder behind menus, where a dropped frame costs nobody a race.
-		if os.clock() - began > (if State.scene == "ride" then 0.003 else 0.007) then
+		if os.clock() - began > (if State.racing() then 0.003 else 0.007) then
 			repeat
 				task.wait()
 			until not again or #first == 0

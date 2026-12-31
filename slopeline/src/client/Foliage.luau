@@ -116,7 +116,7 @@ end
 local function bake()
 	while #baking > 0 do
 		local started = os.clock()
-		while #baking > 0 and cooking < 6 and os.clock() - started < 0.004 do
+		while #baking > 0 and cooking < (if State.racing() then 6 else 12) and os.clock() - started < 0.004 do
 			local best = 1
 			for k, order in baking do
 				if order.d < baking[best].d then
@@ -209,6 +209,11 @@ local function boxes(tree: Tree, on: boolean)
 	end
 end
 
+-- The painted map a piece of a tree wears.
+local function coat(tree: Tree, piece: any): string?
+	return if tree.snow > 0.35 and piece.skin and piece.snowy then piece.snowy else piece.skin
+end
+
 -- Everything a tree needs at a level, or nil while some of it is still being made.
 local function pieces(tree: Tree, lod: number): { Standing }?
 	local def, list = KINDS[tree.kind], parts(tree, lod)
@@ -217,7 +222,7 @@ local function pieces(tree: Tree, lod: number): { Standing }?
 		if piece.only == "snow" and tree.snow <= 0 then
 			continue
 		end
-		local skin = if piece.skin then (if tree.snow > 0.35 and piece.snowy then piece.snowy else piece.skin) else nil
+		local skin = coat(tree, piece)
 		if not original(tree, k, lod) or (skin and not Paint.skin(skin)) then
 			ready = false
 		end
@@ -233,7 +238,7 @@ local function pieces(tree: Tree, lod: number): { Standing }?
 		end
 		local like = if piece.like or piece.role then tree.model:FindFirstChild(piece.like or piece.role) or first else first
 		local source = originals[`{tree.kind}{k}{lod}{tree.variant}`]
-		local skin = if piece.skin then (if tree.snow > 0.35 and piece.snowy then piece.snowy else piece.skin) else nil
+		local skin = coat(tree, piece)
 		local key = `{tree.kind}{k}{lod}{tree.variant}{skin}`
 		local part = free[key] and table.remove(free[key])
 		if not part then
@@ -359,8 +364,12 @@ local function prepare()
 		local tree = coming[best]
 		prepared[best], coming[best] = true, nil
 		for lod = 0, tree.last - 1 do
-			for k in parts(tree, lod) do
+			for k, piece in parts(tree, lod) do
 				original(tree, k, lod)
+				local skin = coat(tree, piece)
+				if skin then
+					Paint.skin(skin) -- asked for now, it is there when the tree is near
+				end
 			end
 		end
 	end
