@@ -436,7 +436,7 @@ return function(blocks: any, RECIPES: any)
 			return 0.31 + m * 0.1, 0.26 + m * 0.08, 0.21 + m * 0.07
 		end
 		local k = shade(v, m, 0.3)
-		return 0.3 + 0.24 * k, 0.365 + 0.245 * k, 0.205 + 0.16 * k
+		return 0.345 + 0.255 * k, 0.41 + 0.26 * k, 0.235 + 0.17 * k
 	end
 
 	local function larches(size: number, rng: Random, pause: () -> (), bare: boolean): Art

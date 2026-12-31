@@ -142,10 +142,11 @@ def snowcap(b, bough, steps, rng, wide, thick, start=.16):
     w = np.stack([np.interp(u, np.linspace(0, 1, 9), way[:, k]) for k in range(3)], 1)
     side = unit(np.cross(w, UP))
     over = np.cross(side, w)
-    lump = np.r_[.35, rng.uniform(.65, 1.3, steps - 1), .12]
-    half, tall = (wide * lump)[:, None], (thick * np.minimum(lump, 1))[:, None]
+    lump = np.r_[.35, rng.uniform(.55, 1.35, steps - 1), .12]
+    left, right = (wide * lump * rng.uniform(.65, 1.3, (2, steps + 1)))[:, :, None]
+    tall = (thick * np.minimum(lump, 1))[:, None]
     off = side * (rng.normal(0, .16, steps + 1) * wide)[:, None]
-    v = np.stack([at - side * half - over * half * .8, at + off + over * tall, at + side * half - over * half * .8], 1).reshape(-1, 3)
+    v = np.stack([at - side * left - over * left * .8, at + off + over * tall, at + side * right - over * right * .8], 1).reshape(-1, 3)
     n = np.stack([unit(-side + over * .35), unit(over + UP), unit(side + over * .35)], 1).reshape(-1, 3)
     tone = np.tile([.84, 1.0, .84], steps + 1)
     b.add(v, grid(steps + 1, 3), n, np.repeat(tone[:, None], 3, 1))
@@ -293,13 +294,13 @@ def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7, open=Fa
             if hang[0] < 0 and near:  # brushes that stand up need a second, flatter pair to fill the bough
                 fringe(b, Bough(q.root, q.azimuth, q.long * .96, q.low, q.high, q.wide * 1.1, q.light * .86, q.bend), max(k - 1, 1), rng, hang=(-.15, -.35))
             if load and rng.random() < .94 and (near or q.long > t["reach"] * .45):
-                snowcap(w, q, min(k, 2) if near else 1, rng, q.wide * (.3 if near else .27) * load, (.3 + .07 * q.long) * load)
+                snowcap(w, q, k if near else 1, rng, q.wide * (.21 if near else .25) * load, (.3 + .07 * q.long) * load)
         if near:
             levels.append([trunk(t, 9, 8, load > 0, **sway), b.done(**leaf, **sway)] + ([w.done(color="EEF2F6", mat="Snow", **sway)] if load else []))
             continue
         if not open:
             cards(b, t, put, tone=core, shrink=.68)
-        stick(b, t, 5, 3, 1.05, put, upto)
+        stick(b, t, 5, 3, 1.05, put, .97 if open else upto)
         b.join(w, SNOW_UV)
         levels.append([b.done(**leaf, **sway)])
     b = Build()
