@@ -503,9 +503,10 @@ def rock_of(F, u0, u1, count, blur, every, limit, hidden, **o):
     return v, f, n, F.shade(v, n, to)
 
 
-def laid_over(F, thick, bare):
+def laid_over(F, thick, bare, soft=.8):
     """Snow or turf on a low rib, laid from above: soft cushions that lean against whatever stands behind them, thickest
-    in the middle and gone towards each lip. bare: how much of the rock shows through."""
+    in the middle and gone towards each lip. bare: how much of the rock shows through. soft: how round their outline is, and with it how
+    large the smallest."""
     rock = F.f > 0
     hill = np.broadcast_to(F.d * F.rise, (len(F.s), len(F.d)))
     top = np.maximum(np.where(rock.any(1), F.h[len(F.h) - 1 - np.argmax(rock[:, ::-1], 1)], -99), hill)
@@ -515,9 +516,9 @@ def laid_over(F, thick, bare):
     banked = gaussian_filter(np.maximum(banked, top), .6 / F.du, mode="nearest")
     S, D = np.meshgrid(F.s, F.d, indexing="ij")
     on = (np.hypot(*np.gradient(banked, F.du)) < 1.6) & (top > hill + .5) & (g.fbm(S / 9, D / 9, 2, 71) > bare)
-    on = gaussian_filter(binary_opening(on, iterations=2).astype(float), .8 / F.du) > .5  # no corners, and no crumbs
+    on = gaussian_filter(binary_opening(on, iterations=2).astype(float), soft / F.du) > .5  # no corners, and no crumbs
     parts, _ = label(on)
-    on &= np.bincount(parts.ravel())[parts] * F.du ** 2 > 26
+    on &= np.bincount(parts.ravel())[parts] * F.du ** 2 > 32 * soft
     sheet = np.where(on, banked - .4 + .8 * thick * (1 - np.exp(-distance_transform_edt(on) * F.du / 1.4)), -99)
     H = F.h[None, :, None]
     return (np.clip(np.minimum(sheet[:, None] - H, H - top[:, None] + 1.5) / F.du, -1, 1) * .5).astype(np.float32)
@@ -684,7 +685,7 @@ def outcrops():
         (46, 15, dict(dip=.10)), (34, 21, dict(dip=-.14, lean=.10)), (58, 12, dict(dip=.05)), (28, 14, dict(dip=.22, lean=.05)), (40, 18, dict(dip=-.05))]):
         F = crag(33, wide, tall, 400 + k, wide=17, thick=8, joint=6.5, bold=.36, grain=.45, step=.36, top=10, crumb=60, out=1.2, above=1.75, roof=tall * .8, teeth=.22, **{"lean": .16, **o})
         F.paint(.5)
-        made.append([standing(F, lying, n, m, how) for (n, m), lying, how in zip(((1150, 230), (360, 110), (120, 60)), [laid_over(F, thick, -.4) for thick in (1.7, 2.1, 2.8)], LEVELS)])
+        made.append([standing(F, lying, n, m, how) for (n, m), lying, how in zip(((1130, 250), (310, 160), (108, 72)), [laid_over(F, *q) for q in ((1.7, -.4, .8), (2.1, -.45, 1.7), (2.8, -.5, 2.6))], LEVELS)])
     return made
 
 
