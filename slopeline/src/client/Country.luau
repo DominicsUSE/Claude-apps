@@ -647,11 +647,19 @@ local function seen(x: number, z: number, size: number): (number, boolean)
 end
 
 -- Whether anyone on the plaza can see a place.
+local hidden = 130 -- how far off the last crest stood that hid one: it mostly hides the next one too
 local function open(x: number, y: number, z: number): boolean
 	local dx, dz = x - EYE.X, z - EYE.Z
 	local d = math.sqrt(dx * dx + dz * dz)
+	local function hides(t: number): boolean
+		return Realm.height(EYE.X + dx * t / d, EYE.Z + dz * t / d) > EYE.Y + 8 + (y - EYE.Y - 8) * t / d
+	end
+	if hidden <= d - 40 and hides(hidden) then
+		return false
+	end
 	for t = 130, d - 40, 48 do
-		if Realm.height(EYE.X + dx * t / d, EYE.Z + dz * t / d) > EYE.Y + 8 + (y - EYE.Y - 8) * t / d then
+		if hides(t) then
+			hidden = t
 			return false
 		end
 	end
@@ -821,8 +829,9 @@ for _, site in Atlas.sites do
 end
 
 -- How thick the wood is at a spot, without the steps of its map; frayed, and torn open along the
--- gullies of steep ground, where the avalanches run.
-local function thickness(x: number, z: number, h: number): (number, number)
+-- gullies of steep ground, where the avalanches run. Then how near the woods are, and how high the spot lies, if
+-- there is any wood at all.
+local function thickness(x: number, z: number): (number, number, number)
 	local sum, near = 0, 0
 	for k = 0, 3 do
 		local a, b = Realm.wood(x + (k % 2 - 0.5) * 22, z + (k // 2 - 0.5) * 22)
@@ -830,12 +839,13 @@ local function thickness(x: number, z: number, h: number): (number, number)
 		near = math.max(near, b)
 	end
 	if sum == 0 then
-		return 0, near
+		return 0, near, 0
 	end
+	local h = Realm.height(x, z)
 	local e, w, n, so = Realm.height(x + 26, z), Realm.height(x - 26, z), Realm.height(x, z - 26), Realm.height(x, z + 26)
 	local slope = math.sqrt((e - w) ^ 2 + (n - so) ^ 2) / 52
 	local hollow = math.clamp(((e + w + n + so) / 4 - h) / 5, -0.4, 1) * math.clamp(slope * 1.6 - 0.5, 0, 1)
-	return sum * 1.15 + math.noise(x / 41, z / 41, 9.1) * 0.3 - hollow * 0.8 - math.clamp(slope - 1.15, 0, 1), near
+	return sum * 1.15 + math.noise(x / 41, z / 41, 9.1) * 0.3 - hollow * 0.8 - math.clamp(slope - 1.15, 0, 1), near, h
 end
 
 -- The trees of a square. `far` tells how far off a spot is seen from, `lie` how high the ground is drawn there. `eye`:
@@ -849,8 +859,7 @@ local function grow(x0: number, z0: number, wide: number, wider: number, strips:
 	-- Something at a spot if the woods want it there. False when that is a strip and the wood too thin for one.
 	local function sow(x: number, z: number, strip: boolean): boolean
 		local roll, pick, turn, size = rng:NextNumber(), rng:NextNumber(), rng:NextNumber(0, 6.28), rng:NextNumber()
-		local h = Realm.height(x, z)
-		local thick, near = thickness(x, z, h)
+		local thick, near, h = thickness(x, z)
 		-- Shoulder to shoulder within; at the edge fewer and smaller ones, and a few on their own beyond it
 		local full = math.clamp((thick - 0.2) / 0.35, 0, 1)
 		if near <= 0.12 or thick < 0.08 or #s.f > 57000 then
