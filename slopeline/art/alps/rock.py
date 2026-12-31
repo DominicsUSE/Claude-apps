@@ -231,8 +231,10 @@ class Face:
         tail = (rim - H) / (30 if jag else 9)  # teeth lean back to an edge, they have no flat tops
         drawn = ragged * g.smooth(g.noise(H / 75, S * 0, seed + 60), -.4, .4)  # its ends keep no straight line
         wide = 14 + .4 * ragged + jag
-        tail = np.minimum(tail, (S - s0 - drawn) / wide + .12 * g.noise(H / 23, H * 0, 3))
-        tail = np.minimum(tail, (s1 - S - drawn[:, ::-1]) / wide + .12 * g.noise(H / 23, H * 0, 4))
+        ends = np.minimum((S - s0 - drawn) / wide + .12 * g.noise(H / 23, H * 0, 3), (s1 - S - drawn[:, ::-1]) / wide + .12 * g.noise(H / 23, H * 0, 4))
+        tail = np.minimum(tail, ends)
+        if jag:
+            tail = np.minimum.accumulate(tail, 1)  # a top that stands free does not hang over its foot
         t = g.smooth(tail, 0, 1)
         under = np.where(there > .5, np.minimum(D0, D + 30) + 20, D + 26 if jag else 1e3)
         D = under * (1 - t) + D * t
@@ -240,7 +242,8 @@ class Face:
         if jag:  # riders see such a top from its end too: behind its edge it goes down again
             i, j = np.arange(len(S)), np.argmax(H >= rim, 1)
             crest, edge = (gaussian_filter1d(a[i, j], 3 / step)[:, None] for a in (D, H))
-            back = (crest - 1 + 1.1 * (edge - H) + 3 * g.facets(S / 13, H / 13, seed + 42))[::2, ::2]
+            back = crest - 1 + 1.1 * (edge - H) + 3 * g.facets(S / 13, H / 13, seed + 42)
+            back = (back - 60 * (1 - there) * (1 - g.smooth(ends, -.1, .5)))[::2, ::2]  # above the land nothing is left of it at its ends
             self.D0 = np.where(there[::2, ::2] > .5, self.D0, back + 4)
         self.open(D, crumb, deep, back)
 
@@ -983,7 +986,10 @@ ACROSS = [(3296, 3596, -1, 3, dict(high=176, low=-92, follow=True, wall=close_by
 VALLEY = [(7596, 7964, -1, 4, dict(high=196, low=-52, follow=True, wall=close_by(28, 4), seed=36, dip=-.09, close=88.0, **HUGE))]
 # So far from the road the land goes on. Its brow is a cut edge, and rock has to stand before it and so much above.
 RIM, ABOVE = 206, 60
-RAVINE = [(5772, 6100, 1, 3, dict(high=196, low=-56, follow=True, wall=close_by(27, 4), seed=35, dip=.06, close=60.0, far=RIM, above=ABOVE, jag=28, fall=20, ragged=20, step=.9, deep=190, **TALL))]
+RAVINE = [
+    (5772, 6100, 1, 3, dict(high=196, low=-56, follow=True, wall=close_by(27, 4), seed=35, dip=.06, close=60.0, far=RIM, above=ABOVE, jag=28, fall=20, ragged=20, step=.9, deep=190, **TALL)),
+    (6180, 6364, 1, 1, dict(high=236, low=14, follow=True, wall=close_by(26, 4), seed=38, dip=.06, close=100.0, far=RIM, above=ABOVE, jag=28, fall=16, ragged=20, step=.9, deep=240, **TALL)),
+]
 CROWN = [(3576, 3880, -1, 3, dict(high=318, low=112, follow=True, wall=close_by(27, 4), seed=39, dip=.17, close=30.0, far=RIM, above=57, behind=4, jag=46, fall=50, ragged=16, step=1.0, deep=225, ledge=.5, **TALL))]
 
 
