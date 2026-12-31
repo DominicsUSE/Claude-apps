@@ -22,12 +22,25 @@ local KIND = process.env.WEATHER
 Weather.at = function(place, t)
 	local sky = real(place, 0, KIND)
 	if KIND then return sky end
-	sky.rain, sky.snow = if place == "Alpine" then 0 else rain, if place == "Alpine" then math.max(rain, 0.2) else 0
+	sky.rain, sky.snow = if place == "Alpine" then 0 else rain, if place == "Alpine" then math.max(rain, sky.snow) else 0
 	sky.wet = if place == "Alpine" then 0 else math.max(rain, sky.wet)
 	sky.cloud = math.max(sky.cloud, rain)
 	return sky
 end
 State.set("graphics", level)
+-- Rays only look for a roof overhead, which is all the light asks about.
+local walls = {}
+for _, w in Mock.service("CollectionService"):GetTagged("Wall") do
+	if w.Size.X * w.Size.Z > 300 and w.Size.Y < 26 then table.insert(walls, w) end
+end
+Mock.raycast = function(from, dir)
+	if dir.Y < 8 or dir.X ~= 0 or dir.Z ~= 0 then return nil end
+	for _, w in walls do
+		local p = w.CFrame:PointToObjectSpace(from)
+		if math.abs(p.X) < w.Size.X / 2 and math.abs(p.Z) < w.Size.Z / 2 and p.Y < 0 and -p.Y < dir.Y then return { Instance = w, Position = from, Distance = -p.Y } end
+	end
+	return nil
+end
 local hub = process.env.HUB
 if hub then id = "Hub" end
 if not hub then
@@ -63,7 +76,7 @@ local function dump(name)
 	Mock.solveJoints(a.player.Character)
 	for _, p in W:GetDescendants() do
 		if p:IsA("BasePart") and p.Transparency < 1 and (p.CFrame.Position - eye).Magnitude - p.Size.Magnitude / 2 < (if p.Size.Magnitude > 250 then 3600 else 1500) and p.CFrame.Position.Y < 9000 then
-			local e = { c = { p.CFrame:GetComponents() }, s = { p.Size.X, p.Size.Y, p.Size.Z }, h = p.Color:ToHex(), m = p.Material.Name, a = p.Transparency }
+			local e = { c = { p.CFrame:GetComponents() }, s = { p.Size.X, p.Size.Y, p.Size.Z }, dark = not p.CastShadow, h = p.Color:ToHex(), m = p.Material.Name, a = p.Transparency }
 			if raw[p].props._mesh then
 				local d = Mock.posed(p)
 				if not index[d] then
@@ -121,6 +134,18 @@ local function dump(name)
 		end
 		land = { x = x0 - 110 * STEP, z = z0 - 110 * STEP, n = 221, step = STEP, d = land }
 	end
+	-- Emitters as they run, so that what is in the air can be judged too.
+	local fx = {}
+	local function keys(seq) if not seq then return { { 0, 0 }, { 1, 0 } } end local o = {} for _, k in seq.Keypoints do table.insert(o, { k.Time, k.Value }) end return o end
+	for _, e in W:GetDescendants() do
+		if e:IsA("ParticleEmitter") and e.Enabled and e.Rate > 0 then
+			local p, none = e.Parent, { X = 0, Y = 0, Z = 0 }
+			local spread, acc = e.SpreadAngle or none, e.Acceleration or none
+			table.insert(fx, { name = p.Name, c = { p.CFrame:GetComponents() }, s = { p.Size.X, p.Size.Y, p.Size.Z }, face = if e.EmissionDirection then e.EmissionDirection.Name else 'Top', volume = true, follows = true, rate = e.Rate, life = { e.Lifetime.Min, e.Lifetime.Max }, speed = { e.Speed.Min, e.Speed.Max }, spread = { spread.X, spread.Y }, acc = { acc.X, acc.Y, acc.Z }, drag = e.Drag or 0, wind = if e.WindAffectsDrag then { W.GlobalWind.X, W.GlobalWind.Y, W.GlobalWind.Z } else nil, size = keys(e.Size), alpha = keys(e.Transparency), squash = keys(e.Squash), along = e.Orientation ~= nil and e.Orientation.Name == "VelocityParallel", color = e.Color.Keypoints[1].Value:ToHex(), emit = e.LightEmission or 0 })
+		end
+	end
+	local sky, grade = W.Terrain:FindFirstChildOfClass("Clouds"), L.SlopelineGrade
+	local v = Ride.st and Ride.st.vel or Mock.camera.CFrame.LookVector * 0
 	local sun = L:GetSunDirection()
 	local air, t = L.SlopelineAir, W.Terrain
 	fs.writeFile(`{OUT}/{name}.json`, serde.encode("json", {
@@ -128,6 +153,8 @@ local function dump(name)
 		sea = if style and style.sea then Land.seaLevel(course) else nil, water = t.WaterColor:ToHex(), waves = t.WaterWaveSize,
 		sun = { sun.X, sun.Y, sun.Z }, bright = L.Brightness, shift = L.ColorShift_Top:ToHex(), ambient = L.Ambient:ToHex(), outdoor = L.OutdoorAmbient:ToHex(), exposure = L.ExposureCompensation, bloom = L.SlopelineBloom.Intensity,
 		air = { air.Density, air.Color:ToHex(), air.Decay:ToHex(), air.Haze }, shadows = L.GlobalShadows, cloud = Mood.sky.cloud,
+		offset = air.Offset, glare = air.Glare, contrast = grade.Contrast, saturation = grade.Saturation, soft = L.ShadowSoftness, ao = L.AmbientOcclusionIntensity, ed = L.EnvironmentDiffuseScale, es = L.EnvironmentSpecularScale,
+		clouds = sky.Enabled, cover = sky.Cover, thick = sky.Density, puff = sky.Color:ToHex(), fx = fx, vel = { v.X, v.Y, v.Z },
 	}))
 	print("shot", name, #list .. " parts", #meshes .. " meshes", "s=" .. (if hub then 0 else math.floor(Ride.st.s)))
 end
