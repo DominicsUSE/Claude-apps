@@ -194,22 +194,25 @@ local function dump(name)
 	fs.writeFile(`{OUT}/{name}.json`, text)
 	print("shot", name, #list .. " parts", #meshes .. " meshes", "s=" .. (if hub then 0 else math.floor(Ride.st.s)))
 end
--- AT="s,s,..." jumps down the course instead of riding all of it.
+-- AT="s,s,..." jumps down the course instead of riding all of it, to LEAD studs (110) before each place.
+-- The longer the lead, the more of the scenery has had its time to be made, as it has in a real ride.
 if process.env.AT then
 	local Track = a.C.require(G.shared.Track)
+	local lead = tonumber(process.env.LEAD or "110") :: number
 	for w in string.gmatch(process.env.AT, "[^,]+") do
-		local s, st = tonumber(w), Ride.st
-		local cf = Track.point(course.main, s - 110, 0)
-		st.path, st.s, st.i, st.pos = course.main, s - 110, (Track.split(course.main, s - 110)), cf.Position
-		st.vel, st.yaw = cf.LookVector * 55, math.atan2(cf.LookVector.X, -cf.LookVector.Z)
-		a.mod("CameraRig").snap()
-		Mock.run(3, 1 / 20)
-		if math.abs(Ride.st.s - s) > 160 then -- put back by the game: once more
-			st = Ride.st
-			st.path, st.s, st.i, st.pos = course.main, s - 110, (Track.split(course.main, s - 110)), cf.Position
+		local s = tonumber(w) :: number
+		for _ = 1, 2 do -- the game may put the rider back: once more then
+			local st, from = Ride.st, math.max(s - lead, course.startS + 5)
+			local cf = Track.point(course.main, from, 0)
+			st.path, st.s, st.i, st.pos = course.main, from, (Track.split(course.main, from)), cf.Position
 			st.vel, st.yaw = cf.LookVector * 55, math.atan2(cf.LookVector.X, -cf.LookVector.Z)
 			a.mod("CameraRig").snap()
 			Mock.run(3, 1 / 20)
+			for _ = 1, 40 do
+				if Ride.st.s >= s then break end
+				Mock.run(0.5, 1 / 20)
+			end
+			if math.abs(Ride.st.s - s) < 160 then break end
 		end
 		dump(`{id}_{level}_{KIND or math.floor(rain * 10)}_s{w}`)
 	end

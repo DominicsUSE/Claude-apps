@@ -35,12 +35,45 @@ device and follows the frame rate. Every number a preset sets is in `src/client/
 | `Wind` | One gusting wind for trees, bushes, grass and flowers |
 | `Weather`, `Mood` | Time of day, storms, low warm sun, mist, clouds, exposure that adapts under a roof |
 | `Lamps` | Moves a few real lights to the lamps nearest the camera |
+| `Alps` | The models of the mountain world: houses, cliffs, trees, walls, cable car, train. One packed file each, unpacked when first seen |
+| `Country`, `Hamlets` | The land, lakes, woods and villages from 1,000 studs beyond the road to the horizon |
+| `Life` | Cable cars, trains and the people at the finish |
+
+What real Roblox Studio taught, and what the code keeps to:
+
+- A surface map only takes `EditableImage`s that stay open. The 44 maps take about 4 MB at Medium,
+  17 MB at High and 70 MB at Ultra and Cinematic.
+- Roblox sets aside a lot of memory for every open `EditableMesh`, so `Shapes.bake` makes three at a
+  time. Road and riders go first.
+- A running game may not set `LightingStyle`, `PrioritizeLightingQuality` or `Terrain.Decoration`.
+  `build.luau` writes the first two into the place file.
+- A surface map hides the colours of its mesh, so `Foliage` tints the map instead.
+- Players download about 16 MB of models when they join, and the server about 1 MB of land.
 
 Roblox has no way for a game to do these, so they are not here: custom shaders, planar or
 ray-traced reflections, custom global illumination or tone mapping, displacement, motion blur,
 and images over 1024 x 1024 made while playing. Reflections, bounced light, ambient occlusion,
 anti-aliasing and tone mapping are Roblox's own. There is no motion capture data; riders are
 posed by code with their feet kept on the board.
+
+## Alpine Switchback
+
+One descent through one place, the Kettel Pass: a winter village at the top, spruce wood, a road
+tunnel, a cutting between cliffs, an avalanche gallery, a gorge with a bridge and a waterfall,
+switchbacks, a larch wood, summer pastures, the lower village and a finish above the lake. A cable
+car runs the whole way and a railway crosses the gorge.
+
+| Part | What it does |
+| --- | --- |
+| `server/World/Alpine*` | Places the villages, roadside, rock, water, woods and landmarks |
+| `shared/Land` | The ground within 230 studs of the road, and what it is made of |
+| `shared/Realm` | The country round it: ranges, valleys, rivers and lakes worn into shape by simulated water, packed as heights |
+| `server/Highlands` | Lays that country as terrain up to 1,000 studs from the road |
+| `client/UI/Chart` | The drawn map on the course page |
+
+The models are made by the scripts in `art/alps/`, and the country by those in `tools/realm/`. The
+country is fitted to the ground of the road: **after changing the shape of the Alpine road or its land,
+make it again** as `tools/realm/README.md` says, and run `tests/highland.luau`.
 
 ## Riders
 
@@ -51,8 +84,13 @@ eyewear, gloves, pads, bags, dyes and a riding style, all in `src/shared/Catalog
 | --- | --- |
 | `Stock/` | The models: one file per item, packed as text, unpacked when somebody wears it |
 | `Tailor` | Which pieces a look needs. Clothes are pulled in under pads and bag straps, hair changes under a hat |
+| `Strand` | Moves ponytails and braids: they lag, swing and settle, and never pass through the back |
 | `Wardrobe` | Dresses a rider with skinned meshes at two levels of detail; blinks, mouths and loose hair |
 | `Poser` | Poses every rider from what they are doing, feet kept on the board, in one of four styles |
+
+Each of the twelve hairstyles is one closed shape, made four ways: open, under a cap, under a soft
+hat and under a helmet. Under a hat the hair is modelled again to lie flat below it, not cut off or
+hidden. A ponytail leaves a cap through its opening at the back.
 
 Riders are drawn in one of three ways, the best the server allows: skinned meshes, the same meshes
 cut up by limb, or a plain boxy avatar in the same colours when Mesh / Image APIs are off.
@@ -83,6 +121,11 @@ play the scripts inside the built place instead of those in `src/`; do that befo
 - `lune run tests/cloth.luau`: every item, build and clash between items makes sound geometry.
 - `lune run tests/menus.luau`: every button on every page does something, and choices come back after rejoining.
 - `lune run tests/scenery.luau`: sections of each course, weathers, moving trains and the finish crowd.
+- `lune run tests/farland.luau`: the far country leaves out the ground the server lays.
+- `lune run tests/highland.luau`: that ground has no slits or steps, stays off the road and carries its posts.
+- `lune run tests/alps.luau`: every packed model opens, closes and keeps to its size. `1/3` runs a third.
+- `lune run tests/hair.luau Bun`: hair that hangs, with every hat, thrown about by a ride: it keeps its
+  length, stays out of head and back and comes to rest.
 - `lune run tests/scatter.luau Coastal`: roadside plants stay on the ground, off the road and get reused.
 - `lune run tests/gfx.luau Neon`: every graphics preset, rain, levels of detail and clean-up. Add
   `off` to run it with Roblox's mesh and image setting turned off.
