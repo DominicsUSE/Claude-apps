@@ -290,7 +290,6 @@ local function displayBoard(parent: Instance, equipped: { [string]: string }, cf
 	for _, d in model:GetDescendants() do
 		if d:IsA("BasePart") then
 			d.Anchored = true
-			d.CastShadow = false -- they hang against a wall
 		end
 	end
 	model.Parent = parent
