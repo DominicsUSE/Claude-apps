@@ -54,6 +54,8 @@ Mock.onVoxels = function(region, mats, occs)
 		end
 	end end
 end
+local DRAWN = { Pine = true, Palm = true, Rock = true, Fan = true, Sitter = true } -- shapes that Foliage draws by code
+for _, f in fs.readDir(Mock.ROOT .. "/src/client/Alps") do DRAWN[(string.gsub(f, "%.luau$", ""))] = true end
 local want = process.args[2]
 local Courses = S.require(shared.Courses)
 local done = 0
@@ -119,6 +121,12 @@ env.task.spawn(function()
 		print(string.format("  terrain above road: %d (worst %.1f)", poke, worst))
 		if poke > 0 then fails += 1 end
 		for k, v in blocked do print("  BLOCKING corridor:", k, v) fails += 1 end
+		-- Every model the client is to swap for a mesh must have one, or its plain stand-in stays for good.
+		local lost = {}
+		for _, m in Mock.service("Workspace")[id]:GetDescendants() do
+			if m:HasTag("Grown") and not DRAWN[m.Name] then lost[m.Name] = (lost[m.Name] or 0) + 1 end
+		end
+		for k, v in lost do print("  NO MESH for", k, v) fails += 1 end
 	end
 	done = 1
 end)

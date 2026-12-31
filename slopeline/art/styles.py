@@ -2,6 +2,7 @@
 
 Angles: phi 0 is the face, 90 the rider's right, 180 the back; el is the height, 90 the crown.
 """
+import human as h
 import numpy as np
 from hair import G, LINE, around_head, guide, hairline, scalp, spline
 from tress import Fit, Style, TAPER, Volume, combed, lock
@@ -48,20 +49,30 @@ def pulled(T, seed=51, lift=1.0):
     pre = T - away / np.linalg.norm(away) * .035
     k = lift
     aim = (T - [0, 5.68, -.19]) / np.linalg.norm(T - [0, 5.68, -.19])
+    sky = lambda phi, el: np.array([np.sin(np.radians(phi)) * np.cos(np.radians(el)), np.sin(np.radians(el)), -np.cos(np.radians(phi)) * np.cos(np.radians(el))])
+    low = aim[1] < -.3
+    ts = (.2, .4, .6, .8) if low else (.3, .66)
     rows = []
     for phi, el in [(3, 28), (14, 28.5), (28, 28), (40, 24), (50, 15), (57, 2), (64, -10), (84, 1), (97, 1), (108, -14), (118, -30), (135, -39), (155, -44), (177, -46)]:
-        # the shortest way over the skull from the hairline to the tie, with a little slack in it
-        a, e = np.radians(phi), np.radians(el)
-        d = np.array([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)])
-        w = np.arccos(np.clip(d @ aim, -1, 1))
+        # the shortest way over the skull from the hairline to the tie, with a little slack in it.
+        # To a tie at the nape that would lead across the cheek: hair from the front goes over the ear
+        way = [sky(phi, el), aim]
+        if low and phi < 100:
+            way.insert(1, sky(np.interp(phi, [3, 64, 97], [98, 106, 114]), np.interp(phi, [3, 28, 50, 64, 97], [58, 36, 20, 12, 2])))
+        turn = [np.arccos(np.clip(a @ b, -1, 1)) for a, b in zip(way, way[1:])]
         row = [(phi, el)]
-        for t in (.3, .66):
-            q = (np.sin((1 - t) * w) * d + np.sin(t * w) * aim) / np.sin(w)
-            row.append((np.degrees(np.arctan2(q[0], -q[2])), np.degrees(np.arcsin(np.clip(q[1], -1, 1))) - 5 * np.sin(np.pi * t) * (phi > 40)))
+        for t in ts:
+            at, k_ = t * sum(turn), 0
+            while k_ < len(turn) - 1 and at > turn[k_]:
+                at, k_ = at - turn[k_], k_ + 1
+            w = turn[k_]
+            q = (np.sin(w - at) * way[k_] + np.sin(at) * way[k_ + 1]) / np.sin(w)
+            row.append((np.degrees(np.arctan2(q[0], -q[2])), np.degrees(np.arcsin(np.clip(q[1], -1, 1))) - 5 * np.sin(np.pi * t) * (phi > 40) * (not low)))
         rows.append(row)
     out = []
     for s in (-1, 1):
-        g = [guide((s * a[0], a[1], .004), (s * b[0], b[1], .028 * k), (s * c[0], c[1], .045 * k), ("at", *(pre + [s * .015, 0, 0])), ("at", *T)) for a, b, c in rows]
+        high = np.interp([0, *ts], [0, .3, .66, 1], [.004, .028 * k, .045 * k, .045 * k])
+        g = [guide(*((s * a, b, h_) for (a, b), h_ in zip(row, high)), ("at", *(pre + [s * .015, 0, 0])), ("at", *T)) for row in rows]
         thin = np.interp(np.linspace(0, 1, 11), [0, .1, .35, 1], [.25, .6, 1, 1])  # drawn flat at the hairline
         out += combed(g, 26, .105, .030 * thin, seed + s, jitter=.006, length=(1, 1), vary=.12, m=11, taper=(.6, 1, 1.05, 1, .8, .55, .4), bed=.5, root=.88, tip=.85)
     return out
@@ -152,7 +163,15 @@ def _gap(p):
     return .02 + .2 * np.clip(1.25 - d, 0, 1) * np.clip((p[:, 1] - 5.545) / .03, 0, 1)
 
 
-FITS = {"open": None, "cap": Fit(room=_gap, bare=lambda p: np.linalg.norm((p - CAP_GAP) / [.33, .19, .3], axis=1) < 1), "hat": Fit(), "lid": Fit()}
+def _arch(p):
+    """How far round from the front, for the opening of a cap worn backwards."""
+    return np.abs(np.arctan2(p[:, 0], -p[:, 2] - .12))
+
+def _brow(p):
+    u = h.above_hat(p)
+    return .02 + .022 * np.clip((.5 - _arch(p)) / .15, 0, 1) * np.clip((u - .10) / .05, 0, 1)
+
+FITS = {"open": None, "cap": Fit(room=_gap, bare=lambda p: np.linalg.norm((p - CAP_GAP) / [.33, .19, .3], axis=1) < 1), "hat": Fit(room=_brow, bare=lambda p: (_arch(p) < .62) & (h.above_hat(p) < .34)), "lid": Fit()}
 
 # Styles by name. Those with a file of their own are "file.function": it is read when it is needed.
 ALL = {"Crop": crop, "Ponytail": ponytail}

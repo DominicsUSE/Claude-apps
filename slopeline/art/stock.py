@@ -64,7 +64,7 @@ def head(name):
 
 def hair(name):
     import hair as m
-    return m.beard(name) if name in m.BEARDS else m.hair(name)
+    return m.pack(name)  # writes its own files, one for bare heads and one for under hats
 
 
 ITEMS = [
@@ -89,5 +89,7 @@ if __name__ == "__main__":
         t = time.time()
         st.clear()
         how, inside = MAKE[name]
-        mk.pack(name, how(inside), STOCK)
+        parts = how(inside)
+        if parts:
+            mk.pack(name, parts, STOCK)
         print(name, "made in", round(time.time() - t, 1), flush=True)
