@@ -288,8 +288,8 @@ def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7, open=Fa
         levels.append([b.done(**leaf, **sway)])
     b = Build()
     planes = 2 if open else 3
-    cards(b, t, put, planes, .6 + core * .32, .8 if open else .86)
-    for q in thinned(t["boughs"], .24, 1.35):
+    cards(b, t, put, planes, .6 + core * .32, .8 if open else .94)
+    for q in thinned(t["boughs"], .3, 1.3):
         fringe(b, q, 1, rng, hang=hang)
     stick(b, t, 4, 2, 1.05, put, upto)
     levels.append([b.done(**leaf, **sway)])
@@ -793,7 +793,7 @@ def spruces(load):
     return [
         conifer(spruce(3, 72, 27, 9.2, 1.15, whorl=1.9), flex=f, **look),
         conifer(spruce(5, 62, 7, 10.8, 1.2, light_side=.75, whorl=2.1), flex=f, **look),
-        conifer(spruce(8, 55, 4, 6.4, .95, whorl=1.9), flex=f, **look),
+        conifer(spruce(8, 55, 4, 7.6, .95, whorl=1.9), flex=f, **look),
         conifer(spruce(14, 27, 1.5, 6.2, .5, whorl=1.5, dead=6), flex=f * 1.4, **look),
         conifer(spruce(17, 84, 21, 11.5, 1.75, whorl=2.4, gaps=.17, top=.82, dead=34, cells=(2,)), flex=f * .8, **look),
     ]
