@@ -1,5 +1,5 @@
 --!strict
--- Dust, sparks and spray under the wheels.
+-- Dust, sparks and spray under the wheels, and what the air carries along the alpine course.
 
 local RunService = game:GetService("RunService")
 
@@ -7,7 +7,9 @@ local Ride = require(script.Parent.Ride)
 local State = require(script.Parent.State)
 local CameraRig = require(script.Parent.CameraRig)
 local Mood = require(script.Parent.Mood)
-local Config = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared").Config)
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local Config = require(Shared.Config)
+local Track = require(Shared.Track)
 
 local Fx = {}
 local rgb = Color3.fromRGB
@@ -19,6 +21,14 @@ local DUST = {
 	Coastal = rgb(226, 204, 164),
 	Neon = rgb(150, 130, 200),
 }
+
+-- What drifts through the air, and between which distances down the course (it thins out over
+-- the last 100 studs either way). `sun` needs sunshine, `wind` grows with the wind. Each fills a
+-- box over the road: `high` studs tall, `per` specks alive for every 1000 square studs of it.
+type Drift = { stretches: { { number } }, sun: boolean?, wind: boolean?, high: number, per: number, life: number, box: Part, emitter: ParticleEmitter }
+local drifts: { Drift } = {}
+local nextLook = 0
+local SPRING = rgb(188, 178, 162)
 
 local function emitter(texture: string, props: { [string]: any }): ParticleEmitter
 	local e = Instance.new("ParticleEmitter")
@@ -32,10 +42,47 @@ local function emitter(texture: string, props: { [string]: any }): ParticleEmitt
 	return e
 end
 
+local function share(drift: Drift, s: number): number
+	local most = 0
+	for _, x in drift.stretches do
+		most = math.max(most, math.clamp(math.min(s - x[1], x[2] - s) / 100, 0, 1) * x[3])
+	end
+	return most
+end
+
+-- Lays the box over the road the rider reaches while a speck lives, and fills it.
+local function air(st: any)
+	local s, speed = st.s, st.vel.Magnitude
+	local course = st.course
+	local alpine = course.id == "Alpine"
+	local long = 50 + speed * 1.6
+	local at = math.min(s + 8 + long / 2, course.length - 1)
+	for _, drift in drifts do
+		local much = if alpine then share(drift, s) * Mood.share else 0
+		if much > 0 then
+			if drift.sun then
+				much *= Mood.shine
+			end
+			if drift.wind then
+				much *= math.clamp(Mood.sky.wind.Magnitude / 12, 0.4, 2) * (1 + Mood.sky.snow * 2)
+			end
+			if math.abs(drift.box.Size.Z - long) > 8 then
+				drift.box.Size = Vector3.new(80, drift.high, long)
+			end
+			drift.box.CFrame = Track.point(course.main, at, 0, drift.high / 2)
+		end
+		drift.emitter.Rate = much * drift.per * long * 0.08 / drift.life
+	end
+end
+
 local function step()
 	local st = Ride.st
 	if not Ride.active or not st then
 		dust.Rate, jet.Rate = 0, 0
+		for _, drift in drifts do
+			drift.emitter.Rate = 0
+		end
+		Mood.speed = 0
 		Mood.rush(0)
 		return
 	end
@@ -44,19 +91,45 @@ local function step()
 	local ground = st.mode == "ride"
 	local slide = Ride.input.brake or math.abs(st.steer) > 0.8
 	dust.Rate = if ground and speed > 34 then (if slide then 70 else speed * 0.12) else 0
-	dust.Color = ColorSequence.new(DUST[st.course.id] or DUST.Alpine)
+	local powder: Color3 = DUST[st.course.id] or DUST.Alpine
+	-- Snow at the top, plain road dust once the road is dry.
+	dust.Color = ColorSequence.new(if st.course.id == "Alpine" then powder:Lerp(SPRING, math.clamp((st.s - 4500) / 2500, 0, 1)) else powder)
 	jet.Rate = if st.boost > 0 then 90 else 0
 	Mood.rush(speed / Config.Ride.MaxSpeed)
+	Mood.s, Mood.speed = st.s, speed
+	if os.clock() > nextLook then
+		nextLook = os.clock() + 0.1
+		air(st)
+	end
+end
+
+local function unseen(name: string, size: Vector3): Part
+	local p = Instance.new("Part")
+	p.Name = name
+	p.Size = size
+	p.Transparency = 1
+	p.Anchored = true
+	p.CanCollide, p.CanQuery, p.CanTouch = false, false, false
+	p.Parent = workspace
+	return p
+end
+
+local function drift(kind: Drift, props: { [string]: any })
+	kind.box = unseen("Drift", Vector3.new(80, kind.high, 60))
+	kind.emitter = emitter("smoke_main.dds", props)
+	kind.emitter.Lifetime = NumberRange.new(kind.life * 0.7, kind.life * 1.3)
+	kind.emitter.LightInfluence, kind.emitter.WindAffectsDrag = 1, true
+	kind.emitter.Parent = kind.box
+	table.insert(drifts, kind)
+end
+
+-- Fades in and out, so that nothing pops up in front of the rider.
+local function faint(least: number): NumberSequence
+	return NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, least), NumberSequenceKeypoint.new(0.7, least), NumberSequenceKeypoint.new(1, 1) })
 end
 
 function Fx.init()
-	host = Instance.new("Part")
-	host.Name = "WheelFx"
-	host.Size = Vector3.new(1.4, 0.2, 0.6)
-	host.Transparency = 1
-	host.Anchored = true
-	host.CanCollide, host.CanQuery, host.CanTouch = false, false, false
-	host.Parent = workspace
+	host = unseen("WheelFx", Vector3.new(1.4, 0.2, 0.6))
 	dust = emitter("smoke_main.dds", {
 		Size = NumberSequence.new(0.7, 3.4),
 		Transparency = NumberSequence.new(0.55, 1),
@@ -82,6 +155,38 @@ function Fx.init()
 		Lifetime = NumberRange.new(0.25, 0.4),
 		Speed = NumberRange.new(2, 6),
 		EmissionDirection = Enum.NormalId.Back,
+	})
+	-- Loose snow the wind drags low over the road: long thin veils, not flakes.
+	drift({ stretches = { { -200, 520, 1 }, { 640, 1560, 0.45 }, { 2240, 3150, 0.3 }, { 3200, 4180, 0.9 } }, wind = true, high = 1.6, per = 7, life = 1.3 } :: any, {
+		Size = NumberSequence.new(2.2, 5),
+		Squash = NumberSequence.new(1.5),
+		Orientation = Enum.ParticleOrientation.VelocityParallel,
+		Color = ColorSequence.new(rgb(240, 244, 248)),
+		Transparency = faint(0.91),
+		Speed = NumberRange.new(1, 4),
+		Drag = 3,
+	})
+	-- Dust and small insects in the sun over the meadows, thinner down in the village.
+	drift({ stretches = { { 6620, 7580, 1 }, { 7700, 8400, 0.4 }, { 8450, 9800, 0.5 } }, sun = true, high = 13, per = 9, life = 2.4 } :: any, {
+		Size = NumberSequence.new(0.13),
+		Color = ColorSequence.new(rgb(250, 238, 206)),
+		Transparency = faint(0.35),
+		Speed = NumberRange.new(0.5, 2.5),
+		SpreadAngle = Vector2.new(180, 180),
+		Drag = 0.6,
+	})
+	-- Larch needles, and lower down the scales of the opening beech buds.
+	drift({ stretches = { { 2300, 3150, 1 }, { 7600, 8400, 0.7 } }, wind = true, high = 18, per = 3, life = 2.6 } :: any, {
+		Size = NumberSequence.new(0.2),
+		Squash = NumberSequence.new(1.1),
+		Color = ColorSequence.new(rgb(150, 122, 74)),
+		Transparency = faint(0.05),
+		Speed = NumberRange.new(1, 3),
+		SpreadAngle = Vector2.new(180, 180),
+		Acceleration = Vector3.new(0, -3, 0),
+		Rotation = NumberRange.new(0, 360),
+		RotSpeed = NumberRange.new(-120, 120),
+		Drag = 1,
 	})
 	RunService.PreRender:Connect(step)
 	State.on("Ride", function(kind, e)

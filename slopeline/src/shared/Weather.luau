@@ -29,8 +29,8 @@ local CYCLE = 480 -- seconds from one spell of weather to the next
 
 -- clock: the hours it drifts between. storm: how likely each cycle brings one.
 local PLACES: { [string]: any } = {
-	Hub = { clock = { 9.2, 10.4 }, cloud = 0.35, storm = 0.4, falls = "snow", snow = 0.25, wet = 0, wind = Vector3.new(5, 0, 3) },
-	Alpine = { clock = { 8.4, 10.6 }, cloud = 0.4, storm = 0.6, falls = "snow", snow = 0.2, wet = 0, wind = Vector3.new(11, 0, 5) },
+	Hub = { clock = { 9.2, 10.4 }, cloud = 0.35, storm = 0.4, falls = "snow", snow = 0.14, wet = 0, wind = Vector3.new(5, 0, 3) },
+	Alpine = { clock = { 8.4, 10.6 }, cloud = 0.4, storm = 0.6, falls = "snow", snow = 0.14, wet = 0, wind = Vector3.new(11, 0, 5) },
 	Coastal = { clock = { 16.75, 17.45 }, cloud = 0.35, storm = 0.45, falls = "rain", snow = 0, wet = 0, wind = Vector3.new(-9, 0, 6) },
 	Neon = { clock = { 23.4, 24.4 }, cloud = 0.6, storm = 0.8, falls = "rain", snow = 0, wet = 0.45, wind = Vector3.new(4, 0, 4) },
 }
