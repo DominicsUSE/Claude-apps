@@ -840,7 +840,7 @@ def boxbraids():
                 own = dict(pivot=start, bones=None, thick=.10)
                 line = [start, (s * .245, 5.0, .495), (s * .275, 4.90, .595), (s * .295, 4.80, .655)]
             else:
-                own = dict(pivot=scalp().at(s * 150, -42), bones=None, thick=.12, loose=.45)
+                own = dict(pivot=scalp().at(s * 150, -42), bones=None, thick=.17, loose=.45)
                 line = [(s * .235, 5.39, .11), (s * .30, 5.30, .40), (s * .305, 5.15, .465), (s * .305, 5.03, .50), (s * .298, 4.92, .55), (s * .29, 4.825, .605)]
             # They swing on a line that begins at their roots, or those would come off the head; then it
             # keeps clear of the neck, outside of them, by as much as a slim neck takes them in
