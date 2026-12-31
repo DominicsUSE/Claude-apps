@@ -124,17 +124,11 @@ def tail(path, radius, count=9, seed=1, twist=.25, flat=.9, loose=.25):
     return out
 
 
-def tucked(at, seed, wide=.15, high=.115, deep=.075):
-    """A tail folded up on itself and pinned flat against the nape, to go under a helmet."""
-    rng = np.random.default_rng(seed)
-    out = []
-    for i, lift in enumerate(np.linspace(-1, 1, 6)):
-        th = np.linspace(-1.25, 1.25, 9)
-        round_ = np.sqrt(max(1 - (lift * .85) ** 2, .05))
-        p = np.array(at) + np.stack([np.sin(th) * wide * round_, lift * high * .8 + .02 * np.sin(th * 2 + i), np.cos(th) * deep * round_ - .01], 1)
-        up = np.stack([np.sin(th) * .6, np.full(9, lift * .8), np.cos(th)], 1)
-        out.append(lock(p if i % 2 else p[::-1], .062, .042, taper=(.6, 1, 1.05, 1, .6), up=up if i % 2 else up[::-1], tone=rng.uniform(.94, 1.04), bed=.6, root=.9, tip=.9))
-    return out
+def tucked(seed, at=(.004, -.056, -.026), way=(0, -.5, 1.0), wide=.084, high=.046, rope=.074):
+    """The length wound into a small knot that lies on the nape, to go under a helmet. A part of its own:
+    in the head's, a thing so small would come out with corners."""
+    from styles_tied import wound
+    return [dict(name="TailBun", hair=Style(None, wound(NAPE + at, way, wide, high, seed, first=(0, 1, 0), rope=rope), size=.010, fill=.014), budget=(560, 120), pivot=NAPE)]
 
 
 def links(path, n):
@@ -173,8 +167,7 @@ def ponytail():
     cap = made(CAP_GAP + [0, .0, .015], (0, .1, 1), [(.012, 5.60, .60), (.025, 5.44, .70), (.025, 5.15, .70), (0, 4.85, .65), (-.02, 4.58, .64)], (.05, .085, .115, .118, .10, .072, .035), 62, .8)
     low = made(NAPE + [0, 0, .045], (0, -.35, 1), [(.008, 5.24, .46), (.02, 5.08, .535), (.02, 4.85, .56), (0, 4.6, .565), (-.02, 4.36, .575)], (.045, .075, .098, .10, .09, .065, .03), 63, .7)
     # Under a helmet the length is folded away: a small flat knot at the nape and nothing that swings
-    knot = tucked(NAPE + [0, 0, .015], 64)
-    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(NAPE + [0, 0, .02], 63, .7), trim=towards(NAPE), apart=knot))}
+    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(NAPE + [0, 0, -.03], 63, .7), trim=towards(NAPE)), budget=(1340, 300), tails=tucked(64))}
 
 
 # ------------------------------------------------------------------ finished parts

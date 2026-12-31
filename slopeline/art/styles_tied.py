@@ -3,7 +3,7 @@ import numpy as np
 from hair import LINE, guide, hairline, scalp, spline
 from heads import step
 from tress import GRAIN, Style, Volume, combed, lock
-from styles import CAP_GAP, NAPE, links, neck, pulled, tie, towards
+from styles import CAP_GAP, NAPE, links, neck, pulled, tie, towards, tucked
 from styles_curly import fronted
 
 
@@ -177,8 +177,6 @@ def bun():
         dict(name="TailBun", hair=Style(None, wound(C2, way2, .118, .066, 8, first=(0, 1, 0), rope=.092), size=.011, fill=.014), budget=(1200, 260), pivot=T2, opts=dict(map="over_strands", chain=chain, loose=.12)),
         dict(name="Tie", role="tie", hair=tie(T2, way2, .055, .036), budget=(200, 50), pivot=T2, opts=dict(color=band, chain=chain, link=1))])
     way3 = np.array([0, -.50, 1.0])
-    # Its own part: in the head's, a knot so small would come out with corners
-    knot = lambda at, way, wide, high, seed, rope: [dict(name="TailBun", hair=Style(None, wound(NAPE + at, way, wide, high, seed, first=(0, 1, 0), rope=rope), size=.010, fill=.014), budget=(560, 120), pivot=NAPE)]
-    low = dict(hair=Fronted(flat(.7), swept(NAPE + [0, 0, -.035], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1340, 300), tails=knot([.006, -.070, -.020], way3, .092, .064, 9, .086))
-    lid = dict(hair=Style(flat(.7), swept(NAPE + [0, 0, -.03], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1340, 300), tails=knot([.004, -.056, -.026], (0, -.5, 1.0), .084, .046, 10, .074))
+    low = dict(hair=Fronted(flat(.7), swept(NAPE + [0, 0, -.035], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1340, 300), tails=tucked(9, (.006, -.070, -.020), way3, .092, .064, .086))
+    lid = dict(hair=Style(flat(.7), swept(NAPE + [0, 0, -.03], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1340, 300), tails=tucked(10))
     return {"open": top, "cap": cap, "hat": low, "lid": lid}

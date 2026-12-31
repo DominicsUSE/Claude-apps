@@ -309,8 +309,8 @@ def lengths(seed=45):
 
 def gathered(seed):
     """Every lock drawn back flat over the ears and down to the nape."""
-    at, out = NAPE + [0, 0, .015], []
-    rows = [[(6, 34), (62, 46), (112, 30), (146, -4)], [(24, 29), (62, 36), (106, 20), (141, -12)], [(40, 25), (68, 27), (102, 12), (136, -19)], [(51, 13), (70, 18), (100, 6), (131, -25)],
+    at, out = NAPE + [0, 0, -.03], []
+    rows = [[(178, 22), (177, 6), (176, -10), (177, -24)], [(6, 34), (62, 46), (112, 30), (146, -4)], [(24, 29), (62, 36), (106, 20), (141, -12)], [(40, 25), (68, 27), (102, 12), (136, -19)], [(51, 13), (70, 18), (100, 6), (131, -25)],
             [(60, 0), (75, 10), (99, 1), (127, -30)], [(108, -12), (118, -20), (134, -31), (150, -37)], [(120, -33), (130, -37), (143, -40), (158, -42)], [(152, -45), (158, -45), (164, -45), (170, -44)]]
     for s in (-1, 1):
         g = G(*[((s * a[0], a[1], .004), (s * b[0], b[1], .02), (s * c[0], c[1], .026), (s * d[0], d[1], .03), ("at", *(at + [s * .012, 0, 0]))) for a, b, c, d in rows])
@@ -353,4 +353,4 @@ def waves():
     return {"open": dict(hair=top, tails=lengths(), budget=(4000, 850)),
             "cap": dict(hair=Under(top, Fit(spring=.7, soft=2.2, **opening(CAP_GAP, (.33, .19, .3), 57, .03, ear=.05))), tails=lengths(), budget=(2300, 500)),
             "hat": dict(hair=Under(top, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, ear=.05, close=.4))), tails=lengths(), budget=(2300, 500)),
-            "lid": dict(hair=Style(flat, gathered(47), size=SIZE, apart=tucked(NAPE + [0, 0, .015], 48)))}
+            "lid": dict(hair=Style(flat, gathered(47), size=SIZE), budget=(1340, 300), tails=tucked(48))}
