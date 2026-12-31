@@ -1,5 +1,6 @@
 --!nonstrict
--- What stands along the road: houses, trees, rocks, fences and lamps.
+-- What stands along the roads of the coast and the city: houses, trees, rocks and lamps.
+-- The alpine course has modules of its own, called by Alpine.
 
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Track = require(Shared.Track)
@@ -14,7 +15,7 @@ local M = Enum.Material
 local V = Vector3.new
 local DS = Track.DS
 local onOtherPath = Road.covered
-local facing, finishing, home, inside, plumb, roofed = Common.facing, Common.finishing, Common.home, Common.inside, Common.plumb, Common.roofed
+local facing, finishing, home, inside, roofed = Common.facing, Common.finishing, Common.home, Common.inside, Common.roofed
 
 type Look = { [string]: any }
 
@@ -38,10 +39,9 @@ local function building(parent: Instance, cf: CFrame, w: number, h: number, d: n
 	end
 end
 
--- One stretch of one side of a mountain or coast road.
+-- One stretch of one side of the coast road.
 local function roadside(course: any, look: Look, bucket: Instance, ground: any, rng: Random, s: number, side: number, n: number)
 	local theme = course.def.theme
-	local alpine = theme == "Alpine"
 	local half = Track.halfAt(course.main, s)
 	local forest, town = inside(course, s, "forest"), inside(course, s, "town", 10)
 	local vista, cliff = inside(course, s, "vista"), inside(course, s, "switchback")
@@ -52,10 +52,7 @@ local function roadside(course: any, look: Look, bucket: Instance, ground: any, 
 		return V(p.X, h, p.Z), edge
 	end
 	local function dry(at: Vector3): boolean
-		return at.Y > -1e6 and not (theme == "Coastal" and at.Y < course.bottom - 18)
-	end
-	local function snowAt(y: number): number
-		return if alpine then math.clamp(((y - course.bottom) / (course.top - course.bottom) - 0.12) * 1.7, 0.2, 0.92) else 0
+		return at.Y > -1e6 and at.Y >= course.bottom - 18
 	end
 
 	-- Trees: deep woods in the forest, a few in town, kept low and far back where there is a view.
@@ -77,11 +74,7 @@ local function roadside(course: any, look: Look, bucket: Instance, ground: any, 
 				continue -- bare face: nothing would stay on it
 			elseif steep or rng:NextNumber() < (if cliff then 0.3 else 0.1) then
 				local big = rng:NextNumber(0.6, if cliff then 2.6 else 1.9)
-				Kit.rock(bucket, if steep then at - V(0, big * 2, 0) else at, big, rng, look.stone, look.stoneMaterial, snowAt(at.Y))
-			elseif alpine then
-				-- Old spruce, half-grown ones, and saplings that come up in the gaps.
-				local grown = rng:NextNumber()
-				Kit.pine(bucket, at, if grown < 0.2 then rng:NextNumber(0.4, 0.7) elseif grown < 0.8 then rng:NextNumber(0.95, 1.6) else rng:NextNumber(1.7, 2.3), rng, snowAt(at.Y))
+				Kit.rock(bucket, if steep then at - V(0, big * 2, 0) else at, big, rng, look.stone, look.stoneMaterial, 0)
 			else
 				Kit.palm(bucket, at, rng:NextNumber(0.7, 1.35), rng)
 			end
@@ -91,30 +84,17 @@ local function roadside(course: any, look: Look, bucket: Instance, ground: any, 
 		return
 	end
 
-	-- What the wind, the river of ice and the foresters left behind.
+	-- A fall of boulders here and there, one big and the rest small.
 	local pick = rng:NextNumber()
 	if not town and not inside(course, s, "tunnel", 20) and not inside(course, s, "boardwalk") then
 		local at, edge = spot(rng:NextNumber(11, 24), rng:NextNumber(-10, 10))
 		local tilt = math.abs(ground(at.X + 6, at.Z) - at.Y) + math.abs(ground(at.X, at.Z + 6) - at.Y)
-		local turn = CFrame.new(at) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)
-		if edge > 10 and dry(at) and tilt < 6 then
-			if forest and alpine and pick < 0.2 then
-				Kit.fallen(bucket, turn, rng:NextNumber(0.7, 1.2), rng, true)
-			elseif forest and alpine and pick < 0.27 then
-				Kit.logs(bucket, CFrame.new(at) * facing(course, s, side * half).Rotation, rng, true)
-			elseif pick < (if cliff then 0.6 else 0.36) then
-				for k = 1, rng:NextInteger(2, 4) do -- a fall of boulders, one big and the rest small
-					local b = spot((at - spot(0)).Magnitude + rng:NextNumber(-5, 7), rng:NextNumber(-9, 9))
-					if select(2, ground(b.X, b.Z)) > 8 and math.abs(ground(b.X + 4, b.Z) - b.Y) + math.abs(ground(b.X, b.Z + 4) - b.Y) < 5 then
-						Kit.rock(bucket, b, if k == 1 then rng:NextNumber(1, 1.6) else rng:NextNumber(0.3, 0.7), rng, look.stone, look.stoneMaterial, snowAt(b.Y))
-					end
-				end
-			elseif not forest and alpine and pick < 0.62 then
-				for k = -1, 1 do
-					local b, e = spot(24, k * 15.4)
-					if e > 14 and math.abs(b.Y - at.Y) < 9 then
-						Kit.fence(bucket, CFrame.new(b) * plumb(course, s, side * half).Rotation * CFrame.Angles(0, math.pi / 2, 0), rgb(128, 92, 62), rng)
-					end
+		rng:NextNumber() -- drawn and left, or everything further down the coast would stand elsewhere
+		if edge > 10 and dry(at) and tilt < 6 and pick < (if cliff then 0.6 else 0.36) then
+			for k = 1, rng:NextInteger(2, 4) do
+				local b = spot((at - spot(0)).Magnitude + rng:NextNumber(-5, 7), rng:NextNumber(-9, 9))
+				if select(2, ground(b.X, b.Z)) > 8 and math.abs(ground(b.X + 4, b.Z) - b.Y) + math.abs(ground(b.X, b.Z + 4) - b.Y) < 5 then
+					Kit.rock(bucket, b, if k == 1 then rng:NextNumber(1, 1.6) else rng:NextNumber(0.3, 0.7), rng, look.stone, look.stoneMaterial, 0)
 				end
 			end
 		end
@@ -137,14 +117,14 @@ local function roadside(course: any, look: Look, bucket: Instance, ground: any, 
 	end
 	if town then
 		if n % 2 == 0 then
-			Kit.lantern(bucket, facing(course, s + 17, side * (half + 3.6)), look.light, alpine)
+			Kit.lantern(bucket, facing(course, s + 17, side * (half + 3.6)), look.light)
 		else
 			local at = facing(course, s + 17, side * (half + 9.6))
 			if n % 4 == 1 then
 				Kit.bench(bucket, at * CFrame.new(0, 0.1, 0), rgb(150, 106, 68))
 			else
 				part(bucket, V(5, 1.8, 2.2), at * CFrame.new(0, 0.9, 0), look.stone, M.Cobblestone, { shadow = false })
-				part(bucket, V(4.4, 1.4, 1.7), at * CFrame.new(0, 2.2, 0), if alpine then rgb(48, 84, 62) else rgb(196, 84, 104), M.Grass, { shadow = false })
+				part(bucket, V(4.4, 1.4, 1.7), at * CFrame.new(0, 2.2, 0), rgb(196, 84, 104), M.Grass, { shadow = false })
 			end
 		end
 	end
