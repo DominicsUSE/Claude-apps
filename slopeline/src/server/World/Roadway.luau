@@ -37,7 +37,7 @@ local EDGES: { { any } } = {
 	{ 2170, 2240, -1, "R", 4 }, { 2300, 2452, -1, "N", 4.2 }, { 2560, 2700, -1, "N", 5.2 }, { 2745, 2812, -1, "N", 3.6 }, { 2950, 3090, 1, "J" },
 	{ 3224, 3292, 1, "P" }, { 3292, 3575, -1, "A" }, { 3310, 3575, 1, "r", 5.6 }, { 3575, 3650, -1, "P" },
 	{ 3612, 3990, -1, "c", 5.6 }, { 3672, 3992, 1, "A" }, { 3992, 4070, 1, "P" },
-	{ 4260, 5160, -1, "J" }, { 4260, 5160, 1, "J" }, { 5160, 5500, -1, "P" }, { 5196, 5490, 1, "R", 3.4 },
+	{ 4260, 5160, -1, "J" }, { 4260, 5160, 1, "J" }, { 5160, 5500, -1, "P" }, { 5196, 5500, 1, "R", 3.4 },
 	{ 5500, 6480, -1, "B" }, { 5500, 6480, 1, "B" }, { 6480, 6530, -1, "P" }, { 6480, 6530, 1, "P" },
 	{ 6884, 7010, -1, "P" }, { 7560, 7922, -1, "P" }, { 7650, 7800, -1, "S" }, { 7610, 7905, 1, "r", 5 }, { 7990, 8400, -1, "R", 5 }, { 8030, 8420, 1, "P" }, { 8130, 8290, 1, "S" }, { 7922, 7972, -1, "P" },
 	{ 8440, 9720, -1, "T" }, { 8440, 9720, 1, "T" },
@@ -608,6 +608,7 @@ local function passSigns(course: any, parent: Instance)
 	local tiles = spans(course, course.main)
 	local model: Model = nil :: any
 	local count = 0
+	local posts: { string } = {} -- told to the clients, who set marker poles along the same edges
 	local chalk, red, blue, brown, white = rgb(224, 221, 212), rgb(158, 51, 41), rgb(34, 72, 120), rgb(96, 66, 44), rgb(232, 230, 222)
 	-- A place for a sign `out` past the edge, looking at whoever comes down the road. Nil if taken.
 	local function spot(s: number, side: number, out: number): (CFrame?, number)
@@ -631,6 +632,7 @@ local function passSigns(course: any, parent: Instance)
 			model = Kit.model(parent, "Signs")
 		end
 		count += 1
+		table.insert(posts, (if side < 0 then "L" else "R") .. math.floor(s + 0.5))
 		local back = Track.point(course.main, math.max(s - 50, 1)).Position
 		return CFrame.lookAt(at, V(back.X, at.Y, back.Z)), if Land.snowy(course, at.Y) then 1 else 0
 	end
@@ -733,6 +735,7 @@ local function passSigns(course: any, parent: Instance)
 	warn(3590, -1, "rocks")
 	warn(7380, 1, "steep")
 	warn(7595, 1, "rocks")
+	parent:SetAttribute("Signposts", table.concat(posts, " "))
 end
 
 -- Chevrons on the outside of corners, warnings before them, distances, names of side roads.
