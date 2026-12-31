@@ -9,6 +9,10 @@ local Terrain = {}
 
 local AIR, WATER = Enum.Material.Air, Enum.Material.Water
 
+-- Slate comes green and basalt black. Only the alpine course has them, as darker beds in grey rock.
+workspace.Terrain:SetMaterialColor(Enum.Material.Slate, Color3.fromRGB(94, 98, 105))
+workspace.Terrain:SetMaterialColor(Enum.Material.Basalt, Color3.fromRGB(78, 82, 88))
+
 -- Pours the sea around a course: tiles of water one or two cells deep, near enough to see waves on.
 function Terrain.flood(road: { Vector3 }, level: number)
 	local terrain = workspace.Terrain
@@ -30,19 +34,21 @@ function Terrain.flood(road: { Vector3 }, level: number)
 end
 
 -- Fills the chunks listed in `chunks` (keyed cx * 65536 + cz) from a height function.
-function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, paint: (x: number, y: number, z: number, slope: number, edge: number) -> Enum.Material, limit: number, sea: number?)
+function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, paint: Land.Painter, limit: number, sea: number?)
 	local terrain = workspace.Terrain
 	local started = os.clock()
 	local count = 0
 	for _, chunk in chunks do
 		local ox, oz = chunk[1] * 64, chunk[2] * 64
-		local heights, edges, roads = table.create(289), table.create(289), {}
+		-- A column more on every side, to tell how the land lies.
+		local heights, edges, roads, rubble = table.create(324), table.create(324), {}, {}
 		local low, high = math.huge, -math.huge
-		for a = 0, 16 do
-			for b = 0, 16 do
-				local h, e, under = ground(ox + a * 4 + 2, oz + b * 4 + 2)
-				heights[a * 17 + b + 1], edges[a * 17 + b + 1], roads[a * 17 + b + 1] = h, e, under
-				if e < limit then
+		for a = -1, 16 do
+			for b = -1, 16 do
+				local h, e, under, loose = ground(ox + a * 4 + 2, oz + b * 4 + 2)
+				local k = a * 18 + b + 20
+				heights[k], edges[k], roads[k], rubble[k] = h, e, under, loose or 0
+				if e < limit and a >= 0 and b >= 0 then
 					low, high = math.min(low, h), math.max(high, h)
 				end
 			end
@@ -57,7 +63,7 @@ function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, pai
 					mx[y], ox2[y] = table.create(16, AIR), table.create(16, 0)
 				end
 				for b = 0, 15 do
-					local k = a * 17 + b + 1
+					local k = a * 18 + b + 20
 					local h, e = heights[k], edges[k]
 					-- Land overwrites every cell of its box, so keep the sea in the ones above it.
 					if sea then
@@ -66,10 +72,11 @@ function Terrain.fill(chunks: { [number]: { number } }, ground: Land.Ground, pai
 						end
 					end
 					if e < limit then
-						local slope = math.max(math.abs(heights[k + 17] - h), math.abs(heights[k + 1] - h)) / 4
-						local mat = paint(ox + a * 4, h, oz + b * 4, slope, e)
+						local east, west, south, north = heights[k + 18], heights[k - 18], heights[k + 1], heights[k - 1]
+						local slope = math.max(math.abs(east - h), math.abs(south - h)) / 4
+						local mat = paint(ox + a * 4, h, oz + b * 4, slope, e, (east - west) / 8, (south - north) / 8, (east + west + south + north) / 4 - h, rubble[k])
 						local cells = h / 4 - y0
-					local road = roads[k]
+						local road = roads[k]
 						-- Hollow far below the surface: nobody sees it and it halves the work.
 						for y = math.max(1, math.floor(cells) - 5 - math.ceil(slope)), math.min(ny, math.ceil(cells)) do
 							local at = (y0 + y) * 4
