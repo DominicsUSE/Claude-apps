@@ -63,13 +63,17 @@ for _, name in names do
 end
 do -- a mesh is the same whether the engine takes it in bunches or not
 	local function made()
-		local item = Alps.item(names[1])
-		local part = Shapes.bake(Alps.shape(item, item.variants[1][1][1]))
+		-- A player who has just joined: once bunches have worked, the game stays with them.
+		local fresh = Mock.environment("client")
+		local alps, shapes = fresh.require(client.Alps), fresh.require(client.Shapes)
+		local item = alps.item(names[1])
+		local part = shapes.bake(alps.shape(item, item.variants[1][1][1]))
 		return Mock.contentData(Mock.raw[part].props._mesh)
 	end
 	local a = made()
 	Mock.bunches = false
 	local b = made()
+	Mock.bunches = true
 	local same = #a.v == #b.v and #a.f == #b.f and #a.f > 0
 	for k, f in a.f do
 		for q = 1, 3 do
