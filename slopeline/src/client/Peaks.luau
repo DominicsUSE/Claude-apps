@@ -1,10 +1,13 @@
 --!nonstrict
+--!native
+--!optimize 2
 -- The mountains on the horizon. The server only says where each one stands and how big it is,
 -- with a few wedges to hold its place. Here they become the real thing. The country round the
 -- alpine course is made in art/alps/peaks.py and comes in tiles that join; anywhere else each
 -- massif is grown from its own seed so no two are alike. Where meshes are not allowed the wedges stay.
 
 local CollectionService = game:GetService("CollectionService")
+local EncodingService = game:GetService("EncodingService")
 
 local Alps = require(script.Parent.Alps)
 local Gfx = require(script.Parent.Gfx)
@@ -26,77 +29,156 @@ local LOOKS: { [string]: any } = {
 local STUFF = { M.Rock, M.Snow, M.Grass }
 
 local pen = Paint.blocks
+local V = vector.create
+local SNOW = V(0.93, 0.953, 0.97)
 
--- Woods seen from across a valley: crown beside crown, dark between them. 190 studs across.
-function Paint.Recipes.over_canopy(size: number, rng: Random, pause: () -> ())
-	local function spires(across: number): (buffer, buffer)
-		local out, shade = buffer.create(size * size * 4), buffer.create(size * size * 4)
-		local cell = size / across
-		for k = 0, across * across - 1 do
-			local cx, cy = (k % across + rng:NextNumber(-0.4, 1.4)) * cell, (k // across + rng:NextNumber(-0.4, 1.4)) * cell
-			local r, tall, tone = cell * rng:NextNumber(0.55, 1.05), rng:NextNumber(0.6, 1), rng:NextNumber()
-			local arms, turn = rng:NextInteger(5, 8), rng:NextNumber(0, 6.28)
-			for y = math.floor(cy - r), math.floor(cy + r) + 1 do
-				for x = math.floor(cx - r), math.floor(cx + r) + 1 do
-					local dx, dy = x - cx, y - cy
-					-- Pointed, and ragged where boughs stick out.
-					local h = (1 - math.sqrt(dx * dx + dy * dy) / r * (1 + 0.16 * math.sin(math.atan2(dy, dx) * arms + turn))) * tall
-					local at = ((y % size) * size + x % size) * 4
-					if h > buffer.readf32(out, at) then
-						buffer.writef32(out, at, h)
-						buffer.writef32(shade, at, tone)
-					end
+-- Woods from across a valley: how light each spot is and which tree it belongs to, 0 to 1. Trees
+-- with a low number stand first where woods thin out. 384 studs across, at 3, 6 and 12 studs a point.
+local stand: { { vector } }? = nil
+local function woods(pause: () -> ()): { { vector } }
+	if stand then
+		return stand
+	end
+	local rng, size = Random.new(41), 128
+	local high, own = table.create(size * size, 0), table.create(size * size, 1)
+	local across = 27
+	for k = 0, across * across - 1 do
+		local cx, cy = (k % across + rng:NextNumber(-0.3, 1.3)) * size / across, (k // across + rng:NextNumber(-0.3, 1.3)) * size / across
+		local r, tall, mark = rng:NextNumber(2.2, 3.9), rng:NextNumber(0.65, 1), rng:NextNumber()
+		for y = math.floor(cy - r), math.floor(cy + r) + 1 do
+			for x = math.floor(cx - r), math.floor(cx + r) + 1 do
+				-- The side towards the morning sun is the light one.
+				local d = Vector2.new(x - cx, y - cy).Magnitude / r
+				local h, at = (1 - d) * tall, (y % size) * size + x % size + 1
+				if h > high[at] then
+					high[at], own[at] = h, mark
 				end
 			end
-			if k % across == 0 then
+		end
+	end
+	local out = { table.create(size * size) }
+	for y = 0, size - 1 do
+		for x = 0, size - 1 do
+			local at = y * size + x + 1
+			local h, east = high[at], high[y * size + (x + 1) % size + 1]
+			out[1][at] = V(math.clamp(0.72 + h * 0.62 + (h - east) * 0.9, 0.5, 1.5), own[at], 0)
+		end
+		pause()
+	end
+	for _ = 1, 2 do
+		local fine, m = out[#out], size // 2
+		local coarse = table.create(m * m)
+		for y = 0, m - 1 do
+			for x = 0, m - 1 do
+				local at = y * 2 * size + x * 2 + 1
+				coarse[y * m + x + 1] = (fine[at] + fine[at + 1] + fine[at + size] + fine[at + size + 1]) / 4
+			end
+		end
+		table.insert(out, coarse)
+		size = m
+	end
+	stand = out
+	return out
+end
+
+-- One sheet of the country's maps, see `paint` in art/alps/peaks.py: what lies where and how light it
+-- is comes from there, a point to six studs or more. Single trees, the beds and cracks of the rock and
+-- the snow on its ledges are drawn here, as fine as the sheet allows and no finer: that would be grain.
+function Peaks.sheet(map: any)
+	return function(size: number, rng: Random, pause: () -> ())
+		local data = EncodingService:DecompressBuffer(EncodingService:Base64Decode(buffer.fromstring(map.data)), Enum.CompressionAlgorithm.Zstd)
+		local n, from = map.size, 0
+		-- Each number is stored as how far it is from what the ones above and to the left suggest.
+		local function plane(m: number, unit: number): { number }
+			local row = table.create(m * m, 0)
+			local at = 1
+			for y = 1, m do
+				local left, both = 0, 0
+				for x = 1, m do
+					local up = if y > 1 then row[at - m] else 0
+					local guess = left + up - both
+					if both >= math.max(left, up) then
+						guess = math.min(left, up)
+					elseif both <= math.min(left, up) then
+						guess = math.max(left, up)
+					end
+					left = (guess + buffer.readu8(data, from)) % 256
+					row[at], both = left, up
+					at += 1
+					from += 1
+				end
+				if y % 16 == 0 then
+					pause()
+				end
+			end
+			for k = 1, m * m do
+				row[k] *= unit
+			end
+			return row
+		end
+		local function three(m: number, a: number, b: number, c: number): { vector }
+			local x, y, z = plane(m, a), plane(m, b), plane(m, c)
+			local out = table.create(m * m)
+			for k = 1, m * m do
+				out[k] = V(x[k], y[k], z[k])
+			end
+			return out
+		end
+		local lies = three(n, 1 / 40, 1 / 9, 1 / 9) -- light, snow, wood
+		local ground, leaf = three(n // 2, 1 / 31, 1 / 31, 1 / 31), three(n // 4, 1 / 31, 1 / 31, 1 / 31)
+		local tall = plane(n // 4, 1 / 255)
+		for k, v in tall do
+			tall[k] = V(v, 0, 0)
+		end
+		local function read(from: { vector }, m: number, x: number, y: number): vector
+			x, y = math.clamp(x * m - 0.5, 0, m - 1.001), math.clamp(y * m - 0.5, 0, m - 1.001)
+			local i, j = math.floor(x), math.floor(y)
+			local at, u, v = j * m + i + 1, x - i, y - j
+			return (from[at] * (1 - u) + from[at + 1] * u) * (1 - v) + (from[at + m] * (1 - u) + from[at + m + 1] * u) * v
+		end
+		local trees = woods(pause)
+		local color = buffer.create(size * size * 4)
+		local fine, noise = size / 256, math.noise
+		for _, part in map.parts do
+			local u0, v0, span, step, x0, z0, low, rise = part[1] * fine, part[2] * fine, part[3] * fine, part[4] / fine, part[5], part[6], part[7], part[8]
+			local level = math.clamp(math.round(math.log(step / 3, 2)), 0, 2)
+			local crowns, m = trees[level + 1], 128 // 2 ^ level
+			local grid, sharp = 3 * 2 ^ level, 1 / (1 + level)
+			local bed, crack = math.max(9, step * 2), math.max(7, step * 2)
+			for y = 0, span - 1 do
+				for x = 0, span - 1 do
+					local u, v = (u0 + x + 0.5) / size, (v0 + y + 0.5) / size
+					local here = read(lies, n, u, v)
+					local X, Z = x0 + (x + 0.5) * step, z0 + (y + 0.5) * step
+					local tree = crowns[Z // grid % m * m + X // grid % m + 1]
+					local light, snow, wood = 0.25 + here.x * 1.2, here.y, here.z
+					local c = read(ground, n // 2, u, v)
+					-- Rock is grey, and soil is not.
+					local rock = (1 - wood) * math.clamp(1.4 - (c.y - c.z) * 10, 0, 1)
+					if rock > 0.05 and snow < 0.98 then
+						local h = low + read(tall, n // 4, u, v).x * rise
+						local broad = noise(X / 210, h / 62, Z / 210)
+						local ledge = math.clamp(noise(X / 120, h / bed, Z / 120) * 2.6, -1, 1) * math.clamp(0.6 + broad * 1.7, 0.1, 1)
+						local split = math.abs(noise(X / crack, h / crack / 3, Z / crack))
+						c *= 1 + rock * (ledge * 0.14 + broad * 0.34 - math.max(0.12 - split, 0) * 2.4)
+						snow += (ledge * 0.32 + split * 0.5 - 0.1) * rock * math.min(snow * 4, 1)
+					end
+					snow = math.clamp(0.5 + (snow - 0.5 + (tree.x - 1) * 0.2 * sharp) * (1.3 + 1.7 * sharp), 0, 1)
+					c += (SNOW - c) * snow
+					if wood > 0.02 then
+						local w = math.clamp(wood + (0.5 - tree.y) * 5 * wood * (1 - wood) * sharp, 0, 1)
+						c += (read(leaf, n // 4, u, v) * tree.x - c) * w
+					end
+					local dim = 1 - light
+					buffer.writeu32(color, ((v0 + y) * size + u0 + x) * 4, pen.pack(c.x * (light - 0.08 * dim), c.y * light, c.z * (light + 0.11 * dim), 1))
+				end
 				pause()
 			end
 		end
-		return out, shade
+		return { ColorMap = color, RoughnessMap = pen.each(size, pause, function()
+			return pen.grey(1)
+		end) }
 	end
-	local crowns, shade = spires(13)
-	local small, second = spires(19)
-	local boughs = pen.noise(size, 56, 56, 1, rng, pause)
-	local stands = pen.noise(size, 3, 3, 4, rng, pause)
-	local height = buffer.create(size * size * 4)
-	local color = pen.each(size, pause, function(at)
-		local a, b = buffer.readf32(crowns, at), buffer.readf32(small, at) * 0.75
-		local tone = if a > b then buffer.readf32(shade, at) else buffer.readf32(second, at)
-		local h = math.max(a, b)
-		buffer.writef32(height, at, h + buffer.readf32(boughs, at) * 0.1)
-		local v = 0.2 + h ^ 0.65 * (0.62 + tone * 0.34) + buffer.readf32(boughs, at) * 0.16 + buffer.readf32(stands, at) * 0.16
-		local young = pen.smooth(0.85, 1, tone) * 0.05 -- here and there a larch or a birch
-		return pen.pack(v + young, v + young * 0.7, v - young * 0.4, 1)
-	end)
-	return { ColorMap = color, NormalMap = pen.normals(height, size, size / 19 * 0.6, pause), RoughnessMap = pen.each(size, pause, function()
-		return pen.grey(1)
-	end) }
-end
-
--- A rock face from far off: beds lying one on another, stepped and broken by upright cracks.
--- U runs along the face and V down it, 330 studs either way.
-function Paint.Recipes.over_crag(size: number, rng: Random, pause: () -> ())
-	local warp = pen.noise(size, 3, 3, 4, rng, pause)
-	local thick, thin = pen.noise(size, 2, 8, 3, rng, pause), pen.noise(size, 4, 40, 2, rng, pause)
-	local ribs, seams = pen.noise(size, 10, 2, 5, rng, pause), pen.noise(size, 26, 3, 3, rng, pause)
-	local blocks = pen.noise(size, 5, 5, 5, rng, pause)
-	local grain = pen.noise(size, 60, 60, 2, rng, pause)
-	local height = buffer.create(size * size * 4)
-	local color = pen.each(size, pause, function(at, x, y)
-		local w = buffer.readf32(warp, at)
-		local up = (math.floor(y + w * size * 0.09) % size * size + x) * 4
-		local rib, big = buffer.readf32(ribs, at), buffer.readf32(blocks, at)
-		local bed = buffer.readf32(thick, up) + buffer.readf32(thin, up) * 0.55 + big * 0.6
-		local crack = pen.smooth(0.12, 0, math.abs(buffer.readf32(seams, at))) * pen.smooth(-0.15, 0.25, big - rib)
-		local h = pen.smooth(-0.4, 0.4, bed)
-		buffer.writef32(height, at, h * 0.45 + rib * 1.1 + big * 0.7 - crack * 0.3 + buffer.readf32(grain, at) * 0.14)
-		-- Beds that stand out are pale; the ledges under them hold shade, dirt and lichen.
-		local v = 0.76 + (h - 0.5) * 0.2 + rib * 0.26 + big * 0.1 - crack * 0.22 + buffer.readf32(grain, at) * 0.18
-		return pen.pack(v + 0.012, v, v - 0.016, 1)
-	end)
-	return { ColorMap = color, NormalMap = pen.normals(height, size, size / 22, pause), RoughnessMap = pen.each(size, pause, function()
-		return pen.grey(0.95)
-	end) }
 end
 
 -- `cells` is how finely it is drawn: the grid of a grown massif, or the level of a tile (1 is the finest).
@@ -107,7 +189,6 @@ local peaks: { [Instance]: Peak } = {}
 local working = false
 
 local worn: { [BasePart]: SurfaceAppearance } = setmetatable({}, { __mode = "k" }) :: any
-local BARE = Color3.fromRGB(189, 189, 189) -- as bright as the maps are on average
 
 Peaks.shown = 0
 
@@ -119,23 +200,28 @@ local function wedges(peak: Peak, on: boolean)
 	end
 end
 
--- Lays the painted maps over a tile's rock and woods once they are ready.
-local function dress(parts: { BasePart })
+-- Lays its sheet over a tile once that is painted; until then the tile has the plain colours of its
+-- points. Says which sheet is still missing. Asks for none itself: a queue full of mountains would
+-- keep the trees by the road waiting.
+local ready: { [string]: boolean } = {}
+local asked: string? = nil
+local function dress(parts: { BasePart }): string?
+	local missing
 	for _, p in parts do
 		local name = p:GetAttribute("Skin")
-		local skin = name and Paint.skin(name)
-		if name and worn[p] ~= skin then
+		local skin = if name and ready[name] then Paint.skin(name) else nil
+		if skin and worn[p] ~= skin then
 			local old = p:FindFirstChildWhichIsA("SurfaceAppearance")
 			if old then
 				old:Destroy()
 			end
-			if skin then
-				skin:Clone().Parent = p
-			end
+			skin:Clone().Parent = p
 			worn[p] = skin
-			p.Color = if skin then Color3.new(1, 1, 1) else BARE
+		elseif name and not skin then
+			missing = name
 		end
 	end
+	return missing
 end
 
 local function show(peak: Peak, parts: { BasePart }, cells: number)
@@ -192,7 +278,7 @@ local function build(peak: Peak, cells: number): boolean
 	end
 	if peak.item then
 		for _, piece in peak.item.variants[peak.seed][cells] do
-			if not add(Alps.shape(peak.item, piece), if piece.skin then BARE else Color3.fromHex(piece.color or "FFFFFF"), (M :: any)[piece.mat], piece.skin) then
+			if not add(Alps.shape(peak.item, piece), Color3.fromHex(piece.color or "FFFFFF"), (M :: any)[piece.mat], piece.skin) then
 				return false
 			end
 		end
@@ -242,10 +328,8 @@ local function look()
 		end
 	end
 	local best: Peak?, most, fine = nil, 0, 0
+	local bare: string?, large = nil, 0
 	for _, peak in peaks do
-		if peak.item and peak.parts then
-			dress(peak.parts)
-		end
 		local d, want = (peak.cf.Position - eye).Magnitude, cells
 		if peak.item then
 			d = if here then reach(peak, eye) else math.huge
@@ -257,6 +341,10 @@ local function look()
 					break
 				end
 			end
+		end
+		local missing = if peak.item and peak.parts then dress(peak.parts) else nil
+		if missing and peak.size.X / (d + 200) > large then
+			bare, large = missing, peak.size.X / (d + 200)
 		end
 		if d > (if peak.item then 1e6 else SIGHT + 600) or cells == 0 then
 			if peak.parts then
@@ -270,6 +358,10 @@ local function look()
 				best, most, fine = peak, peak.size.Y / (d + 200), want
 			end
 		end
+	end
+	if bare and not asked and q.texture > 0 then
+		ready[bare] = Paint.skin(bare) ~= nil
+		asked = if ready[bare] then nil else bare
 	end
 	if best then
 		working = true
@@ -293,7 +385,11 @@ function Peaks.init()
 	local function arrived(model: Instance)
 		local cf, size, kind = model:GetAttribute("At"), model:GetAttribute("Size"), model:GetAttribute("Kind") or "Alp"
 		if typeof(cf) == "CFrame" and typeof(size) == "Vector3" then
-			peaks[model] = { model = model :: Model, cf = cf, size = size, seed = model:GetAttribute("Seed") or 1, kind = kind, cells = 0, kept = {}, item = if LOOKS[kind] then nil else Alps.item(kind) }
+			local item: any = if LOOKS[kind] then nil else Alps.item(kind)
+			for name, map in if item then item.maps or {} else {} do
+				Paint.Recipes[name] = Paint.Recipes[name] or Peaks.sheet(map)
+			end
+			peaks[model] = { model = model :: Model, cf = cf, size = size, seed = model:GetAttribute("Seed") or 1, kind = kind, cells = 0, kept = {}, item = item }
 		end
 	end
 	for _, model in CollectionService:GetTagged("Massif") do
@@ -307,7 +403,16 @@ function Peaks.init()
 			clear(peak)
 		end
 	end)
-	State.on("Graphics", look)
+	State.on("Graphics", function()
+		asked = nil
+		look()
+	end)
+	State.on("Painted", function(name)
+		if Paint.Recipes[name] and name == asked then
+			ready[name], asked = true, nil
+			look()
+		end
+	end)
 	task.spawn(function()
 		while true do
 			look()
