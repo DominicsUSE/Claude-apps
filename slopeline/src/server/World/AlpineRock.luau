@@ -23,7 +23,7 @@ local FACES = {
 	QuarryD = { 4640, 1 }, QuarryE = { 4736, 1 }, QuarryF = { 4832, 1 }, QuarryG = { 4928, 1 }, QuarryH = { 5024, 1 },
 	BendA = { 7660, 1 }, BendB = { 7776, 1 }, BendC = { 7888, 1 }, BendD = { 8040, -1 }, BendE = { 8144, -1 },
 	BendF = { 8248, -1 }, BendG = { 8352, -1 }, ValleyA = { 7640, -1 }, ValleyB = { 7736, -1 }, ValleyC = { 7824, -1 },
-	ValleyD = { 7920, -1 }, RavineA = { 5864, 1 }, RavineB = { 5948, 1 }, RavineC = { 6032, 1 }, CrownA = { 3628, -1 },
+	ValleyD = { 7920, -1 }, RavineA = { 5828, 1 }, RavineB = { 5936, 1 }, RavineC = { 6044, 1 }, CrownA = { 3628, -1 },
 	CrownB = { 3728, -1 }, CrownC = { 3828, -1 }, FlankA = { 3620, -1 }, FlankB = { 7624, 1 },
 }
 -- How far out the land they cover lies, where it is not right beside the road.

@@ -157,7 +157,7 @@ class Face:
     """Rock over a stretch of road: a shape fitted to the land, and the solid that breaks out of it. Places on it are
     (along the road, up from it, out from its edge), and `D` is how deep its surface lies for every (along, up)."""
 
-    def __init__(self, land, s0, s1, side, high, wall, step=.6, foot=12.5, low=-4.0, dip=.17, seed=1, close=6.0, follow=False, far=220, above=2, behind=None, jag=0, ragged=0, deep=95, out=5.0, part=None, crumb=60, **breaks):
+    def __init__(self, land, s0, s1, side, high, wall, step=.6, foot=12.5, low=-4.0, dip=.17, seed=1, close=6.0, follow=False, far=220, above=2, behind=None, jag=0, fall=0, ragged=0, deep=95, out=5.0, part=None, crumb=60, **breaks):
         self.du = self.dh = step
         self.side = side
         self.s = np.arange(s0, s1 + step, step)
@@ -225,18 +225,26 @@ class Face:
         lean = S + .35 * H + 5 * g.noise(H / 21, S / 60, seed + 71)
         peaks = sum(k * np.abs(2 * g.noise(lean / wide + 7.7, S * 0, seed + 70 + n)) for n, (k, wide) in enumerate(((.62, 64), (.26, 24), (.12, 9))))
         rim = above - jag * np.minimum(peaks, 1.3)  # a skyline of leaning teeth, few of them high
+        rim = rim - fall * (2 * (S - s0) / (s1 - s0) - 1) ** 2  # and lower towards both ends
         rim = np.minimum(top + rim, self.h[-1] - 2)
         self.rim = rim[::2, ::2]
-        tail = (rim - H) / (7 if jag else 9)
+        tail = (rim - H) / (30 if jag else 9)  # teeth lean back to an edge, they have no flat tops
         drawn = ragged * g.smooth(g.noise(H / 75, S * 0, seed + 60), -.4, .4)  # its ends keep no straight line
-        wide = 14 + .4 * ragged
+        wide = 14 + .4 * ragged + jag
         tail = np.minimum(tail, (S - s0 - drawn) / wide + .12 * g.noise(H / 23, H * 0, 3))
         tail = np.minimum(tail, (s1 - S - drawn[:, ::-1]) / wide + .12 * g.noise(H / 23, H * 0, 4))
         t = g.smooth(tail, 0, 1)
-        under = np.where(there > .5, np.minimum(D0, D + 30) + 20, 1e3)
-        self.open(under * (1 - t) + D * t, crumb, deep)
+        under = np.where(there > .5, np.minimum(D0, D + 30) + 20, D + 26 if jag else 1e3)
+        D = under * (1 - t) + D * t
+        back = None
+        if jag:  # riders see such a top from its end too: behind its edge it goes down again
+            i, j = np.arange(len(S)), np.argmax(H >= rim, 1)
+            crest, edge = (gaussian_filter1d(a[i, j], 3 / step)[:, None] for a in (D, H))
+            back = (crest - 1 + 1.1 * (edge - H) + 3 * g.facets(S / 13, H / 13, seed + 42))[::2, ::2]
+            self.D0 = np.where(there[::2, ::2] > .5, self.D0, back + 4)
+        self.open(D, crumb, deep, back)
 
-    def open(self, D, crumb, deep):
+    def open(self, D, crumb, deep, back=None):
         """Makes the solid out of the depths of its surface, which are given on lines twice as close."""
         step = self.du
         self.D = D[::2, ::2]
@@ -256,6 +264,8 @@ class Face:
             off = np.clip(d - mean, -12, 12) / step * skew
             at = [2 * (i - .3 * off), 2 * (j + .2 * off)]
             self.f[..., k] = np.clip((d - map_coordinates(D, at, order=1, mode="nearest")) / map_coordinates(steep, at, order=1, mode="nearest") / step, -.5, .5)
+            if back is not None:
+                self.f[..., k] = np.minimum(self.f[..., k], np.clip((back - d) / 1.5 / step, -.5, .5))
         # No stone hangs in the air, and no hollow is kept that nobody can see.
         parts, _ = label(self.f > 0)
         much = np.bincount(parts.ravel())
@@ -343,7 +353,7 @@ class Face:
         tone = tone * (1 - g.smooth(rust, .06, .7)[..., None] * np.array([.02, .09, .19]))
         for at, wide in WET:  # and always black beside a fall
             wet = np.exp(-np.abs((U - at + 3 * g.noise(y / 17, U / 30, 71)) / wide) ** 3)
-            tone = tone * (1 - .6 * wet[..., None] * np.array([.98, .95, .88]))
+            tone = tone * (1 - .66 * wet[..., None] * np.array([.98, .95, .88]))
         moss = g.smooth(g.fbm(U / 8, y / 8, 3, 70) + 1.1 * (1 - snowy) - .55, 0, .5)
         self.moss = moss * (1 - .75 * snowy)
         for at, wide in WET:
@@ -972,8 +982,8 @@ ACROSS = [(3296, 3596, -1, 3, dict(high=176, low=-92, follow=True, wall=close_by
 VALLEY = [(7596, 7964, -1, 4, dict(high=196, low=-52, follow=True, wall=close_by(28, 4), seed=36, dip=-.09, close=88.0, **HUGE))]
 # So far from the road the land goes on. Its brow is a cut edge, and rock has to stand before it and so much above.
 RIM, ABOVE = 206, 60
-RAVINE = [(5820, 6076, 1, 3, dict(high=196, low=-56, follow=True, wall=close_by(27, 4), seed=35, dip=.06, close=60.0, far=RIM, above=ABOVE, ragged=20, step=.9, deep=190, **TALL))]
-CROWN = [(3576, 3880, -1, 3, dict(high=318, low=112, follow=True, wall=close_by(27, 4), seed=39, dip=.17, close=30.0, far=RIM, above=57, behind=4, jag=46, ragged=16, step=1.0, deep=225, ledge=.5, **TALL))]
+RAVINE = [(5772, 6100, 1, 3, dict(high=196, low=-56, follow=True, wall=close_by(27, 4), seed=35, dip=.06, close=60.0, far=RIM, above=ABOVE, jag=28, fall=20, ragged=20, step=.9, deep=190, **TALL))]
+CROWN = [(3576, 3880, -1, 3, dict(high=318, low=112, follow=True, wall=close_by(27, 4), seed=39, dip=.17, close=30.0, far=RIM, above=57, behind=4, jag=46, fall=50, ragged=16, step=1.0, deep=225, ledge=.5, **TALL))]
 
 
 def quarry():

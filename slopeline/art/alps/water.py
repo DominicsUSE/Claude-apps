@@ -84,22 +84,23 @@ def sheet_of(F, W, on, tone, u0, u1, count, origin, alpha=None, mat="SmoothPlast
     return rock.light(pack.piece(v, f, shine(F, v), c, WATER, mat, alpha=alpha))
 
 
-def bands(F, W, rows):
+def bands(F, W, rows, across=(-1, .2, 1)):
     """Narrow bands of water down a face, as one piece's points, triangles and tones. rows: for each band its heights from
-    the top, where it lies along the face there, how far it reaches to each side, how far it stands out, and its tone."""
-    V, T, C, base = [], [], [], 0
+    the top, where it lies along the face there, how far it reaches to each side, how far it stands out, and its tone.
+    across: where its points lie from side to side; one in the middle makes it round."""
+    V, T, C, base, n = [], [], [], 0, len(across)
     for h, s, own, out, tone in rows:
-        x = np.stack([s - own, s + .2 * own, s + own], 1)
+        x = np.stack([s + a * own for a in across], 1)
         d = map_coordinates(W, [(x - F.s[0]) / F.du, (h[:, None] + 0 * x - F.h[0]) / F.dh], order=1, mode="nearest")
-        d = d - np.asarray(out).reshape(-1, 1) - np.minimum(.45 * own, .5)[:, None] * np.array([0, 1, 0])
+        d = d - np.asarray(out).reshape(-1, 1) - np.minimum(.45 * own, .5)[:, None] * (np.abs(across) < 1)
         c, r = (np.stack([np.interp(x, F.s, v[:, q]) for q in range(3)], -1) for v in (F.c, F.r))
         q = c + r * (np.interp(x, F.s, F.half) + d)[..., None]
         q[..., 1] = c[..., 1] + h[:, None]
-        i, j = np.meshgrid(np.arange(len(h) - 1), np.arange(2), indexing="ij")
-        o = (base + i * 3 + j).ravel()
-        V.append(q.reshape(-1, 3)), C.append(np.repeat(tone, 3))
-        T += [np.stack([o, o + 3, o + 1], 1), np.stack([o + 1, o + 3, o + 4], 1)]
-        base += 3 * len(h)
+        i, j = np.meshgrid(np.arange(len(h) - 1), np.arange(n - 1), indexing="ij")
+        o = (base + i * n + j).ravel()
+        V.append(q.reshape(-1, 3)), C.append(np.repeat(tone, n))
+        T += [np.stack([o, o + n, o + 1], 1), np.stack([o + 1, o + n, o + n + 1], 1)]
+        base += n * len(h)
     v, f = np.concatenate(V), np.concatenate(T)
     face = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
     return v, f if (face @ -F.r[len(F.r) // 2]).sum() > 0 else f[:, ::-1], np.concatenate(C)
@@ -143,7 +144,7 @@ def gorge():
         # The notch the water has cut: shallow at each lip, and hollowed out below it, so that it falls clear of the rock.
         clear = sum(g.smooth(H, foot - 1, foot + 7) - g.smooth(H, lip - 9, lip - 3) for foot, lip in FALLS)
         return d + (3 + 5 * clear) * np.exp(-((u + 2) / 13) ** 4)
-    F = rock.Face(land, 6040, 6222, side, 252, wall, step=.75, low=-90, dip=.05, seed=52, close=26, far=rock.RIM, above=rock.ABOVE, ragged=34, deep=240, **rock.TALL)
+    F = rock.Face(land, 6040, 6222, side, 252, wall, step=.75, low=-90, dip=.05, seed=52, close=26, far=rock.RIM, above=rock.ABOVE, jag=24, ragged=34, deep=240, **rock.TALL)
     F.paint(.55, warm=.1)
     near = np.exp(-((F.S - line(F.H)) / 15) ** 2)  # rock is black where the spray keeps it wet
     F.look *= 1 - .42 * near[..., None] * np.array([1, .97, .92])
@@ -231,9 +232,9 @@ def channel(c, r, half, wide, seed, count):
     return stones(spots, seed, count), (v, f, DEEP * 1.6 + (FOAM - DEEP * 1.6) * air[:, None])
 
 
-def trickle(F, W, line, top, seed, origin, step, strands):
-    """A little water on a steep face: wet streaks that darken the rock, and among them a few white strands that run dry
-    and begin again below. strands: how many of these side by side."""
+def trickle(F, W, line, top, seed, origin, step, strands, thick):
+    """A little water on a steep face: wet streaks that darken the rock, and among them a few pale strands that run dry
+    and begin again below. strands: how many of these side by side. thick: half as wide as one is."""
     h = np.arange(top, -.4, -step)
     way = lambda n, wide: g.noise(h / wide, 0 * h + n * 5.3, seed + n)
     grown = g.smooth(top - h, -.5, 12)  # there is more of it the further down
@@ -241,18 +242,18 @@ def trickle(F, W, line, top, seed, origin, step, strands):
     def side_by_side(count, apart, thick, dry, out, tone):
         rows = []
         for k in range(count):
-            at = line(h) + .8 * way(3, 15) + (k - (count - 1) / 2) * apart * (.35 + 1.1 * np.abs(way(5, 19))) * (.4 + .6 * grown) + .4 * way(10 + k, 8)
-            run = way(20 + k, 18) + .25 * way(30 + k, 5) + (.32 if k == count // 2 else dry)
-            own = thick * (1 + .6 * way(40 + k, 6)) * g.smooth(run, -.15, .25) * (.35 + .65 * grown)
+            at = line(h) + .8 * way(3, 15) + (k - (count - 1) / 2) * apart * (.35 + 1.1 * np.abs(way(5, 19))) * (.4 + .6 * grown) + .4 * way(10 + k, 8) + .22 * way(60 + k, 3.2)
+            run = way(20 + k, 14) + .5 * way(30 + k, 5) + (.12 if k == count // 2 else dry)
+            own = thick * (1.1 + 1.1 * way(40 + k, 3.6)) * g.smooth(run, -.15, .25) * (.35 + .65 * grown)
             on = np.flatnonzero(own > .12 * thick)
             for one in np.split(on, np.flatnonzero(np.diff(on) > 1) + 1):
                 if len(one) > 2:
                     one = np.r_[max(one[0] - 1, 0), one, min(one[-1] + 1, len(h) - 1)]
                     own[one[[0, -1]]] = .02
                     rows.append((h[one], at[one], own[one], out + .02 * k, 1 + tone * way(50 + k, 5)[one]))
-        return bands(F, W, rows)
+        return bands(F, W, rows, (-1, 1))
     made = []
-    for q, color, alpha in ((side_by_side(2 * strands - 1, 1.5, .95, .04, 0, .25), (.20, .235, .24), .45), (side_by_side(strands, .9, .20, -.02, .55, .18), (.68, .76, .79), .3)):
+    for q, color, alpha in ((side_by_side(strands + 2, 1.1, .6, .04, 0, .25), (.17, .20, .205), .62), (side_by_side(strands, .5, thick, -.06, .3, .3), (.55, .625, .65), .35)):
         v, f, c = q
         made.append(rock.light(pack.piece(v - origin, f, shine(F, v), np.array(color) * c[:, None], WATER, "SmoothPlastic", alpha=alpha)))
     return made
@@ -290,7 +291,7 @@ def cascade(F, at, top, wide, seed, frozen=False):
         W = spill(F, line, lambda H: 0 * H + wide, top, .1, seed)[0]
     print("\t{ %d, %d, %d, %s }," % (at, side, top, ", ".join(map(str, depths(F, W, line, (2, top / 2, top - 3))))))
     levels = []
-    for n, step, strands in ((1900, .8, 3), (600, 2.0, 2), (160, 6.0, 1)):
+    for n, step, strands, thick, before in ((1900, .8, 5, .11, 0), (600, 1.8, 4, .15, .5), (160, 6.5, 2, .24, 1.6)):
         out = []
         if frozen:
             for D, keep, tone, mat, color in pieces:
@@ -298,7 +299,7 @@ def cascade(F, at, top, wide, seed, frozen=False):
                 v, f, nn, c = rock.creased(v - origin, f, c, 40)
                 out.append(rock.light(pack.piece(v, f, nn, np.clip(c, 0, 1), color, mat)))
         else:  # the coarser the rock, the further out it has to run, or it would be lost in it
-            out += trickle(F, W - {3: 0, 2: .5, 1: 1.6}[strands], line, top, seed, origin, step, strands)
+            out += trickle(F, W - before, line, top, seed, origin, step, strands, thick)
         if n > 160:
             out.append(rock.light(pack.piece(vs - origin, fs, ns, cs * BRIGHT, ROCK, "Rock")))
             out.append(rock.light(pack.piece(vw - origin, fw, np.tile([0, 1.0, 0], (len(vw), 1)), np.clip(cw, 0, 1), WATER, "SmoothPlastic")))
