@@ -37,74 +37,87 @@ local ROSE = rgb(244, 196, 172)
 
 -- The mountains have a whole picture for each kind of sky, and the weather mixes them. The fill
 -- comes from OutdoorAmbient, which is near grey, and only a little from the blue of the sky:
--- snow is white enough to show every tint in the shade. Exposure hardly changes with the weather:
--- it is kept for eyes getting used to the dark.
+-- snow is white enough to show every tint in the shade. `ambient` is what is left where hardly any
+-- sky is seen; snow throws light into every corner, so that is never far below. Contrast stays low
+-- because it takes the dark tones to black first. Exposure hardly changes with the weather: it is
+-- kept for eyes getting used to the dark.
+-- `soft`, `diffuse`, `specular` and the sun's true shadows need the Realistic lighting style (Future
+-- in older places). The Soft style of the Low preset leaves out the shadows and most of the sky's light.
 local SKIES: { [string]: Paint } = {
 	clear = {
-		bright = 3.5, shift = rgb(126, 88, 46), ambient = rgb(72, 71, 70), outdoor = rgb(162, 152, 141), diffuse = 0.32, specular = 0.6,
+		bright = 3.35, shift = rgb(126, 88, 46), ambient = rgb(124, 126, 130), outdoor = rgb(178, 181, 186), diffuse = 0.32, specular = 0.6,
 		exposure = 0, soft = 0.12, density = 0.17, offset = 0.12, haze = 0.8, glare = 0.2, air = rgb(214, 222, 232), decay = rgb(142, 170, 206),
-		cover = 0.3, thick = 0.25, puff = rgb(255, 255, 255), contrast = 0.05, saturation = -0.04, bloom = 0.15, rays = 0.03, water = rgb(66, 108, 118),
+		cover = 0.3, thick = 0.25, puff = rgb(255, 255, 255), contrast = 0.02, saturation = -0.04, bloom = 0.15, rays = 0.03, water = rgb(66, 108, 118),
 	},
 	broken = {
-		bright = 3.3, shift = rgb(126, 88, 46), ambient = rgb(73, 72, 71), outdoor = rgb(164, 154, 143), diffuse = 0.32, specular = 0.6,
+		bright = 3.2, shift = rgb(126, 88, 46), ambient = rgb(125, 126, 129), outdoor = rgb(180, 182, 186), diffuse = 0.32, specular = 0.6,
 		exposure = 0, soft = 0.16, density = 0.2, offset = 0.12, haze = 1, glare = 0.2, air = rgb(220, 224, 228), decay = rgb(150, 172, 202),
-		cover = 0.42, thick = 0.4, puff = rgb(255, 255, 255), contrast = 0.05, saturation = -0.05, bloom = 0.15, rays = 0.03, water = rgb(66, 108, 118),
+		cover = 0.42, thick = 0.4, puff = rgb(255, 255, 255), contrast = 0.02, saturation = -0.05, bloom = 0.15, rays = 0.03, water = rgb(66, 108, 118),
 	},
 	-- The key is warm and the fill stays cool; only the air toward the sun turns gold.
 	gold = {
-		bright = 3.25, shift = rgb(255, 158, 84), ambient = rgb(76, 75, 78), outdoor = rgb(170, 165, 165), diffuse = 0.42, specular = 0.6,
-		exposure = 0.04, soft = 0.2, density = 0.21, offset = 0.12, haze = 1.4, glare = 0.6, air = rgb(238, 206, 174), decay = rgb(146, 156, 186),
-		cover = 0.46, thick = 0.35, puff = rgb(255, 230, 208), contrast = 0.05, saturation = -0.03, bloom = 0.2, rays = 0.06, water = rgb(72, 100, 112),
+		bright = 3, shift = rgb(255, 158, 84), ambient = rgb(120, 121, 126), outdoor = rgb(174, 174, 180), diffuse = 0.42, specular = 0.6,
+		exposure = 0.02, soft = 0.2, density = 0.21, offset = 0.12, haze = 1.4, glare = 0.6, air = rgb(238, 206, 174), decay = rgb(146, 156, 186),
+		cover = 0.46, thick = 0.35, puff = rgb(255, 230, 208), contrast = 0.02, saturation = -0.03, bloom = 0.2, rays = 0.06, water = rgb(72, 100, 112),
 	},
 	grey = {
-		bright = 1.5, shift = rgb(14, 10, 4), ambient = rgb(90, 90, 91), outdoor = rgb(198, 195, 190), diffuse = 0.35, specular = 0.5,
-		exposure = 0.06, soft = 0.8, density = 0.3, offset = 0.08, haze = 1.7, glare = 0, air = rgb(198, 202, 208), decay = rgb(172, 180, 192),
-		cover = 0.9, thick = 0.8, puff = rgb(214, 218, 224), contrast = 0.05, saturation = -0.1, bloom = 0.1, rays = 0, water = rgb(74, 98, 106),
+		bright = 1.5, shift = rgb(14, 10, 4), ambient = rgb(126, 127, 129), outdoor = rgb(196, 196, 195), diffuse = 0.35, specular = 0.5,
+		exposure = 0.06, soft = 0.8, density = 0.28, offset = 0.08, haze = 1.5, glare = 0, air = rgb(198, 202, 208), decay = rgb(172, 180, 192),
+		cover = 0.9, thick = 0.8, puff = rgb(214, 218, 224), contrast = 0.03, saturation = -0.08, bloom = 0.1, rays = 0, water = rgb(74, 98, 106),
 	},
 	snowing = {
-		bright = 1, shift = rgb(8, 6, 2), ambient = rgb(86, 87, 88), outdoor = rgb(184, 182, 179), diffuse = 0.35, specular = 0.4,
-		exposure = 0.04, soft = 1, density = 0.48, offset = 0, haze = 2.4, glare = 0, air = rgb(208, 212, 218), decay = rgb(190, 196, 206),
-		cover = 0.95, thick = 0.9, puff = rgb(204, 208, 214), contrast = 0.03, saturation = -0.12, bloom = 0.1, rays = 0, water = rgb(80, 98, 104),
+		bright = 1, shift = rgb(8, 6, 2), ambient = rgb(124, 125, 128), outdoor = rgb(188, 189, 190), diffuse = 0.35, specular = 0.4,
+		exposure = 0.06, soft = 1, density = 0.42, offset = 0, haze = 2.2, glare = 0, air = rgb(206, 210, 217), decay = rgb(188, 194, 205),
+		cover = 0.95, thick = 0.9, puff = rgb(204, 208, 214), contrast = 0.02, saturation = -0.1, bloom = 0.1, rays = 0, water = rgb(80, 98, 104),
+	},
+	-- Heavy weather below the snow line: darker than snowfall, and one sees further.
+	raining = {
+		bright = 1.1, shift = rgb(10, 8, 4), ambient = rgb(114, 117, 121), outdoor = rgb(176, 179, 182), diffuse = 0.35, specular = 0.7,
+		exposure = 0.04, soft = 1, density = 0.35, offset = 0.04, haze = 1.9, glare = 0, air = rgb(186, 193, 201), decay = rgb(164, 173, 185),
+		cover = 0.95, thick = 0.85, puff = rgb(196, 202, 210), contrast = 0.02, saturation = -0.08, bloom = 0.1, rays = 0, water = rgb(78, 98, 104),
 	},
 	fog = {
-		bright = 1.1, shift = rgb(20, 16, 10), ambient = rgb(78, 80, 84), outdoor = rgb(156, 158, 162), diffuse = 0.35, specular = 0.4,
-		exposure = 0.04, soft = 1, density = 0.56, offset = 0, haze = 2.8, glare = 0.1, air = rgb(210, 212, 214), decay = rgb(188, 194, 202),
-		cover = 0.75, thick = 0.6, puff = rgb(222, 224, 228), contrast = 0.02, saturation = -0.12, bloom = 0.1, rays = 0, water = rgb(84, 100, 106),
+		bright = 1.1, shift = rgb(20, 16, 10), ambient = rgb(116, 118, 122), outdoor = rgb(166, 168, 172), diffuse = 0.35, specular = 0.4,
+		exposure = 0.04, soft = 1, density = 0.52, offset = 0, haze = 2.5, glare = 0.1, air = rgb(208, 211, 215), decay = rgb(188, 194, 202),
+		cover = 0.75, thick = 0.6, puff = rgb(222, 224, 228), contrast = 0.02, saturation = -0.1, bloom = 0.1, rays = 0, water = rgb(84, 100, 106),
 	},
 }
 
--- What the ride adds to it, by distance down the course: the thin air of the pass, the dim wood,
--- the open cliff, the damp gorge, the soft air of the valley. `sun` and `late` are where the
--- morning and the evening sun stand (degrees from north to the east, degrees up), chosen so
--- that it rakes across the road and the hills leave most of it in light. It moves in the tunnel, unseen.
-local HERE = { exposure = 0, density = 1, haze = 0, glare = 0, cool = 0, warm = 1, contrast = 0, saturation = 0, fall = 1, mist = 0, dark = 1, sun = Vector2.new(68, 32), late = Vector2.new(-46, 12) }
+-- What the ride adds to it, by distance down the course, which on this road is also height: from
+-- thin, cold, clear air at the pass to milder and hazier air in the valley, and on the way the dim
+-- wood, the open cliff and the damp gorge. `low` is how much of the snow has turned to rain, `open`
+-- how much daylight gets in under a roof. `sun` and `late` are where the morning and the evening
+-- sun stand (degrees from north to the east, degrees up), chosen so that it rakes across the road
+-- and the hills leave most of it in light. The big moves are in the tunnel, unseen.
+local HERE = { exposure = 0, density = 1, haze = 0, glare = 0, cool = 0, warm = 1, mild = 0, saturation = 0, low = 0, mist = 0, open = 0, sun = Vector2.new(68, 32), late = Vector2.new(-46, 14) }
 local PASS_SUN, PASS_LATE = Vector2.new(50, 41), Vector2.new(-58, 13)
+local WOOD_LATE = Vector2.new(-15, 17) -- further round, or the ridge on the left would hide it
 local ALONG: { [string]: { any } } = {
 	Alpine = {
-		{ s = 0, exposure = 0.05, density = 0.8, haze = -0.2, cool = 0.6, contrast = 0.02, sun = PASS_SUN, late = PASS_LATE },
-		{ s = 420, exposure = 0.04, density = 0.85, haze = -0.1, cool = 0.7, contrast = 0.02, sun = PASS_SUN, late = PASS_LATE },
-		{ s = 760, exposure = -0.04, density = 1.1, haze = 0.1, cool = 1, warm = 0.9, saturation = -0.03, sun = PASS_SUN, late = PASS_LATE },
-		{ s = 1500, exposure = -0.04, density = 1.1, haze = 0.1, cool = 1, warm = 0.9, saturation = -0.03, sun = PASS_SUN, late = PASS_LATE },
-		{ s = 1740, cool = 0.5, sun = PASS_SUN, late = PASS_LATE },
-		{ s = 2120, cool = 0.3 },
-		{ s = 3150, density = 0.95, warm = 1.1 },
-		{ s = 3340, exposure = 0.05, density = 0.8, haze = -0.15, contrast = 0.02 },
-		{ s = 4080, exposure = 0.05, density = 0.8, haze = -0.15, contrast = 0.02 },
-		{ s = 4300, density = 0.9, dark = 0.25 },
-		{ s = 5120, density = 0.9, dark = 0.25, fall = 0.9 },
-		{ s = 5450, exposure = 0.03, density = 0.9, fall = 0.8 },
-		{ s = 5700, density = 1.15, haze = 0.3, glare = 0.08, cool = 0.3, mist = 1, fall = 0.8 },
-		{ s = 6300, density = 1.15, haze = 0.3, glare = 0.08, cool = 0.3, mist = 1, fall = 0.7 },
-		{ s = 6700, warm = 1.25, saturation = 0.04, fall = 0.6 },
-		{ s = 7500, warm = 1.25, saturation = 0.04, fall = 0.55 },
-		{ s = 7800, density = 1.1, haze = 0.15, warm = 1.1, saturation = 0.03, fall = 0.5 },
-		{ s = 8450, density = 1.15, haze = 0.25, glare = 0.05, warm = 1.3, saturation = 0.04, fall = 0.45 },
-		{ s = 9720, density = 1.15, haze = 0.25, glare = 0.05, warm = 1.3, saturation = 0.04, fall = 0.45 },
+		{ s = 0, exposure = 0.03, density = 0.78, haze = -0.3, cool = 1, warm = 0.95, sun = PASS_SUN, late = PASS_LATE },
+		{ s = 420, exposure = 0.03, density = 0.82, haze = -0.25, cool = 1, warm = 0.95, sun = PASS_SUN, late = PASS_LATE },
+		{ s = 760, density = 1, haze = -0.1, cool = 1, warm = 0.9, saturation = -0.03, sun = PASS_SUN, late = PASS_LATE },
+		{ s = 1500, density = 1, haze = -0.1, cool = 0.95, warm = 0.92, saturation = -0.03, sun = PASS_SUN, late = PASS_LATE },
+		{ s = 1740, density = 0.97, haze = -0.1, cool = 0.9, warm = 0.93, sun = PASS_SUN, late = PASS_LATE },
+		{ s = 1930, density = 0.95, haze = -0.1, cool = 0.85, warm = 0.95, late = WOOD_LATE },
+		{ s = 3150, density = 0.92, haze = -0.1, cool = 0.7, warm = 1, mild = 0.05, late = WOOD_LATE },
+		{ s = 3340, exposure = 0.03, density = 0.82, haze = -0.15, cool = 0.65, warm = 1, mild = 0.05, late = WOOD_LATE },
+		{ s = 4080, exposure = 0.03, density = 0.82, haze = -0.12, cool = 0.55, warm = 1, mild = 0.1, late = Vector2.new(-22, 16) },
+		{ s = 4300, density = 0.9, haze = -0.1, cool = 0.5, warm = 1, mild = 0.15, open = 1, late = Vector2.new(-24, 16) },
+		{ s = 5120, density = 0.92, haze = 0, cool = 0.4, warm = 1.05, mild = 0.2, open = 1, low = 0.15, late = Vector2.new(-34, 15) },
+		{ s = 5450, density = 0.96, haze = 0.05, cool = 0.35, warm = 1.05, mild = 0.25, low = 0.25, late = Vector2.new(-38, 15) },
+		{ s = 5700, density = 1.05, haze = 0.2, glare = 0.05, cool = 0.4, warm = 1.05, mild = 0.3, mist = 1, low = 0.35 },
+		{ s = 6300, density = 1.05, haze = 0.2, glare = 0.05, cool = 0.3, warm = 1.1, mild = 0.45, mist = 1, low = 0.65 },
+		{ s = 6700, density = 1, haze = 0.1, cool = 0.1, warm = 1.2, mild = 0.6, saturation = 0.02, low = 0.85 },
+		{ s = 7500, density = 1.05, haze = 0.15, warm = 1.25, mild = 0.8, saturation = 0.02, low = 1 },
+		{ s = 8450, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, saturation = 0.02, low = 1 },
+		{ s = 9720, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, saturation = 0.02, low = 1 },
 	},
 	Hub = { { s = 0, exposure = 0.03, density = 0.85, cool = 0.4, sun = Vector2.new(52, 38), late = Vector2.new(-50, 13) } },
 }
--- Mountain flakes start in the middle of the air, so they fade in and out.
-local SOFTLY = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.15, 0.12), NumberSequenceKeypoint.new(0.85, 0.12), NumberSequenceKeypoint.new(1, 1) })
+-- Mountain flakes start in the middle of the air, so they fade in and out, and are never quite solid.
+local SOFTLY = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.15, 0.25), NumberSequenceKeypoint.new(0.85, 0.25), NumberSequenceKeypoint.new(1, 1) })
+local MILD, MILD_FAR = rgb(230, 226, 214), rgb(172, 180, 184)
 local LAMPLIT = rgb(124, 112, 97) -- what the lamps throw back off the walls of a tunnel
 
 local air: Atmosphere, grade: ColorCorrectionEffect, bloom: BloomEffect, blur: BlurEffect
@@ -117,6 +130,8 @@ local streaks: ParticleEmitter
 local place = "Hub"
 local shone: Vector3? = nil -- where the sun was last put
 Mood.sky = Weather.at("Hub", 0)
+
+local here: Paint? = nil -- the place on the ride, on the mountain
 
 -- The weather the player picked for this run, or for the village. Nil is the live one.
 local function picked(): string?
@@ -217,13 +232,22 @@ local function along(): Paint
 	return out
 end
 
+-- Looks up where the rider is and what the sky does there. Lower down snow falls as rain.
+local function look()
+	local sky = Weather.at(place, workspace:GetServerTimeNow(), picked())
+	here = if ALONG[place] then along() else nil
+	Mood.sky = if here then Weather.below(sky, here.low) else sky
+end
+
 local function mountain(sky: any, here: Paint): Paint
 	local late, fog = sky.clock > 14, sky.fog or 0
-	local lid, fall = ramp(0.5, 1, sky.cloud), ramp(0.45, 1, sky.snow)
+	-- What falls comes out of a cloud: with it the sun softens, whether it lands as snow or as rain.
+	local lid, fall = ramp(0.5, 1, sky.cloud + 0.4 * (sky.falls or 0)), ramp(0.45, 1, sky.snow)
 	local p = blend(SKIES.clear, SKIES.broken, math.clamp(sky.cloud / 0.4, 0, 1))
 	p = blend(p, SKIES.gold, if late then 1 - lid else 0)
 	p = blend(p, SKIES.grey, lid)
 	p = blend(p, SKIES.snowing, fall)
+	p = blend(p, SKIES.raining, ramp(0.1, 0.9, sky.rain))
 	p = blend(p, SKIES.fog, fog * fog)
 	-- The morning goes on slowly while the weather drifts through its hours.
 	local later = math.clamp((sky.clock - 8.4) / 2.2, 0, 1)
@@ -235,18 +259,25 @@ local function mountain(sky: any, here: Paint): Paint
 	p.density = math.min(p.density * (1 + (here.density - 1) * open), 0.6)
 	p.haze += here.haze * open
 	p.glare += here.glare * open
-	p.contrast += here.contrast
 	p.saturation += here.saturation
 	local c: Color3, w: Color3 = p.outdoor, p.shift
-	p.outdoor = Color3.new(c.R * (1 - 0.03 * here.cool), c.G * (1 - 0.01 * here.cool), math.min(c.B * (1 + 0.02 * here.cool), 1))
+	-- The shade is blue from the snow at the top, and greener and browner from the meadows below.
+	local r, b = 1.02 - 0.05 * here.cool, 0.98 + 0.05 * here.cool
+	p.outdoor = Color3.new(c.R * r, c.G, math.min(c.B * b, 1))
+	p.ambient = Color3.new(p.ambient.R * r, p.ambient.G, math.min(p.ambient.B * b, 1))
 	p.shift = Color3.new(math.min(w.R * here.warm, 1), math.min(w.G * here.warm, 1), math.min(w.B * here.warm, 1))
-	-- Under a roof only Ambient counts, so there it stands for the light off the walls: lamplight
-	-- in the tunnel, mostly daylight in the open gallery.
-	p.ambient = p.ambient:Lerp(p.outdoor:Lerp(LAMPLIT, here.dark), Mood.eye)
-	p.exposure += Mood.eye * 0.38
+	-- Spring air is milky and warm where winter air is blue.
+	p.air, p.decay = p.air:Lerp(MILD, 0.4 * here.mild * open), p.decay:Lerp(MILD_FAR, 0.45 * here.mild * open)
+	-- Under a roof only Ambient counts. In the tunnel it stands for lamplight off the walls, once the
+	-- eyes are used to it; in the open gallery for the cool daylight that comes in at the side, which
+	-- is there before the rider is.
+	local side = 1 - 0.12 * lid
+	local daylight = Color3.new(p.outdoor.R * side, p.outdoor.G * side * 1.05, math.min(p.outdoor.B * side * 1.16, 1))
+	p.ambient = p.ambient:Lerp(LAMPLIT, Mood.eye * (1 - here.open)):Lerp(daylight, here.open)
+	p.exposure += Mood.eye * (0.38 - 0.2 * here.open)
 	Mood.shine = (1 - lid) * open
 	Mood.gloom = math.max(ramp(0.7, 1, sky.cloud), fall, fog, if late then 1 else 0)
-	Mood.deep = math.max(here.dark, Mood.gloom)
+	Mood.deep = math.max(1 - 0.75 * here.open, Mood.gloom)
 	return p
 end
 
@@ -298,7 +329,6 @@ end
 local function paint()
 	local q, sky = Gfx.q, Mood.sky
 	local calm = State.setting("reducedMotion")
-	local here = if ALONG[place] then along() else nil
 	local p = if here then mountain(sky, here) else classic(LOOKS[place], sky)
 
 	Lighting.Brightness, Lighting.ColorShift_Top, Lighting.ColorShift_Bottom = p.bright, p.shift, Color3.new()
@@ -350,14 +380,14 @@ local function paint()
 		if math.abs(weather.Size.Z - reach) > 10 then
 			weather.Size = Vector3.new(64, 28, reach)
 		end
-		flakes.Rate = sky.snow ^ 1.4 * here.fall * share * reach * 8
-		flakes.Size = NumberSequence.new(0.18 + sky.snow * 0.18)
+		flakes.Rate = sky.snow ^ 1.5 * share * reach * 13
+		flakes.Size = NumberSequence.new(0.1 + sky.snow * 0.06)
 	else
 		flakes.Rate = sky.snow * (130 + sky.snow * 620) * share
 		flakes.Size = NumberSequence.new(0.2 + sky.snow * 0.12)
 		flakes.Acceleration = sky.wind * 0.8
 	end
-	drops.Rate = sky.rain * 620 * share
+	drops.Rate = sky.rain * (if here then weather.Size.Z * 6 else 620) * share
 	drops.Acceleration = sky.wind * 2
 	-- Mist that takes the colour of the light around it, so lamps glow into it.
 	-- In hard snow it is the powder the wind lifts off the road.
@@ -369,8 +399,8 @@ end
 -- Sets a place at once, for behind a curtain. After that the weather carries it along.
 function Mood.set(name: string)
 	place = name
-	Mood.sky = Weather.at(place, workspace:GetServerTimeNow(), picked())
 	Mood.eye, Mood.s, Mood.speed = 0, 0, 0
+	look()
 	Mood.high = ALONG[place] ~= nil
 	weather.Size = if Mood.high then Vector3.new(64, 28, 60) else Vector3.new(110, 1, 110)
 	flakes.Speed = if Mood.high then NumberRange.new(4, 8) else NumberRange.new(9, 16)
@@ -380,6 +410,8 @@ function Mood.set(name: string)
 	-- Carried by the wind, and never falling faster than the drag allows.
 	flakes.Drag, flakes.WindAffectsDrag = if Mood.high then 1.2 else 0, Mood.high
 	flakes.Acceleration = if Mood.high then Vector3.new(0, -7, 0) else Vector3.zero
+	-- Rain starts in the middle of the air there too, so it lives only until it meets the road.
+	drops.Lifetime = if Mood.high then NumberRange.new(0.14, 0.24) else NumberRange.new(0.5, 0.7)
 	streaks.LightEmission, streaks.Transparency = if Mood.high then 0 else 0.6, NumberSequence.new(if Mood.high then 0.8 else 0.55)
 	paint()
 end
@@ -455,7 +487,7 @@ function Mood.init()
 	low.Parent = workspace
 	mist = Instance.new("ParticleEmitter")
 	mist.Texture = "rbxasset://textures/particles/smoke_main.dds"
-	mist.Size = NumberSequence.new(26, 40)
+	mist.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 26), NumberSequenceKeypoint.new(1, 40) })
 	mist.Color = ColorSequence.new(rgb(214, 220, 230))
 	mist.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.4, 0.93), NumberSequenceKeypoint.new(1, 1) })
 	mist.LightInfluence = 1
@@ -493,15 +525,20 @@ function Mood.init()
 		low.CFrame = CFrame.new(cf.Position + cf.LookVector * (if Mood.high then 60 + Mood.speed else 60) - Vector3.new(0, 6, 0))
 		-- Eyes take a second or so to open under a roof, and less to close again.
 		Mood.eye += ((if Mood.covered then 1 else 0) - Mood.eye) * math.min(dt * (if Mood.covered then 1.4 else 2.4), 1)
-		if os.clock() > next then
+		local due = os.clock() > next
+		if due then
 			next = os.clock() + 0.1
 			Mood.covered = roofed()
-			Mood.sky = Weather.at(place, workspace:GetServerTimeNow(), picked())
+			look()
+		end
+		-- Ten times a second is enough for the weather, but eyes that open or close would do it in steps.
+		if due or math.abs(Mood.eye - 0.5) < 0.49 then
 			paint()
 		end
 		if Mood.high then
-			-- Upwind of the rider, by as much as the flakes drift in the middle of their fall.
-			weather.CFrame = CFrame.lookAlong(cf.Position - Mood.sky.wind * 0.5, cf.LookVector) * CFrame.new(0, 5, -weather.Size.Z / 2 - 4)
+			-- Upwind of the rider, by as much as the flakes drift in the middle of their fall, and
+			-- well ahead: a flake that is born next to the lens is a white blob.
+			weather.CFrame = CFrame.lookAlong(cf.Position - Mood.sky.wind * 0.5, cf.LookVector) * CFrame.new(0, 5, -weather.Size.Z / 2 - 12)
 		else
 			weather.CFrame = CFrame.new(cf.Position + cf.LookVector * 34 + Vector3.new(0, 34, 0))
 		end
