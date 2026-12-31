@@ -713,7 +713,10 @@ function Paint.dress(part: Instance, name: string, tint: Color3?)
 	if skin then
 		local old = part:FindFirstChildWhichIsA("SurfaceAppearance")
 		local new = skin:Clone()
-		new.Color = tint or old and old.Color or new.Color
+		local color = tint or old and old.Color
+		if color then
+			new.Color = color
+		end
 		if old then
 			old:Destroy()
 		end
