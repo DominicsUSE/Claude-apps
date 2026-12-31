@@ -147,8 +147,8 @@ return function(site: Site)
 		part(up, V(17, 2, 15), slope * CFrame.new(0, -0.6, 0), SETTS, M.Cobblestone, { shadow = false })
 		for _, side in { -1, 1 } do -- what the plough has pushed aside
 			for z = -3.5, 3.5, 7 do
-				local thick = rng:NextNumber(1.8, 3.6)
-				part(up, V(rng:NextNumber(8, 11), thick, thick), slope * CFrame.new(side * rng:NextNumber(9, 9.9), 0.2, z) * CFrame.Angles(0, math.pi / 2 + rng:NextNumber(-0.09, 0.09), rng:NextNumber(-0.05, 0.05)), Kit.Snow, M.Snow, { shape = "Cylinder", shadow = false })
+				local thick = rng:NextNumber(3.6, 4.6)
+				part(up, V(rng:NextNumber(9, 11), thick, thick), slope * CFrame.new(side * rng:NextNumber(9.8, 10.4), -0.7, z) * CFrame.Angles(0, math.pi / 2 + rng:NextNumber(-0.05, 0.05), rng:NextNumber(-0.05, 0.05)), Kit.Snow, M.Snow, { shape = "Cylinder", shadow = false })
 			end
 		end
 		claim(slope.Position, 14)

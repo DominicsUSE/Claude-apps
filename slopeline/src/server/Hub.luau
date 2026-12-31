@@ -151,8 +151,11 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 			round(ground, math.sin(a) * r, math.cos(a) * r, 0.14 + k * 0.004, rng:NextNumber(4, 9), TRODDEN, M.Snow)
 		end
 	end
-	for _, p in { { -33, 46, 6 }, { -39, 41, 3.6 }, { 41, 30, 5 }, { 18, 58, 5.5 }, { 25, 53, 3.4 }, { -10, 71, 4.5 }, { 56, -26, 6 }, { -14, 46, 2.6 } } do -- and what the shovels left
-		round(ground, p[1], p[2], 0.1 + p[3] * 0.005, p[3], TRODDEN, M.Snow)
+	for k, p in { { -33, 47, 6 }, { 42, 30, 5 }, { 20, 58, 5.5 }, { -11, 72, 4.5 }, { 57, -27, 6 } } do -- and what the shovels left
+		for j = 0, 2 do
+			local r = p[3] * (1 - j * 0.24)
+			round(ground, p[1] + math.sin(k + j * 2.3) * j * r * 0.6, p[2] + math.cos(k + j * 2.3) * j * r * 0.6, 0.1 + k * 0.012 + j * 0.02, r, TRODDEN, M.Snow)
+		end
 	end
 	-- The line from the spawn to the gates
 	for z = 28, 1, -6 do
@@ -166,7 +169,9 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 			local t = j / n
 			local p = a:Lerp(b, t):Lerp(b:Lerp(c, t), t)
 			local way = b:Lerp(c, t) - a:Lerp(b, t)
-			if j < n - 1 then
+			if k ~= 2 and j < 2 then
+				continue -- they part from the middle one only where there is room beside it
+			elseif j < n - 1 then
 				strip(ground, O * CFrame.lookAt(p, p + way), 0.15 + k * 0.004, 0.5, 3, WORN, M.Concrete)
 			else
 				chevron(ground, O * CFrame.lookAt(p, p + way), 0.16, 6, COURSE_COLORS[id])
@@ -217,7 +222,7 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 		(m:FindFirstChildWhichIsA("BasePart") :: BasePart).CanCollide = true
 	end
 	-- Where the plough has pushed it all
-	for _, d in { { -62, 88, 1.1 }, { 17, 87, 0.8 }, { -17, 87, 0.7 }, { 49, 87, 1 }, { 66, 87, 1.2 }, { 80, 86, 1 }, { 97, 88, 0.9 }, { 143, 88, 0.8 }, { -152, 88, 0.8 } } do
+	for _, d in { { 17, 87, 0.8 }, { -17, 87, 0.7 }, { 49, 87, 1 }, { 66, 87, 1.2 }, { 80, 86, 1 }, { 97, 88, 0.9 }, { 143, 88, 0.8 }, { -152, 88, 0.8 } } do
 		Kit.model_of(market, "Drift", O * CFrame.Angles(0, math.rad(-d[1]), 0) * CFrame.new(0, 0, -d[2]) * CFrame.Angles(0, rng:NextNumber(-0.3, 0.3), 0), d[3], 1, rng:NextInteger(1, 3))
 	end
 
