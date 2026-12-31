@@ -2003,6 +2003,10 @@ local function cast(s: Shape, offset: Vector3, keep: boolean?, first: boolean?):
 	end
 	-- A fixed copy, bones and all, needs the mesh no longer. Without one it would hold its place for good.
 	local fine, result, cheap = pcall(AssetService.CreateDataModelContentAsync, AssetService, content)
+	if not fine or result ~= MADE then
+		task.wait(0.5)
+		fine, result, cheap = pcall(AssetService.CreateDataModelContentAsync, AssetService, content)
+	end
 	mesh:Destroy()
 	if fine and result == MADE then
 		return cheap, nil, nil, skin
