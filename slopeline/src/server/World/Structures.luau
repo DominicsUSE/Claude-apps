@@ -32,7 +32,7 @@ local function portal(model: Instance, course: any, look: Look, s: number, way: 
 			local tall = 50 - k * 9
 			part(model, V(w + 0.2, tall + 14, 5 - k * 0.6), cf * CFrame.new(side * (half + 2.6 + w * (k + 0.5)), tall / 2 - 7, 1.4), stone:Lerp(Kit.Ink, k * 0.05), material, { query = true, tag = "Wall" })
 			if not neon then
-				part(model, V(w + 1, 1.2, 6), cf * CFrame.new(side * (half + 2.6 + w * (k + 0.5)), tall + 0.6, 1.4), if course.def.theme == "Alpine" then Kit.Snow else stone, if course.def.theme == "Alpine" then M.Snow else M.Concrete, { shadow = false })
+				part(model, V(w + 1, 1.2, 6), cf * CFrame.new(side * (half + 2.6 + w * (k + 0.5)), tall + 0.6, 1.4), stone, M.Concrete, { shadow = false })
 			end
 		end
 		part(model, V(3, 28, 7), cf * CFrame.new(side * (half + 1.6), 12, 1.8), stone:Lerp(Kit.Chalk, 0.2), material)
@@ -48,10 +48,10 @@ local function portal(model: Instance, course: any, look: Look, s: number, way: 
 		part(model, V((half * 2 + 6) / 9 - 0.3, 4.4 + (4 - math.abs(k)) * 0.45, 7), cf * CFrame.new(k * (half * 2 + 6) / 9, 28.2 + (4 - math.abs(k)) * 0.22, 1.9), stone:Lerp(Kit.Chalk, if k % 2 == 0 then 0.28 else 0.12), material, { shadow = false })
 	end
 	if not neon then
-		part(model, V(half * 2 + 6, 1.4, 6.4), cf * CFrame.new(0, 51, 1.4), if course.def.theme == "Alpine" then Kit.Snow else stone, if course.def.theme == "Alpine" then M.Snow else M.Concrete, { shadow = false })
+		part(model, V(half * 2 + 6, 1.4, 6.4), cf * CFrame.new(0, 51, 1.4), stone, M.Concrete, { shadow = false })
 	end
 	local plate = part(model, V(26, 4.4, 0.4), cf * CFrame.new(0, 36, 4.4), if neon then Kit.Ink else rgb(34, 82, 148), M.SmoothPlastic, { shadow = false })
-	Kit.text(plate, Enum.NormalId.Back, zone.name or (if course.def.theme == "Alpine" then "Kettle Tunnel" elseif neon then "Undercity" else "Lantern Rock"), Kit.Chalk, 0.8)
+	Kit.text(plate, Enum.NormalId.Back, zone.name or (if neon then "Undercity" else "Lantern Rock"), Kit.Chalk, 0.8)
 end
 
 -- Kettle Tunnel. The bore and its two mouths are models from art/alps/sights.py; the parts stand
