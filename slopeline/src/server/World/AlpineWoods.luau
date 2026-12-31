@@ -381,7 +381,7 @@ return function(ctx: any)
 			local along = rng:NextNumber(0, 8)
 			while along < way.Magnitude do
 				local side = if rng:NextNumber() < 0.65 then 1 else -1 -- the bank away from the grazing is fuller
-				local p = from + way.Unit * along + across * side * rng:NextNumber(6, 10)
+				local p = from + way.Unit * along + across * side * rng:NextNumber(10.5, 14) -- the bed itself is kept free 7 wide
 				local s = a[1] + (b[1] - a[1]) * along / way.Magnitude
 				local h, edge = ground(p.X, p.Z)
 				local kind = if rng:NextNumber() < 0.68 then "Rowan" else "Birch"
@@ -391,7 +391,7 @@ return function(ctx: any)
 					ctx.claim(V(p.X, h, p.Z), 3)
 					plant(s, kind, variant, V(p.X, h - 0.2, p.Z), scale, rng:NextNumber(0, 6.28))
 				end
-				along += rng:NextNumber(7, 22)
+				along += rng:NextNumber(5, 17)
 			end
 		end
 	end
