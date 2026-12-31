@@ -163,6 +163,32 @@ def fan(ring, flip=False):
     return v, f[:, ::-1] if flip else f
 
 
+def parted(v, f, g):
+    """Cuts triangles along the line where g, known at the corners, passes zero, so that two
+    materials meet in a smooth line and not in the teeth of the grid. The skin above it, the skin below."""
+    points, over, under = [tuple(p) for p in v], [], []
+    seen = {}
+
+    def on(a, b):
+        key = (min(a, b), max(a, b))
+        if key not in seen:
+            seen[key] = len(points)
+            points.append(tuple(v[a] + (v[b] - v[a]) * g[a] / (g[a] - g[b])))
+        return seen[key]
+    for tri in f:
+        up = [g[k] > 0 for k in tri]
+        if all(up) or not any(up):
+            (over if up[0] else under).append(tuple(tri))
+            continue
+        k = next(k for k in range(3) if up.count(up[k]) == 1)  # the corner that is alone on its side
+        a, b, c = tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]
+        p, q = on(a, b), on(a, c)
+        one, two = (over, under) if up[k] else (under, over)
+        one.append((a, p, q))
+        two += [(p, b, c), (p, c, q)]
+    return np.array(points), np.array(over, int).reshape(-1, 3), np.array(under, int).reshape(-1, 3)
+
+
 def ears(poly):
     """Triangles over any simple flat outline (n, 2) that runs anticlockwise."""
     from mathutils.geometry import tessellate_polygon
@@ -1734,11 +1760,14 @@ def knoll(b, lod, snowy):
         P[i] = np.c_[x * out, y + 1.2 * (noise(np.c_[x, y, z], 4, 35) - .5), np.minimum(z * out, -4.7 + .5 * np.maximum(np.abs(x) - 17, 0))]
     v, f = toward(grid(P), [0, 1, 0])
     c = v[f]
-    n = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
-    ledge = n[:, 1] / (np.linalg.norm(n, axis=1) + 1e-9) > (.62 if snowy else .74)
+    n = np.zeros_like(v)
+    for k in range(3):
+        np.add.at(n, f[:, k], np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]))
+    level = n[:, 1] / (np.linalg.norm(n, axis=1) + 1e-9)
+    v, ledge, bare = parted(v, f, level + .16 * (noise(v, 7, 37) - .5) - (.66 if snowy else .76))
     grain = noise(v, 4, 34)[:, None]
-    b.add((v, f[ledge]), "Snow" if snowy else "Grass", tone=(rgb("E3E8EE") * (.94 + .08 * grain) if snowy else rgb("59683B") * (.74 + .46 * grain)), angle=60)
-    b.add((v, f[~ledge]), "Rock", tone=rgb("77756F") * (.55 + .8 * grain) * (.86 + .22 * noise(v * [.2, 1, .2], 2.4, 36))[:, None], angle=20)
+    b.add((v, ledge), "Snow" if snowy else "Grass", tone=(rgb("E3E8EE") * (.94 + .08 * grain) if snowy else rgb("59683B") * (.74 + .46 * grain)), angle=60)
+    b.add((v, bare), "Rock", tone=rgb("77756F") * (.55 + .8 * grain) * (.86 + .22 * noise(v * [.2, 1, .2], 2.4, 36))[:, None], angle=20)
 
 
 @model

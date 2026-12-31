@@ -165,7 +165,9 @@ local function meadow(course: any, parent: Instance, rng: Random)
 			Kit.stand(Kit.model_of(model, "KettleStand", front, 1, 0), front, 60, 5, if (k + side) % 2 == 0 then CLOTH[1] else CLOTH[2], rng)
 		end
 		for k, at in { -150, -118, 62, 94 } do
-			pennant(course, model, f + at, side * (half(f + at) + 9.4), if k % 2 == 0 then 1 else if side < 0 then 2 else 3)
+			if side > 0 or at > 0 then -- the first two on the left would hide the cabins going into their station
+				pennant(course, model, f + at, side * (half(f + at) + 9.4), if k % 2 == 0 then 1 else if side < 0 then 2 else 3)
+			end
 		end
 		Kit.floodlight(model, facing(course, f - 84, side * (half(f - 84) + 16)), 40, rgb(255, 246, 226))
 	end
