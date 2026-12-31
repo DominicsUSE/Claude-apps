@@ -2,10 +2,9 @@
 Everything is fitted to the land it runs over. Colours are tones of one pale base: what is under the water, how deep it
 is, and how much air is in it."""
 import copy
-import heapq
 import sys
 import numpy as np
-from scipy.ndimage import binary_opening, gaussian_filter, gaussian_filter1d, label, map_coordinates
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, label, map_coordinates
 from scipy.spatial import cKDTree
 import geology as g
 import make as mk
@@ -24,7 +23,6 @@ def fine(F, a, b, du=.22, dh=.3):
     P.S, P.H = np.meshgrid(P.s, P.h, indexing="ij")
     P.D = map_coordinates(F.D, [(P.S - F.s[0]) / F.du, (P.H - F.h[0]) / F.dh], order=1, mode="nearest")
     P.c, P.r = (np.stack([np.interp(P.s, F.s, v[:, k]) for k in range(3)], 1) for v in (F.c, F.r))
-    P.here = None
     P.half = np.interp(P.s, F.s, F.half)
     return P
 
@@ -67,6 +65,11 @@ def spill(F, line, wide, top, foot, seed, split=1.0, lift=.4):
     air = np.clip(g.smooth(fall, .3, 5) * .8 + struck * .9 + .5 * thread + .12, 0, 1)
     thick = 1.1 * g.smooth(thread, -.5, .6) * g.smooth(fall, 1, 14)
     return W - thick, on, air, thread
+
+
+def depths(F, W, line, heights):
+    """How far out from the road's edge the water is at some heights, for the server's tables."""
+    return [round(float(map_coordinates(W, [[(line(np.array(float(h))) - F.s[0]) / F.du], [(h - F.h[0]) / F.dh]], order=1)[0]), 1) for h in heights]
 
 
 def sheet_of(F, W, on, tone, u0, u1, count, origin, alpha=None, mat="SmoothPlastic", limit=60):
@@ -115,6 +118,9 @@ def threads(F, W, line, wide, spans, count, seed, origin, step=3.0):
     return pack.piece(v, f, n, FOAM * np.concatenate(C)[:, None], WATER, "SmoothPlastic", alpha=.2)
 
 
+FALLS = ((94, 172), (12, 84), (-56, 1))  # the heights between which the fall across the gorge drops free
+
+
 def gorge():
     """The fall on the mountain across the gorge: three steps, two of them sheer. Stands at 6130, on the right."""
     c0, side = 6130.0, 1
@@ -131,25 +137,27 @@ def gorge():
         k = np.floor(B / 19)
         lies = B - (k + .5) * 19
         return d + 4 * g.smooth(g.noise(S / 26, k * 3.7, 94), -.1, .3) * (g.smooth(lies, -.3, .5) - g.smooth(lies, 0, 13)) - 8
-    F = rock.Face(land, 6040, 6222, side, 186, wall, du=.8, dh=.75, low=-90, dip=.05, seed=52, small=13, step=1.3, close=26, far=330, ragged=34)
-    tone = F.colours(.55)
+    F = rock.Face(land, 6040, 6222, side, 186, wall, step=.9, low=-90, dip=.05, seed=52, close=26, far=330, ragged=34, deep=240, large=(26, 11, 15), small=(11, 5, 6))
+    F.paint(.55)
     near = np.exp(-((F.S - line(F.H)) / 15) ** 2)  # rock is black where the spray keeps it wet
-    tone = tone * (1 - .42 * near[..., None] * np.array([1, .97, .92]))
-    lying, lies = rock.lying_on(F, 1.2, None)
+    F.look *= 1 - .42 * near[..., None] * np.array([1, .97, .92])
+    laid = F.laid()
     # Some of it has melted, low down more, and none is left near the water.
-    lies &= g.noise(F.S / 34, F.D / 22, 95) + .5 * g.smooth(F.H, 0, 120) - 1.4 * np.exp(-((F.S - line(F.H)) / 20) ** 2) > 0
-    lies = binary_opening(lies, np.ones((6, 3)))
+    lies = g.noise(F.S / 34, F.D / 22, 95) + .5 * g.smooth(F.H, 0, 120) - 1.4 * np.exp(-((F.S - line(F.H)) / 20) ** 2) > 0
+    laid = np.where(lies, laid, F.D + 1.6)
     W, on, air, thread = spill(F, line, lambda H: 11 + 3.0 * g.noise(H / 30, 0 * H, 96), 178, -86, 97)
+    for foot, lip in FALLS:
+        print("\t{ %d, %.1f, %d, %d }," % (line(np.array(float(foot))), min(depths(F, W, line, (foot + 3, (foot + lip) / 2))), foot, lip))
     color = MILKY + (FOAM - MILKY) * air[..., None]
     color = color * (1 - .26 * g.smooth(-thread, -.1, .5) * (1 - air * .3))[..., None]
     mid = 6132
     origin = land.point(float(mid), side * (land.half(float(mid)) + 110), 20)
     levels = []
-    for n, k, w in ((4400, 700, 2200), (1300, 240, 700), (520, 0, 260)):
-        out = rock.level(F, tone, lying, lies, 0, 6040, 6222, n, k, origin, "Snow")
+    for n, k, w, how in ((4400, 560, 2000, rock.NEAR), (1500, 220, 700, rock.MIDDLE), (560, 60, 260, rock.FAR)):
+        out = rock.level(F, (laid, laid), 0, 6040, 6222, n, k, origin, "Snow", how)
         out.append(sheet_of(F, W, on, color, 6090, 6170, w, origin))
         if w > 300:
-            out.append(threads(F, W, line, lambda H: 0 * H + 13, ((94, 172), (12, 84), (-56, 1)), 90 if k > 300 else 40, 98, origin, 4.5 if k > 300 else 8.0))
+            out.append(threads(F, W, line, lambda H: 0 * H + 13, FALLS, 90 if k > 300 else 40, 98, origin, 4.5 if k > 300 else 8.0))
         levels.append(out)
     return F, W, on, [levels], [(mid, side)]
 
@@ -227,6 +235,7 @@ def cascade(F, at, top, wide, seed, frozen=False):
     on &= strands < 1
     air = np.clip(air + .35 * (1 - strands), 0, 1)
     W = W - .22 * np.sqrt(np.clip(1 - strands ** 2, 0, 1))
+    print("\t{ %d, %d, %d, %s }," % (at, side, top, ", ".join(map(str, depths(F, W, line, (2, top / 2, top - 3))))))
     pieces = []
     if frozen:
         S, H = F.S, F.H
@@ -257,12 +266,10 @@ def cascade(F, at, top, wide, seed, frozen=False):
 
 
 def cascades():
-    """Where a cliff beside the road is wet: ice at the cornice, running water at the bends."""
+    """Where a cliff beside the road is wet: ice at the cornice, running water at the bends, always in a gully."""
     winter, summer, spots = [], [], []
-    right, left = map(rock.face_of, rock.CORNICE)
-    lower, upper = map(rock.face_of, rock.BENDS)
-    for F, at, top, wide, seed, frozen in ((right, 3556, 60, 6.5, 201, True), (left, 3848, 52, 5.0, 211, True), (lower, 7716, 118, 4.2, 221, False), (upper, 8172, 112, 4.8, 231, False)):
-        levels, spot = cascade(F, at, top, wide, seed, frozen)
+    for one, at, top, wide, seed, frozen in ((rock.CORNICE[0], 3500, 46, 6.0, 201, True), (rock.CORNICE[1], 3864, 60, 5.0, 211, True), (rock.BENDS[1], 8092, 112, 4.2, 221, False), (rock.BENDS[1], 8236, 92, 4.8, 231, False)):
+        levels, spot = cascade(rock.face_of(one, (at - 32, at + 32)), at, top, wide, seed, frozen)
         (winter if frozen else summer).append(levels)
         spots.append(spot)
     return winter, summer, None, winter + summer, spots
@@ -288,36 +295,35 @@ def sedge(spots, seed, blades):
     return np.concatenate([v, v]), np.concatenate([f, f[:, ::-1] + len(v)]), np.concatenate([n, n]), np.concatenate([c, c])
 
 
-def downhill(x, z, stop):
-    """The way water takes from a place: always down, and over the lowest lip when it is caught."""
-    high = np.where(np.isnan(land.HIGH) | (land.EDGE < 1), 1e6, land.HIGH)  # never over a road
-    at, way, n = (int(round((x - land.LOW[0]) / 2)), int(round((z - land.LOW[1]) / 2))), [], 0
-    # Fill from here until something lower is reached, then go on from there: a simple flood.
-    parent = {at: None}
-    heap, seen = [(high[at], at)], {at}
-    while heap and n < 200000:
-        _, q = heapq.heappop(heap)
-        n += 1
-        if stop(land.LOW[0] + q[0] * 2, land.LOW[1] + q[1] * 2, high[q]):
-            while q is not None:
-                way.append(q)
-                q = parent[q]
-            break
-        for i in (-1, 0, 1):
-            for j in (-1, 0, 1):
-                b = (q[0] + i, q[1] + j)
-                if b not in seen and 0 <= b[0] < high.shape[0] and 0 <= b[1] < high.shape[1]:
-                    seen.add(b)
-                    parent[b] = q
-                    heapq.heappush(heap, (high[b], b))
-    return np.array([(land.LOW[0] + i * 2, land.LOW[1] + j * 2) for i, j in way[::-1]], float)
-
-
 def even(P, step):
     """The same line in even steps."""
     far = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
     t = np.linspace(0, far[-1], max(int(far[-1] / step), 2) + 1)
     return np.stack([np.interp(t, far, P[:, k]) for k in range(P.shape[1])], 1)
+
+
+def settle(places):
+    """A brook's way past places { along the road, out from its edge }: between them it finds the lowest ground beside it.
+    Negative is out to the left."""
+    P = even(np.array([land.point(float(s), np.sign(d) * land.half(float(s)) + d)[[0, 2]] for s, d in places]), 2.0)
+    for _ in range(60):
+        a = np.gradient(P, axis=0)
+        a /= np.linalg.norm(a, axis=1, keepdims=True)
+        over = np.stack([-a[:, 1], a[:, 0]], 1)
+        rise = (land.ground(*(P + 3 * over).T) - land.ground(*(P - 3 * over).T)) / 6
+        P[1:-1] -= (np.clip(rise * 1.2, -.5, .5)[:, None] * over)[1:-1]
+        P[1:-1] = np.stack([gaussian_filter1d(P[:, k], 2.5, mode="nearest") for k in range(2)], 1)[1:-1]
+    return P
+
+
+def told(name, P, side):
+    """The same line for the server, which lays plain water along it: { along the road, side, out }."""
+    road = land.MAIN
+    row = []
+    for p in even(P, 34.0):
+        far = np.hypot(road[:, 2] - p[0], road[:, 4] - p[1])
+        row.append("{ %d, %d, %d }" % ((road[far.argmin(), 1] - 1) * 4, side, round(far.min() - land.half(float((road[far.argmin(), 1] - 1) * 4)))))
+    print("local %s = { %s }" % (name, ", ".join(row)))
 
 
 def brook(P, wide, seed, origin, counts, thick=.5, pooled=False):
@@ -471,25 +477,26 @@ def stand(s, side, out=14, up=0):
     return land.point(float(s), side * (land.half(float(s)) + out), up)
 
 
+# The brook of the alm, from the tarn to where it goes under the road, and on from there.
+UPPER = ((6848, -114), (6872, -104), (6896, -92), (6920, -88), (6944, -84), (6968, -72), (6990, -58), (7006, -40), (7022, -26), (7040, -18), (7060, -16), (7080, -16), (7096, -12), (7102, -3.5))
+LOWER = ((7103, 4), (7106, 9), (7114, 17), (7132, 21), (7156, 24), (7176, 28), (7192, 36), (7204, 58), (7220, 72), (7236, 86), (7248, 104), (7252, 118), (7256, 130))
+
+
 def alm():
     """The tarn in the hollow of the alm, the brook out of it that comes down to the road and runs beside it, and
     where it goes on below the road."""
-    tarn, mid, below = stand(6816, -1, 99), stand(6956, -1, 36), stand(7104, 1, 60)
-    at = land.point(6816.0, -122.0)
-    to = lambda p, r: (lambda x, z, h: np.hypot(x - p[0], z - p[2]) < r)
-    first = downhill(at[0], at[2], to(stand(6984, -1, 21), 5))
+    tarn, mid, below = stand(6844, -1, 108), stand(6990, -1, 40), stand(7180, 1, 40)
+    at = stand(6848, -1, 114)
+    first, second = settle(UPPER), settle(LOWER)
     beds = gaussian_filter1d(land.ground(first[:, 0], first[:, 1]), 2.5)
     level = beds[:30].max() + .12  # as high as its lip
-    print("tarn", level - land.point(6816.0)[1])
-    wet = beds < level - .15
-    first = first[max(int(np.argmin(wet)) - 2, 0):]  # from where it leaves the tarn
-    first = np.concatenate([first, [stand(s, -1, d)[[0, 2]] for s, d in ((7000, 17), (7018, 17.5), (7038, 15), (7058, 16), (7076, 17), (7090, 14), (7099, 9), (7103, 3.5))]])
-    start = stand(7104, 1, 4)[[0, 2]]
-    second = downhill(*start, lambda x, z, h: np.hypot(x - start[0], z - start[1]) > 175)
-    second = np.concatenate([[start], [stand(7105, 1, 9)[[0, 2]]], second[np.hypot(*(second - start).T) > 14]])
+    print("tarn", level - land.point(6844.0)[1])
+    told("BROOK", first, -1)
+    told("BELOW", second, 1)
+    first = first[max(int(np.argmin(beds < level - .15)) - 1, 0):]  # from where it leaves the tarn
     return None, None, None, [pond(at[0], at[2], level, 311, tarn, ((900, 1300, 18), (400, 400, 10), (160, 100, 0))),
         brook(first, 2.2, 321, mid, ((2600, 2400, 14), (700, 650, 10), (170, 220, 0)), pooled=True),
-        brook(second, 2.2, 331, below, ((1600, 1500, 14), (450, 420, 10), (110, 150, 0)))], [tarn, mid, below]
+        brook(second, 2.2, 331, below, ((1900, 1800, 14), (520, 480, 10), (130, 170, 0)))], [tarn, mid, below]
 
 
 def gorge_pool():

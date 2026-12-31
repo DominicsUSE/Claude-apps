@@ -91,7 +91,7 @@ def spots(shape, slope, base, sizes, off, variants, avoid=(), step=12.0):
     big, where = seen(X, y + wide * .2, Z)
     rows = []
     for k in np.flatnonzero((big > 0) & (where > 420)):
-        rough = [float(g.hashed(np.array(int(X[k])), np.array(int(Z[k])), seed=n)) for n in (4, 6)]
+        rough = [float(g.hashed(np.array([int(X[k])]), np.array([int(Z[k])]), seed=n)[0]) for n in (4, 6)]
         size = np.interp(1 / big[k], [40, 260], sizes) * (.86 + .3 * rough[0])
         while size > sizes[0] * .8 and clear(X[k], Z[k], turn[k], wide * size, front * size, back * size) < 9:
             size *= .85
@@ -142,7 +142,7 @@ def taken():
 
 
 def crags():
-    return choose(spots((52, 26, 34, 48), (48, 72), 58, (.62, 1.5), .55, range(1, 5), taken()), 74, 90)
+    return choose(spots((52, 26, 34, 48), (48, 72), 58, (.62, 1.5), .55, range(1, 7), taken()), 74, 90)
 
 
 def outcrops(big):
