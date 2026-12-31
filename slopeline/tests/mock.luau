@@ -463,10 +463,46 @@ Methods.Resume = Methods.Play
 Methods.Pause = Methods.Stop
 function Methods.Emit() end
 function Methods.Clear() end
+local LAND, SQUARES = {}, {} -- materials by number and back; the last written squares of 64 studs
 function Methods.WriteVoxels(self, region, res, mats, occs)
 	assert(typeOf(region) == "Region3" and res == 4, "WriteVoxels arguments")
 	Mock.voxels = (Mock.voxels or 0) + #mats * #mats[1] * #mats[1][1]
 	if Mock.onVoxels then Mock.onVoxels(region, mats, occs) end
+	-- Kept small, two bytes a cell, so that a square can be read again.
+	local o, ny = region.CFrame.Position - region.Size / 2, #mats[1]
+	assert(o.X % 4 == 0 and o.Y % 4 == 0 and o.Z % 4 == 0 and region.Size.X == #mats * 4 and region.Size.Y == ny * 4 and region.Size.Z == #mats[1][1] * 4, "the region is off the grid of the voxels")
+	if #mats == 16 and #mats[1][1] == 16 and o.X % 64 == 0 and o.Z % 64 == 0 then
+		local b, k = buffer.create(ny * 512), 0
+		for a = 1, 16 do for y = 1, ny do for c = 1, 16 do
+			local m = mats[a][y][c]
+			if not LAND[m] then table.insert(LAND, m) LAND[m] = #LAND end
+			buffer.writeu8(b, k, LAND[m]) buffer.writeu8(b, k + 1, math.round(occs[a][y][c] * 255)) k += 2
+		end end end
+		SQUARES[(o.X / 64) * 65536 + o.Z / 64] = { y = o.Y / 4, ny = ny, b = b }
+	end
+end
+function Methods.ReadVoxels(self, region, res)
+	assert(typeOf(region) == "Region3" and res == 4, "ReadVoxels arguments")
+	local o, ny = region.CFrame.Position - region.Size / 2, region.Size.Y / 4
+	assert(region.Size.X == 64 and region.Size.Z == 64 and o.X % 64 == 0 and o.Z % 64 == 0 and ny % 1 == 0 and o.Y % 4 == 0, "only whole squares are kept here")
+	local q = SQUARES[(o.X / 64) * 65536 + o.Z / 64]
+	local air = roblox.Enum.Material.Air
+	local mats, occs = table.create(16), table.create(16)
+	for a = 1, 16 do
+		mats[a], occs[a] = table.create(ny), table.create(ny)
+		for y = 1, ny do
+			local mx, ox = table.create(16, air), table.create(16, 0)
+			local from = if q then o.Y / 4 + y - 1 - q.y else -1
+			if q and from >= 0 and from < q.ny then
+				for c = 1, 16 do
+					local k = (((a - 1) * q.ny + from) * 16 + c - 1) * 2
+					mx[c], ox[c] = LAND[buffer.readu8(q.b, k)], buffer.readu8(q.b, k + 1) / 255
+				end
+			end
+			mats[a][y], occs[a][y] = mx, ox
+		end
+	end
+	return mats, occs
 end
 function Methods.SetMaterialColor(self, m, c) assert(typeOf(c) == "Color3") end
 function Methods.Raycast(self, from, dir) if Mock.raycast then return Mock.raycast(from, dir) end return nil end
