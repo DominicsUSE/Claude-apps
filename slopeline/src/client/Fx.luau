@@ -29,8 +29,15 @@ type Drift = { stretches: { { number } }, sun: boolean?, wind: boolean?, high: n
 local drifts: { Drift } = {}
 local nextLook = 0
 local SPRING = rgb(188, 178, 162)
+
+-- From one value to another over a speck's life. (The tests' copy of Roblox reads the short form
+-- with two numbers as one value, so the pictures would show it wrong.)
+local function line(from: number, to: number): NumberSequence
+	return NumberSequence.new({ NumberSequenceKeypoint.new(0, from), NumberSequenceKeypoint.new(1, to) })
+end
+
 -- How the wheel dust fades: over the pale alpine road it must stay a haze, not white balls.
-local THICK, THIN = NumberSequence.new(0.55, 1), NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(0.4, 0.9), NumberSequenceKeypoint.new(1, 1) })
+local THICK, THIN = line(0.55, 1), NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(0.4, 0.9), NumberSequenceKeypoint.new(1, 1) })
 local soft = false
 
 local function emitter(texture: string, props: { [string]: any }): ParticleEmitter
@@ -140,7 +147,7 @@ end
 function Fx.init()
 	host = unseen("WheelFx", Vector3.new(1.4, 0.2, 0.6))
 	dust = emitter("smoke_main.dds", {
-		Size = NumberSequence.new(0.7, 3.4),
+		Size = line(0.7, 3.4),
 		Transparency = THICK,
 		Lifetime = NumberRange.new(0.35, 0.7),
 		Speed = NumberRange.new(4, 9),
@@ -149,7 +156,7 @@ function Fx.init()
 		Rotation = NumberRange.new(0, 360),
 	})
 	sparks = emitter("sparkles_main.dds", {
-		Size = NumberSequence.new(0.5, 0),
+		Size = line(0.5, 0),
 		Color = ColorSequence.new(rgb(255, 214, 120), rgb(255, 107, 74)),
 		LightEmission = 1,
 		Lifetime = NumberRange.new(0.2, 0.45),
@@ -158,7 +165,7 @@ function Fx.init()
 		Acceleration = Vector3.new(0, -60, 0),
 	})
 	jet = emitter("sparkles_main.dds", {
-		Size = NumberSequence.new(1.3, 0),
+		Size = line(1.3, 0),
 		Color = ColorSequence.new(rgb(92, 200, 242)),
 		LightEmission = 1,
 		Lifetime = NumberRange.new(0.25, 0.4),
@@ -167,7 +174,7 @@ function Fx.init()
 	})
 	-- Loose snow the wind drags low over the road: long thin veils, not flakes.
 	drift({ stretches = { { -200, 520, 1 }, { 640, 1560, 0.45 }, { 2240, 3150, 0.3 }, { 3200, 4180, 0.9 } }, wind = true, high = 1.6, per = 7, life = 1.3 } :: any, {
-		Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 2.2), NumberSequenceKeypoint.new(1, 5) }),
+		Size = line(2.2, 5),
 		Squash = NumberSequence.new(1.5),
 		Orientation = Enum.ParticleOrientation.VelocityParallel,
 		Color = ColorSequence.new(rgb(240, 244, 248)),

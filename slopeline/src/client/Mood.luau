@@ -57,7 +57,7 @@ local SKIES: { [string]: Paint } = {
 	-- The key is warm and the fill stays cool; only the air toward the sun turns gold.
 	gold = {
 		bright = 3, shift = rgb(255, 158, 84), ambient = rgb(120, 121, 126), outdoor = rgb(174, 174, 180), diffuse = 0.42, specular = 0.6,
-		exposure = 0.02, soft = 0.2, density = 0.21, offset = 0.12, haze = 1.4, glare = 0.6, air = rgb(238, 206, 174), decay = rgb(146, 156, 186),
+		exposure = 0.02, soft = 0.2, density = 0.18, offset = 0.12, haze = 1.05, glare = 0.45, air = rgb(234, 212, 190), decay = rgb(146, 158, 188),
 		cover = 0.46, thick = 0.35, puff = rgb(255, 230, 208), contrast = 0.02, saturation = -0.03, bloom = 0.2, rays = 0.06, water = rgb(72, 100, 112),
 	},
 	grey = {
@@ -106,12 +106,12 @@ local ALONG: { [string]: { any } } = {
 		{ s = 4300, density = 0.9, haze = -0.1, cool = 0.5, warm = 1, mild = 0.15, open = 1, late = Vector2.new(-24, 16) },
 		{ s = 5120, density = 0.92, haze = 0, cool = 0.4, warm = 1.05, mild = 0.2, open = 1, low = 0.15, late = Vector2.new(-34, 15) },
 		{ s = 5450, density = 0.96, haze = 0.05, cool = 0.35, warm = 1.05, mild = 0.25, low = 0.25, late = Vector2.new(-38, 15) },
-		{ s = 5700, density = 1.05, haze = 0.2, glare = 0.05, cool = 0.4, warm = 1.05, mild = 0.3, mist = 1, low = 0.35 },
-		{ s = 6300, density = 1.05, haze = 0.2, glare = 0.05, cool = 0.3, warm = 1.1, mild = 0.45, mist = 1, low = 0.65 },
-		{ s = 6700, density = 1, haze = 0.1, cool = 0.1, warm = 1.2, mild = 0.6, saturation = 0.02, low = 0.85 },
-		{ s = 7500, density = 1.05, haze = 0.15, warm = 1.25, mild = 0.8, saturation = 0.02, low = 1 },
-		{ s = 8450, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, saturation = 0.02, low = 1 },
-		{ s = 9720, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, saturation = 0.02, low = 1 },
+		{ s = 5700, density = 1.05, haze = 0.12, glare = 0.05, cool = 0.4, warm = 1.05, mild = 0.3, mist = 1, low = 0.35 },
+		{ s = 6300, density = 1.05, haze = 0.12, glare = 0.05, cool = 0.3, warm = 1.1, mild = 0.45, mist = 1, low = 0.65 },
+		{ s = 6700, density = 1, haze = 0.1, cool = 0.1, warm = 1.2, mild = 0.6, low = 0.85 },
+		{ s = 7500, density = 1.05, haze = 0.15, warm = 1.25, mild = 0.8, low = 1 },
+		{ s = 8450, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, low = 1 },
+		{ s = 9720, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, low = 1 },
 	},
 	Hub = { { s = 0, exposure = 0.03, density = 0.85, cool = 0.4, sun = Vector2.new(52, 38), late = Vector2.new(-50, 13) } },
 }
@@ -272,7 +272,7 @@ local function mountain(sky: any, here: Paint): Paint
 	-- eyes are used to it; in the open gallery for the cool daylight that comes in at the side, which
 	-- is there before the rider is.
 	local side = 1 - 0.12 * lid
-	local daylight = Color3.new(p.outdoor.R * side, p.outdoor.G * side * 1.05, math.min(p.outdoor.B * side * 1.16, 1))
+	local daylight = Color3.new(p.outdoor.R * side, p.outdoor.G * side * 1.01, math.min(p.outdoor.B * side * 1.03, 1))
 	p.ambient = p.ambient:Lerp(LAMPLIT, Mood.eye * (1 - here.open)):Lerp(daylight, here.open)
 	p.exposure += Mood.eye * (0.38 - 0.2 * here.open)
 	Mood.shine = (1 - lid) * open
@@ -387,7 +387,7 @@ local function paint()
 		flakes.Size = NumberSequence.new(0.2 + sky.snow * 0.12)
 		flakes.Acceleration = sky.wind * 0.8
 	end
-	drops.Rate = sky.rain * (if here then weather.Size.Z * 6 else 620) * share
+	drops.Rate = sky.rain * (if here then weather.Size.Z * 9 else 620) * share
 	drops.Acceleration = sky.wind * 2
 	-- Mist that takes the colour of the light around it, so lamps glow into it.
 	-- In hard snow it is the powder the wind lifts off the road.
