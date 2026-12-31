@@ -3,6 +3,8 @@ from copy import copy
 import bpy
 import numpy as np
 import trimesh
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 from scipy.spatial import cKDTree
 import cloth
 import make as mk
@@ -10,6 +12,7 @@ import studio as st
 from human import above_hat
 from hair import LINE, CORE, G, guide, polar, press, scalp, spline
 from styles import CAP_GAP, KNOT, tucked
+from styles_curly import bundle, coil, seen
 from tress import DEEP, Fit, Style, Volume, combed, lock
 
 SIZE = .013
@@ -105,6 +108,51 @@ class Fine(Style):
             nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9)
             out.append(self._dress(a, b, nn, under))
         return out
+
+
+class Layered(Fine):
+    """A style with single locks lying over it, each with an end of its own that stands off a little. Fused into the
+    rest they would have no edge to cast a shade. over: (places (phi, el) from root to end, how wide, how far its end lifts)."""
+
+    def __init__(self, *a, over=(), seed=5, **kw):
+        super().__init__(*a, **kw)
+        self.over, self.seed = over, seed
+
+    def mesh(self, near, far, under=None, soften=2):
+        (v, f, n, tone, uv), afar = super().mesh(near - 45 * len(self.over), far, under, soften)
+        rng = np.random.default_rng(self.seed)
+        top = BVHTree.FromPolygons(v.tolist(), f.tolist())
+        bits = [(v, f, n, tone, uv)]
+        t = np.linspace(0, 1, 14)
+        for way, wide, lift in self.over:
+            way = spline(np.c_[np.array(way, float), np.zeros(len(way))], 14)
+            line = []
+            for a, e in way[:, :2]:
+                a, e = np.radians(a), np.radians(e)
+                d = np.array([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)])
+                hit = top.ray_cast(Vector(CORE + d * 2), Vector(-d), 3)[0]
+                line.append(np.array(hit) if hit is not None else CORE + d * .5)
+            line = np.array(line)
+            line = np.stack([np.convolve(np.pad(x, 2, mode="reflect", reflect_type="odd"), np.ones(5) / 5, "valid") for x in line.T], 1)
+            up = scalp().gap(line)[1]
+            line = line + up * np.interp(t, [0, .25, .6, .85, 1], [-.024, .008, .014, .012 + lift * .5, lift])[:, None]
+            h = coil(line, wide, rng, pitch=5, amp=(0, .5, 1, .6), full=(.06, .60, .95, 1, .88, .68, .44, .16), wide=1, thick=.30, wind=.22, lean=.05 * rng.choice([-1, 1]), phase=.25, sides=4, rings=5.2)
+            h["ramp"] = .86, .94, 1.0, 1.08
+            bits.append(bundle(h, rng))
+        base = np.r_[0, np.cumsum([len(b[0]) for b in bits])]
+        v, n, tone, uv = (np.concatenate([b[k] for b in bits]) for k in (0, 2, 3, 4))
+        f = np.concatenate([b[1] + o for b, o in zip(bits, base)])
+        own = np.arange(len(f)) < len(bits[0][1])
+        solids = [(v, f), (scalp().v, scalp().f)]
+        f = f[own | seen(v, f, solids)]
+        ids, inv = np.unique(f.ravel(), return_inverse=True)
+        v, n, tone, uv, f = v[ids], n[ids], tone[ids], uv[ids], inv.reshape(-1, 3)
+        # What was there before is shaded already: it only takes the shade of what now lies over it
+        old, (a, b, m, *_) = ids < base[1], bits[0]
+        sky = mk.shade(v, n, solids, rays=26, reach=.30, deep=.34, lift=.008)
+        was = np.ones(len(v))
+        was[old] = np.maximum(mk.shade(v[old], n[old], [(a, b), solids[1]], rays=26, reach=.30, deep=.34, lift=.008), .05)
+        return [(v, f, n, tone * np.minimum(sky / was, 1), uv), afar]
 
 
 def thinned(v, f, count, care, k):
@@ -260,22 +308,27 @@ def messy():
     p += combed(turned([0, .010, .020, .028, .036, .044, .044], [0, 0, -2, -6, -14, -20, -20]), 12, .155, .046, 65, jitter=.012, length=(.58, .78), tone=1.0, bed=.20, **point)
     p += combed(turned([.01, .028, .046, .056, .058, .058, .058], [0, 2, 5, 12, 19, 22, 22]), 12, .150, .044, 63, jitter=.012, length=(.38, .56), tone=1.12, bed=.16, **point)
     # Over the ears: the front of each side lies on the temple and hides nothing behind it
-    p += layer([([(34, 38, .040), (48, 28, .044), (60, 15, .036), (68, 1, .030), (72, -13, .020)], .15, .0),
-                ([(30, 48, .050), (52, 38, .046), (72, 22, .050), (84, 8, .054), (94, -5, .056)], .18, -.04),
-                ([(32, 62, .085), (62, 50, .085), (84, 31, .082), (97, 11, .080), (103, -9, .072), (103, -25, .060)], .19, .04),
-                ([(44, 72, .10), (80, 56, .105), (100, 34, .095), (112, 12, .086), (122, -8, .078), (136, -21, .078)], .17, -.05)], .046, 22, (.90, 1.0, .92, .84))
-    p += layer([([(-30, 40, .045), (-46, 30, .050), (-58, 18, .042), (-66, 3, .032), (-70, -14, .020)], .17, .0),
-                ([(-26, 54, .085), (-50, 42, .090), (-68, 26, .074), (-80, 9, .064), (-88, -7, .058)], .19, .04),
-                ([(-34, 68, .11), (-66, 52, .110), (-86, 32, .095), (-98, 11, .086), (-104, -12, .076), (-100, -27, .062)], .20, -.05),
-                ([(-60, 78, .115), (-88, 58, .112), (-104, 35, .100), (-115, 11, .090), (-126, -8, .080), (-141, -18, .080)], .18, .05)], .046, 23, (.90, 1.0, .92, .84))
+    right = [([(34, 38, .040), (48, 28, .044), (60, 15, .036), (68, 1, .030), (72, -13, .020)], .15, .0),
+             ([(30, 48, .050), (52, 38, .046), (72, 22, .050), (84, 8, .054), (94, -5, .056)], .18, -.04),
+             ([(32, 62, .085), (62, 50, .085), (84, 31, .082), (97, 11, .080), (103, -9, .072), (103, -25, .060)], .19, .04),
+             ([(44, 72, .10), (80, 56, .105), (100, 34, .095), (112, 12, .086), (122, -8, .078), (136, -21, .078)], .17, -.05)]
+    left = [([(-30, 40, .045), (-46, 30, .050), (-58, 18, .042), (-66, 3, .032), (-70, -14, .020)], .17, .0),
+             ([(-26, 54, .085), (-50, 42, .090), (-68, 26, .074), (-80, 9, .064), (-88, -7, .058)], .19, .04),
+             ([(-34, 68, .11), (-66, 52, .110), (-86, 32, .095), (-98, 11, .086), (-104, -12, .076), (-100, -27, .062)], .20, -.05),
+             ([(-60, 78, .115), (-88, 58, .112), (-104, 35, .100), (-115, 11, .090), (-126, -8, .080), (-141, -18, .080)], .18, .05)]
+    # Under a hat those that lie by the ear end where it does: what came out below it hung there on its own
+    beside = lambda *lows: [l for seed, rows in ((22, right), (23, left)) for l in layer([([q for q in w if q[1] > low], *rest) for (w, *rest), low in zip(rows, lows)], .046, seed, (.90, 1.0, .92, .84))]
+    tips = np.stack([polar(l["p"][-1:])[k] for l in p for k in (0, 1)]).reshape(-1, 2)
+    back, p = [l for l, (a, e) in zip(p, tips) if abs(a) > 128 or e > -31], p + beside(-90, -90, -90, -90)
     # Tousled over the top: short pieces that cross each other and do not lie down
-    p += layer([([(150, 80, .115), (76, 82, .155), (34, 70, .17), (24, 56, .155), (30, 44, .125)], .13, -.05, 2),
+    crown = layer([([(150, 80, .115), (76, 82, .155), (34, 70, .17), (24, 56, .155), (30, 44, .125)], .13, -.05, 2),
                 ([(-160, 78, .115), (-62, 84, .16), (-18, 70, .175), (-20, 55, .16), (-36, 42, .125)], .15, .06, 2),
                 ([(-140, 74, .115), (-82, 76, .16), (-54, 62, .165), (-60, 46, .150), (-76, 33, .138)], .13, -.06, 2),
                 ([(80, 80, .115), (62, 68, .15), (74, 52, .150), (92, 38, .140), (106, 27, .142)], .14, .07, 2),
                 ([(40, 80, .12), (112, 78, .155), (140, 68, .165), (152, 54, .160), (148, 41, .152)], .13, -.08, 2),
                 ([(-30, 80, .12), (-122, 78, .155), (-160, 68, .168), (-174, 55, .165), (-166, 42, .155)], .14, .08, 2),
                 ([(-70, 78, .12), (-118, 66, .165), (-134, 52, .152), (-140, 39, .150)], .12, -.06, 2)], .046, 27, (1.12, 1.0, 1.06))
+    p += crown
     # The fringe falls from the part to either side in locks of unlike length and lies on the brow
     aside = [([(150, 82, .10), (34, 72, .115), (36, 53, .082), (42, 35, .038), (51, 18, .026), (57, 4, .018)], .17, .02),
              ([(150, 84, .10), (20, 70, .125), (21, 53, .100), (25, 38, .052), (33, 25, .032), (43, 13, .022)], .16, .03)]
@@ -284,14 +337,23 @@ def messy():
             ([(-175, 84, .10), (-6, 68, .145), (-11, 50, .13), (-18, 34, .084), (-27, 21, .052), (-34, 13, .034)], .15, -.02),
             ([(-165, 84, .10), (-16, 68, .145), (-24, 50, .125), (-32, 33, .082), (-41, 16, .050), (-50, 1, .030)], .21, .02, 4),
             ([(-150, 84, .10), (-26, 68, .135), (-38, 48, .11), (-49, 30, .072), (-57, 13, .046), (-62, -3, .028)], .18, .0)]
+    # Down the back and over the crown single locks in five rows, none straight below another
+    rng = np.random.default_rng(41)
+    over = []
+    for e0, count, first, last, long, wide, lift in ((73, 5, 80, 258, 34, .058, .036), (55, 7, 98, 262, 35, .064, .042), (36, 7, 104, 254, 34, .062, .042), (17, 7, 110, 250, 33, .056, .036), (-2, 6, 120, 240, 30, .050, .026)):
+        for k in range(count):
+            a, e = first + (k + .5 + rng.uniform(-.28, .28)) / count * (last - first), e0 + rng.uniform(-6, 6)
+            drift, l = np.interp(e, [-20, 10, 45, 75], [-5, 0, 9, 12]) + rng.uniform(-9, 9), long * rng.uniform(.8, 1.2)
+            over.append(([(a, e), (a + drift * .45, e - l * .5), (a + drift + rng.uniform(-4, 4), e - l)], wide * rng.uniform(.75, 1.2), lift * rng.uniform(.5, 1.4)))
+    over += [([(6, 74), (-6, 60), (-15, 44)], .062, .02), ([(-22, 70), (-40, 56), (-52, 38)], .066, .03), ([(26, 70), (40, 56), (50, 38)], .064, .03), ([(-60, 66), (-76, 46), (-88, 26)], .066, .03), ([(56, 64), (74, 46), (86, 26)], .066, .03)]
     # A hat keeps the brow clear: only what grows at the temple comes out from under it, and lies there
-    under = p + layer([([(-150, 84, .10), (-34, 66, .12), (-49, 46, .09), (-58, 28, .052), (-63, 12, .034), (-66, -5, .020)], .17, .0),
+    under = back + beside(-90, 5, 5, -10) + crown + layer([([(-150, 84, .10), (-34, 66, .12), (-49, 46, .09), (-58, 28, .052), (-63, 12, .034), (-66, -5, .020)], .17, .0),
                        ([(150, 82, .10), (34, 72, .115), (42, 53, .090), (52, 34, .050), (59, 16, .032), (64, 0, .020)], .16, .0)], .038, 32, (.96,), tight=.05)
     p += sheet(aside, 7, .14, .032, 31, .80, .93) + sheet(brow, 17, .15, .034, 28, .82, .90) + layer(aside + brow, .040, 25, (1.0, .94, 1.04))
     free = lambda phi, q: .05 + .35 * np.clip((124 - np.abs(phi)) / 10, 0, 1)
-    hair = Fine(vol, p, size=SIZE, fill=.017, knit=.007, trim=free)
+    hair = Layered(vol, p, size=SIZE, fill=.017, knit=.007, trim=free, over=over)
     hatted = Fine(vol, under, size=SIZE, fill=.020, knit=.007, trim=free)
-    return {"open": dict(hair=hair), "cap": dict(hair=Under(hatted, Fit(spring=.7, **BEHIND))), "hat": dict(hair=Under(hatted, Low(spring=.65, **BEFORE)))}
+    return {"open": dict(hair=hair, budget=(4950, 899)), "cap": dict(hair=Under(hatted, Fit(spring=.7, **BEHIND))), "hat": dict(hair=Under(hatted, Low(spring=.65, **BEFORE)))}
 
 # ------------------------------------------------------------------ Waves
 
