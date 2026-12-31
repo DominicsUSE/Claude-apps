@@ -15,6 +15,7 @@ OUT = os.environ.get("CHECK", f"{os.environ['S']}/check")
 HAIR = ["Buzz", "Crop", "Undercut", "SidePart", "Messy", "Curls", "Afro", "Waves", "Bun", "Ponytail", "BoxBraids", "TwinBraids"]
 FIT = {"Cap": "cap", "SkateLid": "lid", "Aero": "lid", "FullFace": "lid"}  # as in shared/Catalog; "hat" for the rest
 ROWS = {"BoxBraids"}  # styles that are many rows with skin between: there a loose bit is one without roots in the skin
+SEEN = {("Curls", False), ("Curls", True), ("Messy", False)}  # styles, bare or under a hat, whose hidden faces were left out: there an open edge only counts where one looks through it
 HATS = ["Cap", "CapBack", "Beanie", "Bucket", "SkateLid", "Aero", "FullFace"]
 
 
@@ -152,6 +153,32 @@ def welded(v, f):
     return v[ids], f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
 
 
+def looked_into(v, f, others, many=6000, seed=1):
+    """How much of what one sees of a mesh from outside is the back of a face, which the game does not draw: a share of
+    the places that catch the eye from anywhere but below the feet. others: what else is in the way."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    vs, fs, base = [], [], 0
+    for a, b in [(v, f), *others]:
+        vs += np.asarray(a).tolist()
+        fs += (np.asarray(b) + base).tolist()
+        base += len(a)
+    tree = BVHTree.FromPolygons(vs, fs)
+    rng = np.random.default_rng(seed)
+    d = rng.normal(size=(many, 3))
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    d[:, 1] = np.where(d[:, 1] < -.7, -d[:, 1], d[:, 1])
+    aim = v[f[rng.integers(len(f), size=many)]].mean(1)
+    seen, back = 0, []
+    for x, w in zip(aim, d):
+        at, n, i, _ = tree.ray_cast(Vector(x + w * 3), Vector(-w), 4)
+        if at is not None and i < len(f):
+            seen += 1
+            if n.dot(Vector(w)) < -.02:
+                back.append(np.array(at))
+    return len(back) / max(seen, 1), back
+
+
 def measure(name, hats=HATS):
     """What a picture may hide. Every number in the last column has to be nought."""
     import hair as h, human
@@ -175,7 +202,8 @@ def measure(name, hats=HATS):
                 f.append(p.levels[0][1] + o)
                 o += len(v[-1])
             v = np.concatenate(v)
-            lid = BVHTree.FromPolygons(v.tolist(), np.concatenate(f).tolist())
+            lidded = v, np.concatenate(f)
+            lid = BVHTree.FromPolygons(v.tolist(), lidded[1].tolist())
         parts = cut(name, worn)
         long_ = [p.levels[0] for p in parts if p.role == "hair" and not p.opts.get("near") and not p.opts.get("name")]
         for p in parts:
@@ -197,12 +225,21 @@ def measure(name, hats=HATS):
                         over = [BVHTree.FromPolygons(l[0].tolist(), l[1].tolist()) for l in long_]
                         ways = [(Vector(x), Vector((x - h.CORE) / np.linalg.norm(x - h.CORE))) for x in v[edge].mean(1)]
                         edge = edge[[not any(o.ray_cast(x + w * .001, w, .5)[0] for o in over) for x, w in ways]] if len(edge) else edge
+                    if (name, worn is not None) in SEEN:
+                        share, back = looked_into(v, f, [(h.scalp().v, h.scalp().f)] + ([(lidded[0], lidded[1])] if worn else []))
+                        print(f"      {where}: {share:.2%} of what one sees is the back of a face", flush=True)
+                        edge = edge[:0]
+                        say(where, f"{who}: looks through it, per mille", int(share * 1000) if share > .004 else 0, np.round(back[:3], 2).tolist())
                     say(where, f"{who}: open edges in sight", len(edge), v[edge[:3]].mean(1).round(2).tolist() if len(edge) else "")
                     say(where, f"{who}: edges with three faces", int((many > 2).sum()) if (many > 2).sum() > len(e) * .002 else 0)
                     import trimesh
                     body = trimesh.Trimesh(v, f, process=False).split(only_watertight=False)
                     if who == "hair" and worn is None:
                         free = [b for b in body if h.scalp().near_gap(np.array(b.vertices))[0].min() > -.02] if name in ROWS else body[1:]
+                        if (name, worn is not None) in SEEN:  # many locks: loose is one that touches no other
+                            own = [(np.array(b.vertices), np.array(b.faces)) for b in body] + [(h.scalp().v, h.scalp().f)]
+                            trees = [BVHTree.FromPolygons(a.tolist(), b.tolist()) for a, b in own]
+                            free = [k for k, (a, _) in enumerate(own[:-1]) if not any(t.find_nearest(Vector(p), .03)[0] for j, t in enumerate(trees) if j != k for p in a[::3])]
                         say(where, "loose bits beside the hair", len(free))
                     size = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
                     say(where, f"{who}: faces of no size", int((size < 1e-7).sum()))
