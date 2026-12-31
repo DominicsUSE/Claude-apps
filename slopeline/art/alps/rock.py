@@ -472,8 +472,10 @@ def lying_of(F, lying, u0, u1, count, blur, every, **o):
             return lying[i0:i1]
         return np.clip((F.d - lying[i0:i1, :, None]) / F.du * .5, -.5, .5).astype(np.float32)
 
-    def clear(v):  # what lies in the rock is not kept
-        return F.read(F.f, v) < .25
+    near = np.ones_like(F.D) if lying.ndim == 3 else maximum_filter((lying < F.D + .3).astype(np.float32), int(2.4 / F.du) + 1)
+
+    def clear(v):  # what lies in the rock is not kept, nor what shows in a hollow of it where nothing lies
+        return (F.read(F.f, v) < .25) & (F.under(near, v) > .5)
     q = F.skin(solid, u0, u1, count, max(blur, .75) * F.du / .6, every, keep=clear, **o)
     if q is None:
         return None
@@ -952,6 +954,14 @@ def ravine():
     return fitted("Ravine", [
         (5884, 6076, 1, 2, dict(high=196, low=-56, follow=True, wall=benches(27, 26, 8, 4), seed=35, dip=.06, close=60.0, far=RIM, above=ABOVE, ragged=20, step=.9, deep=190, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
     ], snowy=.6, counts=((3800, 500), (1200, 200), (460, 70)), reach=(260, 520, 1300), least=(.8, 1, 1.6), bare=thawed, slope=2.4)
+
+
+def crown():
+    """The top of the mountain above the cornice, where the land alone would be a row of spikes against the sky. Its foot
+    stands behind the head of the cornice."""
+    return fitted("Crown", [
+        (3632, 3880, -1, 2, dict(high=290, low=122, follow=True, wall=benches(27, 24, 8, 4), seed=39, dip=.17, close=30.0, far=RIM, above=44, ragged=16, step=1.0, deep=190, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
+    ], snowy=.78, counts=((3400, 600), (1100, 240), (440, 90)), reach=(260, 520, 1300), least=(.8, 1, 1.6), slope=2)
 
 
 class Line:
