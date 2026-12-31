@@ -5,7 +5,8 @@ local process = require("@lune/process")
 local Mock = require("./mock")
 local raw = Mock.raw
 local level = tonumber(process.args[1]) or 2
-Mock.meshApi = process.args[2] ~= "bare"
+local bare = table.find(process.args, "bare") ~= nil
+Mock.meshApi = not bare
 local shared = Mock.mount(Mock.service("ReplicatedStorage"), Mock.ROOT .. "/src/shared", "Shared")
 local server = Mock.mount(Mock.service("ServerScriptService"), Mock.ROOT .. "/src/server", "Server")
 local player = Mock.addPlayer("Ada", 101)
@@ -47,7 +48,7 @@ local function land()
 	return list
 end
 
-if process.args[2] == "bare" then
+if bare then
 	run(function() return stage() == "wedges" end, 30)
 	local n, high = 0, -math.huge
 	for _, p in land() do n += 1 high = math.max(high, p.Position.Y) end
