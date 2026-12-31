@@ -139,7 +139,7 @@ local function fields(s: any, site: any, realm: any, rng: Random, snowy: boolean
 	local side, top = if snowy then STONE:Lerp(SNOW, 0.3) else STONE, if snowy then SNOW else STONE:Lerp(MOSS, 0.5)
 	local function spot(a: number, d: number): Vector3
 		local x, z = site.x + math.cos(a) * d, site.z + math.sin(a) * d
-		return V(x, realm.height(x, z), z)
+		return V(x, realm.drawn(x, z), z)
 	end
 	local function dike(from: { number }, to: { number }, gap: number?)
 		local n = math.ceil((spot(from[1], from[2]) - spot(to[1], to[2])).Magnitude / 13)
@@ -392,7 +392,8 @@ function KINDS.light(s, glow, _, site, _, _)
 	shaft(s, at + V(0, 85, 0), 4.6, 0.6, 10, SLATES[2], 6, SLATES[2])
 end
 
--- Everything for one place: its walls, its lit windows, and where smoke rises.
+-- Everything for one place: its walls, its lit windows, and where smoke rises. `realm.height` is the lie of the land, into
+-- which houses are built deep; what only stands on it goes by `realm.drawn`, the land as one sees it.
 function Hamlets.build(site: any, realm: any): any
 	local solid, glow, puffs = new(), new(), {}
 	KINDS[site.kind](solid, glow, puffs, site, realm.height, Random.new(#site.name * 91 + site.r), realm)
@@ -436,7 +437,7 @@ function Hamlets.herd(x: number, z: number, count: number, kind: string, realm: 
 	local rng = Random.new(x + z)
 	for _ = 1, count do
 		local a, b = x + rng:NextNumber(-60, 60), z + rng:NextNumber(-60, 60)
-		local cf = CFrame.new(a, realm.height(a, b), b) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)
+		local cf = CFrame.new(a, realm.drawn(a, b), b) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)
 		if kind == "sheep" then
 			box(s, cf * CFrame.new(0, 2.6, 0), V(2.2, 2.2, 3.6), rgb(232, 228, 216))
 			box(s, cf * CFrame.new(0, 2.8, -2.3), V(1, 1.2, 1.4), rgb(58, 54, 52))

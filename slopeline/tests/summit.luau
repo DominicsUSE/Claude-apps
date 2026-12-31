@@ -120,6 +120,53 @@ if level > 1 then
 	for _, p in home():GetChildren() do if p:IsA("BasePart") and p.Name ~= "Land" then sites += 1 end end
 	for _, p in home().Growth:GetChildren() do trees += #Mock.contentData(raw[p].props._mesh).f end
 	check(stage() == "done" and trees > 3000 and sites > 5, string.format("woods of %d triangles and %d pieces of the places in sight %.1f s after that", trees, sites, rest))
+
+	-- The land is drawn with ribs and in pieces of many sizes; the trees must stand on that, not on what it was made from.
+	local SIDE = 64
+	local cells, feet = {}, {}
+	for _, p in home().Growth:GetChildren() do
+		local d = Mock.contentData(raw[p].props._mesh)
+		for _, f in d.f do
+			local a, b, c = d.v[f[1]], d.v[f[2]], d.v[f[3]]
+			if math.max(a.Y, b.Y) - math.min(a.Y, b.Y) > 0.05 or c.Y < a.Y + 10 then continue end -- a strip of wood, on a slope
+			local at = (p.CFrame * CF.new((a + b) / 2)).Position
+			local foot = { at = at }
+			local key = at.X // SIDE * 65536 + at.Z // SIDE
+			cells[key] = cells[key] or {}
+			table.insert(cells[key], foot)
+			table.insert(feet, foot)
+		end
+	end
+	for _, p in land() do
+		local d = Mock.contentData(raw[p].props._mesh)
+		local o, r, u, l = p.CFrame.Position, p.CFrame.RightVector, p.CFrame.UpVector, p.CFrame.LookVector
+		local v = {}
+		for k, q in d.v do v[k] = o + r * q.X + u * q.Y - l * q.Z end
+		for _, f in d.f do
+			local a, b, c = v[f[1]], v[f[2]], v[f[3]]
+			local area = (b.X - a.X) * (c.Z - a.Z) - (c.X - a.X) * (b.Z - a.Z)
+			if math.abs(area) < 0.01 then continue end
+			for i = math.min(a.X, b.X, c.X) // SIDE, math.max(a.X, b.X, c.X) // SIDE do
+				for j = math.min(a.Z, b.Z, c.Z) // SIDE, math.max(a.Z, b.Z, c.Z) // SIDE do
+					for _, foot in cells[i * 65536 + j] or {} do
+						local x, z = foot.at.X, foot.at.Z
+						local s = ((b.X - x) * (c.Z - z) - (c.X - x) * (b.Z - z)) / area
+						local t = ((c.X - x) * (a.Z - z) - (a.X - x) * (c.Z - z)) / area
+						if s >= 0 and t >= 0 and s + t <= 1 then
+							foot.land = math.max(foot.land or -math.huge, a.Y * s + b.Y * t + c.Y * (1 - s - t))
+						end
+					end
+				end
+			end
+		end
+	end
+	local over, most = 0, -math.huge
+	for _, foot in feet do
+		local gap = foot.at.Y - (foot.land or -math.huge)
+		if gap > 5 then over += 1 end
+		most = math.max(most, gap)
+	end
+	check(#feet > 1000 and over < #feet * 0.01 and most < 16, string.format("%d trees stand on the land as it is drawn (%d more than 5 studs over it, at most %.1f)", #feet, over, most))
 end
 
 -- What a camera has to draw: every part whose box is not wholly outside the picture.

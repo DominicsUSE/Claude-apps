@@ -67,12 +67,6 @@ local vapours: { [ParticleEmitter]: number } = {} -- smoke and spray, and how mu
 local road: { Vector3 } = {}
 local lanes: { Vector3 } = {}
 local ground: any = nil -- the roadside's own land
--- What stands near the road stands on the ground the server laid there.
-local laid: any = setmetatable({
-	height = function(x: number, z: number): number
-		return Realm.lie(x, z, ground)
-	end,
-}, { __index = Realm })
 local movers: { (number, number) -> () } = {}
 local moved: { BasePart }, ways: { CFrame } = {}, {}
 local function put(part: BasePart, cf: CFrame)
@@ -124,6 +118,24 @@ local function remote(x: number, z: number): number -- the same to 90 studs, for
 	end
 	return d
 end
+
+-- The server lays ground as far as 1000 studs from the road. There this land takes over, a little lower, and within
+-- 150 studs more its walls are as broken as Crags makes them. `d` is how far off the road is, `up` what Crags adds.
+local function sunk(h: number, up: number, d: number): number
+	return h - 11 + up * math.clamp((d - 1010) / 150, 0, 1)
+end
+
+-- What stands near the road stands on the ground the server laid there.
+local laid: any = setmetatable({
+	height = function(x: number, z: number): number
+		return Realm.lie(x, z, ground)
+	end,
+	drawn = function(x: number, z: number): number -- the same, and further off the land as this draws it
+		local d = remote(x, z)
+		d = if d < 1350 then apart(x, z) else d
+		return if d < 400 then Realm.lie(x, z, ground) elseif d < 1000 then Realm.height(x, z) else sunk(Realm.height(x, z), Crags.up(x, z), d)
+	end,
+}, { __index = Realm })
 
 ---------------------------------------------------------------- the skins
 
@@ -301,7 +313,7 @@ local function stream(p: Patch, pixels: buffer)
 						for xx = math.max(math.floor(cx - out), p.u), math.min(math.floor(cx + out), p.u + p.n - 1) do
 							if (xx + 0.5 - cx) ^ 2 + (yy + 0.5 - cz) ^ 2 <= out * out + 0.3 and (ice < 0.5 or (xx * 7 + yy * 13) % 5 > 1) then
 								local at = (yy * PAGE + xx) * 4
-								local a = if ice > 0 then much / steps * 2 else 1
+								local a = if ice > 0 then math.min(much / steps * 2, 1) else 1
 								local o = buffer.readu32(pixels, at)
 								local r0, g0, b0 = o % 256, o // 256 % 256, o // 65536 % 256
 								buffer.writeu32(pixels, at, 0xFF000000 + (r0 + (r - r0) * a) // 1 + (g0 + (g - g0) * a) // 1 * 256 + (b0 + (b - b0) * a) // 1 * 65536)
@@ -385,7 +397,7 @@ local function tile(set: Set, s: any, ox: number, oz: number, size: number, n: n
 		s.p[k] = V(x, h(i, j), z)
 		s.n[k] = V(h(i - 1, j) - h(i + 1, j), step * 2, h(i, j - 1) - h(i, j + 1)).Unit
 		if inked then
-			local _, r, g, b = Crags.lone(cx, cz, 8)
+			local r, g, b = Crags.lone(cx, cz)
 			local deep = (0.3 + 0.7 * math.min(g / 200, 1)) / 1.275 -- rock is drawn too dark: its corners run into the snow beside it
 			s.c[k] = math.floor(r * deep) * 65536 + math.floor(g * deep) * 256 + math.floor(b * deep) -- 200 is plain
 		else
@@ -515,6 +527,7 @@ local function settle(block: Block)
 		end
 		table.clear(block.parts)
 		table.clear(block.wears)
+		block.kept = true
 	end
 	for k, part in block.parts do
 		local skin = painted[block.wears[k]]
@@ -527,7 +540,7 @@ local function settle(block: Block)
 			part.Parent = block.set.folder
 		end
 	end
-	if block.stand and worn and not block.kept then
+	if block.stand and not block.kept then
 		block.stand:Destroy()
 		block.stand = nil
 	end
@@ -610,7 +623,7 @@ local function divide(set: Set, detail: (number, number) -> (number, boolean))
 			block.squares = {}
 			block.kept = true
 		elseif single and most <= 32 then -- far off, four squares are one thing to draw
-			block.squares = { { block.x, block.z, BLOCK, most * 2, false } }
+			block.squares = { { block.x, block.z, BLOCK, math.max(most * 2, 16), false } }
 		else
 			for _, square in block.squares do
 				square[4] = math.max(square[4], 16)
@@ -825,18 +838,19 @@ local function thickness(x: number, z: number, h: number): (number, number)
 	return sum * 1.15 + math.noise(x / 41, z / 41, 9.1) * 0.3 - hollow * 0.8 - math.clamp(slope - 1.15, 0, 1), near
 end
 
--- The trees of a square. `far` tells how far off a spot is seen from, `lie` how high the ground is there,
--- or nothing where no tree is wanted. `eye`: from where alone it is seen, if from one place. Further
--- off than `strips` the inside of a wood comes by the strip.
+-- The trees of a square. `far` tells how far off a spot is seen from, `lie` how high the ground is drawn there. `eye`:
+-- from where alone it is seen, if from one place, and `shown` whether a spot is, given the lie of the land. Further off
+-- than `strips` the inside of a wood comes by the strip.
 local PLOT = 128
-local function grow(x0: number, z0: number, wide: number, wider: number, strips: number, far: (number, number) -> number, lie: (number, number) -> number?, eye: Vector3?): any
+local function grow(x0: number, z0: number, wide: number, wider: number, strips: number, far: (number, number) -> number, lie: (number, number) -> number, eye: Vector3?, shown: ((number, number, number) -> boolean)?): any
 	local rng = Random.new(x0 * 7 + z0)
 	local s: any = { p = {}, n = {}, t = {}, f = {} }
 	local d = 0
 	-- Something at a spot if the woods want it there. False when that is a strip and the wood too thin for one.
 	local function sow(x: number, z: number, strip: boolean): boolean
 		local roll, pick, turn, size = rng:NextNumber(), rng:NextNumber(), rng:NextNumber(0, 6.28), rng:NextNumber()
-		local thick, near = thickness(x, z, Realm.height(x, z))
+		local h = Realm.height(x, z)
+		local thick, near = thickness(x, z, h)
 		-- Shoulder to shoulder within; at the edge fewer and smaller ones, and a few on their own beyond it
 		local full = math.clamp((thick - 0.2) / 0.35, 0, 1)
 		if near <= 0.12 or thick < 0.08 or #s.f > 57000 then
@@ -846,9 +860,8 @@ local function grow(x0: number, z0: number, wide: number, wider: number, strips:
 		elseif roll > math.max(full * full, 0.04) then
 			return true
 		end
-		local h = lie(x, z)
-		local lake = if h then Realm.lake(x, z) else nil
-		if not h or lake and h < lake + 5 then
+		local lake = Realm.lake(x, z)
+		if lake and h < lake + 5 or shown and not shown(x, z, h) then
 			return true
 		end
 		local hue = Noise.fbm(x / 260, z / 260, 12.4, 2) + (pick - 0.5) * 0.5
@@ -867,7 +880,7 @@ local function grow(x0: number, z0: number, wide: number, wider: number, strips:
 			-- and has each end on its own ground
 			local out = V(face.Z, 0, -face.X) * (34 + size * 12)
 			local a, b = V(x, 0, z) - out, V(x, 0, z) + out
-			a, b = V(a.X, Realm.height(a.X, a.Z) - 3, a.Z), V(b.X, Realm.height(b.X, b.Z) - 3, b.Z)
+			a, b = V(a.X, lie(a.X, a.Z) - 6, a.Z), V(b.X, lie(b.X, b.Z) - 6, b.Z)
 			local left, top, turned = kind % 8 * 64, 400 + kind // 8 * 52, roll < 0.5
 			card(s, a, b, face, out.Magnitude * 1.5, left, top, 64, 48, false, turned)
 			if not eye then
@@ -892,7 +905,8 @@ local function grow(x0: number, z0: number, wide: number, wider: number, strips:
 		end
 		local tall = if kind >= BROAD then 27 + size * 14 else (40 + size * 34) * (0.55 + 0.45 * full) * (if kind == 4 then 0.7 else 1)
 		local yaw = if eye then math.atan2(eye.X - x, eye.Z - z) + (turn - 3.14) * 0.15 else turn
-		tree(s, V(x, h - 2, z), kind, white, tall, yaw, if eye then 1 elseif d < 800 then 3 else 2, d < 650, eye == nil)
+		-- Further off the land is drawn in larger pieces, so there its roots go deeper
+		tree(s, V(x, lie(x, z) - (if d < 1000 then 2 else 5), z), kind, white, tall, yaw, if eye then 1 elseif d < 800 then 3 else 2, d < 650, eye == nil)
 		Country.trees += 1
 		return true
 	end
@@ -959,7 +973,7 @@ local function woods(share: number)
 			task.wait(1)
 		end
 		local d = spot[3]
-		if not plant(pass, grow(spot[1], spot[2], spot[4], if share < 1 then 1.2 else 1, 1300, apart, if d < 800 then laid.height else Realm.height), d < 700) then
+		if not plant(pass, grow(spot[1], spot[2], spot[4], if share < 1 then 1.2 else 1, 1300, apart, laid.drawn), d < 700) then
 			return
 		end
 	end
@@ -976,12 +990,10 @@ local function slopes(dense: boolean)
 				if not plant(summit, grow(x0, z0, WIDE, if dense then 0.85 else 1, 2000, function(x, z)
 					return math.sqrt((x - EYE.X) ^ 2 + (z - EYE.Z) ^ 2)
 				end, function(x, z)
-					if x < X0 + RIM or z < Z0 + RIM or x > X0 + NX * G - RIM or z > Z0 + NZ * G - RIM or (x - EYE.X) ^ 2 + (z - EYE.Z) ^ 2 < (Realm.CROWN + 30) ^ 2 then
-						return nil
-					end
-					local h = Realm.height(x, z)
-					return if open(x, h + 45, z) then h else nil
-				end, EYE), false) then
+					return Realm.height(x, z) + Crags.up(x, z)
+				end, EYE, function(x, z, h)
+					return x > X0 + RIM and z > Z0 + RIM and x < X0 + NX * G - RIM and z < Z0 + NZ * G - RIM and (x - EYE.X) ^ 2 + (z - EYE.Z) ^ 2 > (Realm.CROWN + 30) ^ 2 and open(x, h + 45, z)
+				end), false) then
 					return
 				end
 			end
@@ -1245,19 +1257,17 @@ local function build()
 		end
 		return function(x: number, z: number, h: number, up: number): number
 			local d = remote(x, z)
-			if d > 1350 then
-				local lake = Realm.lake(x, z)
-				return if lake and h < lake + 0.5 then lake - 0.7 else h - 11 + up
+			if d < 1350 then
+				d = math.huge
+				for _, p in some do
+					local q = (p.X - x) ^ 2 + (p.Z - z) ^ 2
+					d = if q < d then q else d
+				end
+				d = math.sqrt(d)
 			end
-			d = math.huge
-			for _, p in some do
-				local q = (p.X - x) ^ 2 + (p.Z - z) ^ 2
-				d = if q < d then q else d
-			end
-			d = math.sqrt(d)
 			if d > 1000 then
 				local lake = Realm.lake(x, z)
-				return if lake and h < lake + 0.5 then lake - 0.7 else h - 11 + up * math.clamp((d - 1010) / 150, 0, 1)
+				return if lake and h < lake + 0.5 then lake - 0.7 else sunk(h, up, d)
 			end
 			return Realm.far(x, z, math.max(step, 32), if d > 400 then some else close, ground)
 		end
@@ -1322,6 +1332,10 @@ local function build()
 		table.clear(waiting)
 		work()
 	end
+	-- Nothing is laid or painted from here on, and the plans of the skins are large.
+	table.clear(patches)
+	table.clear(pages)
+	table.clear(begun)
 	stage("places")
 	places()
 	falls()
@@ -1366,7 +1380,7 @@ function Country.init()
 		home.Name = name
 		local growth = Instance.new("Folder")
 		growth.Name = "Growth"
-		return { folder = home, growth = growth, at = at, blocks = {}, left = 0, rise = nil :: any }
+		return { folder = home, growth = growth, at = at, blocks = {}, left = 0, rise = nil :: any, weigh = nil :: any }
 	end
 	pass, summit = set("SlopelineCountry", CFrame.identity), set("SlopelineSummit", Places.Land)
 	folder = pass.folder

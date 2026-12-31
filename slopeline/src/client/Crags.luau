@@ -20,8 +20,8 @@ local grid: buffer, waters: buffer, woods: buffer = nil :: any, nil :: any, nil 
 
 ---------------------------------------------------------------- where the rock is
 
--- How broken the land is, 0 to 1, to 32 studs: 1 on and just around steep faces. Nothing where trees, water or houses are:
--- those stand on the land as Realm has it.
+-- How broken the land is, 0 to 1, to 32 studs: 1 on and just around steep faces. Nothing where trees, water, houses or
+-- their fields are: those stand on the land as Realm has it.
 local W2, H2 = NX // 2, NZ // 2
 local broken: buffer = nil :: any
 local rugged: buffer = nil :: any -- the same for the skins, which may show bare rock beside a house as well
@@ -53,7 +53,7 @@ local function survey(calm: { { number } })
 		table.insert(calm, { x, z, r })
 	end
 	for _, site in Atlas.sites do
-		still(site.x, site.z, site.r + 40)
+		still(site.x, site.z, site.r + (if site.kind == "village" then 150 else 40)) -- a village has its fields round it
 	end
 	for _, f in Atlas.falls do
 		still(f.x, f.z, f.half + 45)
@@ -509,7 +509,7 @@ function Crags.paint(p: Patch, pixels: buffer)
 				local sz = (up - last[x] - sx * (px - where[x])) / dz
 				local slope = sqrt(sx * sx + sz * sz)
 				last[x], high = up, up
-				if alpine then
+				if alpine then -- as `dress` has it, but up here there is no grass, no scree and no wood
 					local k = (hold + grain * 0.16 + (0.42 - rib) * 1.7 * much - slope) * 5 + 0.5
 					if k < 1 then
 						r, g, b = rock(slope, rib, bed, grain, wet, rust)
@@ -723,28 +723,38 @@ end
 
 ----------------------------------------------------------------
 
--- Whether, how high and in what colour a single spot stands: for what is not painted.
+-- One spot by itself: how far it is raised over the lie of the land, how high that is, how steep and how broken, and
+-- where among the ribs and beds it lies.
 local lone = fresh()
-function Crags.lone(x: number, z: number, reach: number): (number, number, number, number)
-	local lake = Realm.lake(x, z)
-	local function at(ax: number, az: number): (number, number, number, number, number, number, number)
-		row(az, ax, ax, lone, broken)
-		local h, gx, gz, much = read(lone, ax)
-		local up, rib, bed = 0, 0.5, h
-		if much > 0.02 then
-			up, rib, bed = carve(ax, az, h, gx, gz, much, 0, sway(ax, az, h))
-		end
-		return h + up, h, math.sqrt(gx * gx + gz * gz), much, rib, bed, up
+local function pick(x: number, z: number): (number, number, number, number, number, number)
+	row(z, x, x, lone, broken)
+	local h, gx, gz, much = read(lone, x)
+	local up, rib, bed = 0, 0.5, h
+	if much > 0.02 then
+		up, rib, bed = carve(x, z, h, gx, gz, much, 0, sway(x, z, h))
 	end
-	local full, h, rise, much, rib, bed = at(x, z)
+	return up, h, math.sqrt(gx * gx + gz * gz), much, rib, bed
+end
+
+-- For what stands on the land as it is drawn.
+function Crags.up(x: number, z: number): number
+	return (pick(x, z))
+end
+
+-- Its colour, for what is not painted.
+function Crags.lone(x: number, z: number): (number, number, number)
+	local lake = Realm.lake(x, z)
+	local up, h, rise, much, rib, bed = pick(x, z)
 	local slope = rise
 	if much > 0.02 then
-		slope = math.sqrt((at(x + reach, z) - full) ^ 2 + (at(x, z + reach) - full) ^ 2) / reach
+		local REACH = 8
+		local up1, h1 = pick(x + REACH, z)
+		local up2, h2 = pick(x, z + REACH)
+		slope = math.sqrt((up1 + h1 - up - h) ^ 2 + (up2 + h2 - up - h) ^ 2) / REACH
 	end
 	local hold, wet, rust = stain(x, z, h)
 	local dry, young = lush(x, z, h)
-	local r, g, b = dress(h, slope, rise, hold, much, rib, bed, 0, (Realm.wood(x, z)), lake or -1e9, Realm.snowline(x, z), dry, young, wet, rust)
-	return full, r, g, b
+	return dress(h, slope, rise, hold, much, rib, bed, 0, (Realm.wood(x, z)), lake or -1e9, Realm.snowline(x, z), dry, young, wet, rust)
 end
 
 -- The same for a large flat piece, which knows nothing of ribs and beds.
