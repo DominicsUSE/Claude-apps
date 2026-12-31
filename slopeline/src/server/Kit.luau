@@ -282,20 +282,6 @@ function Kit.bench(parent: Instance, cf: CFrame, wood: Color3, collide: boolean?
 	end
 end
 
--- One tree the wind brought down, along X, with what is left of its branches.
-function Kit.fallen(parent: Instance, cf: CFrame, scale: number, rng: Random, snow: boolean?)
-	local long = 26 * scale
-	part(parent, Vector3.new(long, 2.2 * scale, 2.2 * scale), cf * CFrame.new(0, 0.8 * scale, 0), rgb(92, 70, 52), M.Wood, { shape = "Cylinder" })
-	part(parent, Vector3.new(1.4, 5, 5) * scale, cf * CFrame.new(-long / 2, 1.2 * scale, 0), rgb(76, 58, 44), M.Ground, { shape = "Cylinder" })
-	for k = 1, 5 do
-		local a = rng:NextNumber(-1.1, 1.1)
-		part(parent, Vector3.new(0.35, rng:NextNumber(2, 5), 0.35) * scale, cf * CFrame.new(long * (k / 6 - 0.35), 1.4 * scale, 0) * CFrame.Angles(a, 0, -0.5) * CFrame.new(0, 1.6 * scale, 0), rgb(84, 64, 48), M.Wood, { shadow = false })
-	end
-	if snow then
-		part(parent, Vector3.new(long * 0.9, 0.5 * scale, 1.4 * scale), cf * CFrame.new(0, 1.9 * scale, 0), SNOW, M.Snow, { shadow = false })
-	end
-end
-
 -- A line that hangs: cable, wire or bunting string.
 function Kit.wire(parent: Instance, a: Vector3, b: Vector3, sag: number, pieces: number, thick: number, color: Color3)
 	local last = a

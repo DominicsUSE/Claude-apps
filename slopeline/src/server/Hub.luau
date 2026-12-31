@@ -164,8 +164,7 @@ function GOODS.cheese(parent, at, rng)
 end
 function GOODS.wool(parent, at, rng)
 	local WOOL = { hex("7F3F3C"), hex("CFC6B4"), hex("4C6072"), hex("566A52"), hex("9A7B4A"), hex("5B4A55") }
-	for k = 1, 5 do -- scarves from the beam
-		local x = -5.1 + k * 1.7
+	for k, x in { -4.2, -3, 3, 4.2 } do -- scarves from the beam, clear of the seller's face
 		local long = rng:NextNumber(2.1, 2.9)
 		part(parent, V(0.8, long, 0.16), at * CFrame.new(x, 4.3 - long / 2, -1.05), WOOL[k], M.Fabric, { shadow = false })
 		part(parent, V(0.82, 0.3, 0.18), at * CFrame.new(x, 4.75 - long, -1.05), WOOL[k % 6 + 1], M.Fabric, { shadow = false })
@@ -203,11 +202,11 @@ end
 
 -- A string of bulbs from a to b.
 local function lights(parent: Instance, a: Vector3, b: Vector3, sag: number)
-	Kit.wire(parent, a, b, sag, 6, 0.12, Kit.Ink)
 	local n = math.floor((b - a).Magnitude / 5)
+	Kit.wire(parent, a, b, sag, n, 0.12, Kit.Ink) -- bends where a bulb hangs, so that each one touches it
 	for k = 1, n - 1 do
 		local t = k / n
-		part(parent, V(0.55, 0.7, 0.55), CFrame.new(a:Lerp(b, t) - V(0, sag * 4 * t * (1 - t) + 0.5, 0)), WARM, M.Neon, { shape = "Ball", shadow = false })
+		part(parent, V(0.55, 0.7, 0.55), CFrame.new(a:Lerp(b, t) - V(0, sag * 4 * t * (1 - t) + 0.3, 0)), WARM, M.Neon, { shape = "Ball", shadow = false })
 	end
 end
 
@@ -293,8 +292,8 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 	for _, m in { { -29, -42, -31, 1 }, { 3, -52, 4, -1 }, { 31, -40, 33, 1 }, { -7, -20, -12, -1 }, { 14, -27, 20, 1 } } do -- where, which way, which side they swung to
 		for _, side in { -0.42, 0.42 } do
 			local points = {}
-			for t = 0, 3 do
-				local at = CFrame.Angles(0, -math.rad(m[3]), 0) * V(side + m[4] * (t / 3) ^ 2 * 3.4, 0, 6 - t * 4)
+			for t = 0, 6 do
+				local at = CFrame.Angles(0, -math.rad(m[3]), 0) * V(side + m[4] * (t / 6) ^ 2 * 3.4, 0, 6 - t * 2)
 				points[t + 1] = Vector2.new(m[1] + at.X, m[2] + at.Z)
 			end
 			line(points, 0.14, 0.26, hex("2E3033"), 0.45)
@@ -356,7 +355,7 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 	for k = 1, #posts - 1 do
 		lights(market, posts[k], posts[k + 1], 3)
 	end
-	StandIns.put(market, "Noticeboard", O * CFrame.new(13.5, 0, 84) * CFrame.Angles(0, 0.3, 0), WINTER, 1)
+	StandIns.put(market, "Noticeboard", O * CFrame.new(15.6, 0, 79.4) * CFrame.Angles(0, 0.3, 0), WINTER, 1)
 	StandIns.put(market, "Sled", O * CFrame.new(-33, 0, 72.5) * CFrame.Angles(0, 0.9, 0), WINTER, 1)
 	StandIns.put(market, "Woodpile", O * CFrame.new(38, 0, -22) * CFrame.Angles(0, 0.6, 0), WINTER, 1)
 	for _, p in { { -64, 47, 2, 0.42 }, { 65, 45, 4, 0.9 } } do
@@ -388,10 +387,10 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 		end
 	end
 	for _, side in { -1, 1 } do
-		local at = s * CFrame.new(side * 11, 0, 3.4)
-		part(deck, V(3, 1.8, 3), at * CFrame.new(0, 0.9, 0), STONE, M.Cobblestone)
+		local at = s * CFrame.new(side * 10.4, 0, 1.6) -- inside the railing, and at the very edge of the menu's picture
+		part(deck, V(2.8, 1.8, 2.8), at * CFrame.new(0, 0.9, 0), STONE, M.Cobblestone)
 		local cf = at * CFrame.new(0, 1.7, 0) * CFrame.Angles(0, side, 0)
-		StandIns.tree(Kit.model_of(deck, "MountainPineLoaded", cf, 0.26, WINTER, 1), cf, "MountainPine", 1, 0.26, WINTER)
+		StandIns.tree(Kit.model_of(deck, "MountainPineLoaded", cf, 0.205, WINTER, 1), cf, "MountainPine", 1, 0.205, WINTER)
 		part(deck, V(0.7, 0.8, 0.7), s * CFrame.new(side * 10.4, 1.2, -3), WARM, M.Neon, { shadow = false, tag = "Lamp" })
 		part(deck, V(1, 1, 1), s * CFrame.new(side * 10.4, 0.4, -3), IRON, M.Metal, { shadow = false })
 	end
