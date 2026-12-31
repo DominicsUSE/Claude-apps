@@ -153,7 +153,7 @@ local function restock()
 	for kind, m in MESHES do
 		if not meshes[kind] and (alpine or not m.wild) then
 			local piece = if m.wild then wild.variants[m.wild][1][1] else nil
-			local part, offset = Shapes.bake(if piece then Alps.shape(wild, piece) else { p = table.clone(m.shape.p), n = m.shape.n, t = m.shape.t, f = m.shape.f })
+			local part, offset = Shapes.bake(if piece then Alps.shape(wild, piece, Shapes.breathe) else { p = table.clone(m.shape.p), n = m.shape.n, t = m.shape.t, f = m.shape.f })
 			if not part then
 				return
 			end

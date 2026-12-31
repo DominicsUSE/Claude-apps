@@ -275,7 +275,7 @@ local function build(peak: Peak, cells: number): boolean
 	end
 	if peak.item then
 		for _, piece in peak.item.variants[peak.seed][cells] do
-			if not add(Alps.shape(peak.item, piece), Color3.fromHex(piece.color or "FFFFFF"), (M :: any)[piece.mat], piece.skin) then
+			if not add(Alps.shape(peak.item, piece, Shapes.breathe), Color3.fromHex(piece.color or "FFFFFF"), (M :: any)[piece.mat], piece.skin) then
 				return false
 			end
 		end

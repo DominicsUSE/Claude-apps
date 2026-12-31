@@ -59,8 +59,11 @@ function Alps.item(name: string): Item?
 	return item
 end
 
+type Pause = () -> ()
+local function straight() end
+
 -- Undoes art/make.py `planes`: differences from the number before, zigzagged, low bytes then high.
-local function wide(data: buffer, at: number, count: number, planes: number): { { number } }
+local function wide(data: buffer, at: number, count: number, planes: number, pause: Pause): { { number } }
 	local out = {}
 	for k = 0, planes - 1 do
 		local row, last = table.create(count, 0), 0
@@ -69,6 +72,9 @@ local function wide(data: buffer, at: number, count: number, planes: number): { 
 			local z = readu8(data, low + i) + readu8(data, high + i) * 256
 			last += if z % 2 == 0 then z // 2 else -(z + 1) // 2
 			row[i + 1] = last
+			if i % 1024 == 1023 then
+				pause()
+			end
 		end
 		out[k + 1] = row
 	end
@@ -84,11 +90,13 @@ local function bytes(data: buffer, at: number, count: number): { number }
 	return row
 end
 
--- The shape of a piece, ready for `Shapes.bake`.
-function Alps.shape(item: Item, piece: Piece): any
+-- The shape of a piece, ready for `Shapes.bake`. The largest take a whole frame to unpack, so `pause`
+-- is called now and then.
+function Alps.shape(item: Item, piece: Piece, pause: Pause?): any
+	pause = pause or straight
 	local data, at, count = item.data, piece.at, piece.points
 	local low, unit = piece.low, piece.unit
-	local q = wide(data, at, count, 3)
+	local q = wide(data, at, count, 3, pause)
 	at += count * 6
 	local a, b = bytes(data, at, count), bytes(data, at + count, count)
 	at += count * 2
@@ -106,10 +114,13 @@ function Alps.shape(item: Item, piece: Piece): any
 			x, y = (1 - math.abs(y)) * (if x >= 0 then 1 else -1), (1 - math.abs(x)) * (if y >= 0 then 1 else -1)
 		end
 		s.n[i] = V(x, y, z).Unit
+		if i % 256 == 0 then
+			pause()
+		end
 	end
 	local uv = piece.uv
 	if uv then
-		local t = wide(data, at, count, 2)
+		local t = wide(data, at, count, 2, pause)
 		at += count * 4
 		for i = 1, count do
 			s.t[i] = V2(uv[1] + t[1][i] * uv[3], uv[2] + t[2][i] * uv[3])
@@ -127,6 +138,9 @@ function Alps.shape(item: Item, piece: Piece): any
 		local id = newest - (readu8(data, at + i) + readu8(data, at + n + i) * 256)
 		s.f[i + 1] = id + 1
 		newest = math.max(newest, id + 1)
+		if i % 1024 == 1023 then
+			pause()
+		end
 	end
 	return s
 end

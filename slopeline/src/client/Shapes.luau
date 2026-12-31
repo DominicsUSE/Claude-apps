@@ -840,6 +840,7 @@ local function breathe(first: boolean?)
 		task.wait()
 	end
 end
+Shapes.breathe = breathe
 
 ---------------------------------------------------------------- beside the road
 -- Rails, walls, gutters and banked snow. All of it is swept or set along the true edge of the
@@ -1782,7 +1783,8 @@ end
 
 -- Moves a shape so the middle of its box is the origin, which is where a part's CFrame sits,
 -- and turns every face to look the way its normals point. Returns how far it moved and its size.
-function Shapes.centre(s: Shape): (Vector3, Vector3)
+-- `first` as for `Shapes.bake`; without it, it is all done in one go.
+function Shapes.centre(s: Shape, pause: ((first: boolean?) -> ())?, first: boolean?): (Vector3, Vector3)
 	local low, high = s.p[1], s.p[1]
 	for _, p in s.p do
 		low, high = low:Min(p), high:Max(p)
@@ -1796,6 +1798,9 @@ function Shapes.centre(s: Shape): (Vector3, Vector3)
 		local a, b, c = f[k], f[k + 1], f[k + 2]
 		if (s.p[b] - s.p[a]):Cross(s.p[c] - s.p[a]):Dot(s.n[a] + s.n[b] + s.n[c]) < 0 then
 			f[k + 1], f[k + 2] = c, b
+		end
+		if pause and k % 768 == 1 then
+			pause(first)
 		end
 	end
 	return mid, high - low
@@ -1908,6 +1913,9 @@ local function cast(s: Shape, offset: Vector3, keep: boolean?, first: boolean?):
 	else
 		for k, p in s.p do
 			ps[k], ns[k], ts[k] = mesh:AddVertex(p), mesh:AddNormal(s.n[k]), mesh:AddUV(s.t[k])
+			if k % 256 == 0 then
+				breathe(first)
+			end
 		end
 	end
 	for k = 1, #f, 3 do
@@ -1915,6 +1923,9 @@ local function cast(s: Shape, offset: Vector3, keep: boolean?, first: boolean?):
 		local id = mesh:AddTriangle(ps[a], ps[b], ps[c])
 		mesh:SetFaceNormals(id, { ns[a], ns[b], ns[c] })
 		mesh:SetFaceUVs(id, { ts[a], ts[b], ts[c] })
+		if k % 768 == 1 then
+			breathe(first)
+		end
 	end
 	local content = Content.fromObject(mesh)
 	if not keep then -- a fixed copy, bones and all, needs the mesh no longer
@@ -1931,7 +1942,7 @@ end
 -- its UV ids, for surfaces that move. `first` goes before everything that is not. Nil when
 -- Roblox will not allow it.
 function Shapes.bake(s: Shape, keep: boolean?, first: boolean?): (MeshPart?, Vector3, any?, { number }?)
-	local offset = Shapes.centre(s)
+	local offset = Shapes.centre(s, breathe, first)
 	urgent += if first then 1 else 0
 	while open >= TURNS or urgent > 0 and not first do
 		task.wait()

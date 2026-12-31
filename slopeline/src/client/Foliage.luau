@@ -146,7 +146,7 @@ local function original(tree: Tree, k: number, lod: number): any
 	local order = { d = tree.d }
 	function order.run()
 		local piece = parts(tree, lod)[k]
-		local shape = if item then Alps.shape(item, piece) else piece.make(lod, variant)
+		local shape = if item then Alps.shape(item, piece, Shapes.breathe) else piece.make(lod, variant)
 		-- A skin hides the colours of its mesh, so what they come to on average tints the skin instead.
 		local tint: Color3? = nil
 		if item and piece.skin and shape.c and #shape.c > 0 then
