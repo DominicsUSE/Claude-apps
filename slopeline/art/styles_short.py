@@ -394,6 +394,7 @@ class Parting:
     """A line where hair falls to either side: at the line itself a hair's breadth of skin, and beside it hair that rises
     from nothing in a soft curve, as it does when it is combed away. line: (phi, el) from the brow back. wide: half the
     width of the skin along it; lift: how high hair may stand on the line, which closes it slowly toward its end."""
+    spare = False  # small triangles along it even where no skin shows. Needed where little hair is left round it
 
     def __init__(self, line, wide=(0,), lift=(.012, .012, .013, .015, .019, .026, .04, .06, .09), high=.19, slow=.10):
         d = spline(dirs(*np.array(line, float).T), 160)
@@ -411,7 +412,7 @@ class Parting:
     def off(self, q):
         """How far q lies beside the line, in studs. Where the hair has closed over it, that is far."""
         a, j = self._near(q)
-        return a + (self.wide[j] < .002)
+        return a + (self.lift[j] > .03 if self.spare else self.wide[j] < .002)
 
     def __call__(self, q):
         a, j = self._near(q)
@@ -464,8 +465,10 @@ def sidepart():
     edge = Nap(lambda phi, el: 0 * phi + .008, lambda phi: hairline(phi, line) - slack(np.abs(phi)),
                lambda phi, el, into: .92 * np.clip(into / np.interp(np.abs(phi), [0, 50, 62, 74, 84, 95, 114, 180], [.02, .02, .035, .042, .020, .022, .045, .055]), 0, 1) ** .8,
                seed=7, ragged=.010, upto=lambda phi, el: np.where(np.abs(phi) < 33, -1, hairline(phi, line) + np.interp(np.abs(phi), [90, 120], [9, 4]) - el))
-    grown.window = .8
-    made = fits(grown, near=1500, far=255, bare=(3700, 740))
+    worn = copy.copy(grown)
+    worn.window, worn.cut = .8, copy.copy(part)
+    worn.cut.spare = True
+    made = fits(grown, worn, near=1500, far=255, bare=(3700, 740))
     low = copy.copy(edge)  # under a hat the hair over it lies closer, so it goes on up to where the hat hides it
     low.upto = lambda phi, el: np.where(np.abs(phi) < 33, -1, 1)
     for way, one in made.items():
