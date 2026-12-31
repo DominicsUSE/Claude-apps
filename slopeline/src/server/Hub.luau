@@ -95,10 +95,12 @@ local function lights(parent: Instance, a: Vector3, b: Vector3, sag: number)
 	end
 end
 
+-- The village, its street and the trees stream like the courses do: three quarters of the hub's
+-- parts, which nobody needs down on the road.
 local function village(folder: Instance, O: CFrame, rng: Random)
 	local paving = rgb(142, 140, 138)
 	-- Houses round the back of the plaza, shops below and balconies above.
-	local ring = Kit.model(folder, "Village", true)
+	local ring = Kit.model(folder, "Village")
 	for deg = -100, 100, 10 do
 		part(ring, V(20, 3, 13), O * CFrame.Angles(0, math.rad(180 + deg), 0) * CFrame.new(0, -1.65, -98), paving, M.Cobblestone, { shadow = false })
 	end
@@ -113,7 +115,7 @@ local function village(folder: Instance, O: CFrame, rng: Random)
 		end
 	end
 	-- The street, climbing away between more houses to the clock tower.
-	local up = Kit.model(folder, "Street", true)
+	local up = Kit.model(folder, "Street")
 	local function on(along: number, lat: number): CFrame
 		local x0, y0 = street(along)
 		local x1 = street(along + 4)
@@ -414,7 +416,7 @@ function Hub.build(parent: Instance): { [string]: any }
 	village(folder, O, rng)
 
 	-- Trees up the ridge and peaks across the valley
-	local trees = Kit.model(folder, "Trees", true)
+	local trees = Kit.model(folder, "Trees")
 	for _ = 1, 240 do
 		local a = rng:NextNumber(math.rad(-14), math.rad(194))
 		local d = Hub.Radius + rng:NextNumber(46, 230)
