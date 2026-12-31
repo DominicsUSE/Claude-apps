@@ -193,59 +193,126 @@ end
 -- where the game tints them.
 local RECIPES: { [string]: (size: number, rng: Random, pause: Pause) -> { [string]: buffer } } = {}
 
--- Fresh detail: chippings in tar. 14 studs across.
+-- Fine chippings in tar, TILE.asphalt studs across: stones of a centimetre, worn flat by wheels.
+-- Nothing in it is large or odd enough to be seen coming round again.
 function RECIPES.asphalt(size, rng, pause)
-	local stones, shade = pebbles(size, 104, rng, pause)
-	local broad = noise(size, 5, 5, 4, rng, pause)
-	local fine = noise(size, 128, 128, 2, rng, pause)
+	local across = min(330, floor(size / 2.2))
+	local stones, shade = pebbles(size, across, rng, pause)
+	local broad = noise(size, 7, 7, 3, rng, pause)
+	local pit = noise(size, across // 3, across // 3, 1, rng, pause)
 	local height = buffer.create(size * size * 4)
 	local color = each(size, pause, function(at)
-		local h, b, f = readf(stones, at), readf(broad, at), readf(fine, at)
-		writef(height, at, h + f * 0.25)
-		-- Tar shows dark between stones; each stone is its own grey, some warm, some cold.
-		local tone = readf(shade, at)
-		local v = 0.5 + smooth(0.05, 0.6, h) * (0.12 + tone * 0.3) + b * 0.1 + f * 0.08
-		local warm = (tone * 7 % 1 - 0.5) * 0.05
+		local h, b, tone = readf(stones, at), readf(broad, at), readf(shade, at)
+		local lost = smooth(0.38, 0.46, readf(pit, at)) -- a chipping gone here and there
+		local top = smooth(0.08, 0.5, h) * (1 - lost)
+		writef(height, at, h * (1 - lost * 0.8))
+		-- Most stones are a mid grey; one in eight is pale quartz, a few are nearly black.
+		local stone = if tone > 0.88 then 0.86 elseif tone < 0.09 then 0.52 else 0.64 + tone * 0.14
+		local v = 0.55 + (stone - 0.55) * top + b * 0.05
+		local warm = (tone * 7 % 1 - 0.5) * 0.045 * top
 		return pack(v + warm, v, v - warm, 1)
 	end)
 	local rough = each(size, pause, function(at)
-		-- Stone tops are polished by wheels.
-		return grey(0.93 - smooth(0.3, 0.95, readf(stones, at)) * 0.2 + readf(broad, at) * 0.08)
+		return grey(0.93 - smooth(0.3, 0.95, readf(stones, at)) * 0.13 + readf(broad, at) * 0.06)
 	end)
-	return { ColorMap = color, NormalMap = normals(height, size, size / 104 * 0.42, pause), RoughnessMap = rough }
+	return { ColorMap = color, NormalMap = normals(height, size, size / across * 0.3, pause), RoughnessMap = rough }
 end
 
--- Laid over the asphalt: stains, cracks and tar repairs. 61 studs across, so its
--- repeats never line up with the asphalt's.
+-- What years do to a road, laid over the asphalt. Not one picture but a sheet of them, side by
+-- side along U, which `Shapes.wear` cuts up and lays where each belongs:
+--   0    to 0.36  the whole width of the road: polished wheel tracks, drips between them, dust
+--   0.36 to 0.72  the same in winter: dried salt and grit, washed out of the tracks
+--   0.73 to 0.76  poured bitumen       0.775 to 0.835  one streak of rubber, fading at both ends
+--   0.85 to 0.89  a crack              0.90 to 0.99    from the top: a web of cracks, new asphalt,
+--                                                      meltwater, oil, loose grit
 function RECIPES.wear(size, rng, pause)
-	local stain = noise(size, 4, 4, 5, rng, pause)
-	local crack = cracks(size, 13, rng, pause)
-	local seal = buffer.create(size * size * 4)
-	for _ = 1, 4 do -- tar poured along old cracks
-		local x, y, a = rng:NextNumber(0, size), rng:NextNumber(0, size), rng:NextNumber(0, 6.28)
-		for _ = 1, 16 do
-			a += rng:NextNumber(-0.4, 0.4)
-			local nx, ny = x + math.cos(a) * size / 45, y + math.sin(a) * size / 45
-			stroke(seal, size, x, y, nx, ny, size / 260, size / 260, 1)
+	local stain = noise(size, 6, 7, 5, rng, pause)
+	local streak = noise(size, 60, 6, 4, rng, pause)
+	local grain = noise(size, max(size // 5, 2), max(size // 5, 2), 1, rng, pause)
+	local speck = noise(size, size // 2, size // 2, 1, rng, pause)
+	local crack = buffer.create(size * size * 4)
+	do -- one long crack, straight up its column and closed in a loop
+		local x, mid = 0.87 * size, 0.87 * size
+		local steps = 90
+		for k = 1, steps do
+			local nx = if k == steps then mid else mid + (x - mid) * 0.8 + rng:NextNumber(-1, 1) * size * 0.0055
+			local w = rng:NextNumber(0.35, 1) * size / 1024
+			stroke(crack, size, x, (k - 1) / steps * size, nx, k / steps * size, w, w, rng:NextNumber(0.6, 1))
+			x = nx
+		end
+	end
+	for _ = 1, 26 do -- the web: short cracks that meet
+		local x, y = rng:NextNumber(0.915, 0.975) * size, rng:NextNumber(0.03, 0.17) * size
+		local a = rng:NextNumber(0, 6.28)
+		for _ = 1, 3 do
+			a += rng:NextNumber(-0.9, 0.9)
+			local nx, ny = x + math.cos(a) * size * 0.011, y + math.sin(a) * size * 0.022
+			stroke(crack, size, x, y, nx, ny, size / 2200, size / 2600, 0.8)
 			x, y = nx, ny
 		end
 	end
-	local height = each(size, pause, function()
-		return 0
-	end)
-	local color = each(size, pause, function(at)
-		local c, t, s = readf(crack, at), readf(seal, at), readf(stain, at)
-		writef(height, at, t * 0.5 - c)
-		local dark = smooth(0.08, 0.5, s) * 0.34
-		local pale = smooth(0.12, 0.55, -s) * 0.16 -- dust, where nobody rides
-		local a = max(c * 0.85, t * 0.9, dark, pale)
-		local v = if max(c, t) * 0.8 > max(dark, pale) then 0.05 elseif dark > pale then 0.07 else 0.62
-		return pack(v, v * 0.98, v * 0.94, a)
+	pause()
+	local wet = buffer.create(size * size * 4)
+	local height = buffer.create(size * size * 4)
+	local color = each(size, pause, function(at, px, py)
+		local u, v = px / size, py / size
+		local s, k, g = readf(stain, at), readf(streak, at), readf(grain, at)
+		if u < 0.72 then
+			local x = (u % 0.36) / 0.36 * 2 - 1 -- across the road, -1 to 1
+			local lane = abs(abs(x) - 0.48) -- from the middle of a lane
+			local track = smooth(0.12, 0.03, abs(lane - 0.19))
+			local edge = smooth(0.8, 0.98, abs(x))
+			local pale, dark
+			if u < 0.36 then
+				pale = max(track * (0.13 + s * 0.12 + k * 0.08), smooth(0.05, 0.5, -s) * 0.14, edge * (0.18 + s * 0.3 + k * 0.2))
+				dark = max(smooth(0.11, 0, lane) * (0.1 + s * 0.15 + k * 0.1), smooth(0.05, 0.5, s) * 0.2)
+			else
+				pale = max((0.26 + s * 0.4 + k * 0.35 + g * 0.1) * (1 - track * 0.75) + edge * 0.1, 0) * 0.6
+				dark = smooth(0, 0.5, s + k * 0.45) * (track * 0.4 + edge * 0.5)
+				writef(wet, at, dark)
+			end
+			-- Dark lies over pale.
+			local a = dark + pale * (1 - dark)
+			local v = (0.065 * dark + 0.66 * pale * (1 - dark)) / max(a, 1e-3)
+			return if u < 0.36 then pack(v, v * 0.98, v * 0.94, a) else pack(v, v * 1.02, v * 1.05, a)
+		elseif u < 0.77 then -- bitumen, spread a little unevenly
+			local d = abs(u - 0.745) / 0.015
+			local a = smooth(1, 0.72, d + k * 0.35)
+			writef(height, at, a)
+			writef(wet, at, a * 0.55)
+			return pack(0.055, 0.055, 0.06, a * 0.93)
+		elseif u < 0.842 then -- rubber: heaviest at the shoulders of the tyre, skipping as it grips
+			local d = abs(u - 0.805) / 0.03
+			local ends = smooth(0.01, 0.35, v) * smooth(0.99, 0.75, v)
+			local a = smooth(1, 0.85, d) * (0.3 + smooth(0.35, 0.8, d) * 0.3 + k * 0.4) * ends
+			return pack(0.05, 0.05, 0.055, a)
+		elseif u < 0.895 then
+			local c = readf(crack, at)
+			writef(height, at, -c)
+			return pack(0.05, 0.05, 0.05, c * 0.85)
+		end
+		local x, y = (u - 0.945) / 0.045, (v * 5 % 1 - 0.5) * 2
+		local r = sqrt(x * x + y * y)
+		local cell = floor(v * 5)
+		if cell == 0 then
+			local c = readf(crack, at)
+			writef(height, at, -c)
+			return pack(0.05, 0.05, 0.05, max(c * 0.8, smooth(1, 0.3, r) * (0.12 + s * 0.2)))
+		elseif cell == 1 then
+			return pack(0.08, 0.08, 0.085, if abs(y) < 0.9 then 0.32 + g * 0.14 + s * 0.12 else 0)
+		elseif cell == 2 then
+			local a = smooth(1, 0.3, r + s * 0.7 + k * 0.5)
+			writef(wet, at, a)
+			return pack(0.05, 0.055, 0.065, a * 0.62)
+		elseif cell == 3 then
+			return pack(0.05, 0.05, 0.05, smooth(0.9, 0.1, r + s * 0.7) * 0.4)
+		end
+		return pack(0.6, 0.57, 0.52, smooth(0.2, 0.34, readf(speck, at) + s * 0.2 - max(r - 0.4, 0) * 0.5) * 0.8)
 	end)
 	local rough = each(size, pause, function(at)
-		return grey(0.9 - readf(seal, at) * 0.45 - smooth(0.2, 0.5, readf(stain, at)) * 0.25)
+		return grey(0.9 - readf(wet, at) * 0.72)
 	end)
-	return { ColorMap = color, NormalMap = normals(height, size, 1.6, pause), RoughnessMap = rough }
+	return { ColorMap = color, NormalMap = normals(height, size, size / 1024 * 1.6, pause), RoughnessMap = rough }
 end
 
 -- Rain on the road: a thin film everywhere, standing water in the hollows.

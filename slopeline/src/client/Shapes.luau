@@ -757,6 +757,848 @@ function Shapes.ribbon(rows: { { any } }, across: number, tile: number, lift: nu
 	return s
 end
 
+-- Cuts a piece out of the sheet of road wear and lays it on the road. `rows` holds
+-- { cframe, left, right, v }, and `u0` to `u1` is where on the sheet it lies across.
+function Shapes.wear(s: Shape, rows: { { any } }, u0: number, u1: number, lift: number, across: number?): Shape
+	local n = across or 1
+	local last: { number }? = nil
+	for _, row in rows do
+		local cf: CFrame, left: number, right: number, v: number = row[1], row[2], row[3], row[4]
+		local ids = {}
+		for k = 0, n do
+			ids[k + 1] = point(s, (cf * CFrame.new(left + (right - left) * k / n, lift, 0)).Position, cf.UpVector, u0 + (u1 - u0) * k / n, v)
+		end
+		if last then
+			for k = 1, n do
+				quad(s, last[k], last[k + 1], ids[k + 1], ids[k])
+			end
+		end
+		last = ids
+	end
+	return s
+end
+
+-- Paint laid flat on the road. `cf` is the middle of the mark, facing on down the road; `outline`
+-- holds the corners of its quads, { right, on } in studs, four by four. `flat` puts a point onto
+-- the true surface.
+function Shapes.glyph(s: Shape, cf: CFrame, outline: { { number } }, tile: number, flat: (p: Vector3) -> (Vector3, Vector3)): Shape
+	local first = #s.p
+	for k, q in outline do
+		local p, n = flat((cf * CFrame.new(q[1], 0, -q[2])).Position)
+		point(s, p, n, (q[1] + cf.X) / tile, (q[2] + cf.Z) / tile)
+		if k % 4 == 0 then
+			local a = first + k - 3
+			quad(s, a, a + 1, a + 2, a + 3)
+		end
+	end
+	return s
+end
+
+-- A narrow strip of the same sheet laid right across the road, from `x0` to `x1`.
+function Shapes.seam(s: Shape, cf: CFrame, x0: number, x1: number, u0: number, u1: number, lift: number): Shape
+	local last: { number }? = nil
+	local n = math.ceil((x1 - x0) / 3)
+	for k = 0, n do
+		local x = x0 + (x1 - x0) * k / n
+		local z = math.noise(x / 5.3, cf.X / 9, cf.Z / 9) * 0.22
+		local ids = {}
+		for way = 1, 2 do
+			ids[way] = point(s, (cf * CFrame.new(x, lift, z + (if way == 1 then 0.1 else -0.1))).Position, cf.UpVector, if way == 1 then u0 else u1, x / 7)
+		end
+		if last then
+			quad(s, last[1], ids[1], ids[2], last[2])
+		end
+		last = ids
+	end
+	return s
+end
+
+---------------------------------------------------------------- beside the road
+-- Rails, walls, gutters and banked snow. All of it is swept or set along the true edge of the
+-- road, in shades of real colour, so one mesh of one material holds everything of its kind.
+
+-- A place at the edge: the point, which way is out, up and on, and how far down the road it is.
+export type Edge = { p: Vector3, out: Vector3, up: Vector3, on: Vector3, s: number }
+export type EdgeAt = (s: number) -> Edge
+
+local floor, max, min = math.floor, math.max, math.min
+
+-- A number from 0 to 1 that belongs to a place, the same whenever it is asked for.
+local function lot(a: number, b: number): number
+	return (sin(a * 127.1 + b * 311.7) * 43758.5453) % 1
+end
+Shapes.lot = lot
+
+-- A colour, 0xRRGGBB, made lighter or darker, as shades are written.
+local function ink(hex: number, k: number): number
+	k *= 200 / 255
+	return floor(min(hex // 65536 * k, 255)) * 65536 + floor(min(hex // 256 % 256 * k, 255)) * 256 + floor(min(hex % 256 * k, 255))
+end
+Shapes.ink = ink
+
+-- Between two colours.
+local function blend(a: number, b: number, t: number): number
+	t = math.clamp(t, 0, 1)
+	local r, g, c = a // 65536, a // 256 % 256, a % 256
+	return floor(r + (b // 65536 - r) * t) * 65536 + floor(g + (b // 256 % 256 - g) * t) * 256 + floor(c + (b % 256 - c) * t)
+end
+
+local STEEL, RUST, CONCRETE, SOOT, STONE, LICHEN, LARCH = 0xA4A9AD, 0x6E4A34, 0x97958F, 0x4B4A47, 0x85868A, 0x8B8672, 0x86745F
+local SNOW, SLUSH, EARTH, GRAVEL, WHITE, BLACK = 0xE9EEF3, 0x8E8A84, 0x6A5B49, 0x86827A, 0xECEBE6, 0x26282A
+
+local function spot(s: Shape, p: Vector3, n: Vector3, c: number): number
+	local k = #s.p + 1
+	s.p[k], s.n[k] = p, n
+	if not s.c then
+		s.c = {}
+	end
+	(s.c :: any)[k] = c
+	return k
+end
+
+local function off(e: Edge, x: number, y: number, z: number?): Vector3
+	local p = e.p + e.out * x + e.up * y
+	return if z then p + e.on * z else p
+end
+
+-- Sweeps a cross-section along the edge. `cut` gives { out, up, shade } corner by corner: from the
+-- road's side up, over, and down behind. `round` lets the light run smoothly over the corners.
+function Shapes.sweep(s: Shape, edges: { Edge }, cut: (e: Edge, k: number) -> { { number } }, round: boolean?): Shape
+	local last: { number }? = nil
+	for k, e in edges do
+		local c = cut(e, k)
+		local m = #c
+		local row = {}
+		for j = 1, if round then m else m - 1 do
+			local a, b = c[if round then max(j - 1, 1) else j], c[min(j + 1, m)]
+			local n = e.up * (b[1] - a[1]) - e.out * (b[2] - a[2])
+			n = if n.Magnitude > 1e-6 then n.Unit else e.up
+			table.insert(row, spot(s, off(e, c[j][1], c[j][2]), n, c[j][3]))
+			if not round then
+				table.insert(row, spot(s, off(e, b[1], b[2]), n, b[3]))
+			end
+		end
+		if last then
+			for j = 1, #row - 1, if round then 1 else 2 do
+				quad(s, last[j], last[j + 1], row[j + 1], row[j])
+			end
+		end
+		last = row
+	end
+	return s
+end
+
+local FACES = {
+	f = { { 0, 0, 0 }, { 0, 1, 0 }, { 0, 1, 1 }, { 0, 0, 1 } }, b = { { 1, 0, 0 }, { 1, 1, 0 }, { 1, 1, 1 }, { 1, 0, 1 } },
+	t = { { 0, 1, 0 }, { 1, 1, 0 }, { 1, 1, 1 }, { 0, 1, 1 } }, u = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 0, 1 }, { 0, 0, 1 } },
+	l = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 } }, r = { { 0, 0, 1 }, { 1, 0, 1 }, { 1, 1, 1 }, { 0, 1, 1 } },
+}
+-- A block standing at the edge: out from x0 to x1, up from y0 to y1, along from z0 to z1. `sides`
+-- names the faces anyone can see: front, top, left, right, back, under. `lean` shifts its top out.
+function Shapes.brick(s: Shape, e: Edge, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, c: number, sides: string?, lean: number?): Shape
+	local way = { f = -e.out, b = e.out, t = e.up, u = -e.up, l = -e.on, r = e.on }
+	for name in string.gmatch(sides or "ftlrb", ".") do
+		local ids = {}
+		for k, q in FACES[name] do
+			ids[k] = spot(s, off(e, x0 + (x1 - x0) * q[1] + (lean or 0) * q[2], y0 + (y1 - y0) * q[2], z0 + (z1 - z0) * q[3]), way[name], c)
+		end
+		quad(s, ids[1], ids[2], ids[3], ids[4])
+	end
+	return s
+end
+
+local function line(at: EdgeAt, s0: number, s1: number, step: number): { Edge }
+	local out = {}
+	local n = max(math.ceil((s1 - s0) / step - 1e-6), 1)
+	for k = 0, n do
+		out[k + 1] = at(s0 + (s1 - s0) * k / n)
+	end
+	return out
+end
+Shapes.line = line
+
+-- The marks `every` studs apart that fall between two distances, so what one stretch of road
+-- begins the next carries on.
+local function marks(s0: number, s1: number, every: number): (number, number)
+	return math.ceil(s0 / every - 1e-6), math.ceil(s1 / every - 1e-6) - 1
+end
+
+local BAY = 13.32 -- a length of rail, four metres; it hangs on a post at each end and one between
+Shapes.BAY = BAY
+
+-- A steel crash barrier: a W-shaped beam on posts, lapped and bolted every four metres.
+-- `white` takes the reflectors, and in bends or snow the marker posts.
+function Shapes.beam(s: Shape, white: Shape, at: EdgeAt, s0: number, s1: number, side: number, sharp: boolean, first: boolean, final: boolean)
+	local W = { { 0.44, 1.72 }, { 0.24, 1.8 }, { 0.2, 2.04 }, { 0.44, 2.2 }, { 0.47, 2.3 }, { 0.44, 2.4 }, { 0.2, 2.56 }, { 0.24, 2.8 }, { 0.44, 2.88 } }
+	local SHADE = { 0.62, 0.9, 1, 0.78, 0.68, 0.88, 1.06, 1.08, 0.95 }
+	-- The last length at either end turns down into the ground.
+	local function dip(d: number): number
+		local u = 0
+		if first then
+			u = max(u, 1 - (d - s0) / BAY)
+		end
+		if final then
+			u = max(u, 1 - (s1 - d) / BAY)
+		end
+		return u * u * (3 - 2 * u) * 2.7
+	end
+	Shapes.sweep(s, line(at, s0, s1, if first or final then 2 else 4), function(e)
+		local old = lot(floor(e.s / BAY), side) -- each length left the works, and weathered, on its own
+		local down, cut = dip(e.s), {}
+		for j, q in W do
+			local dull = 0.86 + old * 0.12 + math.noise(e.s / 3.1, j * 0.7, side) * 0.14
+			local rust = max(math.noise(e.s / 9, j * 0.45, side * 5.5) - 0.24, 0) * (if j < 3 then 2.2 else 1)
+			cut[j] = { q[1], q[2] - down, ink(blend(STEEL, RUST, rust), SHADE[j] * dull) }
+		end
+		return cut
+	end, true)
+	local a, b = marks(s0, s1, BAY / 2)
+	for k = a, b do
+		local d = k * BAY / 2
+		local e, down = at(d), dip(d)
+		if down < 2 then
+			local grey = 0.7 + lot(k, side + 3) * 0.14
+			Shapes.brick(s, e, 0.64, 0.98, -2, 2.74 - down, -0.24, 0.24, ink(STEEL, grey), "ftlr")
+			Shapes.brick(s, e, 0.4, 0.64, 1.98 - down, 2.62 - down, -0.2, 0.2, ink(STEEL, grey * 0.8), "tulr")
+		end
+		if k % 2 == 0 then -- the lap: the upper length lies over the next, and eight bolts hold it
+			local lap = { at(d - 0.62), at(d + 0.55) }
+			Shapes.sweep(s, lap, function()
+				local cut = {}
+				for j, q in W do
+					cut[j] = { q[1] - 0.035, q[2] - down, ink(STEEL, SHADE[j] * 0.94) }
+				end
+				return cut
+			end, true)
+			for _, z in { -0.4, 0.3 } do
+				for _, q in { { 0.17, 1.9 }, { 0.17, 2.07 }, { 0.17, 2.54 }, { 0.17, 2.72 } } do
+					Shapes.brick(s, e, q[1] - 0.05, q[1] + 0.05, q[2] - 0.05 - down, q[2] + 0.05 - down, z - 0.05, z + 0.05, ink(STEEL, 0.6), "ftu")
+				end
+			end
+		end
+		if k % 4 == 1 and down == 0 then
+			Shapes.brick(white, e, 0.3, 0.46, 2.2, 2.4, -0.16, 0.16, ink(WHITE, 0.9), "ftlr")
+			Shapes.brick(white, e, 0.28, 0.3, 2.22, 2.38, -0.13, 0.13, ink(0xF4F1E2, 1.25), "f")
+		end
+		if (k % 8 == 4 or (sharp and k % 4 == 0)) and down == 0 then
+			Shapes.marker(white, e, 0.72, 2.74, 4.35)
+		end
+	end
+end
+
+-- The white post with a dark band that marks the edge of every road in the Alps.
+function Shapes.marker(s: Shape, e: Edge, x: number, y0: number, y1: number)
+	local top = y1 - 0.62
+	local dirt = blend(WHITE, SLUSH, 0.25)
+	Shapes.sweep(s, { { p = off(e, 0, 0, -0.2), out = e.out, up = e.up, on = e.on, s = 0 }, { p = off(e, 0, 0, 0.2), out = e.out, up = e.up, on = e.on, s = 0 } }, function(_, k)
+		local tilt = if k == 1 then 0 else 0.16
+		return {
+			{ x, y0, ink(dirt, 0.8) }, { x, top - 0.36 + tilt, ink(WHITE, 0.95) }, { x - 0.01, top - 0.36 + tilt, ink(BLACK, 1) }, { x - 0.01, top + 0.3 + tilt, ink(BLACK, 1) },
+			{ x, top + 0.3 + tilt, ink(WHITE, 1) }, { x + 0.03, y1 - 0.06, ink(WHITE, 1) }, { x + 0.2, y1, ink(WHITE, 1) }, { x + 0.2, y0, ink(dirt, 0.8) },
+		}
+	end)
+	Shapes.brick(s, e, x, x + 0.2, y0, y1 - 0.04, -0.2, 0.2, ink(WHITE, 0.86), "lr")
+	Shapes.brick(s, e, x - 0.03, x, top - 0.13, top + 0.17, -0.06, 0.06, ink(0xD8D4C4, 1), "f")
+end
+
+-- The tall poles that show a plough where the road is once snow has levelled everything.
+function Shapes.snowpole(s: Shape, e: Edge, x: number, y0: number, tall: number, tilt: number)
+	local rows = { { y0, 0x8E3F2C }, { tall * 0.55, 0x9C4A30 }, { tall * 0.55, 0xDEDBD0 }, { tall * 0.7, 0xDEDBD0 }, { tall * 0.7, 0xA85236 }, { tall, 0xB05A3A } }
+	local ids = {}
+	for r, row in rows do
+		ids[r] = {}
+		for j = 0, 4 do
+			local a = j / 5 * 2 * pi
+			local way = e.out * cos(a) + e.on * sin(a)
+			ids[r][j + 1] = spot(s, off(e, x + tilt * (row[1] - y0), row[1]) + way * 0.11, way, ink(row[2], 0.95))
+		end
+	end
+	for r = 1, #rows - 1, 2 do
+		for j = 1, 5 do
+			quad(s, ids[r][j], ids[r][j % 5 + 1], ids[r + 1][j % 5 + 1], ids[r + 1][j])
+		end
+	end
+end
+
+-- A fence that catches falling stones: steel posts along the top of a wall, and between them a net
+-- hung from two cables, sagging where it has caught something.
+function Shapes.net(s: Shape, at: EdgeAt, s0: number, s1: number, side: number, x: number, foot: (s: number) -> number, tall: number)
+	local LONG = 16.65
+	local a, b = marks(s0, s1, LONG)
+	local function place(d: number, u: number): Vector3 -- u from the foot of the net to its top
+		local e = at(d)
+		local bay = d / LONG % 1
+		local belly = 4 * bay * (1 - bay)
+		local out = x - u * tall * 0.16 - belly * sin(u * pi) * (0.3 + lot(floor(d / LONG), side) * 0.9)
+		return off(e, out, foot(d) + u * tall - belly * u * 0.5)
+	end
+	for k = a, b do
+		local e = at(k * LONG)
+		local y = foot(k * LONG)
+		Shapes.brick(s, e, x - 0.02, x + 0.36, y - 1.2, y + tall + 0.1, -0.2, 0.2, ink(STEEL, 0.6), "ftlrb", -tall * 0.16)
+	end
+	local function wire(p: Vector3, q: Vector3, w: number, n: Vector3, c: number)
+		local d = (q - p)
+		if d.Magnitude < 0.05 then
+			return
+		end
+		local wide = d:Cross(n).Unit * w
+		quad(s, spot(s, p - wide, n, c), spot(s, p + wide, n, c), spot(s, q + wide, n, c), spot(s, q - wide, n, c))
+	end
+	local GRID, step = 7, 1.1
+	local grey = ink(0x8B8E90, 0.75)
+	for k = floor(s0 / step) - GRID, math.ceil(s1 / step) do
+		for way = -1, 1, 2 do -- the diamonds of the net: wires running up to the left and to the right
+			local last: Vector3? = nil
+			for j = 0, GRID do
+				local d = (k + (if way > 0 then j else GRID - j)) * step
+				local p = if d >= s0 and d <= s1 then place(d, j / GRID) else nil
+				if p and last then
+					wire(last, p, 0.028, -at(d).out, grey)
+				end
+				last = p
+			end
+		end
+	end
+	for _, u in { 0.02, 1 } do
+		local list = line(at, s0, s1, 4)
+		for k = 1, #list - 1 do
+			wire(place(list[k].s, u), place(list[k + 1].s, u), 0.06, -list[k].out, ink(0x8B8E90, 0.6))
+		end
+	end
+end
+
+-- The village rail: peeled larch poles on steel posts.
+function Shapes.poles(wood: Shape, steel: Shape, white: Shape, at: EdgeAt, s0: number, s1: number, side: number)
+	local a, b = marks(s0, s1, BAY)
+	for k = a - 1, b do
+		local d0, d1 = max(k * BAY + 0.05, s0), min((k + 1) * BAY - 0.05, s1)
+		if d1 - d0 < 0.2 then
+			continue
+		end
+		for low, bar in { { 2.36, 0.43 }, { 1.12, 0.31 } } do
+			local hue = blend(LARCH, 0x8A8074, lot(k, side * 3 + low))
+			local bend = lot(k + 9, low) * 0.06
+			Shapes.sweep(wood, line(at, d0, d1, 4.5), function(e)
+				local cut = {}
+				local r = bar[2] * (0.96 + bend * ((e.s / BAY) % 1))
+				for j = 0, 8 do
+					local t = (j / 8 * 1.62 - 0.31) * pi
+					cut[j + 1] = { 0.62 - cos(t) * r, bar[1] + sin(t) * r, ink(hue, 0.82 + sin(t) * 0.16 + math.noise(e.s / 2.3, j * 1.7, k * 0.71 + low) * 0.3) }
+				end
+				return cut
+			end, true)
+			for _, d in { d0, d1 } do -- sawn ends
+				local e = at(d)
+				local hub = spot(wood, off(e, 0.62, bar[1]), if d == d0 then -e.on else e.on, ink(0xA08A6C, 0.9))
+				local rim = {}
+				for j = 0, 8 do
+					local t = j / 8 * 2 * pi
+					rim[j + 1] = spot(wood, off(e, 0.62 - cos(t) * bar[2] * 0.97, bar[1] + sin(t) * bar[2] * 0.97), if d == d0 then -e.on else e.on, ink(0xA08A6C, 0.75))
+				end
+				for j = 1, 8 do
+					face(wood, hub, rim[j], rim[j + 1])
+				end
+			end
+		end
+	end
+	a, b = marks(s0, s1, BAY / 2)
+	for k = a, b do
+		local e = at(k * BAY / 2)
+		Shapes.brick(steel, e, 0.92, 1.26, -2, 2.72, -0.22, 0.22, ink(STEEL, 0.66), "ftlr")
+		if k % 2 == 0 then -- the shoe two poles meet in
+			for _, bar in { { 2.36, 0.47 }, { 1.12, 0.35 } } do
+				Shapes.sweep(steel, { at(k * BAY / 2 - 0.34), at(k * BAY / 2 + 0.34) }, function()
+					local cut = {}
+					for j = 0, 6 do
+						local t = (j / 6 * 1.5 - 0.25) * pi
+						cut[j + 1] = { 0.62 - cos(t) * bar[2], bar[1] + sin(t) * bar[2], ink(STEEL, 0.62 + sin(t) * 0.12) }
+					end
+					return cut
+				end, true)
+			end
+		end
+		if k % 4 == 1 then
+			Shapes.brick(white, e, 0.14, 0.24, 2.24, 2.46, -0.14, 0.14, ink(0xF4F1E2, 1.2), "ftlr")
+		end
+	end
+end
+
+-- Stones laid in rough courses, each its own size, face and shade, with old mortar in the joints.
+-- `tall` is the height of the wall at a distance, `lean` how far it falls back for each stud up,
+-- `damp` how wet a spot is.
+type Wall = { x: number, long: number, high: number, lean: number, hue: number, seed: number, rough: number, tall: (s: number) -> number, damp: ((s: number, y: number) -> number)? }
+function Shapes.masonry(s: Shape, at: EdgeAt, s0: number, s1: number, o: Wall): Shape
+	local top = 0
+	for d = s0, s1, 4 do
+		top = max(top, o.tall(d))
+	end
+	-- What shows between the stones
+	Shapes.sweep(s, line(at, s0, s1, 4), function(e)
+		local h = o.tall(e.s)
+		return { { o.x + 0.13, -1.6, ink(0x5C5A54, 0.6) }, { o.x + 0.13, 0.2, ink(0x6A675F, 0.7) }, { o.x + 0.13 + h * o.lean, h - 0.05, ink(0x6A675F, 0.85) } }
+	end)
+	local row, floor0 = 0, -0.8
+	while floor0 < top do
+		local high = o.high * (0.72 + lot(row * 3.1, o.seed) * 0.62)
+		local long = o.long * (0.7 + high / o.high * 0.35)
+		local function joint(k: number): number
+			return (k + lot(row, o.seed + 5) + (lot(k, row * 7.3 + o.seed) - 0.5) * 0.7) * long
+		end
+		local y0 = floor0
+		floor0 = if row == 0 then high else floor0 + high
+		local ceiling = floor0
+		for k = floor(s0 / long) - 2, math.ceil(s1 / long) + 1 do
+			local d0, d1 = joint(k), joint(k + 1)
+			if d1 <= s0 or d0 > s1 then
+				continue
+			end
+			d0, d1 = max(d0, s0), min(d1, s1)
+			local tall = o.tall((d0 + d1) / 2)
+			-- The bed joint wavers, and here and there a stone was too low and got another on top
+			local a, b = y0 + (lot(k, row + 39) - 0.5) * 0.12, min(ceiling + (lot(k, row + 40) - 0.5) * 0.12, tall)
+			if b - a < 0.18 or d1 - d0 < 0.25 then
+				continue
+			end
+			local bits = { { d0, d1, a, b } }
+			if lot(k * 2.3, row + o.seed) > 0.8 and b - a > 0.5 then
+				local m = a + (b - a) * (0.4 + lot(k, row) * 0.25)
+				bits = { { d0, d1, a, m }, { d0, d1, m, b } }
+			elseif lot(k * 2.3, row + o.seed) < 0.16 and d1 - d0 > 1.4 then
+				local m = d0 + (d1 - d0) * (0.35 + lot(k, row) * 0.3)
+				bits = { { d0, m, a, b }, { m, d1, a, b } }
+			end
+			for w, bit in bits do
+				local luck = lot(k * 3.7 + w * 0.31, row * 1.9 + o.seed)
+				local hue = blend(blend(o.hue, if lot(k + w, row + 3) < 0.35 then 0x7D7568 else 0x6F7377, lot(k + w * 9, row + 11) * 0.8), LICHEN, max(luck - 0.6, 0) * 1.6)
+				local shade = 0.86 + lot(k + 5 * w, row * 3.3) * 0.24
+				local front = o.x + (lot(k + w, row + 80) - 0.5) * o.rough
+				local e0, e1 = at(bit[1]), at(bit[2])
+				local ids = {}
+				-- The face, pulled in at the corners, and its worn edges running back into the joint
+				local least = min(bit[2] - bit[1], bit[4] - bit[3])
+				local gap, soft = 0.03, min(0.07 + lot(k + w, row + 21) * 0.08, least * 0.2)
+				for r, ring in { { gap, 0.13 }, { gap + soft, 0 } } do
+					for c, q in { { e0, 1, bit[3] }, { e1, -1, bit[3] }, { e1, -1, bit[4] }, { e0, 1, bit[4] } } do
+						local e: any = q[1]
+						local cut = if r == 2 then lot(k * 5 + c, row + w) * min(0.09, least * 0.12) else 0 -- no corner is square
+						local y = q[3] + (if c < 3 then ring[1] + cut else -ring[1] - cut)
+						local x = front + ring[2] + y * o.lean + (if r == 2 then (lot(k * 5 + c, row) - 0.5) * o.rough * 0.7 else 0)
+						local wet = if o.damp then o.damp(e.s, y) else 0
+						local n = (-e.out + e.up * (o.lean + (if r == 1 then (if c < 3 then -0.8 else 0.8) else 0)) - e.on * (if r == 1 then q[2] * 0.8 else 0)).Unit
+						ids[(r - 1) * 4 + c] = spot(s, off(e, x, y, q[2] * (ring[1] + cut)), n, ink(blend(hue, SOOT, wet), shade * (if r == 1 then 0.74 elseif c < 3 then 0.94 else 1.04) * (1 - wet * 0.35) * (if row == 0 and c < 3 then 0.75 else 1)))
+					end
+				end
+				quad(s, ids[5], ids[6], ids[7], ids[8])
+				for c = 1, 4 do
+					local d = c % 4 + 1
+					quad(s, ids[c], ids[d], ids[4 + d], ids[4 + c])
+				end
+			end
+		end
+		row += 1
+	end
+	return s
+end
+
+-- Slabs along the top of a wall.
+function Shapes.coping(s: Shape, at: EdgeAt, s0: number, s1: number, x0: number, x1: number, thick: number, long: number, tall: (s: number) -> number, lean: number, hue: number, seed: number): Shape
+	for k = floor(s0 / long), math.ceil(s1 / long) do
+		local d0, d1 = max((k + lot(k, seed) * 0.3) * long, s0), min((k + 1 + lot(k + 1, seed) * 0.3) * long, s1)
+		if d1 - d0 < 0.2 then
+			continue
+		end
+		local shade, lift, shove = 0.9 + lot(k, seed + 2) * 0.2, (lot(k, seed + 4) - 0.5) * 0.07, (lot(k, seed + 6) - 0.5) * 0.1
+		local c = blend(hue, LICHEN, lot(k, seed + 8) * 0.5)
+		local rows = { at(d0 + 0.03), at(d1 - 0.03) }
+		Shapes.sweep(s, rows, function(e)
+			local y = tall(e.s) + lift
+			local a, b = x0 + shove + y * lean, x1 + shove + y * lean
+			return { { a + 0.1, y - 0.04, ink(c, shade * 0.5) }, { a, y - 0.02, ink(c, shade * 0.7) }, { a, y + thick - 0.06, ink(c, shade * 0.92) }, { a + 0.07, y + thick, ink(c, shade * 1.06) }, { b - 0.05, y + thick + 0.03, ink(c, shade) }, { b, y + thick - 0.06, ink(c, shade * 0.9) }, { b, y - 0.6, ink(c, shade * 0.7) } }
+		end)
+		for j, e in rows do
+			local y, a, b = tall(e.s) + lift, x0 + shove, x1 + shove
+			Shapes.brick(s, e, a + y * lean, b + y * lean, y - 0.02, y + thick - 0.03, 0, 0, ink(c, shade * 0.62), if j == 1 then "l" else "r")
+		end
+	end
+	return s
+end
+
+-- Cast concrete: boards of the formwork show, water has run from the drains, joints every few metres.
+function Shapes.cast(s: Shape, at: EdgeAt, s0: number, s1: number, side: number, x: number, lean: number, tall: (s: number) -> number, damp: (s: number, y: number) -> number): Shape
+	for k = floor(s0 / BAY), math.ceil(s1 / BAY) do
+		local d0, d1 = max(k * BAY + 0.05, s0), min((k + 1) * BAY - 0.05, s1)
+		if d1 - d0 < 0.2 then
+			continue
+		end
+		local shade = 0.86 + lot(k, side + 60) * 0.2
+		Shapes.sweep(s, line(at, d0, d1, 1.7), function(e)
+			local h, cut = tall(e.s), {}
+			local function dye(y: number): number
+				local wet = damp(e.s, y)
+				local run = max(math.noise(e.s / 0.8, y / 11, side * 7.7) + 0.1, 0) * (0.25 + 0.75 * y / h) * 0.95 -- streaks from the top
+				return ink(blend(blend(CONCRETE, SOOT, wet), 0x5E6257, run), shade * (0.94 + math.noise(e.s / 4, y / 2.5, k * 0.3) * 0.22) * (1 - wet * 0.25) * (if y < 0.4 then 0.75 else 1))
+			end
+			table.insert(cut, { x, -1.6, dye(0) })
+			local y = 0
+			while y < h - 0.5 do
+				table.insert(cut, { x + y * lean, y, dye(y) })
+				y += 1.05
+			end
+			table.insert(cut, { x + h * lean, h - 0.12, dye(h) })
+			table.insert(cut, { x + h * lean + 0.12, h, ink(CONCRETE, shade * 1.04) })
+			table.insert(cut, { x + h * lean + 1.2, h + 0.03, ink(CONCRETE, shade * 0.98) })
+			table.insert(cut, { x + h * lean + 1.2, h - 0.7, ink(CONCRETE, shade * 0.7) })
+			return cut
+		end)
+		for z = 0, 2 do -- what is left of the bolts that held the boards
+			for y = 1.2, 5, 1.9 do
+				local e = at(d0 + (d1 - d0) * (z + 0.5) / 3)
+				if y < tall(e.s) - 0.5 then
+					Shapes.brick(s, e, x + y * lean - 0.015, x + y * lean, y, y + 0.13, -0.065, 0.065, ink(SOOT, 0.8), "f")
+				end
+			end
+		end
+		Shapes.sweep(s, line(at, d1, min(d1 + 0.1, s1), 1), function(e) -- the joint
+			local h = tall(e.s)
+			return { { x + 0.1, -1.6, ink(SOOT, 0.5) }, { x + 0.1 + h * lean, h - 0.05, ink(SOOT, 0.6) } }
+		end)
+	end
+	return s
+end
+
+-- Precast concrete barriers, end to end.
+function Shapes.jersey(s: Shape, white: Shape, at: EdgeAt, s0: number, s1: number, side: number): Shape
+	for k = floor(s0 / BAY), math.ceil(s1 / BAY) do
+		local d0, d1 = max(k * BAY + 0.07, s0), min((k + 1) * BAY - 0.07, s1)
+		if d1 - d0 < 0.3 then
+			continue
+		end
+		local shade, shove = 0.84 + lot(k, side + 30) * 0.24, (lot(k, side + 31) - 0.5) * 0.16
+		local function dye(e: Edge, y: number): number
+			local mud = max(0.62 - y * 0.5, 0) + max(math.noise(e.s / 1.3, y / 3, k * 0.77), 0) * 0.5
+			return ink(blend(CONCRETE, 0x6B6459, mud), shade * (1 + math.noise(e.s / 3, y, k * 0.3) * 0.16))
+		end
+		local rows = line(at, d0, d1, 3.4)
+		Shapes.sweep(s, rows, function(e)
+			local x = shove + 0.16
+			return { { x, -0.4, dye(e, 0) }, { x, 0.26, dye(e, 0.26) }, { x + 0.36, 0.98, dye(e, 1) }, { x + 0.54, 2.62, dye(e, 2.6) }, { x + 0.6, 2.7, dye(e, 3) }, { x + 0.92, 2.7, dye(e, 3) }, { x + 0.98, 2.62, dye(e, 2.6) }, { x + 1.16, 0.98, dye(e, 1) }, { x + 1.52, 0.26, dye(e, 0.3) }, { x + 1.52, -0.4, dye(e, 0) } }
+		end)
+		for j, e in { rows[1], rows[#rows] } do -- the ends, with the steel that couples them
+			Shapes.brick(s, e, shove + 0.52, shove + 1.32, 0, 2.66, 0, 0, ink(CONCRETE, shade * 0.66), if j == 1 then "l" else "r")
+		end
+		for _, z in { 0.27, 0.73 } do -- slots for the forks of a lorry, which let water through
+			Shapes.brick(s, at(d0 + (d1 - d0) * z), shove + 0.15, shove + 0.2, -0.05, 0.22, -0.62, 0.62, ink(SOOT, 0.35), "f")
+		end
+		if k % 2 == 0 then
+			local e = at((d0 + d1) / 2)
+			Shapes.brick(white, e, shove + 0.6, shove + 0.68, 2.72, 3.02, -0.22, 0.22, ink(0xF4F1E2, 1.2), "ftlrb")
+		end
+	end
+	return s
+end
+
+-- A bridge's edge: a concrete upstand, and a steel railing with a broad handrail.
+function Shapes.railing(concrete: Shape, steel: Shape, white: Shape, at: EdgeAt, s0: number, s1: number, side: number)
+	Shapes.sweep(concrete, line(at, s0, s1, 4), function(e)
+		local d = 0.9 + math.noise(e.s / 6, side, 1.1) * 0.24
+		return { { -0.02, -0.4, ink(SOOT, 0.8) }, { 0, 0.5, ink(CONCRETE, d * 0.86) }, { 0.1, 0.62, ink(CONCRETE, d * 1.08) }, { 1.5, 0.66, ink(CONCRETE, d) }, { 1.6, 0.56, ink(CONCRETE, d * 0.9) }, { 1.6, -1.4, ink(CONCRETE, d * 0.7) }, { 1.0, -2.2, ink(CONCRETE, d * 0.5) } }
+	end)
+	for _, bar in { { 3.55, 0.17, 7 }, { 2.95, 0.06, 4 }, { 2.45, 0.06, 4 }, { 1.95, 0.06, 4 }, { 1.45, 0.06, 4 } } do
+		Shapes.sweep(steel, line(at, s0, s1, 4), function(e)
+			local cut = {}
+			for j = 0, bar[3] do
+				local a = (j / bar[3] * 2 - 0.5) * pi
+				cut[j + 1] = { 0.62 - cos(a) * bar[2], bar[1] + sin(a) * bar[2], ink(STEEL, 0.84 + sin(a) * 0.2 + math.noise(e.s / 5, bar[1]) * 0.1) }
+			end
+			return cut
+		end, true)
+	end
+	local a, b = marks(s0, s1, BAY / 2)
+	for k = a, b do
+		local e = at(k * BAY / 2)
+		Shapes.brick(steel, e, 0.5, 0.74, 0.6, 3.5, -0.1, 0.1, ink(STEEL, 0.72), "flrb")
+		Shapes.brick(steel, e, 0.32, 0.92, 0.62, 0.7, -0.34, 0.34, ink(STEEL, 0.6), "ftlrb")
+		if k % 4 == 1 then
+			Shapes.brick(white, e, 0.02, 0.1, 0.3, 0.48, -0.16, 0.16, ink(0xF4F1E2, 1.2), "ftlr")
+		end
+	end
+end
+
+-- The raised step along a tunnel wall.
+function Shapes.step(s: Shape, white: Shape, at: EdgeAt, s0: number, s1: number, side: number)
+	Shapes.sweep(s, line(at, s0, s1, 4), function(e)
+		local d = 0.86 + math.noise(e.s / 7, side, 3.3) * 0.2
+		return { { 0, -0.6, ink(SOOT, 0.9) }, { 0.02, 0.2, ink(blend(CONCRETE, SOOT, 0.6), d) }, { 0.04, 0.66, ink(CONCRETE, d) }, { 0.14, 0.76, ink(CONCRETE, d * 1.12) }, { 3.4, 0.8, ink(CONCRETE, d * 0.9) } }
+	end)
+	local a, b = marks(s0, s1, BAY * 2)
+	for k = a, b do
+		Shapes.brick(white, at(k * BAY * 2), -0.05, 0.05, 0.34, 0.56, -0.26, 0.26, ink(0xF4F1E2, 1.25), "ftlr")
+	end
+end
+
+-- Air fence: fabric cells kept full by a fan, laced end to end over whatever stands behind.
+function Shapes.airfence(s: Shape, at: EdgeAt, s0: number, s1: number, side: number, colors: { number }): Shape
+	local LONG = 9.6
+	for k = floor(s0 / LONG), math.ceil(s1 / LONG) do
+		local d0, d1 = max(k * LONG + 0.04, s0), min((k + 1) * LONG - 0.04, s1)
+		if d1 - d0 < 0.5 then
+			continue
+		end
+		local hue = colors[k % #colors + 1]
+		Shapes.sweep(s, line(at, d0, d1, 1.4), function(e)
+			local u = math.clamp((e.s - k * LONG) / LONG, 0, 1)
+			local plump = min(min(u, 1 - u) / 0.09, 1)
+			plump = 1 - (1 - plump) ^ 2
+			local cut = {}
+			for j = 0, 12 do -- three cells, one on another
+				local y = j / 12 * 3.7
+				local cell = math.abs(sin(j / 12 * 3 * pi)) ^ 0.6
+				local crease = math.noise(e.s * 1.1, y * 1.3, k * 3.1) * 0.09
+				local mud = max(0.75 - y, 0) * 0.6 + max(math.noise(e.s / 2, y, k), 0) * 0.18
+				cut[j + 1] = { 0.5 - cell * 0.42 * plump + crease, y * (0.93 + plump * 0.07), ink(blend(hue, 0x77726A, mud), 0.7 + cell * 0.3 + crease) }
+			end
+			table.insert(cut, { 1.05, 3.86 * (0.93 + plump * 0.07), ink(hue, 1.02) })
+			table.insert(cut, { 1.7, 3.5, ink(hue, 0.9) })
+			table.insert(cut, { 1.9, 0, ink(hue, 0.6) })
+			return cut
+		end, true)
+	end
+	return s
+end
+
+-- Straw bales in two courses, laid like bricks and tied with twine.
+function Shapes.bales(s: Shape, at: EdgeAt, s0: number, s1: number, side: number): Shape
+	local LONG, HIGH = 4.1, 1.55
+	for row = 0, 1 do
+		for k = floor(s0 / LONG) - 1, math.ceil(s1 / LONG) do
+			local d0 = (k + row * 0.5) * LONG
+			if d0 < s0 or d0 + LONG > s1 + 1 or (row == 1 and lot(k, side + 90) < 0.05) then
+				continue
+			end
+			local mid = at(d0 + LONG / 2)
+			-- Nobody set them quite straight
+			local skew = (lot(k, row + 94) - 0.5) * 0.09
+			local e = { p = mid.p, out = (mid.out + mid.on * skew).Unit, on = (mid.on - mid.out * skew).Unit, up = mid.up, s = mid.s }
+			local x, y = 0.06 + lot(k, row + 91) * 0.22, row * HIGH - 0.04
+			local hue = blend(0xBDB08A, 0x9D9680, lot(k, row + 92))
+			local shade = 0.86 + lot(k, row + 93) * 0.22
+			local rows = {}
+			for j = 0, 12 do
+				rows[j + 1] = { p = off(e, 0, 0, (j / 12 - 0.5) * (LONG - 0.07)), out = e.out, up = e.up, on = e.on, s = j }
+			end
+			Shapes.sweep(s, rows, function(_, j)
+				-- Packed in flakes, each with its own shade; the corners are soft
+				local trim = if j == 1 or j == 13 then 0.09 else 0
+				local flake = shade * (0.72 + lot(k * 13 + j, row + 95) * 0.42)
+				local r = 0.13 + trim
+				local puff = (lot(k + j, row + 96) - 0.5) * 0.05 + trim
+				return {
+					{ x + puff + 0.06, y + 0.02, ink(hue, flake * 0.62) }, { x + puff, y + r, ink(hue, flake * 0.86) }, { x + puff, y + HIGH - r, ink(hue, flake) },
+					{ x + puff + r, y + HIGH - trim, ink(hue, flake * 1.06) }, { x + 1.6, y + HIGH - trim, ink(hue, flake * 1.02) }, { x + 1.72, y + HIGH - 0.2, ink(hue, flake * 0.9) }, { x + 1.72, y, ink(hue, flake * 0.6) },
+				}
+			end)
+			for j, r in { rows[1], rows[13] } do
+				Shapes.brick(s, r, x + 0.13, x + 1.6, y + 0.1, y + HIGH - 0.13, 0, 0, ink(hue, shade * 0.7), if j == 1 then "l" else "r")
+			end
+			for _, z in { -LONG * 0.2, LONG * 0.2 } do
+				Shapes.brick(s, e, x - 0.03, x + 1.6, y + 0.04, y + HIGH + 0.02, z - 0.02, z + 0.02, ink(0x6E6248, 0.8), "ft")
+			end
+			-- Loose straw, on the face and along the upper edge
+			for j = 1, 16 do
+				local function r(n: number): number
+					return lot(k * 31 + j, row * 9 + n)
+				end
+				local rim = j > 8
+				local p = off(e, x + (if rim then 0.1 + r(1) * 0.5 else 0), y + (if rim then HIGH - 0.04 else 0.15 + r(2) * 1.2), (r(3) - 0.5) * (LONG - 0.4))
+				local way = (e.out * (if rim then r(4) - 0.9 else -0.25) + e.up * (if rim then 0.35 + r(5) * 0.5 else r(5) - 0.7) + e.on * (r(6) - 0.5) * 1.6).Unit
+				local thin = way:Cross(e.out).Unit * 0.022
+				local c = ink(if r(7) > 0.5 then 0xCDC093 else 0x8F8360, 0.9)
+				local tip = spot(s, p + way * (0.2 + r(8) * 0.3), -e.out, c)
+				local a, b = spot(s, p - thin, -e.out, c), spot(s, p + thin, -e.out, c)
+				face(s, a, b, tip)
+				face(s, b, a, tip)
+			end
+		end
+	end
+	return s
+end
+
+-- An open channel of concrete between the tarmac and the kerb, dished and dark along the middle,
+-- with a kerbstone behind it where `kind` is 2. Every GULLY studs iron covers a drain.
+Shapes.GULLY = 78
+function Shapes.gutter(s: Shape, iron: Shape, at: EdgeAt, s0: number, s1: number, side: number, kind: number, wet: number)
+	Shapes.sweep(s, line(at, s0, s1, 4), function(e)
+		local d = 0.86 + math.noise(e.s / 5, side, 7.1) * 0.22
+		local leaf = max(math.noise(e.s / 11, side * 4, 2.6), 0) * 0.7
+		local bed = blend(blend(CONCRETE, SOOT, 0.45 + wet * 0.35), EARTH, leaf)
+		local cut = { { -1.28, 0.02, ink(SOOT, 0.8) }, { -1.22, 0.07, ink(CONCRETE, d) }, { -1.0, 0.06, ink(CONCRETE, d * 0.95) }, { -0.7, 0.05, ink(bed, d * 0.9) }, { -0.42, 0.05, ink(bed, d * 0.8) }, { -0.2, 0.06, ink(bed, d * 0.95) } }
+		if kind == 2 then
+			table.insert(cut, { -0.14, 0.08, ink(SOOT, 0.7) })
+			table.insert(cut, { -0.12, 0.36, ink(STONE, d * 0.95) })
+			table.insert(cut, { -0.02, 0.44, ink(STONE, d * 1.12) })
+			table.insert(cut, { 0.4, 0.45, ink(STONE, d) })
+			table.insert(cut, { 0.42, -0.6, ink(STONE, d * 0.7) })
+		else
+			table.insert(cut, { 0.02, 0.08, ink(CONCRETE, d) })
+			table.insert(cut, { 0.1, -0.5, ink(CONCRETE, d * 0.7) })
+		end
+		return cut
+	end)
+	-- Joints between lengths
+	local a, b = marks(s0, s1, 6.66)
+	for k = a, b do
+		Shapes.brick(s, at(k * 6.66), -1.23, if kind == 2 then 0.4 else 0.02, 0.055, if kind == 2 then 0.46 else 0.085, -0.035, 0.035, ink(SOOT, 0.55), "t")
+		if kind == 2 then
+			Shapes.brick(s, at(k * 6.66), -0.135, -0.1, 0.05, 0.4, -0.035, 0.035, ink(SOOT, 0.55), "f")
+		end
+	end
+	a, b = marks(s0, s1, Shapes.GULLY)
+	for k = a, b do
+		local e = at(k * Shapes.GULLY)
+		Shapes.brick(iron, e, -1.36, -0.12, 0.02, 0.095, -0.95, 0.95, ink(0x55534F, 1), "ftlr")
+		Shapes.brick(iron, e, -1.26, -0.22, 0.03, 0.1, -0.84, 0.84, ink(BLACK, 0.35), "t")
+		for j = 0, 6 do -- bars lie across the way wheels go
+			local z = -0.72 + j * 0.24
+			Shapes.brick(iron, e, -1.26, -0.22, 0.05, 0.115, z - 0.065, z + 0.065, ink(0x6B6964, 0.9 + lot(j, k) * 0.2), "tlr")
+		end
+	end
+end
+
+-- The low kerb a rider may clip, on the inside of the few bends that need one: cast blocks, red
+-- and white by turns, scuffed by boards and faded.
+function Shapes.apex(s: Shape, at: EdgeAt, s0: number, s1: number, side: number)
+	local LONG = 6.66
+	for k = floor(s0 / LONG), math.ceil(s1 / LONG) do
+		local d0, d1 = max(k * LONG, s0), min((k + 1) * LONG - 0.06, s1)
+		if d1 - d0 < 0.2 then
+			continue
+		end
+		Shapes.sweep(s, line(at, d0, d1, 1.7), function(e)
+			local cut = {}
+			for j, q in { { -1.3, 0 }, { -1.26, 0.07 }, { -0.8, 0.12 }, { -0.3, 0.2 }, { 0.02, 0.24 }, { 0.12, -0.4 } } do
+				local bare = max(math.noise(e.s / 1.3, j * 0.9, side * 2.2) + 0.12, 0) * 1.5
+				cut[j] = { q[1], q[2], ink(blend(if k % 2 == 0 then 0x94443A else 0xD6D2C6, CONCRETE, bare), 0.9 + lot(k, j) * 0.1) }
+			end
+			return cut
+		end)
+	end
+end
+
+-- The strip between tarmac and hillside: chippings, then earth, down to the land. `land` is how
+-- high the land lies `x` studs out, measured from the edge.
+function Shapes.verge(s: Shape, at: EdgeAt, s0: number, s1: number, side: number, from: number, land: (e: Edge, x: number) -> number, soil: number): Shape
+	return Shapes.sweep(s, line(at, s0, s1, 4), function(e)
+		local n = math.noise(e.s / 6.3, side * 3.1, 5.5)
+		local creep = if from == 0 then -0.25 - max(n, 0) * 1.1 else from
+		local far = land(e, 9.5) - 1.2
+		local near = math.clamp(land(e, 5) + 0.5, -2.6, -0.3)
+		local c = 0.9 + math.noise(e.s / 2.7, side, 0.4) * 0.3
+		return {
+			{ creep, 0.045, ink(blend(GRAVEL, soil, 0.1), c) }, { max(creep + 0.6, 0.5), 0.06, ink(GRAVEL, c * 1.05) }, { 1.7, 0.02 + n * 0.12, ink(blend(GRAVEL, soil, 0.35), c * 0.96) },
+			{ 2.9, -0.2 + n * 0.3, ink(blend(GRAVEL, soil, 0.8), c * 0.92) }, { 5, near + n * 0.4, ink(soil, c * 0.9) }, { 9.5, far, ink(soil, 0.85) },
+		}
+	end, true)
+end
+
+-- What fills the space behind a retaining wall, from its top back to the hill.
+function Shapes.backfill(s: Shape, at: EdgeAt, s0: number, s1: number, x: (s: number) -> number, tall: (s: number) -> number, land: (e: Edge, x: number) -> number, hue: number): Shape
+	return Shapes.sweep(s, line(at, s0, s1, 4), function(e)
+		local h, x0 = tall(e.s), x(e.s)
+		local back = max(land(e, 11), h * 0.4)
+		local n = math.noise(e.s / 5, x0, 8.8)
+		local c = 0.94 + n * 0.16
+		return { { x0, h - 0.5, ink(hue, 0.7) }, { x0 + 0.1, h + 0.12 + n * 0.2, ink(hue, c) }, { x0 + 1.4, h + 0.3 + (back - h) * 0.12 + n * 0.5, ink(hue, c * 1.03) }, { 7, h + (back - h) * 0.6 + n * 0.6, ink(hue, c) }, { 12, land(e, 12) - 1.2, ink(hue, 0.9) } }
+	end, true)
+end
+
+-- Snow the plough has thrown up. Its face is cut sheer by the blade: old layers show in it, with
+-- grit between them, and lumps lie along the top and at the foot. `tall` is its height; under
+-- half a stud it is a grey rind that is melting.
+function Shapes.plough(s: Shape, at: EdgeAt, s0: number, s1: number, side: number, tall: (s: number) -> number, land: (e: Edge, x: number) -> number, foot: number): Shape
+	local LEVELS = 11
+	Shapes.sweep(s, line(at, s0, s1, 1.6), function(e)
+		local h = tall(e.s)
+		local n, m, q = math.noise(e.s / 5.1, side * 2.7, 1.3), math.noise(e.s / 1.7, side * 6.1, 4.2), lot(floor(e.s / 1.6), side + 9) - 0.5
+		local high = max(h * (1 + n * 0.3) + (m * 0.3 + q * 0.16) * min(h, 1), 0.03)
+		local soft = min(high, 1)
+		local fresh = math.clamp((h - 0.6) / 1.6, 0, 1) -- old remnants are grey all through
+		local cut = {}
+		local toe = foot - (0.35 + max(n, -0.3) * 0.9 + q * 0.3) * min(h + 0.35, 1.3)
+		table.insert(cut, { toe, 0.05, ink(SLUSH, 0.62) })
+		table.insert(cut, { foot + 0.02, 0.09 + soft * (0.2 + max(m, 0) * 0.3), ink(blend(SLUSH, SNOW, 0.1 + fresh * 0.2), 0.8) })
+		for j = 1, LEVELS do
+			local f = j / LEVELS * 0.97
+			local y = max(high * f, 0.1 + soft * 0.24 + j * 0.004)
+			-- Layers lie level however the top rises and falls: each is one snowfall, and what lies
+			-- between two of them is the dirt of the days it was dry
+			local level = y * 1.1 + math.noise(e.s / 34, side) * 0.9
+			local seam = level % 1
+			local grit = (if seam < 0.36 then 0.34 + lot(floor(level), side + 2) * 0.42 else 0.04 + lot(floor(level), side) * 0.12) * (0.75 + math.noise(e.s / 2.6, y, side) * 0.9) + max(1 - y, 0) * 0.55 + (1 - fresh) * 0.45
+			-- Harder layers stand out, and pieces have broken away under the edge
+			local bite = (if seam < 0.36 then 0.16 else 0) + (if lot(floor(e.s / 2.3 + j * 0.4), floor(level * 2) + side) > 0.8 then 0.3 else 0)
+			local x = foot + 0.3 + f * 0.2 * high ^ 0.5 + (bite + math.noise(e.s / 0.9, y * 1.4, side) * 0.24) * soft
+			cut[j + 2] = { x, y, ink(blend(SNOW, SLUSH, grit), 0.98 - bite * 0.25) }
+		end
+		local lump = math.noise(e.s / 1.1, side * 9, 0.7)
+		local out = 1 + min(high, 2) * 0.5
+		local x = foot + 0.42 + 0.2 * high ^ 0.5
+		table.insert(cut, { x + 0.02, high + 0.04 * soft, ink(blend(SNOW, SLUSH, (1 - fresh) * 0.4), 1) })
+		table.insert(cut, { x + 0.5, high + (0.1 + max(lump, 0) * 0.5) * soft, ink(blend(SNOW, SLUSH, (1 - fresh) * 0.4), 1.02) })
+		table.insert(cut, { x + 0.5 + out, high * (1.06 + n * 0.1) + lump * 0.25 * soft, ink(blend(SNOW, SLUSH, (1 - fresh) * 0.3), 1.02) })
+		local rest = max(land(e, 6.5) + 0.7, -3)
+		table.insert(cut, { foot + 4.4, max(high * 0.72, rest) + n * 0.3, ink(SNOW, 1) })
+		table.insert(cut, { 10, land(e, 10) - 1.2, ink(SNOW, 0.96) })
+		return cut
+	end, true)
+	-- Clods
+	local a, b = marks(s0, s1, 2.9)
+	for k = a, b do
+		local d = k * 2.9 + lot(k, side + 50) * 2.2
+		local h = tall(d)
+		local low = lot(k, side + 51) < 0.45
+		if h < 0.7 or d >= s1 or lot(k, side + 52) < 0.25 then
+			continue
+		end
+		local r = (0.16 + lot(k, side + 53) * 0.34) * min(h / 2, 1)
+		local x, y = if low then foot - lot(k, side + 54) * 0.5 else foot + 0.9 + lot(k, side + 54) * 1.6, if low then 0.1 else h * 1.04
+		local e = at(d)
+		local c = blend(SNOW, SLUSH, if low then 0.5 else 0.12)
+		local core = off(e, x, y + r * 0.3)
+		local turn = lot(k, side + 55) * 6.28
+		-- A lump: two uneven rings and a crown, broken off flat here and there
+		local rows = {}
+		for q, ring in { { 0.95, -0.55 }, { 1, 0.15 }, { 0.62, 0.72 } } do
+			rows[q] = {}
+			for j = 0, 5 do
+				local t = turn + (j + q * 0.35) / 6 * 2 * pi
+				local wide = r * ring[1] * (0.75 + lot(k * 3 + j, q + side) * 0.5)
+				local way = e.out * cos(t) + e.on * sin(t)
+				rows[q][j + 1] = spot(s, core + way * wide + e.up * r * (ring[2] + (lot(k + j, q * 5) - 0.5) * 0.3), (way + e.up * (q - 1.6) * 0.9).Unit, ink(c, 0.84 + q * 0.06))
+			end
+		end
+		local crown = spot(s, core + e.up * r * 0.85, e.up, ink(c, 1.02))
+		for j = 1, 6 do
+			local n = j % 6 + 1
+			quad(s, rows[1][j], rows[1][n], rows[2][n], rows[2][j])
+			quad(s, rows[2][j], rows[2][n], rows[3][n], rows[3][j])
+			face(s, rows[3][j], rows[3][n], crown)
+		end
+	end
+	return s
+end
+
+-- Snow lying along the top of a rail or a wall.
+function Shapes.capping(s: Shape, at: EdgeAt, s0: number, s1: number, side: number, x0: number, x1: number, y: (s: number) -> number, deep: number): Shape
+	return Shapes.sweep(s, line(at, s0, s1, 2), function(e)
+		-- Gone in places, where wind or a passing sleeve took it
+		local n = math.noise(e.s / 7.7, side * 5.3, 6.6)
+		local d = deep * math.clamp((n + 0.28) * 3, 0.02, 1) * (1 + math.noise(e.s / 1.3, side, 3) * 0.4)
+		local h, w = y(e.s), (x1 - x0)
+		return { { x0 + w * 0.06, h - 0.03, ink(SNOW, 0.82) }, { x0 - 0.02, h + d * 0.45, ink(SNOW, 0.95) }, { x0 + w * 0.24, h + d * 0.95, ink(SNOW, 1.02) }, { x0 + w * 0.7, h + d, ink(SNOW, 1.02) }, { x1, h + d * 0.4, ink(SNOW, 0.95) }, { x1, h - 0.03, ink(SNOW, 0.85) } }
+	end, true)
+end
+
 ---------------------------------------------------------------- into Roblox
 
 -- Moves a shape so the middle of its box is the origin, which is where a part's CFrame sits,
