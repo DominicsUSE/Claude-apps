@@ -874,7 +874,7 @@ local function look(eye: Vector3)
 	local q = Gfx.q
 	local best: Group? = nil
 	if course.def.theme == "Alpine" then
-		local told = workspace:FindFirstChild(course.id)
+		local told = (workspace:FindFirstChild("World") or workspace):FindFirstChild(course.id)
 		for k, path in course.paths do
 			local text = not runs[path] and told and told:GetAttribute(`Verge{k}`)
 			if text then
