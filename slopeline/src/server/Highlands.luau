@@ -14,8 +14,7 @@ local Highlands = {}
 local M = Enum.Material
 local AIR, WATER, SAND, MUD, ROCK = M.Air, M.Water, M.Sand, M.Ground, M.Rock
 local REACH = 1000 -- studs from the road
-local EDGE = 230 -- where the roadside's own terrain ends (Land.Styles.Alpine.reach)
-local JOIN = 40 -- studs over which one becomes the other
+local EDGE, JOIN = Realm.EDGE, Realm.JOIN
 
 Highlands.chunks = 0
 

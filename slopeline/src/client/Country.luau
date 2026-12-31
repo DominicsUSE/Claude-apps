@@ -11,6 +11,7 @@ local RunService = game:GetService("RunService")
 
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local Courses = require(Shared.Courses)
+local Land = require(Shared.Land)
 local Noise = require(Shared.Noise)
 local Realm = require(Shared.Realm)
 local Gfx = require(script.Parent.Gfx)
@@ -31,12 +32,13 @@ local SPAN = SKIN * PIXEL
 local TOP = Z0 + 128 -- where the first skin starts; two of them reach the far end
 local TILE = 1024
 local RIM = 90 -- the grid's own edge, where the water ran off it, is left out
-local SINK = 11 -- the far land lies this far under the near terrain it continues
 
 Country.trees = 0
 
 local folder: Folder = nil :: any
 local road: { Vector3 } = {}
+local lanes: { Vector3 } = {}
+local ground: any = nil -- the roadside's own land
 local movers: { (number, number) -> () } = {}
 
 -- How far the drawing has come, for tests and for anyone looking in the Explorer.
@@ -182,17 +184,22 @@ local function tile(ox: number, oz: number, size: number, step: number, z0: numb
 	local s = { p = {}, n = {}, t = {}, f = {} }
 	local n = size // step
 	local ids = {}
+	local close = {} -- the road, as far as it matters here
+	for _, p in lanes do
+		if math.abs(p.X - ox - size / 2) < size / 2 + 1000 and math.abs(p.Z - oz - size / 2) < size / 2 + 1000 then
+			table.insert(close, p)
+		end
+	end
 	local function put(x: number, z: number, sunk: number): number
 		local cx, cz = math.clamp(x, X0 + RIM, X0 + NX * G - RIM), math.clamp(z, Z0 + RIM, Z0 + NZ * G - RIM)
-		local y = Realm.height(cx, cz)
 		local e = math.max(step * 0.5, 16)
 		local normal = V(Realm.height(cx - e, cz) - Realm.height(cx + e, cz), e * 2, Realm.height(cx, cz - e) - Realm.height(cx, cz + e)).Unit
 		local lake = Realm.lake(cx, cz)
-		if lake and y < lake + 0.5 then
-			y, normal = lake - 0.7 + SINK, Vector3.yAxis
+		if lake and Realm.height(cx, cz) < lake + 0.5 then
+			normal = Vector3.yAxis
 		end
 		local k = #s.p + 1
-		s.p[k], s.n[k] = V(cx, y - SINK - sunk, cz), normal
+		s.p[k], s.n[k] = V(cx, Realm.far(cx, cz, step, close, ground) - sunk, cz), normal
 		s.t[k] = V2((cx - X0) / SPAN, math.clamp((cz - z0) / SPAN, 0.0005, 0.9995))
 		return k
 	end
@@ -571,6 +578,8 @@ end
 local function build()
 	stage("unpacking")
 	Realm.load()
+	local course = Courses.get("Alpine")
+	ground = Land.forCourse(course, Land.Styles.Alpine)
 	local q = Gfx.q
 	stage("land")
 	local began = os.clock()
@@ -601,6 +610,7 @@ function Country.init()
 	for i = 1, course.n, 16 do
 		table.insert(road, course.main.P[i])
 	end
+	lanes = Realm.lanes(course)
 	task.spawn(function()
 		while true do
 			task.wait(1)

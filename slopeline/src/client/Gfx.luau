@@ -27,7 +27,6 @@ export type Preset = {
 	sway: number, -- plants moving in the wind at once
 	plants: number, -- spots tried a side in each stretch of roadside
 	ahead: number, -- stretches planted ahead
-	grass: boolean, -- Roblox's own animated grass on the land
 	lights: number, -- lamps lit at once
 	lightShadows: number, -- of those, how many cast shadows
 	particles: number, -- share of rain, snow and mist
@@ -39,11 +38,11 @@ export type Preset = {
 
 Gfx.Names = { "Low", "Medium", "High", "Ultra", "Cinematic" }
 Gfx.Presets = {
-	{ name = "Low", realistic = false, shadows = false, occlusion = 0, texture = 0, road = 0, wear = false, flow = 0, walls = 0, meshes = false, near = 0, far = 0, sway = 0, plants = 5, ahead = 12, grass = false, lights = 0, lightShadows = 0, particles = 0.25, bloom = 0.5, rays = 0, clouds = false, focus = 0 },
-	{ name = "Medium", realistic = true, shadows = true, occlusion = 0.35, texture = 256, road = 180, wear = false, flow = 0, walls = 10, meshes = true, near = 60, far = 220, sway = 24, plants = 9, ahead = 14, grass = false, lights = 4, lightShadows = 0, particles = 0.5, bloom = 0.8, rays = 0.5, clouds = true, focus = 0 },
-	{ name = "High", realistic = true, shadows = true, occlusion = 0.5, texture = 512, road = 340, wear = true, flow = 2, walls = 28, meshes = true, near = 110, far = 420, sway = 70, plants = 16, ahead = 20, grass = true, lights = 8, lightShadows = 2, particles = 0.8, bloom = 1, rays = 1, clouds = true, focus = 0 },
-	{ name = "Ultra", realistic = true, shadows = true, occlusion = 0.6, texture = 1024, road = 520, wear = true, flow = 4, walls = 48, meshes = true, near = 170, far = 640, sway = 110, plants = 20, ahead = 24, grass = true, lights = 14, lightShadows = 5, particles = 1, bloom = 1, rays = 1, clouds = true, focus = 0 },
-	{ name = "Cinematic", realistic = true, shadows = true, occlusion = 0.7, texture = 1024, road = 760, wear = true, flow = 6, walls = 72, meshes = true, near = 260, far = 900, sway = 180, plants = 26, ahead = 30, grass = true, lights = 22, lightShadows = 10, particles = 1.3, bloom = 1, rays = 1, clouds = true, focus = 0.12 },
+	{ name = "Low", realistic = false, shadows = false, occlusion = 0, texture = 0, road = 0, wear = false, flow = 0, walls = 0, meshes = false, near = 0, far = 0, sway = 0, plants = 5, ahead = 12, lights = 0, lightShadows = 0, particles = 0.25, bloom = 0.5, rays = 0, clouds = false, focus = 0 },
+	{ name = "Medium", realistic = true, shadows = true, occlusion = 0.35, texture = 256, road = 180, wear = false, flow = 0, walls = 10, meshes = true, near = 60, far = 220, sway = 24, plants = 9, ahead = 14, lights = 4, lightShadows = 0, particles = 0.5, bloom = 0.8, rays = 0.5, clouds = true, focus = 0 },
+	{ name = "High", realistic = true, shadows = true, occlusion = 0.5, texture = 512, road = 340, wear = true, flow = 2, walls = 28, meshes = true, near = 110, far = 420, sway = 70, plants = 16, ahead = 20, lights = 8, lightShadows = 2, particles = 0.8, bloom = 1, rays = 1, clouds = true, focus = 0 },
+	{ name = "Ultra", realistic = true, shadows = true, occlusion = 0.6, texture = 1024, road = 520, wear = true, flow = 4, walls = 48, meshes = true, near = 170, far = 640, sway = 110, plants = 20, ahead = 24, lights = 14, lightShadows = 5, particles = 1, bloom = 1, rays = 1, clouds = true, focus = 0 },
+	{ name = "Cinematic", realistic = true, shadows = true, occlusion = 0.7, texture = 1024, road = 760, wear = true, flow = 6, walls = 72, meshes = true, near = 260, far = 900, sway = 180, plants = 26, ahead = 30, lights = 22, lightShadows = 10, particles = 1.3, bloom = 1, rays = 1, clouds = true, focus = 0.12 },
 } :: { Preset }
 
 Gfx.level = 2
@@ -85,7 +84,8 @@ local function apply(level: number)
 	Gfx.level, Gfx.q = level, Gfx.Presets[level]
 	local q = Gfx.q
 	-- LightingStyle, PrioritizeLightingQuality and Terrain.Decoration can only be set in Studio,
-	-- never by a running game: the place file has them.
+	-- never by a running game. build.luau writes the first two into the place file; Roblox's own
+	-- grass stays off, because it could not be turned off again for a slow machine.
 	Lighting.GlobalShadows = q.shadows
 	Lighting.AmbientOcclusionIntensity = q.occlusion
 	State.fire("Graphics", q)

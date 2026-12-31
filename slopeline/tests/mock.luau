@@ -10,7 +10,7 @@ local process = require("@lune/process")
 
 local ROOT = process.cwd:gsub("/$", "")
 local API = serde.decode("json", fs.readFile(ROOT .. "/tests/api.json"))
-local Mock = { unpacking = 0, clock = 1000, errors = {}, warnings = {}, created = 0, viewport = roblox.Vector2.new(1280, 720), sounds = {} }
+local Mock = { barred = { LightingStyle = true, PrioritizeLightingQuality = true, Decoration = true, RoughnessMapContent = true, NormalMapContent = true }, unpacking = 0, clock = 1000, errors = {}, warnings = {}, created = 0, viewport = roblox.Vector2.new(1280, 720), sounds = {} }
 local typeOf = typeof
 local V3, V2, CF = roblox.Vector3, roblox.Vector2, roblox.CFrame
 
@@ -301,6 +301,7 @@ local meta = {
 		if m.kind ~= "p" then error(`{name} of {r.class} cannot be assigned`, 2) end
 		if m.info[4] then error(`{r.class}.{name} is read-only`, 2) end
 		if m.info[5] ~= "None" then error(`{r.class}.{name} cannot be written by scripts ({m.info[5]})`, 2) end
+		if Mock.barred[name] then error(`{r.class}.{name} cannot be written by a running game`, 2) end
 		check(self, name, value, m.info, r.class)
 		if name == "Position" and isA(r.class, "BasePart") then
 			r.props.CFrame = CF.new(value) * (r.props.CFrame or CF.new()).Rotation
@@ -374,6 +375,7 @@ function Methods.Destroy(self)
 	for _, c in table.clone(r.children) do Methods.Destroy(c) end
 	setParent(self, r, nil)
 	r.destroyed = true
+	if r.class == "EditableMesh" then Mock.open -= 1 end
 	for _, s in r.signals do for _, c in table.clone(s.list) do c:Disconnect() end end
 end
 function Methods.ClearAllChildren(self) for _, c in table.clone(raw[self].children) do Methods.Destroy(c) end end
@@ -504,6 +506,8 @@ function Methods.FillBlock(self, cf, size, m)
 end
 
 -- Meshes and images made in the game. `Mock.meshApi` is the owner's experience setting.
+-- What real Studio refused on 31 December 2026, though the list of its members says nothing of it:
+-- the names in `Mock.barred`, a skin made of anything but open images, and many open meshes at once.
 Mock.meshApi = false
 Mock.meshes, Mock.images = 0, 0
 -- One enum newer than Lune's copy of Roblox's.
@@ -524,11 +528,15 @@ function Methods.WritePixelsBuffer(self, at, size, b)
 	assert(typeOf(at) == "Vector2" and size == raw[self].size and buffer.len(b) == size.X * size.Y * 4, "WritePixelsBuffer arguments")
 	raw[self].pixels = b
 end
+Mock.open, Mock.crowd, Mock.room = 0, 0, 8 -- meshes open for editing now, the most there were, and how many Roblox has room for
 function Methods.CreateEditableMesh(self)
 	api("CreateEditableMesh")
+	if Mock.open >= Mock.room then return nil end
 	local m = Mock.make("EditableMesh", "EditableMesh")
 	raw[m].v, raw[m].n, raw[m].t, raw[m].f = {}, {}, {}, {}
 	Mock.meshes += 1
+	Mock.open += 1
+	Mock.crowd = math.max(Mock.crowd, Mock.open)
 	return m
 end
 function Methods.AddVertex(self, p) assert(typeOf(p) == "Vector3" and p.X == p.X) table.insert(raw[self].v, p) assert(#raw[self].v <= 60000) return #raw[self].v end
@@ -600,7 +608,7 @@ function Methods.CreateDataModelContentAsync(self, content)
 	mtask.wait(0.01)
 	local o = raw[content.object]
 	assert(not o.destroyed, "object was destroyed")
-	return MADE, { __content = true, fixed = { pixels = o.pixels, size = o.size, v = o.v, n = o.n, t = o.t, f = o.f, c = o.c } }
+	return MADE, { __content = true, fixed = { pixels = o.pixels, size = o.size, v = o.v, n = o.n, t = o.t, f = o.f, c = o.c, b = o.b, j = o.j, w = o.w } }
 end
 local function data(content) return content.fixed or raw[content.object] end
 Mock.contentData = data
@@ -620,7 +628,7 @@ function Methods.CreateMeshPartAsync(self, content, o)
 end
 function Methods.CreateSurfaceAppearanceAsync(self, maps)
 	api("CreateSurfaceAppearanceAsync")
-	for k, c in maps do assert(table.find({ "ColorMap", "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMask" }, k) and c.__content, "surface map " .. k) end
+	for k, c in maps do assert(table.find({ "ColorMap", "NormalMap", "RoughnessMap", "MetalnessMap", "EmissiveMask" }, k) and c.__content, "surface map " .. k) assert(c.object and raw[c.object].class == "EditableImage" and not raw[c.object].destroyed, "a skin takes open images only") end
 	mtask.wait(0.01)
 	local sa = Mock.make("SurfaceAppearance", "SurfaceAppearance")
 	raw[sa].props._maps = maps
