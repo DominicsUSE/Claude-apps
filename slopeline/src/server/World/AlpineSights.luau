@@ -248,7 +248,7 @@ local function quarry(ctx: any)
 	part(crane, V(6.4, 2.4, 3.4), cf * CFrame.new(38.2, 7.5, 0), SLATE, M.Slate)
 	part(crane, V(6, 5, 5.4), cf * CFrame.new(-6.5, 3.4, 0), RUST, M.CorrodedMetal)
 	ctx.claim(cf.Position, 14)
-	for _, a in { { 4606, 97.5, 1 }, { 4622, 97.5, 2 }, { 4716, 97.5, 2 }, { 4790, 97.5, 1 }, { 4884, 97.5, 1 }, { 4898, 97.5, 2 }, { 5080, 36, 3 }, { 5132, 32.5, 2 } } do
+	for _, a in { { 4606, 97.5, 1 }, { 4622, 97.5, 2 }, { 4716, 97.5, 2 }, { 4790, 97.5, 1 }, { 4884, 97.5, 1 }, { 4898, 97.5, 2 }, { 5132, 32.5, 2 }, { 5152, 33, 3 } } do
 		local at = Track.point(course.main, a[1], a[2], 0)
 		local spot = CFrame.new(at.X, ground(at.X, at.Z) - 0.15, at.Z) * at.Rotation * CFrame.Angles(0, math.pi / 2, 0)
 		local stack = Kit.model_of(folder, "KettleSlabs", spot, 1, 0, a[3])

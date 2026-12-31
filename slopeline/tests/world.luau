@@ -104,7 +104,7 @@ env.task.spawn(function()
 		end
 		-- The plain stand-in of a model, near enough to a road to reach into it
 		local function beside(d)
-			if not d.Parent:HasTag("Grown") then return false end
+			if course.def.theme ~= "Alpine" or not d.Parent:HasTag("Grown") then return false end -- palms lean over the coast road
 			local p, far = d.CFrame.Position, d.Size.Magnitude / 2 + 34
 			for _, path in course.paths do
 				for i = path.i0, path.i1, 12 do local q = path.P[i] if (q.X - p.X) ^ 2 + (q.Z - p.Z) ^ 2 < far * far + 576 then return true end end
