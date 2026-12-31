@@ -96,6 +96,7 @@ function Strand.new(chain: { Vector3 }, opts: { loose: number?, roof: { Vector3 
 	-- and how much of the way down: the further down, the more it goes with the back when that is bowed
 	s.way, s.lay, s.cos, s.sin, s.hard, s.hold = {}, {}, {}, {}, {}, {}
 	local most = if o.curtain then (if o.roof then COVERED else SHEET) elseif s.loose < 0.5 then WIDE elseif s.loose < 1 then PLAIT else TAIL
+	s.tail = most == TAIL
 	for k = 1, n do
 		s.way[k] = (chain[k + 1] - chain[k]).Unit
 		local mid = (chain[k] + chain[k + 1]) / 2
@@ -152,14 +153,15 @@ local function within(d: Vector3, e: Vector3, cos: number, sin: number): Vector3
 end
 
 -- A point in the space of a limb, moved out of an ellipsoid. lay: how much this is hair of the back of the head,
--- below nothing for a lock that belongs in front of the shoulders
-local function outside(p: Vector3, mid: Vector3, size: Vector3, way: string?, room: number, least: number, lay: number): Vector3
+-- below nothing for a lock that belongs in front of the shoulders. tail: a single one, which is pushed up and back,
+-- hardly to one side: a hat above it would squeeze it out over the arm, and there it would stay
+local function outside(p: Vector3, mid: Vector3, size: Vector3, way: string?, room: number, least: number, lay: number, tail: boolean?): Vector3
 	local own = p - mid
 	local r = depth(own, size, room, way)
 	if r >= least or r < 1e-4 then
 		return p
 	end
-	if way == "across" then
+	if way == "across" or tail and way ~= "flat" and lay > 0.2 then
 		-- A front lock finds its way to the front from a little behind the ridge too, or it would come to rest on top
 		local x, y, z = own.X / (size.X + room), own.Y / (size.Y + room), own.Z / (size.Z + room)
 		local left = 1 - x * x
@@ -176,7 +178,8 @@ local function outside(p: Vector3, mid: Vector3, size: Vector3, way: string?, ro
 			return V(own.X, own.Y, (size.Z + room) * (1 - math.abs(x) ^ 3 - math.abs(y) ^ 3) ^ (1 / 3)) + mid
 		end
 		local out = V(x * math.abs(x) / (size.X + room), y * math.abs(y) / (size.Y + room), z * math.abs(z) / (size.Z + room)) / (r * r)
-		return own + out * ((least - r) / out:Dot(out)) + mid
+		local to = if tail and lay > 0 then out * V(1 - math.min(lay * 3, 1) * 0.9, 1, 1) else out
+		return own + to * ((least - r) / out:Dot(to)) + mid
 	end
 	return own * (least / r) + mid
 end
@@ -277,7 +280,7 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 		was = trunk:PointToObjectSpace(q + at)
 		now = was
 		for _, b in chest do
-			now = outside(now, b[1], b[2], b[3], b[4], 1, lay[k])
+			now = outside(now, b[1], b[2], b[3], b[4], 1, lay[k], s.tail)
 		end
 		if now ~= was then
 			q = trunk * now - at

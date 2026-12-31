@@ -131,7 +131,7 @@ play the scripts inside the built place instead of those in `src/`; do that befo
 - `lune run tests/highland.luau`: that ground has no slits or steps, stays off the road and carries its posts.
 - `lune run tests/alps.luau`: every packed model opens, closes and keeps to its size. `1/3` runs a third.
 - `lune run tests/hair.luau Bun`: hair that hangs, with every hat, thrown about by a ride: it keeps its
-  length, stays out of head and back and comes to rest.
+  length, stays out of head and back, bends in a curve and comes to rest.
 - `lune run tests/scatter.luau Coastal`: roadside plants stay on the ground, off the road and get reused.
 - `lune run tests/gfx.luau Neon`: every graphics preset, rain, levels of detail and clean-up. Add
   `off` to run it with Roblox's mesh and image setting turned off.
