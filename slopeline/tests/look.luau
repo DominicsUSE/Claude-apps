@@ -53,6 +53,10 @@ local course = not hub and a.C.require(G.shared.Courses).get(id) or nil
 
 local saved = {}
 local function map(content)
+	if not content then -- the dirt on walls has no map for how rough it is: plain and dull
+		fs.writeFile(`{OUT}/{id}_dull.raw`, string.rep("\255", 16))
+		return `{id}_dull.raw`
+	end
 	local d = Mock.contentData(content)
 	if not saved[d] then
 		saved[d] = #saved + 1
