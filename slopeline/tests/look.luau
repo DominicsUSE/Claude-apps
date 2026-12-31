@@ -2,13 +2,14 @@
 -- looked at:   lune run tests/look <outdir> <course> <preset 1-5> <rain 0-1> <seconds> [seconds...]
 -- HUB="x,y,z,tx,ty,tz" looks from one spot of the summit at another, measured from the middle of the
 -- plaza; several, with "/" between them, are drawn each time. HUB=menu looks through the menu's own camera.
+-- BARE=1 shows the game where Roblox does not allow meshes made in it.
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
 local G = require("./session")
 local Mock = G.Mock
 local raw = Mock.raw
-Mock.meshApi = true
+Mock.meshApi = process.env.BARE == nil
 local OUT, id, level, rain = process.args[1], process.args[2], tonumber(process.args[3]), tonumber(process.args[4])
 local W, L = Mock.service("Workspace"), Mock.service("Lighting")
 local RS = Mock.service("ReplicatedStorage")

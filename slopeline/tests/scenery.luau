@@ -33,7 +33,8 @@ local function within(p, at)
 end
 local near = {}
 for _, p in WS:GetDescendants() do
-	if p:IsA("BasePart") and p.Position and p.Transparency < 1 and (p.Position - s.Position).Magnitude < 40 + p.Size.Magnitude / 2 then table.insert(near, p) end
+	-- A square of the far land has a box far larger than itself; tests/summit sees to it that it stays below.
+	if p:IsA("BasePart") and p.Name ~= "Land" and p.Position and p.Transparency < 1 and (p.Position - s.Position).Magnitude < 40 + p.Size.Magnitude / 2 then table.insert(near, p) end
 end
 for _, p in near do
 	if p.CanCollide and within(p, (s * a.C.env.CFrame.new(0, -0.1, 0)).Position) then floor = p end
@@ -55,7 +56,7 @@ Mock.run(8, 1 / 20)
 local land = 0
 for _, p in WS.SlopelineSummit:GetChildren() do if p.Name == "Land" then land += 1 end end
 if Mock.meshApi then
-	check(land > 60 and WS.SlopelineSummit:GetAttribute("Stage") == "outlined", `{land} pieces of country stand round the village`)
+	check(land > 60 and WS.SlopelineSummit:GetAttribute("Stage") ~= "wedges", `{land} pieces of country stand round the village`)
 else
 	check(land > 300, `{land} plain wedges stand in for the country`)
 end

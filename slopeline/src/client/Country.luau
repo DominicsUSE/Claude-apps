@@ -184,7 +184,9 @@ local function paint(z0: number): any?
 			local high = mid[q] * (1 - a) + mid[q + 1] * a
 			local at = math.clamp(math.floor(w + 0.5), 0, NZ - 1) * NX + math.clamp(math.floor(u + 0.5), 0, NX - 1)
 			local lake = buffer.readu8(waters, at)
-			local r, g, bl = hue(px, z, high, steep[i1] * (1 - a) + steep[i2] * a, 1 + hollow[i1] * (1 - a) + hollow[i2] * a, buffer.readu8(woods, at) % 16 / 15, if lake > 0 then Atlas.levels[lake] else -1e9)
+			-- The woods are known to 16 studs only: looked up a little beside the spot, their edge frays.
+			local fray = math.clamp(math.floor(w + 0.5 + ((x * 29 + y * 17) % 7 - 3) / 5), 0, NZ - 1) * NX + math.clamp(math.floor(u + 0.5 + ((x * 13 + y * 31) % 7 - 3) / 5), 0, NX - 1)
+			local r, g, bl = hue(px, z, high, steep[i1] * (1 - a) + steep[i2] * a, 1 + hollow[i1] * (1 - a) + hollow[i2] * a, buffer.readu8(woods, fray) % 16 / 15, if lake > 0 then Atlas.levels[lake] else -1e9)
 			buffer.writeu32(pixels, (y * SKIN + x) * 4, 0xFF000000 + r // 1 + g // 1 * 256 + bl // 1 * 65536)
 			if x % 128 == 127 then
 				breathe()
