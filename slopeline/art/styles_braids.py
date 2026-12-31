@@ -583,6 +583,8 @@ class Quilt:
                 rim = (e - foot) * np.radians(1) * .47
                 t = np.clip(min(gap / .022, rim / .035 + .2), 0, 1)
                 h = -.07 if r in (0, n - 1) or valley else .011 + (self.high - .011) * np.sqrt(1 - (1 - t) ** 2)
+                if h > 0:  # where the skull goes over into the neck hair moves in a little further than a slim neck does
+                    h += .014 * np.exp(-((e + 19) / 7) ** 2)
                 q = (p + 180) % 360 - 180
                 V.append(scalp().at(q, e))
                 H.append(h)
