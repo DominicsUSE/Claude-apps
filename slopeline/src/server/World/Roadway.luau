@@ -132,7 +132,7 @@ local STONE, CAST, GALV, LARCH = rgb(125, 127, 129), rgb(150, 148, 142), rgb(150
 
 -- Seen from far off, and on machines that cannot draw the real thing: a few plain boxes, all of
 -- them hidden by the client where it has drawn the edge itself.
-local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, snow: boolean, open: boolean, i: number, n: number, side: number, edge: CFrame, el: number, bend: number)
+local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, snow: boolean, open: boolean, i: number, n: number, side: number, edge: CFrame, el: number, bend: number, fall: number)
 	local kind, high = verge.kind, verge.high
 	local function box(w: number, h: number, x: number, y: number, color: Color3, material: Enum.Material, long: number?, shadow: boolean?): BasePart
 		local p = part(bucket, V(w, h, long or el), edge * CFrame.new(side * x, y, 0), color, material, { shadow = shadow == true })
@@ -156,7 +156,12 @@ local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, sno
 		box(0.24, 2.9, 0.62, 2.1, GALV, M.Metal, 0.24)
 		return
 	elseif kind == "N" then
-		box(8, high + 3, 4.2, (high - 3) / 2, Kit.Snow, M.Snow, el + bend * 8)
+		-- At its ends the bank runs out down to the road (`fall`: 1 onwards, -1 backwards)
+		local p = box(8, high + 3, 4.2, (high - 3) / 2, rgb(214, 218, 222), M.Snow, el + bend * 8)
+		if fall ~= 0 then
+			p.CFrame = edge * CFrame.new(side * 4.2, high / 2, 0) * CFrame.Angles(-fall * math.atan2(high, el), 0, 0) * CFrame.new(0, -(high + 3) / 2, 0)
+		end
+		box(0.9, 1.1, 0.3, 0, rgb(142, 137, 129), M.Snow)
 		return
 	elseif HOLDS[kind] then
 		box(1.4, high + 1, 1.1 + high * 0.08, (high - 1) / 2, if kind == "R" or kind == "r" then STONE else CAST, if kind == "R" or kind == "r" then M.Slate else M.Concrete, el + bend, true)
@@ -282,10 +287,18 @@ local function buildRoad(course: any, look: Look, parent: Instance)
 					local el = (eb - ea).Magnitude + 0.2
 					swappable(part(bucket, V(0.6, 0.1, el), edge * CFrame.new(-side * 1.6, 0.04, 0), look.line, M.SmoothPlastic, { shadow = false }))
 					if plan then
+						local list, fall = plan[path], 0
+						local verge = list[n][side]
+						for way = -1, 1, 2 do
+							local other = list[n + way]
+							if other and other[side].kind ~= "N" and not HOLDS[other[side].kind] then
+								fall = way
+							end
+						end
 						edging(bucket, function(p)
 							p:SetAttribute("Edge", true)
 							swappable(p)
-						end, plan[path][n][side], Land.snowy(course, edge.Y), path == course.main and not roofed(course, (i - 1) * DS), i, n, side, edge, el, bend)
+						end, verge, Land.snowy(course, edge.Y), path == course.main and not roofed(course, (i - 1) * DS), i, n, side, edge, el, bend, fall)
 					else
 						barrier(bucket, course, look, path, i, n, side, edge, el)
 						shoulder(bucket, course, path, i, side, edge, el, bend)
@@ -544,7 +557,8 @@ local function buildPaint(course: any, look: Look, parent: Instance)
 	while at < course.finishS - 120 do
 		local long, w = rng:NextNumber(5, 13), rng:NextNumber(2.4, 5)
 		if course.def.theme ~= "Neon" and paintable(course, at - long, at + long) then
-			local patch = strip(at, rng:NextNumber(-0.7, 0.7) * Track.halfAt(main, at), w, long, look.road:Lerp(rgb(112, 112, 114), rng:NextNumber(0.1, 0.6)))
+			local lat, age = rng:NextNumber(-0.7, 0.7), rng:NextNumber(0.1, 0.6)
+			local patch = strip(at, lat * Track.halfAt(main, at), w, long, if alpine then TARMAC:Lerp(rgb(68, 69, 72), age) else look.road:Lerp(rgb(112, 112, 114), age))
 			patch.Material = M.Asphalt
 			-- The client's own road surface has its repairs drawn in, so these go when it comes.
 			patch:SetAttribute("Span", spanAt(at))

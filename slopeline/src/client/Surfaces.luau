@@ -33,6 +33,9 @@ export type Group = {
 	roofed: boolean,
 	d: number,
 	busy: boolean?, -- being made
+	cold: boolean, -- salted, and wet from the snow
+	laid: number, -- which season's paving this is
+	fresh: boolean, -- and whether it begins here
 	rest: number?, -- when to try again, after Roblox had no room for it
 	road: BasePart?,
 	film: BasePart?,
@@ -227,12 +230,11 @@ local function worn(group: Group, rows: { { any } }, lift: number): any
 	local path, theme = group.path, course.def.theme
 	local first, last = rows[1][4], rows[#rows][4]
 	local shape = Shapes.new()
-	local cold = theme == "Alpine" and first < 3150 and not group.roofed
 	local base = {}
 	for k, row in rows do
 		base[k] = { row[1], row[2], row[3], row[4] / TILE.wear + (if path ~= course.main then 0.37 else 0) }
 	end
-	local u0 = if cold then 0.364 else 0.004
+	local u0 = if group.cold then 0.364 else 0.004
 	Shapes.wear(shape, base, u0, u0 + 0.352, lift, 4)
 	if theme == "Neon" then
 		return shape
@@ -288,7 +290,7 @@ local function worn(group: Group, rows: { { any } }, lift: number): any
 		seal(s0 + long, x - wide, x + wide)
 	end
 	-- Where one season's paving met the next, right across the road
-	if path == course.main and place % 3 == 0 and not group.roofed then
+	if path == course.main and (if theme == "Alpine" then group.fresh else place % 3 == 0 and not group.roofed) then
 		seal(first + 1, -half + 1.4, half - 1.4)
 	end
 	-- Cracks the frost has drawn across a lane or the whole road, long since sealed
@@ -304,7 +306,7 @@ local function worn(group: Group, rows: { { any } }, lift: number): any
 	-- Rubber: two dark curved lines, sliding out before a bend
 	local bend = bendAt(path, last + 50)
 	local before = bendAt(path, first - 40)
-	local skids = if math.abs(bend) > 1 / 700 and math.abs(before) < 1 / 700 then 3 elseif math.abs(bend) > 1 / 620 then 1 else 0
+	local skids = if math.abs(bend) > 1 / 700 and math.abs(before) < 1 / 700 then 2 elseif math.abs(bend) > 1 / 620 then 1 else 0
 	for k = 1, skids do
 		local s0, long = first + lot(place, 30 + k) * 34, 26 + lot(place, 34 + k) * 40
 		local way = if bend > 0 then -1 else 1
@@ -314,7 +316,7 @@ local function worn(group: Group, rows: { { any } }, lift: number): any
 		for side = -1, 1, 2 do
 			band(mark(path, s0, s0 + long, 4, function(u)
 				return x + side * gauge + way * swing * u ^ 2.2
-			end, 0.32, 0, 1), RUBBER, 0.002 * k)
+			end, 0.27, 0, 1), RUBBER, 0.002 * k)
 		end
 	end
 	-- Oil, a web of cracks, grit
@@ -467,7 +469,7 @@ local function beside(group: Group): { Job }
 	local white_ = Land.snowy(course, group.at.Y)
 	local soil = if white_ then SNOWY elseif g0 < 4000 then ROUGH else TURF
 	for _, zone in course.zones do
-		for _, s in { zone.s0, zone.s1 } do
+		for _, s in { zone.s0 + 38, zone.s1 - 42 } do -- where the deck comes off its abutments
 			if zone.kind == "bridge" and course.def.theme == "Alpine" and path == course.main and s >= g0 and s < g1 then
 				local cf = Track.point(path, s)
 				Shapes.joint(steel, cast, { p = cf.Position, out = cf.RightVector, up = cf.UpVector, on = cf.LookVector, s = s } :: any, Track.halfAt(path, s) + 0.1)
@@ -506,6 +508,19 @@ local function beside(group: Group): { Job }
 			local bend = math.abs(bendAt(path, (a + b) / 2)) > 1 / 700
 			local wall = kind == "R" or kind == "C"
 			local tall = heights(run)
+			if run.kind == "N" and path == course.main then -- dug away around the signs
+				local full = tall
+				tall = function(s)
+					local h = full(s)
+					for _, d in posts() do
+						if d[1] == side and math.abs(d[2] - s) < 7 then
+							local u = 1 - math.abs(d[2] - s) / 7
+							h *= 1 - 0.42 * u * u * (3 - 2 * u)
+						end
+					end
+					return h
+				end
+			end
 			local cold = a < 3300 and path == course.main and not group.roofed
 			local own0, own1 = math.max(run.s0, g0), math.min(run.s1, g1)
 			if run.drain == 3 and own1 > own0 then
@@ -767,8 +782,7 @@ local function aged(group: Group): Color3
 	if course.def.theme ~= "Alpine" then
 		return tinted(tar :: Color3)
 	end
-	local s = (group.spans[1][1] - 1) * DS
-	local old = Shapes.lot(math.floor(s / 330), 1.7) * 0.8 + Shapes.lot(math.floor(s / 72), 2.9) * 0.2
+	local old = Shapes.lot(group.laid, 1.7)
 	return Color3.fromRGB(80, 80, 82):Lerp(Color3.fromRGB(104, 103, 100), old):Lerp(Color3.new(1, 1, 1), 0.34)
 end
 
@@ -1118,7 +1132,7 @@ function Surfaces.load(id: string)
 				continue
 			end
 			if not group or (i - group.spans[1][1]) * DS >= GROUP then
-				group = { path = path, spans = {}, keys = {}, parts = {}, at = path.P[i], roofed = false, d = 0 } :: any
+				group = { path = path, spans = {}, keys = {}, parts = {}, at = path.P[i], roofed = false, cold = false, laid = 0, fresh = false, d = 0 } :: any
 				table.insert(groups, group :: Group)
 			end
 			local g = group :: Group
@@ -1132,6 +1146,18 @@ function Surfaces.load(id: string)
 				end
 			end
 		end
+	end
+	-- The road was paved in lengths, each with its own grey; a new one begins wherever a roof or
+	-- the salt does, so that no change of colour lies on the road without a seam.
+	local laid, since, last = 0, 0, nil :: Group?
+	for _, group in groups do
+		group.cold = course.def.theme == "Alpine" and (group.spans[1][1] - 1) * DS < 3150 and not group.roofed
+		since += 1
+		if not last or last.path ~= group.path or last.cold ~= group.cold or last.roofed ~= group.roofed or since > 2 + Shapes.lot(laid, 6.1) * 4 then
+			laid, since = laid + 1, 0
+			group.fresh = true
+		end
+		group.laid, last = laid, group
 	end
 end
 
