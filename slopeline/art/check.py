@@ -68,7 +68,7 @@ def fitted(parts, face):
     out = []
     for p in parts:
         q = copy.copy(p)
-        at = np.array([p.opts["pivot"]]) if p.opts.get("name") else None  # what hangs from a point moves with it
+        at = np.array([p.opts["pivot"]]) if p.opts.get("pivot") else None  # what hangs from a point moves with it
         q.levels = [lev and (lev[0] + (h.slimmed(at, face) - at) if at is not None else h.slimmed(lev[0], face), *lev[1:]) for lev in p.levels]
         out.append(q)
     return out

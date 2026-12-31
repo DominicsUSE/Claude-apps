@@ -219,8 +219,10 @@ def build(name, only=None):
         near, far = one["hair"].mesh(*one.get("budget", (4400, 900) if fit == "open" else (1900, 420)), under=under)
         if under is not None:
             far = (under.sink(far[0]), *far[1:])
-        parts.append(H.lay(near, far, "hair", "SmoothPlastic", when=fit, map="over_strands"))
+        parts.append(H.lay(near, far, "hair", "SmoothPlastic", when=fit, map=one.get("map", "over_strands")))
         for t in one.get("tails", []):
             near, far = t["hair"].mesh(*t.get("budget", (1300, 320)))
-            parts.append(H.lay(near, far, t.get("role", "hair"), "SmoothPlastic", when=fit, name=t["name"], pivot=[round(float(x), 4) for x in t["pivot"]], **t.get("opts", {"map": "over_strands"})))
+            # A second piece of the same head of hair hangs from nothing: it is fitted to a face as the first is
+            hung = {} if t.get("still") else {"pivot": [round(float(x), 4) for x in t["pivot"]]}
+            parts.append(H.lay(near, far, t.get("role", "hair"), "SmoothPlastic", when=fit, name=t["name"], **hung, **t.get("opts", {"map": "over_strands"})))
     return parts
