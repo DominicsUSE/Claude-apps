@@ -56,7 +56,8 @@ local function choose()
 	table.clear(near)
 	local eye = workspace.CurrentCamera.CFrame.Position
 	for _, plant in plants do
-		plant.d = (plant.root.Position - eye).Magnitude / (1 + plant.offset.Position.Y / 8) -- tall things show it from further
+		-- Tall things show it from further, but whole woods of them must leave some wind for the grass.
+		plant.d = (plant.root.Position - eye).Magnitude / (1 + math.min(plant.offset.Position.Y / 8, 2))
 		if plant.d < REACH then
 			table.insert(near, plant)
 		end

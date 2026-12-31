@@ -5,7 +5,9 @@
 -- Every copy of a kind is the same size, colour and material, so Roblox can draw them
 -- in batches, and reusing one only ever changes where it stands. Where meshes are allowed
 -- each kind is a small model of the real thing; otherwise it is a plain part.
+-- The mountain has plants of its own, and a carpet of needles or leaves under each of its trees.
 
+local CollectionService = game:GetService("CollectionService")
 local RunService = game:GetService("RunService")
 
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
@@ -13,6 +15,7 @@ local Courses = require(Shared.Courses)
 local Land = require(Shared.Land)
 local Noise = require(Shared.Noise)
 local Track = require(Shared.Track)
+local Alps = require(script.Parent.Alps)
 local Gfx = require(script.Parent.Gfx)
 local Paint = require(script.Parent.Paint)
 local Ride = require(script.Parent.Ride)
@@ -66,6 +69,38 @@ local MESHES: { [string]: any } = {
 	pebble = { shape = Shapes.rock(1, 7), size = 0.6, sunk = true },
 }
 
+-- What the mountain grows, as in KINDS, then its place in the Undergrowth model, `flex` and
+-- `rate` for the wind, and whether it lies along the slope.
+for kind, k in {
+	tussock = { SHAPE.CornerWedge, V(1.3, 1.6, 1.3), rgb(152, 146, 100), M.Grass, 0.6, false, true, 1, 0.34, 3 },
+	straw = { SHAPE.CornerWedge, V(1.2, 1.8, 1.2), rgb(163, 154, 107), M.Grass, 0.7, false, true, 2, 0.4, 2.8 },
+	meadow = { SHAPE.CornerWedge, V(1.3, 1.2, 1.3), rgb(110, 127, 75), M.Grass, 0.4, false, true, 3, 0.34, 3.4 },
+	hay = { SHAPE.CornerWedge, V(1.1, 1.8, 1.1), rgb(124, 136, 84), M.Grass, 0.6, false, true, 4, 0.42, 2.8 },
+	fern = { SHAPE.CornerWedge, V(2.4, 1.2, 2.4), rgb(98, 122, 68), M.LeafyGrass, 0.4, false, false, 5, 0.16, 2.3 },
+	blueberry = { SHAPE.Block, V(1.9, 0.9, 1.7), rgb(98, 112, 66), M.LeafyGrass, 0.3, false, false, 6, 0.06, 3 },
+	alpenrose = { SHAPE.Block, V(2.4, 1.3, 2.2), rgb(84, 106, 62), M.LeafyGrass, 0.5, false, false, 7, 0.05, 2.6 },
+	moss = { SHAPE.Block, V(1.8, 0.5, 1.6), rgb(104, 114, 66), M.LeafyGrass, 0.1, false, false, 8, nil, nil, true },
+	gentian = { SHAPE.Block, V(0.7, 0.35, 0.7), rgb(66, 88, 152), M.Grass, 0.2, false, true, 9, 0.12, 4 },
+	buttercup = { SHAPE.Block, V(0.5, 0.4, 0.5), rgb(196, 170, 66), M.Grass, 0.7, false, true, 10, 0.3, 3.3 },
+	clover = { SHAPE.Block, V(0.6, 0.4, 0.6), rgb(192, 174, 178), M.Grass, 0.4, false, true, 11, 0.2, 3.6 },
+	needles = { SHAPE.Block, V(5.2, 0.3, 5.2), rgb(92, 74, 56), M.Ground, 0.02, false, false, 12, nil, nil, true },
+	leaves = { SHAPE.Block, V(4.6, 0.3, 4.6), rgb(120, 94, 68), M.Ground, 0.02, false, false, 13, nil, nil, true },
+	branch = { SHAPE.Block, V(5, 0.3, 0.4), rgb(110, 97, 85), M.Wood, 0.15, false, false, 14, nil, nil, true },
+	bough = { SHAPE.Block, V(4, 0.35, 1.4), rgb(82, 98, 70), M.LeafyGrass, 0.15, false, false, 15, nil, nil, true },
+	cones = { SHAPE.Block, V(0.6, 0.25, 0.3), rgb(122, 94, 69), M.Wood, 0.12, false, true, 16, nil, nil, true },
+	stalks = { SHAPE.CornerWedge, V(0.4, 1.8, 0.4), rgb(154, 135, 98), M.Grass, 0.7, false, true, 17, 0.3, 3.4 },
+	seedling = { SHAPE.CornerWedge, V(1.8, 3, 1.8), rgb(64, 88, 62), M.LeafyGrass, 1.4, false, false, 18, 0.07, 2.6 },
+	seedling2 = { SHAPE.CornerWedge, V(2.4, 4.6, 2.4), rgb(64, 88, 62), M.LeafyGrass, 2.2, false, false, 19, 0.06, 2.2 },
+	snowling = { SHAPE.CornerWedge, V(2.4, 4.2, 2.4), rgb(150, 166, 162), M.LeafyGrass, 2, false, false, 20, 0.03, 2 },
+	beechling = { SHAPE.Block, V(1.6, 1.8, 1.6), rgb(134, 154, 88), M.LeafyGrass, 2, false, false, 21, 0.14, 2.6 },
+} do
+	KINDS[kind] = k
+	MESHES[kind] = { wild = k[8], flex = k[9], rate = k[10], lies = k[11] }
+end
+
+-- What gathers at the foot of a tree
+local UNDER = { Spruce = "needles", SpruceLoaded = "needles", Fir = "needles", Larch = "needles", LarchDusted = "needles", StonePine = "needles", StonePineLoaded = "needles", Maple = "leaves", Beech = "leaves", Birch = "leaves" }
+
 local folder: Folder = nil :: any
 local simple: { [string]: BasePart } = {}
 local meshes: { [string]: { part: BasePart, offset: CFrame } } = {}
@@ -76,6 +111,8 @@ local live: { [number]: { { any } } } = {} -- stretch number to its { kind, part
 local course: any = nil
 local ground: any, paint: any = nil, nil
 local at, nextLook = 0, 0
+local alpine = false
+local feet: { [number]: { any } } = {} -- the trees beside each stretch of a mountain road
 
 local pull: (n: number, parts: { BasePart }, places: { CFrame }) -> ()
 local move: (parts: { BasePart }, places: { CFrame }) -> ()
@@ -112,9 +149,11 @@ local function restock()
 	if not Gfx.q.meshes then
 		return
 	end
+	local wild = Alps.item("Undergrowth")
 	for kind, m in MESHES do
-		if not meshes[kind] then
-			local part, offset = Shapes.bake({ p = table.clone(m.shape.p), n = m.shape.n, t = m.shape.t, f = m.shape.f })
+		if not meshes[kind] and (alpine or not m.wild) then
+			local piece = if m.wild then wild.variants[m.wild][1][1] else nil
+			local part, offset = Shapes.bake(if piece then Alps.shape(wild, piece) else { p = table.clone(m.shape.p), n = m.shape.n, t = m.shape.t, f = m.shape.f })
 			if not part then
 				return
 			end
@@ -123,16 +162,29 @@ local function restock()
 			part.Size *= size
 			part.DoubleSided = true
 			part.Material, part.Color = KINDS[kind][4], KINDS[kind][3]
+			if piece then
+				part.Material, part.Color = M[piece.mat or "Grass"], Color3.fromHex(piece.color or "FFFFFF")
+				m.skin = piece.skin
+			end
 			part.CastShadow = false
 			part.CFrame = HIDDEN
 			meshes[kind] = { part = part, offset = CFrame.new(offset * size) }
 		end
 	end
-	-- Bushes need their leaves painted first.
-	local skin = Paint.skin("leaf")
-	while not skin and not Paint.failed do
-		task.wait(0.5)
-		skin = Paint.skin("leaf")
+	-- Some need their leaves painted first.
+	for kind, m in MESHES do
+		if not m.skin or not meshes[kind] then
+			continue
+		end
+		local skin = Paint.skin(m.skin)
+		while not skin and not Paint.failed do
+			task.wait(0.5)
+			skin = Paint.skin(m.skin)
+		end
+		m.bare = not skin
+		if skin and not meshes[kind].part:FindFirstChildWhichIsA("SurfaceAppearance") then
+			skin:Clone().Parent = meshes[kind].part
+		end
 	end
 	if not Gfx.q.meshes or detailed then
 		return
@@ -143,12 +195,9 @@ local function restock()
 			p:Destroy()
 		end
 		table.clear(list)
-		if meshes[kind] and not (MESHES[kind].skin and not skin) then
+		if meshes[kind] and not MESHES[kind].bare then
 			originals[kind] = meshes[kind].part
 		end
-	end
-	if skin and not meshes.shrub.part:FindFirstChildWhichIsA("SurfaceAppearance") then
-		skin:Clone().Parent = meshes.shrub.part
 	end
 	detailed = true
 end
@@ -173,6 +222,39 @@ local function choose(material: Enum.Material, x: number, z: number, r: number):
 		return if r < 0.35 then "pebble" else nil
 	end
 	return if r < 0.25 then "stone1" elseif r < 0.5 then "stone2" else nil
+end
+
+-- The same for the mountain, by how far down the road it is: s counts the villages, the woods
+-- and the meadows off, and `out` is how far from the road.
+local function chooseWild(material: Enum.Material, s: number, out: number, x: number, z: number, r: number): string?
+	local patch = Noise.fbm(x / 45, z / 45, 33.1, 2)
+	local drift = Noise.fbm(x / 26, z / 26, 71.9, 2) -- flowers keep to small places
+	local wooded = (s > 470 and s < 1600) or (s > 2230 and s < 3180) or (s > 7540 and s < 8420)
+	if material == M.Snow then
+		if s > 2230 and patch > 0.06 and r < 0.6 then
+			-- Where the wind or the sun has thinned the snow, the ground shows through in clumps.
+			return if r < 0.2 then "straw" elseif r < 0.3 then "tussock" elseif r < 0.38 then "alpenrose" elseif r < 0.46 then "blueberry" elseif r < 0.54 then "stone2" else "moss"
+		elseif wooded then
+			return if r < 0.07 then "drift" elseif r < 0.15 then "stone1" elseif r < 0.2 then "snowling" elseif r < 0.27 then "branch" elseif r < 0.32 then "bough" elseif r < 0.38 then "stalks" else nil
+		end
+		return if r < 0.13 then "drift" elseif r < 0.21 then "stone1" elseif r < 0.3 then "stone2" elseif r < 0.44 then "stalks" elseif r < 0.48 and s < 3000 then "snowling" else nil
+	elseif material == M.Rock or material == M.Slate then
+		return if r < 0.24 then "stone1" elseif r < 0.44 then "stone2" elseif r < 0.55 then "moss" elseif r < 0.66 then "straw" else nil
+	elseif s < 6500 then -- the first bare ground, and the gorge
+		return if r < 0.24 then "tussock" elseif r < 0.44 then "straw" elseif r < 0.55 then "blueberry" elseif r < 0.62 then "alpenrose" elseif r < 0.7 then "moss" elseif r < 0.76 then "stone2" elseif r < 0.8 then "stone1" elseif r < 0.86 and drift > 0.1 then "gentian" elseif r < 0.9 then "seedling" else nil
+	elseif wooded and patch < 0.24 then
+		if out < 5 then
+			return if r < 0.5 then "meadow" elseif r < 0.7 then "fern" elseif r < 0.8 then "stone2" else "hay"
+		end
+		return if r < 0.24 then "fern" elseif r < 0.4 then "blueberry" elseif r < 0.5 then "moss" elseif r < 0.62 then "leaves" elseif r < 0.7 then "beechling" elseif r < 0.76 then "seedling2" elseif r < 0.82 then "branch" elseif r < 0.86 then "stone1" elseif r < 0.95 then "meadow" else nil
+	end
+	-- Meadow. It is only just turning green up on the alm.
+	if drift > 0.16 and r < 0.4 then
+		return if s < 7100 and r < 0.12 then "gentian" elseif Noise.fbm(x / 90, z / 90, 15.2, 1) > 0 then "buttercup" else "clover"
+	elseif material == M.Ground then
+		return if r < 0.4 then "straw" elseif r < 0.6 then "tussock" elseif r < 0.7 then "stone2" else nil
+	end
+	return if r < 0.42 then "meadow" elseif r < 0.78 then "hay" elseif r < 0.88 then (if s < 7540 then "tussock" else "meadow") elseif r < 0.9 then "stone2" else nil
 end
 
 -- Shortcuts leave the main road, so a spot beside one road can be over another.
@@ -213,6 +295,35 @@ local function plant(n: number, parts: { BasePart }, places: { CFrame })
 			Wind.add(p, root, offset, m.flex, m.rate)
 		end
 	end
+	-- What lies on the ground here, whichever way a kind is shown.
+	local function lay(kind: string, x: number, h: number, z: number, turn: number, up: Vector3)
+		local m = MESHES[kind]
+		local tilt = CFrame.Angles(0, turn, 0)
+		if m.lies then
+			tilt = CFrame.fromMatrix(Vector3.zero, up:Cross(Vector3.zAxis).Unit, up) * tilt
+		end
+		if originals[kind] ~= simple[kind] then
+			grow(kind, Vector3.new(x, h, z), tilt)
+		else
+			put(kind, CFrame.new(x, h, z) * tilt * CFrame.new(0, KINDS[kind][5], 0))
+		end
+	end
+	for _, tree in feet[n] or {} do
+		local at, h = tree.at, (ground(tree.at.X, tree.at.Z))
+		local up = Vector3.new(h - (ground(at.X + 2, at.Z)), 2, h - (ground(at.X, at.Z + 2))).Unit
+		lay(tree.kind, at.X, h, at.Z, rng:NextNumber(0, 6.28), up)
+		for k = 1, if Gfx.q.plants < 10 then 0 else 3 do
+			local a, far, r = rng:NextNumber(0, 6.28), rng:NextNumber(1.8, 5.5), rng:NextNumber()
+			local x, z = at.X + math.cos(a) * far, at.Z + math.sin(a) * far
+			local y, edge = ground(x, z)
+			local snowy = paint(x, y, z, 0, edge) == M.Snow
+			local kind = if snowy then (if r < 0.2 then "cones" elseif r < 0.32 then "bough" elseif r < 0.42 then "branch" else nil)
+				elseif r < 0.26 then "cones" elseif r < 0.48 then "fern" elseif r < 0.66 then "moss" elseif r < 0.8 then "blueberry" elseif r < 0.88 then "branch" else nil
+			if kind and edge > 7 and math.abs(y - h) < 3 then
+				lay(kind, x, y, z, a * 5, up)
+			end
+		end
+	end
 	local count = Gfx.q.plants
 	for side = -1, 1, 2 do
 		for _ = 1, if ground then count else 3 do
@@ -239,7 +350,8 @@ local function plant(n: number, parts: { BasePart }, places: { CFrame })
 			end
 			local dx, dz = (ground(x + 2, z)) - h, (ground(x, z + 2)) - h
 			local slope = math.max(math.abs(dx), math.abs(dz)) / 2
-			local kind = choose(paint(x, h, z, slope, edge), x, z, r)
+			local on = paint(x, h, z, slope, edge)
+			local kind = if alpine then chooseWild(on, s, edge - 4, x, z, r) else choose(on, x, z, r)
 			if kind and slope < 2.5 then
 				local k = KINDS[kind]
 				if originals[kind] ~= simple[kind] then
@@ -334,20 +446,60 @@ local function step()
 	move(parts, places)
 end
 
+-- Notes a tree with the stretch of road it stands beside.
+local function root(model: Instance)
+	local kind, cf = UNDER[model.Name], model:GetAttribute("At")
+	if not alpine or not kind or typeof(cf) ~= "CFrame" or (model:GetAttribute("Scale") or 1) < 0.6 then
+		return
+	end
+	local main, p = course.main, cf.Position
+	local best, i = 110, nil
+	for step, around in { 12, 1 } do
+		local from, to = main.i0, main.i1
+		if step == 2 then
+			from, to = math.max(i - 12, from), math.min(i + 12, to)
+		end
+		for k = from, to, around do
+			local d = (main.P[k] - p).Magnitude
+			if d < best then
+				best, i = d, k
+			end
+		end
+		if not i then
+			return
+		end
+	end
+	if best < 75 then
+		local n = (i - main.i0) * Track.DS // STRETCH
+		feet[n] = feet[n] or {}
+		table.insert(feet[n], { at = p, kind = kind })
+	end
+end
+
 function Scatter.load(id: string)
 	Scatter.unload()
 	course = Courses.get(id)
+	alpine = course.def.theme == "Alpine"
 	at, nextLook = course.startS, 0
 	local style = Land.Styles[course.def.theme]
 	if style then
 		ground = Land.forCourse(course, style)
 		paint = Land.painter(course.def.theme, course.top, course.bottom)
 	end
+	if alpine then
+		for _, model in CollectionService:GetTagged("Grown") do
+			root(model)
+		end
+		if Gfx.q.meshes and not meshes.needles then
+			task.spawn(restock)
+		end
+	end
 end
 
 function Scatter.unload()
 	pullAll()
-	course, ground, paint = nil, nil, nil
+	course, ground, paint, alpine = nil, nil, nil, false
+	table.clear(feet)
 end
 
 function Scatter.init()
@@ -364,11 +516,14 @@ function Scatter.init()
 		p.TopSurface, p.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
 		simple[kind], originals[kind], free[kind] = p, p, {}
 	end
+	CollectionService:GetInstanceAddedSignal("Grown"):Connect(root)
 	State.on("Graphics", restock)
 	State.on("Repainted", function(name)
-		if name == "leaf" and meshes.shrub then
-			meshes.shrub.part:ClearAllChildren()
-			restock()
+		for kind, m in MESHES do
+			if m.skin == name and meshes[kind] then
+				meshes[kind].part:ClearAllChildren()
+				restock()
+			end
 		end
 	end)
 	RunService.PreRender:Connect(step)
