@@ -819,18 +819,22 @@ function Shapes.seam(s: Shape, cf: CFrame, x0: number, x1: number, u0: number, u
 end
 
 -- Lets the game draw a frame when making a mesh takes too long. However many are being made at
--- once, together they get one short slice of each frame. Everything that calls this runs in a thread.
-local SLICE = 0.005
-local frame, opened, since = 0, -1, 0
+-- once, together they get one short slice of each frame, and `first`, the road, most of it.
+-- Everything that calls this runs in a thread.
+local SLICE, REST = 0.005, 0.002
+local frame, opened, since, rushed = 0, -1, 0, -9
 RunService.Heartbeat:Connect(function()
 	frame += 1
 end)
-local function breathe()
+local function breathe(first: boolean?)
 	while true do
 		if opened ~= frame then
 			opened, since = frame, os.clock()
 		end
-		if os.clock() - since < SLICE then
+		if first then
+			rushed = frame
+		end
+		if os.clock() - since < (if first or frame - rushed > 1 then SLICE else REST) then
 			return
 		end
 		task.wait()
@@ -890,7 +894,7 @@ end
 function Shapes.sweep(s: Shape, edges: { Edge }, cut: (e: Edge, k: number) -> { { number } }, round: boolean?): Shape
 	local last: { number }? = nil
 	for k, e in edges do
-		breathe()
+		breathe(true)
 		local c = cut(e, k)
 		local m = #c
 		local row = {}
@@ -1215,7 +1219,7 @@ function Shapes.masonry(s: Shape, at: EdgeAt, s0: number, s1: number, o: Wall): 
 			return (k + lot(row, o.seed + 5) + (lot(k, row * 7.3 + o.seed) - 0.5) * 0.7) * long
 		end
 		local y0 = floor0
-		breathe()
+		breathe(true)
 		floor0 = if row == 0 then high else floor0 + high
 		local ceiling = floor0
 		for k = floor(s0 / long) - 2, math.ceil(s1 / long) + 1 do
@@ -1678,7 +1682,7 @@ function Shapes.plough(s: Shape, at: EdgeAt, s0: number, s1: number, side: numbe
 	end
 	local grid: { { { number } } } = {}
 	for k, e in rows do
-		breathe()
+		breathe(true)
 		local h, d = tall(e.s), e.s
 		local foot, sound = front(d)
 		local slow, quick, block = math.noise(d / 27, side * 2.7, 1.3), math.noise(d / 3.3, side * 6.1, 4.2), lot(floor(d / 2.3), side + 9) - 0.5
@@ -1826,7 +1830,7 @@ local function bones(mesh: any, s: Shape, ps: { number }, offset: Vector3)
 end
 
 -- Fills a mesh with a shape that has shades. Cloth is textured from the side each face looks to.
-local function shaded(mesh: any, s: Shape, c: { number }): { number }
+local function shaded(mesh: any, s: Shape, c: { number }, first: boolean?): { number }
 	local ps, ns, cs = {}, {}, {}
 	local ink: { [number]: number } = {}
 	for k, p in s.p do
@@ -1839,7 +1843,7 @@ local function shaded(mesh: any, s: Shape, c: { number }): { number }
 		end
 		cs[k] = id
 		if k % 256 == 0 then
-			breathe()
+			breathe(first)
 		end
 	end
 	local uv: { { [number]: number } } = { {}, {}, {} }
@@ -1865,22 +1869,21 @@ local function shaded(mesh: any, s: Shape, c: { number }): { number }
 		end
 		mesh:SetFaceUVs(id, ids)
 		if k % 256 == 1 then
-			breathe()
+			breathe(first)
 		end
 	end
 	return ps
 end
 
 -- Roblox sets aside room for the largest possible mesh each time one is opened for editing, so
--- only a few fit at once. Whoever comes when they are taken waits here for a turn.
+-- only a few fit at once. Whoever comes when they are taken waits here for a turn, and gives it
+-- back as soon as the mesh is closed again.
 local TURNS, PATIENCE = 3, 20
 local open = 0
+local urgent = 0 -- those waiting whom everyone else lets go first
 
-local function cast(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { number }?)
-	local offset = Shapes.centre(s)
-	if Shapes.failed then
-		return nil, offset
-	end
+-- The shape as something a part can be made of, and what goes with it. Nil if there is no room.
+local function cast(s: Shape, offset: Vector3, keep: boolean?, first: boolean?): (any?, any?, { number }?, any?)
 	local ok, mesh = pcall(AssetService.CreateEditableMesh, AssetService)
 	local deadline = os.clock() + PATIENCE
 	while ok and not mesh and os.clock() < deadline do -- the room of the last one is not free at once
@@ -1889,15 +1892,15 @@ local function cast(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { numb
 	end
 	if not ok then
 		Shapes.failed = true
-		return nil, offset
+		return nil
 	elseif not mesh then
-		return nil, offset -- out of budget for now
+		return nil -- out of budget for now
 	end
 	local ps, ns, ts = {}, {}, {}
 	local f = s.f
 	local skin = nil
 	if s.c then
-		ps = shaded(mesh, s, s.c)
+		ps = shaded(mesh, s, s.c, first)
 		f = {}
 		if s.j then
 			skin = bones(mesh, s, ps, offset)
@@ -1914,31 +1917,52 @@ local function cast(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { numb
 		mesh:SetFaceUVs(id, { ts[a], ts[b], ts[c] })
 	end
 	local content = Content.fromObject(mesh)
-	local fixed = false
-	if not keep then -- frees the editable copy, which has a small budget; bones survive baking
+	if not keep then -- a fixed copy, bones and all, needs the mesh no longer
 		local fine, result, cheap = pcall(AssetService.CreateDataModelContentAsync, AssetService, content)
 		if fine and result == MADE then
-			content, fixed = cheap, true
+			mesh:Destroy()
+			return cheap, nil, nil, skin
 		end
 	end
-	local made, part = pcall(AssetService.CreateMeshPartAsync, AssetService, content, { CollisionFidelity = Enum.CollisionFidelity.Box, RenderFidelity = Enum.RenderFidelity.Precise })
-	if fixed or not made then
-		mesh:Destroy()
+	return content, mesh, ts, skin
+end
+
+-- Makes a MeshPart of a shape. Yields. `keep` leaves the mesh editable and returns it with
+-- its UV ids, for surfaces that move. `first` goes before everything that is not. Nil when
+-- Roblox will not allow it.
+function Shapes.bake(s: Shape, keep: boolean?, first: boolean?): (MeshPart?, Vector3, any?, { number }?)
+	local offset = Shapes.centre(s)
+	urgent += if first then 1 else 0
+	while open >= TURNS or urgent > 0 and not first do
+		task.wait()
 	end
+	urgent -= if first then 1 else 0
+	if Shapes.failed then
+		return nil, offset
+	end
+	open += 1
+	local fine, content, mesh, ts, skin = pcall(cast, s, offset, keep, first)
+	open -= 1
+	if not fine then
+		error(content, 0)
+	elseif not content then
+		return nil, offset
+	end
+	local made, part = pcall(AssetService.CreateMeshPartAsync, AssetService, content, { CollisionFidelity = Enum.CollisionFidelity.Box, RenderFidelity = Enum.RenderFidelity.Precise })
 	if not made then
-		if not fixed then
+		if mesh then
 			mesh:Destroy()
 		end
 		return nil, offset
 	end
 	if skin then
-		local fine, bends = pcall(function()
+		local fine_, bends = pcall(function()
 			return (part :: any).HasSkinnedMesh
 		end)
-		if not fine or not bends then
+		if not fine_ or not bends then
 			Shapes.stiff = true
 			part:Destroy()
-			if not fixed then
+			if mesh then
 				mesh:Destroy()
 			end
 			return nil, offset
@@ -1964,21 +1988,6 @@ local function cast(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { numb
 	part.CanCollide, part.CanTouch, part.CanQuery = false, false, false
 	part.DoubleSided = s.c ~= nil -- one looks up sleeves and into hoods
 	return part, offset, if keep then mesh else nil, if keep then ts else nil
-end
-
--- Makes a MeshPart of a shape. Yields. `keep` leaves the mesh editable and returns it with
--- its UV ids, for surfaces that move. Nil when Roblox will not allow it.
-function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { number }?)
-	while open >= TURNS do
-		task.wait()
-	end
-	open += 1
-	local fine, part, offset, mesh, ids = pcall(cast, s, keep)
-	open -= 1
-	if not fine then
-		error(part, 0)
-	end
-	return part, offset, mesh, ids
 end
 
 return Shapes

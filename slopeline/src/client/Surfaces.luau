@@ -734,7 +734,7 @@ end
 
 -- Whoever shows the part dresses it in its map then, in case that was painted again meanwhile.
 local function put(shape: any, skinName: string, keep: boolean?): (BasePart?, any?, { number }?)
-	local part, offset, mesh, uvs = Shapes.bake(shape, keep)
+	local part, offset, mesh, uvs = Shapes.bake(shape, keep, true)
 	if not part then
 		return nil
 	end
@@ -806,7 +806,7 @@ local function bake(jobs: { Job }): { BasePart }?
 					end
 					return
 				end
-				local part, offset = Shapes.bake(job.shape)
+				local part, offset = Shapes.bake(job.shape, false, true)
 				if part then
 					part.CFrame = CFrame.new(offset)
 					part.Material = job.material :: Enum.Material
