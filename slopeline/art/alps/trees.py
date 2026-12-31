@@ -626,7 +626,7 @@ def birch(seed, tall, clear, wide, girth, boughs=32, tint=(1, 1, 1), lean=.02, f
             at = np.array([np.interp(t0, np.linspace(0, 1, len(line)), line[:, i]) for i in range(3)])
             s = 1 if k % 2 else -1
             way = unit(out * rng.uniform(.1, 1.0) + side * s * rng.uniform(.2, 1.3) * (1.1 - t0 * .5) + UP * rng.uniform(-.1, .9))
-            size = rng.uniform(2.8, 4.9) * (1 - .3 * u) * (.75 + .4 * t0) * tall / 44
+            size = rng.uniform(2.2, 4.2) * (1 - .25 * u) * (.75 + .4 * t0) * tall / 44
             twigs.append((at, way, size, u, t0))
         if u > .55:  # toward the top the ends of the boughs still point at the sky
             twigs.append((line[-2], unit(out * .5 + UP), rng.uniform(3, 4.5) * tall / 44 * .8, u, 1.0))
@@ -689,6 +689,8 @@ def birch(seed, tall, clear, wide, girth, boughs=32, tint=(1, 1, 1), lean=.02, f
             light = (.72 + .22 * u + .16 * min(np.linalg.norm((line[-1] - stem(line[-1][1]))[[0, 2]]) / wide, 1)) * rg.uniform(.86, 1.12)
             if climb > .8:
                 line = line[::-1]
+            if level < 2 and climb < .8 and rg.random() < .45:  # and in among them small loose clumps
+                spray(b, line[1] + rg.normal(0, .3, 3), unit(line[1] - heart) + rg.normal(0, .5, 3), size * rg.uniform(.3, .42), rg, np.array(tint) * light * 1.03, heart)
             hanging(b, line, size * .5, across, np.array(tint) * light, heart, rg)
         if level > 1:
             cards(b, t, placing(), 3, np.array(tint) * (.92 if level == 2 else 1.04), .95 if level == 2 else 1.0)

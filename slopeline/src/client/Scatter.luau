@@ -120,7 +120,7 @@ BY.BrookBelow = BY.Brook
 -- The colours of the land on the mountain, and what Roblox gives them everywhere else
 local LAND = {
 	[M.LeafyGrass] = { rgb(110, 127, 75), rgb(115, 132, 74) },
-	[M.Grass] = { rgb(136, 137, 90), rgb(106, 127, 63) },
+	[M.Grass] = { rgb(128, 133, 87), rgb(106, 127, 63) },
 	[M.Ground] = { rgb(92, 76, 59), rgb(102, 92, 59) },
 	[M.Mud] = { rgb(76, 78, 52), rgb(58, 46, 36) },
 }

@@ -333,10 +333,10 @@ def windrow(seed):
 
 
 KINDS = {
-    "tussock": lambda: sod(1, 64, .55, 1.9, .9, "B9AE78", "6E7347", "B4A873"),
+    "tussock": lambda: sod(1, 64, .55, 1.9, .9, "B9AE78", "7E8055", "B4A873"),
     "straw": lambda: sod(2, 52, .6, 2.2, 1.3, "C2B484", "857B55", "BBAC7C", heads=(5, "A8966A", 2.6)),
-    "meadow": lambda: sod(3, 72, .8, 1.5, .8, "8E9C5C", "4F6236", "87965A"),
-    "hay": lambda: sod(4, 60, .8, 1.8, .7, "8E9C5C", "566A3B", "93A062", heads=(9, "A7986C", 2.7)),
+    "meadow": lambda: sod(3, 72, .8, 1.5, .8, "8E9C5C", "617243", "87965A"),
+    "hay": lambda: sod(4, 60, .8, 1.8, .7, "8E9C5C", "66774A", "93A062", heads=(9, "A7986C", 2.7)),
     "fern": lambda: fern(5, 9, 2.5, "7F9553", "6C8547"),
     "blueberry": lambda: bush(6, 22, 150, 1.2, 1.0, "86965A", "667C44", "9A6A4C", "6A5B48", size=.27),
     "alpenrose": lambda: bush(7, 12, 170, 1.55, 1.35, "7F8F56", "55703F", "6F8448", "6A5B48", size=.36, blossom=(9, "B0586A")),
