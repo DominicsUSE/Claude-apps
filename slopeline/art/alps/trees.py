@@ -607,7 +607,7 @@ def birch(seed, tall, clear, wide, girth, boughs=32, tint=(1, 1, 1), lean=.02, f
         u = (k + rng.uniform(.1, .9)) / boughs
         h = clear + (tall * .93 - clear) * u ** 1.05
         a = k * 2.39996 + rng.normal(0, .35) + phase[0]
-        long = wide * min(.66 + 1.3 * u, 1.36 - 1.02 * u) * rng.uniform(.66, 1.18)
+        long = wide * min(.66 + 1.3 * u, 1.36 - 1.02 * u) * rng.uniform(.72, 1.06)
         rise = np.radians(rng.uniform(52, 70) + 8 * u)
         p, line, steps = stem(h), [stem(h)], 4
         for q in range(steps):
@@ -665,7 +665,7 @@ def birch(seed, tall, clear, wide, girth, boughs=32, tint=(1, 1, 1), lean=.02, f
                 d = np.array([np.sin(a), 0, np.cos(a)])
                 b.add(v, [(0, 1, 3), (1, 2, 3)], d, hues[1] * rng.uniform(.9, 1.5))
         if level < 2:
-            for u, a, long, line in limbs if level == 0 else [x for x in limbs[::2] if x[0] < .85]:
+            for u, a, long, line in limbs if level == 0 else [x for x in limbs if x[0] < .85]:
                 pick_ = line if level == 0 else line[[0, 2, 4]]
                 w = np.linspace(1, .16, len(pick_)) * girth * (.27 - .13 * u)
                 tube(b, pick_, w, 3, lambda k, x, w=w: hues[2] * (.75 + .1 * np.sin(x)) if k else hues[2] * .95)
@@ -689,7 +689,7 @@ def birch(seed, tall, clear, wide, girth, boughs=32, tint=(1, 1, 1), lean=.02, f
             light = (.72 + .22 * u + .16 * min(np.linalg.norm((line[-1] - stem(line[-1][1]))[[0, 2]]) / wide, 1)) * rg.uniform(.86, 1.12)
             if climb > .8:
                 line = line[::-1]
-            if level < 2 and climb < .8 and rg.random() < .45:  # and in among them small loose clumps
+            if climb < .8 and rg.random() < (.45, .2, 0)[level]:  # and in among them small loose clumps
                 spray(b, line[1] + rg.normal(0, .3, 3), unit(line[1] - heart) + rg.normal(0, .5, 3), size * rg.uniform(.3, .42), rg, np.array(tint) * light * 1.03, heart)
             hanging(b, line, size * .5, across, np.array(tint) * light, heart, rg)
         if level > 1:
