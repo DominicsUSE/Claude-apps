@@ -23,7 +23,7 @@ local Surfaces = {}
 
 local DS = Track.DS
 local GROUP = 72 -- studs of road in one mesh, or a little more
-local TILE = { asphalt = 9, line = 3.4, wear = 173, puddle = 47, runoff = 10 }
+local TILE = { asphalt = 9, line = 7, wear = 173, puddle = 47, runoff = 10 }
 
 export type Group = {
 	path: any,
@@ -91,6 +91,13 @@ local function clear(path: any, span: { number }, side: number, margin: number):
 	return not (Road.covered(course, path, i, path.P[i] + path.R[i] * (side * path.half[i]), margin) or Road.covered(course, path, j, path.P[j] + path.R[j] * (side * path.half[j]), margin))
 end
 
+-- Has this span an edge of its own there, with a line and a rail? Where two roads part or meet their
+-- edges run together: the pass road keeps its own until the other has truly left it (the server
+-- does the same with its boxes).
+local function edged(path: any, span: { number }, side: number): boolean
+	return clear(path, span, side, if path == course.main and course.def.theme == "Alpine" then -1.4 else 0.5)
+end
+
 -- How sharply the road bends near a distance.
 local function bendAt(path: any, s: number): number
 	if path ~= course.main then
@@ -112,7 +119,7 @@ local function lines(group: Group, lift: number): any
 	for _, span in group.spans do
 		local i, j, n = span[1], span[2], span[3]
 		for side = -1, 1, 2 do
-			if clear(path, span, side, 0.5) then
+			if edged(path, span, side) then
 				shape = Shapes.ribbon(rowsOf(path, i, j, function(h)
 					return side * (h - 1.6) - 0.3
 				end, function(h)
@@ -253,7 +260,7 @@ local function worn(group: Group, rows: { { any } }, lift: number): any
 	if lot(place // 20, 3) < 0.45 then
 		band(mark(path, first, last, 9, function(u)
 			return 0.95 + math.noise((first + (last - first) * u) / 23, 4.4) * 0.35
-		end, 0.075, first / 7, last / 7), BITUMEN)
+		end, 0.055, first / 7, last / 7), BITUMEN)
 	end
 	-- Sealed cracks, mostly by the edges
 	for side = -1, 1, 2 do
@@ -299,7 +306,7 @@ local function worn(group: Group, rows: { { any } }, lift: number): any
 			if lot(place, 100 + k) < 0.5 then
 				local x0 = if lot(place, 103 + k) < 0.4 then -half + 0.6 else (lot(place, 106 + k) - 0.75) * half * 0.9
 				local x1 = math.min(x0 + half * (0.7 + lot(place, 109 + k) * 1.3), half - 0.6)
-				Shapes.seam(shape, Track.point(path, first + 6 + (k - 1 + lot(place, 112 + k)) * 32), x0, x1, BITUMEN[1], BITUMEN[2], over + 0.002, 2.4)
+				Shapes.seam(shape, Track.point(path, first + 6 + (k - 1 + lot(place, 112 + k)) * 32), x0, x1, BITUMEN[1], BITUMEN[2], over + 0.002, 1.1)
 			end
 		end
 	end
@@ -358,7 +365,7 @@ local function learn(path: any, text: string)
 		for side = -1, 1, 2 do
 			local at = (n - 1) * 6 + (if side < 0 then 0 else 3)
 			local kind, drain, high = string.sub(text, at + 1, at + 1), tonumber(string.sub(text, at + 2, at + 2)) or 0, (string.byte(text, at + 3) - 48) / 8
-			if not clear(path, span, side, 0.5) then
+			if not edged(path, span, side) then
 				kind, drain, high = "-", 0, 0
 			end
 			local list = own[side]
@@ -597,9 +604,14 @@ local function beside(group: Group): { Job }
 						end
 					end
 				end
-				Shapes.backfill(if white_ then snow else earth, at, a, b, function(s)
+				-- What lies behind the wall stops at the mouth of a tunnel, and does not follow it in
+				local mouth0, mouth1 = first and run.before ~= nil and run.before.kind == "K", final and run.after ~= nil and run.after.kind == "K"
+				local function opens(there: string, mouth: boolean): boolean
+					return there ~= "wall" and there ~= "bank" and not mouth
+				end
+				Shapes.backfill(if white_ then snow else earth, at, if mouth0 then a + 3 else a, if mouth1 then b - 3 else b, function(s)
 					return 1.5 + tall(s) * 0.13
-				end, tall, land, if white_ then SNOWY else TURF, first and was ~= "wall" and was ~= "bank", final and next_ ~= "wall" and next_ ~= "bank")
+				end, tall, land, if white_ then SNOWY else TURF, first and opens(was, mouth0), final and opens(next_, mouth1))
 				if netted then
 					Shapes.net(steel, at, a, b, side, 1.7, function(s)
 						return tall(s) + 0.25
@@ -1123,6 +1135,7 @@ end
 function Surfaces.load(id: string)
 	Surfaces.unload()
 	course = Courses.get(id)
+	TILE.line = if course.def.theme == "Alpine" then 3.4 else 7 -- old paint, chipped finer
 	for _, path in course.paths do
 		local group: Group? = nil
 		for n, span in Road.spans(course, path) do

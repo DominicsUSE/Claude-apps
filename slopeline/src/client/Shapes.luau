@@ -799,16 +799,16 @@ end
 -- it wanders to and fro: hardly for a sawn edge, much for a crack the frost has made.
 function Shapes.seam(s: Shape, cf: CFrame, x0: number, x1: number, u0: number, u1: number, lift: number, stray: number?): Shape
 	local last: { number }? = nil
-	local n = math.ceil((x1 - x0) / (if stray then 1.3 else 3))
+	local n, thick = math.ceil((x1 - x0) / (if stray then 1.3 else 3)), if stray then 0.07 else 0.1
 	for k = 0, n do
 		local x = x0 + (x1 - x0) * k / n
 		local z = math.noise(x / 5.3, cf.X / 9, cf.Z / 9) * (stray or 0.22)
 		if stray then
-			z += math.noise(x / 1.7, cf.Z / 9, 3.3) * 0.35
+			z += math.noise(x / 1.7, cf.Z / 9, 3.3) * 0.25
 		end
 		local ids = {}
 		for way = 1, 2 do
-			ids[way] = point(s, (cf * CFrame.new(x, lift, z + (if way == 1 then 0.1 else -0.1))).Position, cf.UpVector, if way == 1 then u0 else u1, x / 7)
+			ids[way] = point(s, (cf * CFrame.new(x, lift, z + (if way == 1 then thick else -thick))).Position, cf.UpVector, if way == 1 then u0 else u1, x / 7)
 		end
 		if last then
 			quad(s, last[1], ids[1], ids[2], last[2])
@@ -1372,7 +1372,15 @@ function Shapes.jersey(s: Shape, white: Shape, at: EdgeAt, s0: number, s1: numbe
 			return { { x, -0.4, dye(e, 0) }, { x, 0.26, dye(e, 0.26) }, { x + 0.36, 0.98, dye(e, 1) }, { x + 0.54, 2.62, dye(e, 2.6) }, { x + 0.6, 2.7, dye(e, 3) }, { x + 0.92, 2.7, dye(e, 3) }, { x + 0.98, 2.62, dye(e, 2.6) }, { x + 1.16, 0.98, dye(e, 1) }, { x + 1.52, 0.26, dye(e, 0.3) }, { x + 1.52, -0.4, dye(e, 0) } }
 		end)
 		for j, e in { rows[1], rows[#rows] } do -- the ends, with the steel that couples them
-			Shapes.brick(s, e, shove + 0.52, shove + 1.32, 0, 2.66, 0, 0, ink(CONCRETE, shade * 0.66), if j == 1 then "l" else "r")
+			local last: { number }? = nil
+			for _, q in { { -0.4, 0.16, 1.68 }, { 0.26, 0.16, 1.68 }, { 0.98, 0.52, 1.32 }, { 2.62, 0.7, 1.14 }, { 2.7, 0.76, 1.08 } } do
+				local n, c = if j == 1 then -e.on else e.on, ink(CONCRETE, shade * 0.7)
+				local ids = { spot(s, off(e, shove + q[2], q[1]), n, c), spot(s, off(e, shove + q[3], q[1]), n, c) }
+				if last then
+					quad(s, last[1], last[2], ids[2], ids[1])
+				end
+				last = ids
+			end
 		end
 		for _, z in { 0.27, 0.73 } do -- slots for the forks of a lorry, which let water through
 			Shapes.brick(s, at(d0 + (d1 - d0) * z), shove + 0.15, shove + 0.2, -0.05, 0.22, -0.62, 0.62, ink(SOOT, 0.35), "f")
@@ -1906,7 +1914,7 @@ function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { num
 		end
 	end
 	local made, part = pcall(AssetService.CreateMeshPartAsync, AssetService, content, { CollisionFidelity = Enum.CollisionFidelity.Box, RenderFidelity = Enum.RenderFidelity.Precise })
-	if fixed then
+	if fixed or not made then
 		mesh:Destroy()
 	end
 	if not made then

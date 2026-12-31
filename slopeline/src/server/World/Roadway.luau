@@ -157,10 +157,11 @@ local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, sno
 		return
 	elseif kind == "N" then
 		-- At its ends the bank runs out down to the road (`fall`: 1 onwards, -1 backwards)
-		local p = box(8, high + 3, 4.2, (high - 3) / 2, rgb(214, 218, 222), M.Snow, el + bend * 8)
-		if fall ~= 0 then
-			p.CFrame = edge * CFrame.new(side * 4.2, high / 2, 0) * CFrame.Angles(-fall * math.atan2(high, el), 0, 0) * CFrame.new(0, -(high + 3) / 2, 0)
-		end
+		local p = box(8, high + 3, 4.2, 0, rgb(214, 218, 222), M.Snow, el + bend * 8)
+		-- Its face leans back a little, no two lengths alike
+		local crest = high * (0.92 + (n * 7 % 5) * 0.04)
+		local lean = CFrame.Angles(-fall * math.atan2(crest, el), 0, -side * (0.13 + (n * 3 % 4) * 0.03))
+		p.CFrame = edge * CFrame.new(side * (0.5 + crest * 0.12), if fall == 0 then crest else crest / 2, 0) * lean * CFrame.new(side * 4, -(high + 3) / 2, 0)
 		box(0.9, 1.1, 0.3, 0, rgb(142, 137, 129), M.Snow)
 		return
 	elseif HOLDS[kind] then
@@ -282,7 +283,9 @@ local function buildRoad(course: any, look: Look, parent: Instance)
 			end
 			for _, side in { -1, 1 } do
 				local ea, eb = a + path.R[i] * (side * path.half[i]), b + path.R[j] * (side * path.half[j])
-				if not (onOtherPath(course, path, i, ea, 0.5) or onOtherPath(course, path, j, eb, 0.5)) and not Track.isGap(path, (i - 0.5) * DS) then
+				-- Where the pass road and a side road part, one of them always has an edge
+				local margin = if alpine and path == course.main then -1.4 else 0.5
+				if not (onOtherPath(course, path, i, ea, margin) or onOtherPath(course, path, j, eb, margin)) and not Track.isGap(path, (i - 0.5) * DS) then
 					local edge = between(ea, eb, u)
 					local el = (eb - ea).Magnitude + 0.2
 					swappable(part(bucket, V(0.6, 0.1, el), edge * CFrame.new(-side * 1.6, 0.04, 0), look.line, M.SmoothPlastic, { shadow = false }))
@@ -671,7 +674,9 @@ local function passSigns(course: any, parent: Instance)
 		if cf then
 			local m = Kit.model_of(model, "WarnSign", cf, 1, 0, KINDS[kind] + snow)
 			for _, half in { -1, 1 } do
-				part(m, V(0.12, 5, 2.9), cf * CFrame.new(half * 1.45, 8.3, 0) * CFrame.Angles(0, half * math.pi / 2, 0), red, M.Metal, { shape = "Wedge", shadow = false })
+				local turn = CFrame.Angles(0, -half * math.pi / 2, 0) -- both halves highest in the middle
+				part(m, V(0.12, 5, 2.9), cf * CFrame.new(half * 1.45, 8.3, 0) * turn, red, M.Metal, { shape = "Wedge", shadow = false })
+				part(m, V(0.12, 3.1, 1.8), cf * CFrame.new(half * 0.9, 7.9, -0.05) * turn, white, M.Metal, { shape = "Wedge", shadow = false })
 			end
 			post(m, cf, 0, 10)
 		end
