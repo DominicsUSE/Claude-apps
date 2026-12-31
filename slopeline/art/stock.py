@@ -32,7 +32,7 @@ def shoe(name):
 
 def hat(name):
     import hats
-    return hats.fin(hats.ALL[name]())
+    return hats.fin(hats.whole(name))
 
 
 def eyewear(name):

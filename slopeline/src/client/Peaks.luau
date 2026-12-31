@@ -172,7 +172,7 @@ function Peaks.sheet(map: any)
 				pause()
 			end
 		end
-		return { ColorMap = color, RoughnessMap = pen.each(size, pause, function()
+		return { ColorMap = color, RoughnessMap = pen.each(4, pause, function()
 			return pen.grey(1)
 		end) }
 	end

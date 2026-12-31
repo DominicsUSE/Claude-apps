@@ -530,7 +530,8 @@ end
 
 local MADE = Enum.CreateContentResult.Success
 
-local function upload(pixels: buffer, size: number): any?
+local function upload(pixels: buffer): any?
+	local size = math.round(math.sqrt(buffer.len(pixels) / 4)) -- a map of one single value may be tiny
 	local image = AssetService:CreateEditableImage({ Size = Vector2.new(size, size) })
 	if not image then
 		return nil -- this device's budget for images is spent
@@ -584,7 +585,7 @@ local function make(name: string, size: number): Set?
 	end)
 	local maps = {}
 	for map, data in pixels do
-		local ok, content = pcall(upload, data, size)
+		local ok, content = pcall(upload, data)
 		if not ok or not content then
 			return nil
 		end
@@ -595,6 +596,8 @@ local function make(name: string, size: number): Set?
 	if not ok or not skin then
 		return nil
 	end
+	-- An overlay hides the mesh's own colours wherever its alpha is 1: such a map must leave alpha out
+	-- where the shading of the mesh is to show.
 	skin.AlphaMode = if name == "asphalt" or string.sub(name, 1, 5) == "over_" then Enum.AlphaMode.Overlay else Enum.AlphaMode.Transparency
 	skin.Name = name
 	return { size = size, maps = maps, skin = skin }

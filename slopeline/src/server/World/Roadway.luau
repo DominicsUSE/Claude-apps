@@ -139,13 +139,8 @@ local function edging(bucket: Instance, own: (BasePart) -> (), verge: Verge, sno
 		own(p)
 		return p
 	end
-	if kind == "H" then
-		local color = ({ rgb(58, 74, 62), rgb(222, 219, 210), rgb(44, 47, 52), rgb(118, 48, 42) })[n % 4 + 1]
-		local board = part(bucket, V(0.5, 3.8, el), edge * CFrame.new(side * 0.5, 1.9, 0), color, M.SmoothPlastic)
-		if el > 9 then
-			Kit.text(board, if side > 0 then Enum.NormalId.Left else Enum.NormalId.Right, Kit.Brands[n % #Kit.Brands + 1], if n % 4 == 1 then rgb(44, 47, 52) else rgb(222, 219, 210), 0.56)
-		end
-		part(bucket, V(0.7, 0.2, el), edge * CFrame.new(side * 0.55, 3.9, 0), GALV, M.Metal, { shadow = false })
+	if kind == "H" then -- the printed boards that stand here are Arena's
+		box(0.4, 3.6, 0.65, 1.9, rgb(52, 58, 62), M.SmoothPlastic)
 		return
 	elseif kind == "K" then
 		box(3.4, 1.6, 1.7, 0, CAST, M.Concrete)

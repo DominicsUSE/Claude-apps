@@ -104,6 +104,13 @@ local function dump(name)
 					end
 				end
 			end
+			for _, gui in p:GetChildren() do
+				local label = gui:IsA("SurfaceGui") and gui:FindFirstChildOfClass("TextLabel")
+				if label then
+					e.words = e.words or {}
+					table.insert(e.words, { face = gui.Face.Name, text = label.Text, ink = label.TextColor3:ToHex(), tall = label.Size.Y.Scale })
+				end
+			end
 			table.insert(list, e)
 		end
 		if p.ClassName == "SpotLight" and p.Enabled and p.Brightness > 0 then
