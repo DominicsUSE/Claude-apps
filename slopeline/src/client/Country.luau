@@ -112,6 +112,18 @@ local function apart(x: number, z: number): number
 	return math.sqrt(best)
 end
 
+local distances: { [number]: number } = {}
+local function remote(x: number, z: number): number -- the same to 90 studs, for whoever asks often
+	local i, j = x // 128, z // 128
+	local key = i * 4096 + j
+	local d = distances[key]
+	if not d then
+		d = apart(i * 128 + 64, j * 128 + 64)
+		distances[key] = d
+	end
+	return d
+end
+
 ---------------------------------------------------------------- the skins
 
 -- The painted skins are pages of patches: what players look at from near by gets a large patch, the
@@ -165,7 +177,7 @@ local function share(hub: any, ride: any, room: number)
 				list[1] = { block.x, block.z, BLOCK, math.clamp(math.ceil(math.sqrt(block.all * keen) / CELL), 1, 3) }
 			else
 				for k = 0, 3 do
-					list[k + 1] = { block.x + k % 2 * TILE, block.z + k // 2 * TILE, TILE, math.clamp(math.round(math.sqrt(block[k + 1] * keen) / CELL), 1, 4) }
+					list[k + 1] = { block.x + k % 2 * TILE, block.z + k // 2 * TILE, TILE, math.clamp(math.round(math.sqrt(block[k + 1] * keen) / CELL), 1, 6) }
 				end
 				table.sort(list, function(a, b)
 					return a[4] > b[4]
@@ -432,43 +444,55 @@ local function tile(set: Set, s: any, ox: number, oz: number, size: number, n: n
 	end
 end
 
--- Makes squares that wear the same page, in one part if they fit, and hands each part to `take`. What there was no room
--- for is added to `missed`.
+-- Makes squares that wear the same page, in as few parts as is good, and hands each part to `take`. What there was no
+-- room for is added to `missed`.
 local function lay(set: Set, squares: { { any } }, inked: boolean, take: (BasePart, number) -> (), missed: { any })
-	local shape: any = { p = {}, n = {}, t = {}, f = {}, c = if inked then {} else nil }
-	for _, q in squares do
+	local shape: any, held
+	local function begin()
+		shape, held = { p = {}, n = {}, t = {}, f = {}, c = if inked then {} else nil }, {}
+	end
+	local function finish()
+		local low, high = math.huge, -math.huge
+		for _, p in shape.p do
+			low, high = math.min(low, p.Y), math.max(high, p.Y)
+		end
+		breathe()
+		if high - low > 2000 or #shape.f > 57000 then -- a mesh may be 2048 studs tall and have 20,000 triangles at most
+			if #held > 1 then
+				for _, q in held do
+					lay(set, { q }, inked, take, missed)
+				end
+				return
+			end
+			local x, z, size, n, even = table.unpack(held[1])
+			if size > 128 then
+				for k = 0, 3 do
+					lay(set, { { x + k % 2 * size / 2, z + k // 2 * size / 2, size / 2, n // 2, even } }, inked, take, missed)
+				end
+				return
+			end
+		end
+		local part, offset = Shapes.bake(shape, nil, inked)
+		if not part then
+			table.move(held, 1, #held, #missed + 1, missed)
+			return
+		end
+		part.Name = "Land"
+		part.Material = M.Plaster -- dull; plastic shines on wet-looking walls
+		part.Color = rgb(255, 255, 255)
+		part.CastShadow, part.DoubleSided = false, false
+		part.CFrame = set.at * CFrame.new(offset)
+		take(part, if inked then 0 else skinned(held[1][1], held[1][2], held[1][3]).page)
+	end
+	begin()
+	for k, q in squares do
 		tile(set, shape, q[1], q[2], q[3], q[4], q[5], inked)
-	end
-	local low, high = math.huge, -math.huge
-	for _, p in shape.p do
-		low, high = math.min(low, p.Y), math.max(high, p.Y)
-	end
-	if high - low > 2000 or #shape.f > 57000 then -- a mesh may be 2048 studs tall and have 20,000 triangles at most
-		if #squares > 1 then
-			for _, q in squares do
-				lay(set, { q }, inked, take, missed)
-			end
-			return
-		end
-		local x, z, size, n, even = table.unpack(squares[1])
-		if size > 128 then
-			for k = 0, 3 do
-				lay(set, { { x + k % 2 * size / 2, z + k // 2 * size / 2, size / 2, n // 2, even } }, inked, take, missed)
-			end
-			return
+		table.insert(held, q)
+		if k == #squares or #shape.f > 12000 then -- larger ones take too much of a frame
+			finish()
+			begin()
 		end
 	end
-	local part, offset = Shapes.bake(shape, nil, inked)
-	if not part then
-		table.move(squares, 1, #squares, #missed + 1, missed)
-		return
-	end
-	part.Name = "Land"
-	part.Material = M.Plaster -- dull; plastic shines on wet-looking walls
-	part.Color = rgb(255, 255, 255)
-	part.CastShadow, part.DoubleSided = false, false
-	part.CFrame = set.at * CFrame.new(offset)
-	take(part, if inked then 0 else skinned(squares[1][1], squares[1][2], squares[1][3]).page)
 end
 
 local painted: { any } = {} -- each skin as it is done; false when there was no room for it
@@ -917,6 +941,7 @@ local function falls()
 		local side = way:Cross(Vector3.yAxis)
 		local lip = V(f.x, f.top + 1, f.z)
 		local tall = f.top - f.foot
+		local frozen = f.foot > 900 -- up in the snow it hangs there as ice, grey-blue and without spray
 		local s: any = { p = {}, n = {}, t = {}, f = {}, c = {} }
 		local rng = Random.new(f.x // 1)
 		local rows, cols = 9, 10
@@ -932,7 +957,7 @@ local function falls()
 				s.p[#s.p + 1] = lip + way * out + side * (u * f.half * (0.8 + t * 0.45)) - V(0, tall * t + (if r == 0 then 0 else math.abs(u) * 2), 0)
 				s.n[#s.n + 1] = (way + V(0, 0.4, 0)).Unit
 				local bright = math.clamp(0.8 + rag[c] * 0.16 + rng:NextNumber(-0.05, 0.07), 0, 1)
-				s.c[#s.c + 1] = ink(Color3.new(bright * 0.95, bright * 0.985, bright))
+				s.c[#s.c + 1] = ink(if frozen then Color3.new(bright * 0.66, bright * 0.76, bright * 0.82) else Color3.new(bright * 0.84, bright * 0.88, bright * 0.9))
 			end
 		end
 		for r = 0, rows - 1 do
@@ -947,10 +972,13 @@ local function falls()
 		local part, offset = Shapes.bake(s)
 		if part then
 			part.Name = f.name
-			part.Material, part.CastShadow = M.SmoothPlastic, false
-			part.Transparency = 0.08
+			part.Material, part.CastShadow = M.Plaster, false -- anything smooth flashes when the sun stands low
 			part.CFrame = CFrame.new(offset)
 			part.Parent = folder
+		end
+		breathe()
+		if frozen then
+			continue
 		end
 		local foot = lip + way * 18 - V(0, tall, 0)
 		smoke(foot, {
@@ -967,7 +995,6 @@ local function falls()
 			Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 0.85) }),
 			Color = ColorSequence.new(rgb(248, 252, 255)), LightInfluence = 1, Acceleration = V(0, -44, 0),
 		})
-		breathe()
 	end
 end
 
@@ -1129,26 +1156,41 @@ local function build()
 	end)
 	ground = Land.forCourse(course, Land.Styles.Alpine)
 	pass.rise = function(ox, oz, size, step)
-		local close = {} -- the road, as far as it matters here
-		for _, p in lanes do
+		-- The road, as far as it matters here, and a few points of it, enough to tell how far off it is.
+		local close, some = {}, {}
+		for k, p in lanes do
 			if math.abs(p.X - ox - size / 2) < size / 2 + 1200 and math.abs(p.Z - oz - size / 2) < size / 2 + 1200 then
 				table.insert(close, p)
+				if k % 8 == 0 then
+					table.insert(some, p)
+				end
 			end
 		end
 		return function(x: number, z: number, h: number, up: number): number
-			if #close == 0 then
+			local d = remote(x, z)
+			if d > 1350 then
 				local lake = Realm.lake(x, z)
 				return if lake and h < lake + 0.5 then lake - 0.7 else h - 11 + up
 			end
-			local y, d = Realm.far(x, z, math.max(step, 32), close, ground)
-			return y + up * math.clamp((d - 1010) / 150, 0, 1)
+			d = math.huge
+			for _, p in some do
+				local q = (p.X - x) ^ 2 + (p.Z - z) ^ 2
+				d = if q < d then q else d
+			end
+			d = math.sqrt(d)
+			if d > 1000 then
+				local lake = Realm.lake(x, z)
+				return if lake and h < lake + 0.5 then lake - 0.7 else h - 11 + up * math.clamp((d - 1010) / 150, 0, 1)
+			end
+			return Realm.far(x, z, math.max(step, 32), if d > 400 then some else close, ground)
 		end
 	end
 	local function away(x: number, z: number, half: number): number
 		return math.max(apart(x, z) - half * 1.2, 0)
 	end
+	local off = if dense then 3 else 5
 	pass.weigh = function(x, z)
-		return 771 / math.max(apart(x, z), 900) / (if dense then 3 else 5)
+		return 771 / math.max(remote(x, z), 900) / off
 	end
 	plan(pass, Z0, function(x, z)
 		return away(x, z, TILE)

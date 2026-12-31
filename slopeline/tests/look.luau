@@ -129,7 +129,10 @@ local function dump(name, from)
 				e.g = { p.Size.X / o.X, p.Size.Y / o.Y, p.Size.Z / o.Z }
 				local sa = p:FindFirstChildWhichIsA("SurfaceAppearance")
 				if sa then e.maps, e.tint, e.cut = maps(raw[sa].props._maps), (if sa.Color then sa.Color:ToHex() else "ffffff"), sa.AlphaMode.Name == "Transparency" e.over = sa.AlphaMode.Name == "Overlay" e.skin = sa.Name
-				elseif p.TextureContent then e.maps, e.tint, e.skin = maps({ ColorMap = p.TextureContent }), "ffffff", "Texture" end
+				elseif p.TextureContent then -- it has no roughness of its own: as dull as its material, which here is always a dull one
+					e.maps, e.tint, e.skin = maps({ ColorMap = p.TextureContent }), "ffffff", "Texture"
+					e.maps.RoughnessMap = map(nil)
+				end
 			else
 				e.k = if p.ClassName == "WedgePart" then "Wedge" elseif p.ClassName == "CornerWedgePart" then "Corner" elseif p.ClassName == "Part" then if p.Shape.Name == "CornerWedge" then "Corner" else p.Shape.Name else "Block"
 				for _, x in p:GetChildren() do

@@ -24,6 +24,28 @@ local grid: buffer, waters: buffer, woods: buffer = nil :: any, nil :: any, nil 
 -- those stand on the land as Realm has it.
 local W2, H2 = NX // 2, NZ // 2
 local broken: buffer = nil :: any
+local rugged: buffer = nil :: any -- the same for the skins, which may show bare rock beside a house as well
+
+-- Spreads it a little, so that a crest between two walls is as broken as they are.
+local function eased(raw: buffer): buffer
+	local out = buffer.create(W2 * H2 * 4)
+	for j = 0, H2 - 1 do
+		local up, down = math.max(j - 1, 0) * W2, math.min(j + 1, H2 - 1) * W2
+		local mid = j * W2
+		local a = buffer.readf32(raw, up * 4) + buffer.readf32(raw, mid * 4) * 2 + buffer.readf32(raw, down * 4)
+		local b = a
+		for i = 0, W2 - 1 do
+			local n = math.min(i + 1, W2 - 1)
+			local c = buffer.readf32(raw, (up + n) * 4) + buffer.readf32(raw, (mid + n) * 4) * 2 + buffer.readf32(raw, (down + n) * 4)
+			buffer.writef32(out, (mid + i) * 4, math.clamp((a + b * 2 + c) / 16 * 1.25 - 0.06, 0, 1))
+			a, b = b, c
+		end
+		if j % 8 == 0 then
+			breathe()
+		end
+	end
+	return out
+end
 
 local function survey(calm: { { number } })
 	local raw = buffer.create(W2 * H2 * 4)
@@ -31,10 +53,10 @@ local function survey(calm: { { number } })
 		table.insert(calm, { x, z, r })
 	end
 	for _, site in Atlas.sites do
-		still(site.x, site.z, site.r + 90)
+		still(site.x, site.z, site.r + 40)
 	end
 	for _, f in Atlas.falls do
-		still(f.x, f.z, f.half + 70)
+		still(f.x, f.z, f.half + 45)
 	end
 	for j = 0, H2 - 1 do
 		for i = 0, W2 - 1 do
@@ -54,32 +76,19 @@ local function survey(calm: { { number } })
 			breathe()
 		end
 	end
+	rugged = eased(raw)
 	for _, c in calm do
 		local r = c[3] // 32 + 1
 		local ci, cj = (c[1] - X0) // 32, (c[2] - Z0) // 32
 		for j = math.max(cj - r, 0), math.min(cj + r, H2 - 1) do
 			for i = math.max(ci - r, 0), math.min(ci + r, W2 - 1) do
-				buffer.writef32(raw, (j * W2 + i) * 4, -1)
+				if (X0 + (i + 0.5) * 32 - c[1]) ^ 2 + (Z0 + (j + 0.5) * 32 - c[2]) ^ 2 < c[3] ^ 2 then
+					buffer.writef32(raw, (j * W2 + i) * 4, -1)
+				end
 			end
 		end
 	end
-	-- Spread a little, so that a crest between two walls is as broken as they are.
-	broken = buffer.create(W2 * H2 * 4)
-	for j = 0, H2 - 1 do
-		local up, down = math.max(j - 1, 0) * W2, math.min(j + 1, H2 - 1) * W2
-		local mid = j * W2
-		local a = buffer.readf32(raw, up * 4) + buffer.readf32(raw, mid * 4) * 2 + buffer.readf32(raw, down * 4)
-		local b = a
-		for i = 0, W2 - 1 do
-			local n = math.min(i + 1, W2 - 1)
-			local c = buffer.readf32(raw, (up + n) * 4) + buffer.readf32(raw, (mid + n) * 4) * 2 + buffer.readf32(raw, (down + n) * 4)
-			buffer.writef32(broken, (mid + i) * 4, math.clamp((a + b * 2 + c) / 16 * 1.25 - 0.06, 0, 1))
-			a, b = b, c
-		end
-		if j % 8 == 0 then
-			breathe()
-		end
-	end
+	broken = eased(raw)
 end
 
 ---------------------------------------------------------------- the lie of the land in one row
@@ -87,7 +96,7 @@ end
 -- Everything about the land along one line of equal z, cell by cell, to be read off at any x.
 type Row = { h: { number }, d: { number }, r: { number }, i0: number, k0: number }
 
-local function row(z: number, x0: number, x1: number, out: Row): Row
+local function row(z: number, x0: number, x1: number, out: Row, field: buffer): Row
 	local w = (z - Z0) / G
 	local j = math.floor(w)
 	local b = w - j
@@ -109,7 +118,7 @@ local function row(z: number, x0: number, x1: number, out: Row): Row
 	local k0, k1 = math.floor((x0 - X0) / 32 - 0.5), math.floor((x1 - X0) / 32 - 0.5) + 1
 	for k = k0, k1 do
 		local q = math.clamp(k, 0, W2 - 1)
-		r[k - k0 + 1] = buffer.readf32(broken, (s0 + q) * 4) * (1 - v) + buffer.readf32(broken, (s1 + q) * 4) * v
+		r[k - k0 + 1] = buffer.readf32(field, (s0 + q) * 4) * (1 - v) + buffer.readf32(field, (s1 + q) * 4) * v
 	end
 	out.i0, out.k0 = i0, k0
 	return out
@@ -140,7 +149,7 @@ end
 -- The beds of the rock, one over the other: how far a face is pushed out or drawn in at each stud of
 -- height, and how light its stone is. Hard beds stand as steps, with a ledge on top.
 local BEDS = 1024
-local step, stone = table.create(BEDS + 2, 0), table.create(BEDS + 2, 1)
+local step, stone, turn = table.create(BEDS + 2, 0), table.create(BEDS + 2, 1), table.create(BEDS + 2, 0)
 do
 	local rng = Random.new(41)
 	local at = 0
@@ -149,16 +158,17 @@ do
 		local thick = if plain then rng:NextInteger(8, 20) else rng:NextInteger(18, 44) + (if rng:NextNumber() < 0.35 then rng:NextInteger(20, 60) else 0)
 		thick = if BEDS - at - thick < 10 then BEDS - at else thick
 		local ledge = if plain then 0.02 else math.min(rng:NextNumber(4, 9) / thick, 0.4)
-		local shade = rng:NextNumber(0.72, 1.24)
+		local shade, side = rng:NextNumber(0.72, 1.24), rng:NextNumber()
 		for k = 0, thick - 1 do
 			local t = (k + 0.5) / thick
 			local up = if t < 1 - ledge then t / (1 - ledge) * (1 - ledge * 0.16) else 1 - (1 - t) * 0.16
 			step[at + k + 1] = (up - t) * thick
+			turn[at + k + 1] = side
 			stone[at + k + 1] = shade * (if t > 1 - ledge then 1.05 elseif t < 0.1 then 0.84 else 1)
 		end
 		at += thick
 	end
-	step[BEDS + 1], step[BEDS + 2], stone[BEDS + 1], stone[BEDS + 2] = step[1], step[2], stone[1], stone[2]
+	step[BEDS + 1], step[BEDS + 2], stone[BEDS + 1], stone[BEDS + 2], turn[BEDS + 1] = step[1], step[2], stone[1], stone[2], turn[1]
 end
 
 -- What changes slowly over a face: how its beds dip and how much of a step they make here, then its ribs, large and
@@ -184,8 +194,9 @@ local function carve(x: number, z: number, h: number, gx: number, gz: number, mu
 	local bed = h + up * 0.5 + dip
 	local k = bed % BEDS
 	local q = k // 1
-	local a = step[q + 1]
-	up += (a + (step[q + 2] - a) * (k - q)) * might * (0.25 + small * 1.5)
+	local a, part = step[q + 1], turn[q + 1] -- which of the small ribs a bed stands out on, so that no ledge runs all the way
+	part = 0.1 + (small * part + (1 - small) * (1 - part)) * 1.7
+	up += (a + (step[q + 2] - a) * (k - q)) * might * part
 	local grain = 0
 	if fine > 0 then
 		grain = noise(x / 9, h / 6, z / 9) * fine
@@ -384,7 +395,7 @@ function Crags.paint(p: Patch, pixels: buffer)
 		end
 		local down = math.clamp((v - p.down[j + 1]) / (p.down[j + 2] - p.down[j + 1]), 0, 1)
 		local z = if y < 0 then p.z - p.sz / n else p.z + (j + down) * G
-		row(z, p.x, p.x + p.sx, line)
+		row(z, p.x, p.x + p.sx, line, rugged)
 		local hs, ds, rs = line.h, line.d, line.r
 		local one, two = p.along[j + 1], p.along[j + 2]
 		local cells = #one - 1
@@ -450,7 +461,9 @@ function Crags.paint(p: Patch, pixels: buffer)
 					hold1, wet1, rust1 = stain(at + long, z, far)
 					rocky = true
 				end
-				if not alpine then
+				if alpine then
+					level = -1e9
+				else
 					local id = byte(waters, jj + (if i0 + cell > NX - 1 then NX - 1 else i0 + cell))
 					level = if id > 0 then levels[id] else -1e9
 					if not green then
@@ -553,7 +566,7 @@ function Crags.sheet(x0: number, z0: number, n: number, size: number, lift: (num
 	end
 	for j = -1, n + 1 do
 		local _, z = place(x0, z0 + j * cell)
-		row(z, a, b, line)
+		row(z, a, b, line, broken)
 		for i = 1, w do
 			local x = xs[i]
 			local h, gx, gz, much = read(line, x)
@@ -715,7 +728,7 @@ local lone = fresh()
 function Crags.lone(x: number, z: number, reach: number): (number, number, number, number)
 	local lake = Realm.lake(x, z)
 	local function at(ax: number, az: number): (number, number, number, number, number, number, number)
-		row(az, ax, ax, lone)
+		row(az, ax, ax, lone, broken)
 		local h, gx, gz, much = read(lone, ax)
 		local up, rib, bed = 0, 0.5, h
 		if much > 0.02 then

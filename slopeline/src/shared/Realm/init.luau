@@ -145,8 +145,8 @@ local NEAR = 900 -- that terrain reaches a little further than this
 -- The height of a corner of the far land, drawn in squares of `step` studs. `lanes` are the points
 -- of the road near by, `ground` is the roadside's own. Such squares know nothing of ditches, tunnels
 -- and cuttings, so where real terrain covers them a corner takes the lowest ground around it, and
--- goes below the road wherever its squares touch that. Answers how far the road is, too.
-function Realm.far(x: number, z: number, step: number, lanes: { Vector3 }, ground: (number, number) -> (number, number)): (number, number)
+-- goes below the road wherever its squares touch that.
+function Realm.far(x: number, z: number, step: number, lanes: { Vector3 }, ground: (number, number) -> (number, number)): number
 	local y = Realm.height(x, z)
 	local lake = Realm.lake(x, z)
 	y = if lake and y < lake + 0.5 then lake - 0.7 else y - SINK
@@ -167,7 +167,7 @@ function Realm.far(x: number, z: number, step: number, lanes: { Vector3 }, groun
 			end
 		end
 	end
-	return math.min(y, low), math.sqrt(best)
+	return math.min(y, low)
 end
 
 -- The same country seen from the summit village, which has real ground of its own as far as CROWN
