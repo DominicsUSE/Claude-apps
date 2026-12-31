@@ -257,7 +257,7 @@ def twinbraids():
 
     def made(lid=False):
         locks, worn, tails = plaited(lid)
-        return dict(hair=Combed(vol, locks, lines=[(middle[skin], fine)], afar=True, fill=0, trim=True, apart=worn), tails=tails, **(dict(budget=(2350, 520)) if lid else {}))
+        return dict(hair=Combed(vol, locks, lines=[(middle[skin], fine)], afar=True, fill=0, trim=True, apart=worn), wisps=True, tails=tails, **(dict(budget=(2350, 520)) if lid else {}))
     return {"open": made(), "lid": made(True)}
 
 

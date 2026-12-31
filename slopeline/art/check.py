@@ -46,6 +46,7 @@ def cut(name, worn=None):
     way = FIT.get(worn, "hat") if worn else "open"
     if way not in {p.opts["when"] for p in parts}:
         way = "hat"
+    parts = [p for p in parts if p.opts.get("map") != "wisps"]  # nothing but a picture: it has no thickness, and Blender would show it as plates
     return [p for p in parts if p.opts["when"] == way or p.opts["when"] == "nape" and way == "lid" and worn != "FullFace"]
 
 

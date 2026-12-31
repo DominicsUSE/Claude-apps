@@ -5,7 +5,7 @@ Angles: phi 0 is the face, 90 the rider's right, 180 the back; el is the height,
 import human as h
 import numpy as np
 from hair import G, LINE, around_head, guide, hairline, scalp, spline
-from tress import Fit, Style, TAPER, Volume, combed, lock
+from tress import Fit, Style, TAPER, Volume, combed, lock, wisps
 
 
 def towards(T, front=0.0):
@@ -28,17 +28,18 @@ def ring(el0, el1, up, count, wide, thick, seed, turn=0.0, line=LINE, phis=None,
 def crop():
     """A textured crop: tight tapered sides, choppy pieces pushed forward over the top, a broken fringe."""
     vol = Volume([(0, 90, .105), (0, 62, .125), (0, 38, .10), (180, 70, .09), (180, 40, .05), (180, 0, .03), (180, -35, .014),
-                  (55, 58, .10), (-55, 58, .105), (62, 30, .045), (-62, 30, .048), (110, 40, .045), (-110, 40, .045), (120, 0, .022), (-120, 0, .022), (90, 8, .016), (-90, 8, .016)], soft=.045, seed=4)
+                  (55, 58, .10), (-55, 58, .105), (62, 30, .045), (-62, 30, .048), (110, 40, .045), (-110, 40, .045), (120, 0, .022), (-120, 0, .022), (90, 8, .016), (-90, 8, .016)], soft=lambda a: np.interp(a, [30, 60, 110, 180], [.12, .06, .06, .14]), seed=4, brink=(.11, .22))
     short = dict(jitter=.012, m=6, bed=.55)
-    p = ring(lambda q: hairline(q) + np.interp(abs(q), [0, 60, 110, 180], [16, 24, 28, 42]), 1, lambda q: np.interp(abs(q), [0, 60, 110, 180], [.05, .022, .022, .03]), 46, .085, .018, 11, turn=8, length=(.86, 1.02), end=.006, taper=(.7, 1, 1.05, .95, .5), tone=.94, **short)
-    p += ring(lambda q: np.interp(abs(q), [0, 60, 110, 180], [64, 60, 56, 52]), lambda q: np.interp(abs(q), [0, 60, 110, 180], [12, 26, 26, 34]), lambda q: np.interp(abs(q), [0, 60, 110, 180], [.10, .06, .045, .05]), 34, .11, .028, 12, turn=14, length=(.8, 1.06), end=.03, phis=np.arange(40, 321, 20), taper=(.7, 1, 1.05, .9, .4), **short)
+    p = ring(lambda q: hairline(q) + np.interp(abs(q), [0, 60, 110, 180], [16, 32, 44, 60]), 1, lambda q: np.interp(abs(q), [0, 60, 110, 180], [.05, .022, .022, .03]), 46, .085, .018, 11, turn=8, length=(.86, 1.02), end=.006, taper=(.7, 1, 1.05, .95, .5), tone=.98, root=1, tip=1, **short)
+    p += ring(lambda q: np.interp(abs(q), [0, 60, 110, 180], [64, 60, 56, 52]), lambda q: np.interp(abs(q), [0, 60, 110, 180], [12, 13, 15, 16]), lambda q: np.interp(abs(q), [0, 60, 110, 180], [.10, .055, .040, .044]), 40, .11, .028 * np.array([1, 1, 1, .9, .7, .45]), 12, tip=1.02, turn=14, length=(.60, 1.05), end=.010, phis=np.arange(40, 321, 20), taper=(.7, 1, 1.05, 1, .85, .6, .3, .1), **short)
     # Over the top everything leans forward and a little to the left
     rows = lambda els, highs, bend: [guide(*[(c * (1.5 - .5 * k / (len(els) - 1)) + bend * k, e, u * (1 - abs(c) / 260)) for k, (e, u) in enumerate(zip(els, highs))]) for c in (-62, -40, -20, 0, 20, 40, 62)]
     choppy = dict(roll=10, vary=.22, taper=(.5, .9, 1.05, 1, .8, .25), m=7, bed=.45)
     p += combed(rows((84, 76, 66, 57), (.085, .115, .125, .10), 2), 15, .125, .042, 13, length=(.8, 1.08), jitter=.016, **choppy)
     p += combed(rows((74, 64, 53, 43), (.10, .125, .125, .085), 2), 16, .12, .040, 17, length=(.8, 1.08), jitter=.016, tone=1.02, **choppy)
-    p += combed(rows((62, 51, 40, 31), (.11, .125, .105, .055), 2), 17, .115, .036, 19, length=(.84, 1.08), jitter=.014, tone=1.03, **choppy)
-    return Style(vol, p, trim=lambda phi, q: .05 * np.clip((40 - np.abs(phi)) / 10, 0, 1))
+    p += combed(rows((62, 51, 40, 31), (.11, .125, .092, .030), 2), 17, .115, .036 * np.array([1, 1, 1, .8, .5]), 19, length=(.84, 1.08), jitter=.014, tone=1.03, **choppy)
+    made = dict(hair=Style(vol, p, trim=lambda phi, q: .035 * np.clip((40 - np.abs(phi)) / 10, 0, 1)), wisps=True)
+    return {"open": made, "cap": dict(made, budget=(1900, 418)), "hat": dict(made, budget=(1900, 418))}
 
 
 # ------------------------------------------------------------------ tied back
@@ -219,14 +220,14 @@ def ponytail():
         T, way = np.array(T, float), np.array(way, float) / np.linalg.norm(way)
         cap = lift == .8  # laid flat to the opening, and from there on clear of the cap
         locks = pulled(scalp().at(180, -6, .02), seed, .6) if cap else pulled(T + way * .02, seed, lift)
-        return dict(hair=Style(flat(lift), locks, trim=towards(T), apart=neck(T, way) if cap else ()), tails=[
+        return dict(hair=Style(flat(lift), locks, trim=towards(T), apart=neck(T, way) if cap else ()), wisps=True, tails=[
             dict(fall, hair=Style(None, tail([T, *path], radius, seed=seed), size=.013, fill=.02), pivot=T, opts=dict(map="over_strands", chain=links([T, *path], 6))),
             dict(name="Tie", role="tie", hair=tie(T, way, .058), budget=(200, 50), pivot=T, opts=dict(color="3A3F4A", chain=links([T, *path], 6), link=1))])
     up = made((.005, 5.88, .47), (0, .35, 1), [(.015, 5.92, .58), (.03, 5.78, .72), (.03, 5.45, .75), (.0, 5.08, .69), (-.025, 4.78, .66)], (.05, .085, .118, .122, .105, .075, .035), 61)
     cap = made(CAP_GAP + [0, .0, .015], (0, .1, 1), [(.012, 5.60, .60), (.025, 5.44, .70), (.025, 5.15, .70), (0, 4.85, .65), (-.02, 4.58, .64)], (.05, .085, .115, .118, .10, .072, .035), 62, .8)
     low = made(NAPE + [0, 0, .045], (0, -.35, 1), [(.008, 5.24, .46), (.02, 5.08, .535), (.02, 4.85, .56), (0, 4.6, .565), (-.02, 4.36, .575)], (.045, .075, .098, .10, .09, .065, .03), 63, .7)
     # Under a helmet the length is folded away: a small flat knot at the nape and nothing that swings
-    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(KNOT + [0, .01, .03], 63, .7), trim=towards(KNOT + [0, .01, .03])), budget=(1240, 240), tails=tucked(when="nape", seed=64))}
+    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(KNOT + [0, .01, .03], 63, .7), trim=towards(KNOT + [0, .01, .03])), budget=(1240, 240), wisps=True, tails=tucked(when="nape", seed=64))}
 
 
 # ------------------------------------------------------------------ finished parts
@@ -287,6 +288,10 @@ def build(name, only=None):
         if getattr(one["hair"], "chains", None):  # one sheet from the crown to the tips, that swings further down
             parts[-1].opts.update(chains=[[[round(float(x), 3) for x in p] for p in c] for c in one["hair"].chains])
             parts[-1].grip = one["hair"].grip(near[0])
+        if one.get("wisps"):  # single hairs along its edge, for the near level
+            edge = wisps(one["hair"], near, under, **(one["wisps"] if isinstance(one["wisps"], dict) else {}))
+            if edge:
+                parts.append(H.lay(edge, None, "hair", "SmoothPlastic", when=fit, map="wisps"))
         for t in one.get("tails", []):
             near, far = t["hair"].mesh(*t.get("budget", (1300, 320)))
             # A second piece of the same head of hair hangs from nothing: it is fitted to a face as the first is

@@ -1,9 +1,10 @@
 --!nonstrict
 --!optimize 2
 -- The map of hair strands. It is laid along each lock of a sculpted hairstyle: across the map runs
--- a hand's width of strands, down it a length of them. The dye shows through; the map only darkens
--- what lies between them, so it works for every colour. It has one colour all over and only its
--- alpha varies: then it averages to the same shade from afar as from close by, at any scale.
+-- a hand's width of strands, down it a length of them. The dye shows through, and strand by strand the
+-- map darkens it or adds a little warm light, which works for every colour: on blond the dark strands
+-- show, on black the light ones. Where it hides least it is dark, so that colour and alpha averaged
+-- apart, as they are from afar, come to nearly the shade that is seen close by.
 
 return function(blocks: any, RECIPES: any)
 	-- Hair that coils: springs of every size lying across one another, seen from outside. For curls as
@@ -94,31 +95,132 @@ return function(blocks: any, RECIPES: any)
 		return { ColorMap = color, NormalMap = blocks.normals(height, size, 0.75, pause), RoughnessMap = rough }
 	end
 	function RECIPES.over_strands(size, rng, pause)
-		-- Clumps, strands and single hairs, each nearly straight down the map
-		local clump = blocks.noise(size, 5, 1, 2, rng, pause)
-		local strand = blocks.noise(size, 26, 2, 2, rng, pause)
-		local fine = blocks.noise(size, 80, 2, 2, rng, pause)
+		local floor, readf, writef = math.floor, buffer.readf32, buffer.writef32
+		local k = size / 256 -- all widths below are for a map of 256
+		-- Where strands draw together and part again, and which of them are lighter as a group
+		local sway = blocks.noise(size, 3, 2, 2, rng, pause)
+		local group = blocks.noise(size, 7, 3, 1, rng, pause)
+		local shade = blocks.each(size, pause, function() -- from -1, dark, to 1, light
+			return 0
+		end)
 		local height = blocks.each(size, pause, function()
 			return 0
 		end)
-		local readf, writef = buffer.readf32, buffer.writef32
+		for at = 0, size * size * 4 - 4, 4 do
+			writef(shade, at, -0.5)
+		end
+		-- One strand laid over what is there: round, darker at its sides, thin at both ends
+		local function strand(x0: number, y0: number, long: number, wide: number, tone: number, high: number)
+			local lean = rng:NextNumber(-0.05, 0.05)
+			for j = 0, long do
+				local v = j / long
+				local thin = math.min(1, v * 5, (1 - v) * 5)
+				local y = (y0 + j) % size
+				local x = x0 + readf(sway, (y * size + x0 % size) * 4) * 34 * k + (j - long / 2) * lean
+				local half = math.max(wide * (0.35 + 0.65 * thin) / 2, 0.6)
+				for i = floor(x - half), floor(x + half) + 1 do
+					local d = (i - x) / half
+					if d > -1 and d < 1 then
+						local round = 1 - d * d
+						local cover = math.min(round * 2, 1) * math.min(thin * 1.6, 1)
+						local at = (y * size + i % size) * 4
+						local old, h = readf(shade, at), readf(height, at)
+						writef(shade, at, old + (tone - (1 - round) * 0.5 - old) * cover)
+						writef(height, at, h + ((high + round) * wide / k * 0.1 - h) * cover)
+					end
+				end
+			end
+		end
+		local many = 560
+		for n = 1, many do
+			local u = n / many
+			local x0, y0 = rng:NextInteger(0, size - 1), rng:NextInteger(0, size - 1)
+			local wide = (10 - 8 * u ^ 0.5) * k * rng:NextNumber(0.75, 1.3)
+			local tone = readf(group, (y0 * size + x0) * 4) * 0.9 + rng:NextNumber(-0.8, 0.9)
+			strand(x0, y0, floor(size * rng:NextNumber(0.45, 0.98)), wide, math.clamp(tone, -1, 1), u * 2)
+			if n % 8 == 0 then
+				pause()
+			end
+		end
+		-- Dark ones take away from the dye, light ones add a little warm light to it, which shows on dark hair
 		local color = blocks.each(size, pause, function(at)
-			local soft, h = readf(clump, at), readf(strand, at) * 0.45 + readf(fine, at) * 0.75
-			writef(height, at, h)
-			return blocks.pack(0.1, 0.06, 0.04, 0.1 - soft * 0.1 - h * 0.13)
+			local s = readf(shade, at)
+			if s > 0 then
+				local w = math.min(s * 2.5, 1)
+				return blocks.pack(0.06 + 0.62 * w, 0.045 + 0.455 * w, 0.04 + 0.3 * w, s * 0.14)
+			end
+			return blocks.pack(0.06, 0.045, 0.04, -s * 0.46)
 		end)
 		local rough = blocks.each(size, pause, function(at)
-			return blocks.grey(0.6 - readf(clump, at) * 0.1 - readf(height, at) * 0.08)
+			return blocks.grey(0.68 - readf(shade, at) * 0.12)
 		end)
-		return { ColorMap = color, NormalMap = blocks.normals(height, size, 1.1, pause), RoughnessMap = rough }
+		return { ColorMap = color, NormalMap = blocks.normals(height, size, 1.4, pause), RoughnessMap = rough }
+	end
+
+	-- Single hairs with nothing between them, for the edge of a hairstyle: they start in the hair at the top of the
+	-- map and run out one by one on the way down. The upper half is for close down, the lower for fewer, longer ones.
+	-- What wears it gives it the colour. See art/tress.py: wisps
+	function RECIPES.wisps(size, rng, pause)
+		local floor, readf, writef = math.floor, buffer.readf32, buffer.writef32
+		local cover = blocks.each(size, pause, function()
+			return 0
+		end)
+		local shade = buffer.create(size * size * 4)
+		for at = 0, size * size * 4 - 4, 4 do
+			writef(shade, at, 0.92)
+		end
+		local s = size / 512
+		local function hair(x: number, y0: number, y1: number, lean: number, bow: number, wide: number, tone: number, full: number)
+			for y = floor(y0), floor(y1) do
+				local t = (y - y0) / (y1 - y0)
+				local mid = x + lean * t + bow * t * t
+				local half = math.max(wide * (1 - 0.75 * t) / 2, 0.35)
+				local much = full * math.min(1, t * 7, (1 - t) * 2.6) * math.min(1, wide)
+				for i = floor(mid - half), floor(mid + half) + 1 do
+					local in_ = math.clamp(half + 0.5 - math.abs(i - mid), 0, 1) * much
+					if in_ > 0 then
+						local at = (y * size + i % size) * 4
+						local had = readf(cover, at)
+						writef(cover, at, had + (1 - had) * in_)
+						writef(shade, at, readf(shade, at) * (1 - in_) + tone * in_)
+					end
+				end
+			end
+		end
+		for n = 1, 560 do
+			-- They come in tufts, and most of them end soon after the hair does
+			local x = rng:NextNumber(0, size)
+			x += math.sin(x / size * 6.283 * 9) * 7 * s + math.sin(x / size * 6.283 * 23) * 3 * s
+			local far = 0.5 + 0.48 * rng:NextNumber() ^ 1.5
+			hair(x, size * rng:NextNumber(0.005, 0.1), size * 0.5 * far - 1, rng:NextNumber(-16, 16) * s, rng:NextNumber(-12, 12) * s, rng:NextNumber(2, 4) * s, rng:NextNumber(0.8, 1), rng:NextNumber(0.6, 1))
+			if n % 40 == 0 then
+				pause()
+			end
+		end
+		for n = 1, 120 do
+			local far = 0.35 + 0.63 * rng:NextNumber() ^ 1.2
+			hair(rng:NextNumber(0, size), size * rng:NextNumber(0.505, 0.56), size * (0.5 + 0.5 * far) - 1, rng:NextNumber(-34, 34) * s, rng:NextNumber(-34, 34) * s, rng:NextNumber(1.8, 3) * s, rng:NextNumber(0.8, 1), rng:NextNumber(0.55, 0.95))
+			if n % 40 == 0 then
+				pause()
+			end
+		end
+		local color = blocks.each(size, pause, function(at)
+			local v = readf(shade, at)
+			return blocks.pack(v, v, v, readf(cover, at))
+		end)
+		return { ColorMap = color, RoughnessMap = blocks.each(4, pause, function()
+			return blocks.grey(0.75)
+		end) }
 	end
 
 	-- Clipped hair is seen end on: specks, short along the way it grows, with the scalp light between them.
 	-- Down the map its first quarter goes from bare skin to full: that lies along the hairline.
 	function RECIPES.over_stubble(size, rng, pause)
-		local hair = blocks.noise(size, 230, 150, 1, rng, pause)
-		local fine = blocks.noise(size, 340, 250, 1, rng, pause)
-		local patch = blocks.noise(size, 26, 22, 2, rng, pause)
+		-- As fine as the map can show: noise finer than two pixels is left out, and then only the patches remain
+		local most = size // 2
+		local hair = blocks.noise(size, math.min(200, most), math.min(110, most * 6 // 10), 1, rng, pause)
+		local fine = blocks.noise(size, math.min(320, most), math.min(230, most), 1, rng, pause)
+		local patch = blocks.noise(size, 9, 7, 2, rng, pause)
 		local height = blocks.each(size, pause, function()
 			return 0
 		end)
@@ -126,9 +228,9 @@ return function(blocks: any, RECIPES: any)
 		local color = blocks.each(size, pause, function(at, _, y)
 			local v = y / size
 			local bare = 1 - smooth(0.01, 0.2, v) * smooth(1, 0.97, v)
-			local h = readf(hair, at) + readf(fine, at) * 0.6 + readf(patch, at) * 0.25 - bare * 0.55
+			local h = readf(hair, at) + readf(fine, at) * 0.6 + readf(patch, at) * 0.08 - bare * 0.55
 			writef(height, at, h * (1 - bare))
-			return blocks.pack(0.1, 0.06, 0.045, smooth(-0.25, 0.45, h) * 0.34)
+			return blocks.pack(0.1, 0.06, 0.045, smooth(-0.3, 0.5, h) * 0.28)
 		end)
 		local rough = blocks.each(size, pause, function()
 			return blocks.grey(0.96)
