@@ -343,8 +343,8 @@ end
 -- Hair that is one with its lengths: each of its chains moves the bones that are its own. Where
 -- meshes do not bend it stays as it is.
 local function drape(d: any, w: any)
-	local first = 1
-	for _, chain in w.g.chains do
+	local first, last = 1, nil
+	for i, chain in w.g.chains do
 		local h = nil
 		for k = 1, #chain - 1 do
 			local bone = w.part:FindFirstChild("Link" .. first + k - 1)
@@ -354,6 +354,12 @@ local function drape(d: any, w: any)
 			end
 		end
 		first += #chain - 1
+		-- The outermost two swing in front of the shoulders, each by itself. The rest is one sheet
+		h = if i > 1 and i < #w.g.chains then h else nil
+		if h and last then
+			Strand.beside(last.strand, h.strand)
+		end
+		last = h
 	end
 end
 

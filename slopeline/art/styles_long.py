@@ -9,7 +9,7 @@ import make as mk
 import studio as st
 from human import above_hat
 from hair import LINE, CORE, G, guide, polar, press, scalp, spline
-from styles import CAP_GAP, NAPE, tucked
+from styles import CAP_GAP, KNOT, tucked
 from tress import DEEP, Fit, Style, Volume, combed, lock
 
 SIZE = .013
@@ -128,7 +128,7 @@ def thinned(v, f, count, care, k):
     return out if len(out[1]) < count * 1.03 else thinned(v, f, count, care, k / 4)
 
 
-LINKS = (5.56, 5.31, 5.06, 4.81, 4.55, 4.28)  # how high the links of the chains begin that long hair swings on
+LINKS = (5.56, 5.31, 5.06, 4.81, 4.55, 4.28)  # how high the links of the chains begin that long hair swings on; the short ones have only the first of them
 
 
 class Curtain(Fine):
@@ -143,7 +143,9 @@ class Curtain(Fine):
 
     def grip(self, v):
         """What moves each point: at most four bones, and how much of each, summing to 255. Bone 0 is the head."""
-        n, N = len(LINKS) - 1, len(self.chains)
+        N = len(self.chains)
+        many = np.array([len(c) - 1 for c in self.chains])
+        first = np.r_[1, 1 + np.cumsum(many)]
         y = v[:, 1]
         # Which chains it hangs between
         at = np.stack([np.stack([np.interp(-y, -c[:, 1], c[:, j]) for j in (0, 2)], 1) for c in self.chains], 1)
@@ -162,20 +164,19 @@ class Curtain(Fine):
         c = np.minimum(u.astype(int), N - 2)
         t = u - c
         t = t * t * (3 - 2 * t)
-        # Which links of them
-        along = np.interp(-y, -np.array(LINKS), np.arange(n + 1) + 1.0)
-        mid = np.clip(along - .5, 1, n)
-        j = np.minimum(mid.astype(int), n - 1)
-        x = mid - j
-        x = x * x * (3 - 2 * x)
+        along = np.interp(-y, -np.array(LINKS), np.arange(len(LINKS)) + 1.0)
         free = np.clip((along - 1) / .5, 0, 1) * np.clip(scalp().near_gap(v)[0] / .05, 0, 1)
         free = free * free * (3 - 2 * free)
-        w = np.zeros((len(v), 1 + N * n))
+        w = np.zeros((len(v), first[-1]))
         w[:, 0] = 1 - free
         r = np.arange(len(v))
         for a, wa in ((c, 1 - t), (c + 1, t)):
+            mid = np.clip(along - .5, 1, many[a])  # which links of it
+            j = np.minimum(mid.astype(int), many[a] - 1)
+            x = mid - j
+            x = x * x * (3 - 2 * x)
             for b, wb in ((j, 1 - x), (j + 1, x)):
-                w[r, 1 + a * n + b - 1] += free * wa * wb
+                w[r, first[a] + b - 1] += free * wa * wb
         order = np.argsort(-w, 1)[:, :4]
         top = np.take_along_axis(w, order, 1)
         top[top < .02] = 0
@@ -363,18 +364,28 @@ def mane(x, tall=lambda el: 1.0):
                 ((s * 28, 28.4, .003), (s * 36, 35, .022), (s * 48, 32, .045), (s * 58, 16, .058), (s * 65, -4, .066), A(s * .405, 5.36, -.38), A(s * .415, 5.12, -.43), A(s * .42, 4.92, -.48), A(s * .41, 4.72, -.54)),
                 ((s * 46, 21, .003), (s * 52, 21, .018), (s * 59, 13, .036), (s * 65, 0, .05), (s * 70, -12, .056), A(s * .425, 5.34, -.33), A(s * .44, 5.10, -.38), A(s * .45, 4.92, -.42), A(s * .44, 4.74, -.49))]
 
+    def cut(end, *way):
+        """The way of a length from the ear down, as far as where it is cut."""
+        p = spline(np.array(way), 200)
+        p = p[:np.argmax(p[:, 1] <= end) or 200]
+        return [A(*q) for q in p[np.linspace(0, len(p) - 1, 5).round().astype(int)]]
+
+    # Cut in layers: over the shoulders it ends a little above them, in front and between the shoulder blades it is
+    # long, and all between that is graded. So no lock has to cross the ridge of a shoulder. A rider stands sideways
+    # and looks ahead: the right shoulder is always the one that goes back under the hair, the left one comes forward
     def front(s):
-        long = .06 if s > 0 else 0
-        return [((x + s * 1, 31, .005), (s * 17, 43, .05), (s * 38, 49, .095), (s * 56, 33, .11), (s * 65, 5, .105), A(s * .425, 5.38, -.42), A(s * .41, 5.12, -.47), A(s * .39, 4.86, -.53), A(s * .365, 4.60, -.585), A(s * .36, 4.33 + long, -.625)),
-                ((x + s * 1, 42, .010), (s * 25, 54, .09), (s * 53, 53, .125), (s * 71, 32, .125), (s * 78, 5, .125), A(s * .485, 5.36, -.30), A(s * .48, 5.10, -.36), A(s * .47, 4.86, -.44), A(s * .445, 4.60, -.53), A(s * .42, 4.30 + long, -.60)),
-                ((x + s * 1, 54, .015), (s * 38, 63, .12), (s * 73, 56, .135), (s * 90, 33, .13), (s * 95, 5, .135), A(s * .52, 5.36, -.15), A(s * .535, 5.10, -.13), A(s * .545, 4.92, -.20), A(s * .52, 4.66, -.40), A(s * .47, 4.38 + long, -.54))]
+        ends = (4.33, 4.46, 4.99) if s > 0 else (4.55, 4.84, 5.0)
+        return [[(x + s * 1, 31, .005), (s * 17, 43, .05), (s * 38, 49, .095), (s * 56, 33, .11), (s * 65, 5, .105), *cut(ends[0], (s * .425, 5.38, -.42), (s * .41, 5.12, -.47), (s * .39, 4.86, -.53), (s * .365, 4.60, -.585), (s * .36, 4.25, -.625))],
+                [(x + s * 1, 42, .010), (s * 25, 54, .09), (s * 53, 53, .125), (s * 71, 32, .125), (s * 78, 5, .125), *cut(ends[1], (s * .485, 5.36, -.30), (s * .48, 5.10, -.36), (s * .47, 4.86, -.44), (s * .445, 4.60, -.53), (s * .42, 4.25, -.60))],
+                [(x + s * 1, 54, .015), (s * 38, 63, .12), (s * 73, 56, .135), (s * 90, 33, .13), (s * 95, 5, .135), *cut(ends[2], (s * .515, 5.36, -.15), (s * .51, 5.18, -.15), (s * .505, 5.02, -.16), (s * .50, 4.88, -.17))]]
 
     def back(s):
-        return [((x + s * 1, 62, .02), (s * 54, 69, .125), (s * 90, 58, .135), (s * 104, 34, .125), (s * 106, 4, .135), A(s * .515, 5.34, -.02), A(s * .54, 5.10, .03), A(s * .555, 4.95, .13), A(s * .52, 4.74, .34), A(s * .45, 4.42, .455)),
-                ((x + s * 3, 73, .03), (s * 96, 73, .13), (s * 119, 57, .135), (s * 125, 33, .125), (s * 126, 3, .135), A(s * .455, 5.32, .20), A(s * .47, 5.06, .27), A(s * .47, 4.84, .36), A(s * .42, 4.58, .45), A(s * .36, 4.30, .49)),
-                ((x + s * 20, 80, .04), (s * 123, 72, .135), (s * 136, 55, .138), (s * 140, 32, .13), (s * 141, 3, .137), A(s * .375, 5.31, .32), A(s * .385, 5.04, .365), A(s * .375, 4.80, .41), A(s * .33, 4.54, .47), A(s * .28, 4.24, .51)),
-                ((x + s * 40, 83, .05), (s * 146, 71, .135), (s * 150, 53, .135), (s * 152, 31, .13), (s * 153, 3, .135), A(s * .255, 5.30, .385), A(s * .26, 5.02, .415), A(s * .25, 4.78, .445), A(s * .22, 4.52, .49), A(s * .19, 4.20, .525))]
-    middle = [((-165, 87, .06), (180, 71, .135), (180, 53, .135), (180, 31, .13), (180, 3, .135), A(0, 5.28, .42), A(0, 5.0, .44), A(0, 4.76, .46), A(0, 4.5, .505), A(.01, 4.18, .54))]
+        ends = (5.0, 4.95, 4.62, 4.30) if s > 0 else (5.0, 4.62, 4.36, 4.24)
+        return [[(x + s * 1, 62, .02), (s * 54, 69, .125), (s * 90, 58, .135), (s * 104, 34, .125), (s * 106, 4, .135), *cut(ends[0], (s * .51, 5.34, -.02), (s * .505, 5.17, .0), (s * .50, 5.02, .02), (s * .495, 4.88, .04))],
+                [(x + s * 3, 73, .03), (s * 96, 73, .13), (s * 119, 57, .135), (s * 125, 33, .125), (s * 126, 3, .135), *cut(ends[1], (s * .455, 5.32, .20), (s * .46, 5.06, .27), (s * .45, 4.84, .33), (s * .415, 4.58, .40), (s * .36, 4.20, .45))],
+                [(x + s * 20, 80, .04), (s * 123, 72, .135), (s * 136, 55, .138), (s * 140, 32, .13), (s * 141, 3, .137), *cut(ends[2], (s * .375, 5.31, .32), (s * .38, 5.04, .355), (s * .365, 4.80, .385), (s * .325, 4.54, .43), (s * .28, 4.15, .47))],
+                [(x + s * 40, 83, .05), (s * 146, 71, .135), (s * 150, 53, .135), (s * 152, 31, .13), (s * 153, 3, .135), *cut(ends[3], (s * .255, 5.30, .385), (s * .26, 5.02, .405), (s * .25, 4.78, .42), (s * .22, 4.52, .455), (s * .19, 4.12, .49))]]
+    middle = [[(-165, 87, .06), (180, 71, .135), (180, 53, .135), (180, 31, .13), (180, 3, .135), *cut(4.20, (0, 5.28, .42), (0, 5.0, .43), (0, 4.76, .44), (0, 4.5, .47), (.01, 4.10, .505))]]
     F, B, C = {s: fit(front(s)) for s in (-1, 1)}, {s: fit(back(s)) for s in (-1, 1)}, fit(middle)
     round_ = [*B[-1], C[0], *B[1][::-1]]
     # Behind the locks one sees a plain layer, so that one never looks through to the neck
@@ -384,26 +395,34 @@ def mane(x, tall=lambda el: 1.0):
     def add(got, own):
         locks.extend(got)
         part.extend([own] * len(got))
-    lay = dict(taper=LONG, m=46, tight=.75, apart=.66, tip=1.0)
+    lay = dict(taper=LONG, m=46, tight=.66, apart=.56, tip=1.0)
     full = .070 * np.array([1, 1, 1, 1, 1, 1, 1.05, 1.2, 1.7])
-    add(flowing(inner(round_), 14, .23, .055, 41, ends=(.86, .92), tone=.88, taper=(.8, 1, 1, 1, 1, 1, .95, .8, .5, .15)), 0)
+    add(flowing(inner(round_), 16, .22, .055, 41, ends=(.92, .98), tone=.88, taper=(.8, 1, 1, 1, 1, 1, 1, .95, .75, .35)), 0)
     for s, seed in ((1, 42), (-1, 43)):
         add(flowing(inner(F[s]), 5, .20, .050, seed + 20, ends=(.84, .90), tone=.88, taper=(.8, 1, 1, 1, 1, 1, .95, .8, .5, .15)), s)
         add(flowing(fit(brow(s)), 7, .15, np.array([.02, .045, .06, .06, .06, .07]), seed, ends=(.80, 1.0), taper=LONG, m=40, tip=.98), s)
-        add(flowing(F[s], 8, .19, full, seed + 10, ends=(.94, 1.04), groups=(.55,), **lay), s)
-    add(flowing(round_, 25, .20, full, 55, ends=(.94, 1.04), groups=(.16, .38, .60, .85), **lay), 0)
+        add(flowing(F[s], 8, .19, full, seed + 10, ends=(.94, 1.04), groups=(.45, .80), **lay), s)
+        # Over the ear and down to the shoulder the front and the back lie on each other: whichever way either swings,
+        # there is hair between them
+        over = [F[s][1] * .5 + F[s][2] * .5, F[s][2], (F[s][2] + B[s][0]) / 2, B[s][0], B[s][0] * .5 + B[s][1] * .5]
+        add(flowing(inner(over), 6, .20, .055, seed + 30, ends=(.86, .92), tone=.90, taper=(.8, 1, 1, 1, 1, 1, 1, .95, .7, .3)), 0)
+        add(flowing(over, 7, .19, full, seed + 40, ends=(.98, 1.05), groups=(.36, .68), **{**lay, "tight": .8, "apart": .62}), 0)
+    add(flowing(round_, 25, .20, full, 55, ends=(.94, 1.04), groups=(.10, .24, .40, .54, .68, .82, .92), **lay), 0)
 
-    def chain(row):
+    def chain(row, n):
+        """Down the middle of a length, as many links as it is long."""
         p = spline(row[:, :3], 200)
         p = p[p[:, 1].argmax():]
-        return [[float(np.interp(-y, -p[:, 1], p[:, j])) if j != 1 else y for j in range(3)] for y in LINKS]
-    chains = [chain((F[-1][0] + F[-1][1] * 2) / 3), chain(B[-1][0]), chain(B[-1][2]), chain(C[0]), chain(B[1][2]), chain(B[1][0]), chain((F[1][0] + F[1][1] * 2) / 3)]
+        if p[-1, 1] > LINKS[n]:
+            p = np.r_[p, [p[-1] + (p[-1] - p[-12]) * (LINKS[n] - p[-1, 1]) / (p[-1, 1] - p[-12, 1])]]
+        return [[float(np.interp(-y, -p[:, 1], p[:, j])) if j != 1 else y for j in range(3)] for y in LINKS[:n + 1]]
+    chains = [chain((F[-1][0] * 2 + F[-1][1]) / 3, 4), chain(B[-1][0], 2), chain(B[-1][1], 4), chain(B[-1][3], 5), chain(C[0], 5), chain(B[1][3], 5), chain(B[1][1], 3), chain(B[1][0], 2), chain((F[1][0] + F[1][1] * 2) / 3, 5)]
     return locks, part, chains
 
 
 def gathered(seed):
     """Every lock drawn back flat over the ears and down to the nape."""
-    at, out = NAPE + [0, 0, -.03], []
+    at, out = KNOT + [0, .01, .03], []
     rows = [[(178, 22), (177, 6), (176, -10), (177, -24)], [(6, 34), (62, 46), (112, 30), (146, -4)], [(24, 29), (62, 36), (106, 20), (141, -12)], [(40, 25), (68, 27), (102, 12), (136, -19)], [(51, 13), (70, 18), (100, 6), (131, -25)],
             [(60, 0), (75, 10), (99, 1), (127, -30)], [(108, -12), (118, -20), (134, -31), (150, -37)], [(120, -33), (130, -37), (143, -40), (158, -42)], [(152, -45), (158, -45), (164, -45), (170, -44)]]
     for s in (-1, 1):
@@ -422,10 +441,10 @@ def waves():
         return Curtain(Volume([(p, e, max(h * tall(e), .008)) for p, e, h in heights], soft=.09, seed=8), locks, size=SIZE, fill=.04, knit=.018, chains=chains, part=part)
     # Under a hat it has been pressed flat and falls straight down from the rim, with a body that comes back slowly
     low = made(lambda el: float(np.interp(el, [-30, -5, 20, 40], [.85, .72, .5, .45])))
-    hang = dict(loose=.6, thick=.09, ears=True)
+    hang = dict(loose=.6, thick=.07, ears=True)
     # Under a helmet it is gathered low, folded up and pinned, so that nothing hangs out
     flat = Volume([(0, 90, .03), (12, 50, .012), (0, 35, .018), (180, 60, .035), (180, 20, .035), (180, -35, .016), (90, 40, .03), (-90, 40, .03), (110, 0, .024), (-110, 0, .024)], soft=.09, seed=9)
-    return {"open": dict(hair=made(), opts=hang, budget=(5600, 1200)),
-            "cap": dict(hair=Under(low, Fit(spring=.7, soft=2.2, **opening(CAP_GAP, (.33, .19, .3), 57, .03))), opts=hang, budget=(4300, 900)),
-            "hat": dict(hair=Under(low, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, close=.4))), opts=hang, budget=(4300, 900)),
+    return {"open": dict(hair=made(), opts=hang, budget=(5600, 1199)),
+            "cap": dict(hair=Under(low, Fit(spring=.7, soft=2.2, **opening(CAP_GAP, (.33, .19, .3), 57, .03))), opts=hang, budget=(4300, 899)),
+            "hat": dict(hair=Under(low, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, close=.4))), opts=hang, budget=(4300, 899)),
             "lid": dict(hair=Style(flat, gathered(47), size=SIZE), budget=(1240, 240), tails=tucked(48, when="nape"))}

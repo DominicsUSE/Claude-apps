@@ -4,7 +4,7 @@ import make as mk
 from hair import LINE, guide, hairline, scalp, spline
 from heads import step
 from tress import GRAIN, Style, Volume, combed, lock
-from styles import CAP_GAP, NAPE, pulled, tie, towards, tucked
+from styles import CAP_GAP, KNOT, NAPE, pulled, tie, towards, tucked
 from styles_curly import fronted
 
 
@@ -214,7 +214,7 @@ def bun():
     way2 = np.array([0, .16, 1.0])
     cap = dict(hair=Style(flat(.8), pulled(scalp().at(180, -6, .02), 62, .5), trim=True), budget=(1700, 420), tails=[
         dict(name="TailBun", hair=Coil(CAP_GAP + [.004, -.005, -.050], way2, .100, .088, 8, first=(0, 1, 0), rope=.090), budget=(1400, 260), pivot=CAP_GAP, still=True)])
-    way3 = np.array([0, -.30, 1.0])
-    low = dict(hair=Fronted(flat(.7), swept(NAPE + [0, -.030, -.035], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1140, 220), tails=tucked(9, (.006, -.036, -.030), way3, .086, .076, .076, budget=(760, 190)))
-    lid = dict(hair=Style(flat(.7), swept(NAPE + [0, -.030, -.03], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1240, 240), tails=tucked(10, when="nape"))
+    into = KNOT + [0, .01, .03]
+    low = dict(hair=Fronted(flat(.7), swept(into, 73, .7), fill=.016, trim=towards(into)), budget=(1140, 220), tails=tucked(9, (0, .004, .004), 1.06, budget=(740, 185)))
+    lid = dict(hair=Style(flat(.7), swept(into, 73, .7), fill=.016, trim=towards(into)), budget=(1240, 240), tails=tucked(10, when="nape"))
     return {"open": top, "cap": cap, "hat": low, "lid": lid}

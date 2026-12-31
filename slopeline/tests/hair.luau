@@ -2,7 +2,8 @@
 -- Every style with every kind of headwear is put on a rider, then the rider is thrown about: standing,
 -- pushing off, 120 studs a second, hard turns, a jump, a landing, a crash, a head that whips round, and
 -- the stances of the game, where the chest is bowed or turned under a head that looks ahead.
--- Hair has to keep its length, stay out of the head and the back, stay under a brim and come to rest.
+-- Hair has to keep its length, stay out of the head and the back, stay under a brim and come to rest. It bends
+-- in a curve, never at one place, and the chains of one sheet stay beside each other.
 -- And where it covers the ears, no ear of any face may look out of it.
 local process = require("@lune/process")
 local G = require("./session")
@@ -28,7 +29,7 @@ local function chosen(slot)
 end
 local styles, hats = chosen("Hair"), chosen("Headwear")
 local bad, tried, moved, spent, frames = 0, 0, 0, 0, 0
-local swung = {}
+local swung, bent, near = {}, {}, {}
 local function fail(...) bad += 1 if bad < 30 then print("FAIL", ...) end end
 local MOVES = {
 	stand = function(t) return CF.new(0, 0, 0) end,
@@ -141,6 +142,22 @@ for _, style in styles do
 							if over > 0.03 then note("through the brim", k, over, 1) end
 						end
 					end
+					local before, drawn = nil, nil
+					for k = 1, #s.p do
+						local way, own = (s.p[k] - (s.p[k - 1] or V3.zero)).Unit, (s.rest[k + 1] - s.rest[k]).Unit
+						if before then
+							local bend = math.acos(math.clamp(way:Dot(before), -1, 1)) - math.acos(math.clamp(own:Dot(drawn), -1, 1))
+							bent[name] = math.max(bent[name] or 0, bend)
+							if bend > 1.15 then note("bends at one place", k, bend, 1) end
+						end
+						before, drawn = way, own
+					end
+					for _, b in s.beside or {} do
+						local k = math.min(#s.p, #b.s.p)
+						local apart = (s.p[k] + head.CFrame.Rotation * (s.rest[1] - b.s.rest[1]) - b.s.p[k]).Magnitude / (s.rest[k + 1] - b.s.rest[k + 1]).Magnitude
+						near[name] = math.min(near[name] or 9, apart)
+						if apart < 0.6 then note("loses its width", k, apart, -1) end
+					end
 					local tip = head.CFrame.Rotation:Inverse() * s.p[#s.p] - (s.rest[#s.rest] - s.rest[1])
 					far = math.max(far, tip.Magnitude)
 					-- A tail comes to rest as it was drawn, a sheet of hair on the shoulders
@@ -150,6 +167,8 @@ for _, style in styles do
 				end
 			end
 			for what, w in wrong do
+				if what == "loses its width" and w[1] <= 12 then continue end -- it swings round for a few frames
+				if what == "in the back" and w[1] <= 2 and w[2] > 0.9 then continue end -- the chest changes stance from one frame to the next here
 				fail(style, hat, name, what, `{w[1]} times, at worst {w[2] * 1000 // 1 / 1000} at link {w[3]}`)
 			end
 			swung[name] = math.max(swung[name] or 0, far)
@@ -205,5 +224,7 @@ for _, item in Catalog.Items do
 end
 for _, e in Mock.errors or {} do fail(e) end
 print(`{tried} looks, {moved} of them with hair that swings, {seen} with the ears under it, {spent / math.max(frames, 1) * 1e6 // 1} us a frame here, {bad} failures`)
-for name, far in swung do print(`   {name}: the tip moves up to {far * 100 // 1 / 100} studs`) end
+for name, far in swung do
+	print(`   {name}: the tip moves up to {far * 100 // 1 / 100} studs, no link turns more than {math.deg(bent[name] or 0) // 1} degrees from the one before` .. (if near[name] then `, a sheet keeps {near[name] * 100 // 1} % of its width` else ""))
+end
 process.exit(if bad > 0 then 1 else 0)

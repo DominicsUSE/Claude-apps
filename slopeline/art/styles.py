@@ -124,11 +124,71 @@ def tail(path, radius, count=9, seed=1, twist=.25, flat=.9, loose=.25):
     return out
 
 
-def tucked(seed, at=(.004, -.052, -.058), way=(0, -.35, 1.0), wide=.062, high=.054, rope=.060, budget=(660, 180), when=None):
-    """The length wound into a small knot that lies on the nape, to go under a helmet. when="nape": only where one sees the nape, not
+class Knot(Style):
+    """Long hair wound up low on the neck by hand: a few broad turns of unlike size that lie across each other, wider
+    than high and flat to the neck, and a strand or two that got away. at: its middle, on the skin."""
+
+    def __init__(self, at, seed, size=1.0, wide=.158, high=.084, deep=.086):
+        rng = np.random.default_rng(seed)
+        self.at, self.ax, self.seed = np.array(at, float), np.array([wide, high, deep]) * size, seed
+        flip = 1 if seed % 2 else -1  # nobody winds it the same way twice
+
+        def turn(way, w, thick, lift=1.0, **kw):
+            p, up = self.on(np.array([(x * flip, y) for x, y in way]) * rng.uniform(.96, 1.04, 2), lift)
+            return lock(p, w * size * rng.uniform(.94, 1.06), thick * size, up=up, rib=.24, seed=seed, **{**dict(bed=.5, root=.9, tip=.9, tone=rng.uniform(.93, 1.06), taper=(.55, .9, 1, 1.05, 1, .95, .8, .5)), **kw})
+        ring = lambda mid, r, a0, a1, tilt=0.0, n=11: [(mid[0] + r0 * np.cos(np.radians(a)) + tilt * r0 * np.sin(np.radians(a)), mid[1] + r0 * np.sin(np.radians(a))) for a, r0 in zip(np.linspace(a0, a1, n), np.interp(np.linspace(0, 1, n), np.linspace(0, 1, len(r)), r))]
+        c = [self.at + self.bent(np.array([[x, 0, -.030]]) * [1, 1, size])[0] for x in (-.62 * wide * size, 0, .62 * wide * size)]
+        locks = [lock(c, 1.30 * high * size, 2.1 * deep * size, taper=(.7, 1, 1, .7), up=(0, 0, 1), rib=0, bed=.5, tone=.74, root=1, tip=1),
+                 # The long way round: under the rest and up over the top, where it goes in
+                 turn(ring((.02, -.02), (.80, .82, .76, .70), 148, 420, .10), .074, .058, .84),
+                 # What was wound on before that shows above it, tilted the other way
+                 turn(ring((-.10, .14), (.62, .70, .64), 200, 20, -.25), .066, .054, .86, tone=.95),
+                 # A loop in the middle that goes under the last length
+                 turn([(.62, .60), (.22, .74), (-.24, .62), (-.52, .26), (-.50, -.14), (-.22, -.36), (.12, -.30)], .082, .054, .97, tone=1.03),
+                 turn([(.34, .42), (.02, .38), (-.20, .14), (-.12, -.16), (.14, -.24)], .056, .046, .96, tone=.96),
+                 # and the last length, laid across all that and pushed in below
+                 turn([(.92, .58), (.66, .40), (.36, .10), (.10, -.26), (-.22, -.62), (-.46, -.92)], .070, .050, 1.10, tone=1.07),
+                 turn([(.86, -.10), (.58, -.34), (.26, -.62), (-.06, -.88)], .050, .044, 1.0, tone=.98)]
+        super().__init__(None, locks, size=.0095, fill=.0095, knit=.006)
+
+    def bent(self, q):
+        """A neck is round: the further to the side, the further forward."""
+        return q - [[0, 0, 1]] * (1.9 * q[:, :1] ** 2)
+
+    def on(self, way, lift=1.0):
+        """Places on the knot, given across and up it, and which way is out there."""
+        p = spline(np.c_[way, np.zeros(len(way))], 24)[:, :2]
+        r = np.linalg.norm(p, axis=1)
+        p = p / np.maximum(r / .97, 1)[:, None]
+        z = np.sqrt(np.clip(1 - (p ** 2).sum(1), .03, 1)) * lift
+        up = np.c_[p[:, 0] / self.ax[0], p[:, 1] / self.ax[1], z / self.ax[2]]
+        up /= np.linalg.norm(up, axis=1, keepdims=True)
+        return self.at + self.bent(np.c_[p * self.ax[:2] * .80, z * self.ax[2] * .74]), up
+
+    def mesh(self, near, far, under=None, **kw):
+        from styles_tied import Coil
+        rng, a, out = np.random.default_rng(self.seed + 5), self.ax, []
+        side = 1 if self.seed % 2 else -1
+        for x, y, drop, bow, w, z in ((.66 * side, -.30, .150, .034, .0085, .10), (-.12 * side, -.55, .060, -.020, .0065, .30)):  # too short to stay in
+            u = np.linspace(0, 1, 9)
+            p = np.c_[a[0] * x + side * bow * np.sin(np.pi * u * 1.25) - side * .022 * u, a[1] * y - drop * u, a[2] * z - .055 * u + .012 * np.sin(np.pi * u * 1.6)]
+            out.append(Coil.tube(None, self.at + self.bent(p), np.tile([0, 0, 1.0], (9, 1)), w * np.interp(u, [0, .3, .7, 1], [1, 1, .7, .1]), 1, 3, 0, 0, .98, rng, flat=.6))
+        a, b = super().mesh(near - sum(len(t[1]) for t in out), far, under, **kw)
+        base, all_ = 0, [[], [], [], [], []]
+        for lev in (a, *out):
+            for k, x in enumerate(lev):
+                all_[k].append(x + base if k == 1 else x)
+            base += len(lev[0])
+        return [tuple(np.concatenate(x) for x in all_), b]
+
+
+KNOT = np.array([.004, 5.302, .218])  # the middle of a knot on the nape: its top is just under the shell of a helmet
+
+
+def tucked(seed, at=(0, 0, 0), size=1.0, budget=(650, 175), when=None):
+    """The length combed down to the nape and wound to a knot there, to go under a helmet. when="nape": only where one sees the nape, not
     in a helmet that shuts there and has the hair inside."""
-    from styles_tied import Coil
-    return [dict(name="TailBun", hair=Coil(NAPE + at, way, wide, high, seed, first=(0, 1, 0), rope=rope), budget=budget, pivot=NAPE, still=True, **({"when": when} if when else {}))]
+    return [dict(name="TailBun", hair=Knot(KNOT + at, seed, size), budget=budget, pivot=NAPE, still=True, **({"when": when} if when else {}))]
 
 def links(path, n):
     """The chain a tail swings on, for client/Strand."""
@@ -166,7 +226,7 @@ def ponytail():
     cap = made(CAP_GAP + [0, .0, .015], (0, .1, 1), [(.012, 5.60, .60), (.025, 5.44, .70), (.025, 5.15, .70), (0, 4.85, .65), (-.02, 4.58, .64)], (.05, .085, .115, .118, .10, .072, .035), 62, .8)
     low = made(NAPE + [0, 0, .045], (0, -.35, 1), [(.008, 5.24, .46), (.02, 5.08, .535), (.02, 4.85, .56), (0, 4.6, .565), (-.02, 4.36, .575)], (.045, .075, .098, .10, .09, .065, .03), 63, .7)
     # Under a helmet the length is folded away: a small flat knot at the nape and nothing that swings
-    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(NAPE + [0, 0, -.03], 63, .7), trim=towards(NAPE)), budget=(1240, 240), tails=tucked(when="nape", seed=64))}
+    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(KNOT + [0, .01, .03], 63, .7), trim=towards(KNOT + [0, .01, .03])), budget=(1240, 240), tails=tucked(when="nape", seed=64))}
 
 
 # ------------------------------------------------------------------ finished parts
