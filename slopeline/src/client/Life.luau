@@ -513,7 +513,7 @@ local function invite()
 				break
 			end
 			dummy:place(CFrame.lookAt(at.Position + V(0, 0.1, 0), V(to.X, at.Position.Y + 0.1, to.Z)))
-			table.insert(crowd, { dummy = dummy, stance = if k % 4 == 3 then "show" else "cheer" })
+			table.insert(crowd, { dummy = dummy, stance = if k % 4 == 3 then "show" else "cheer", owed = 0 })
 			Life.fans = #crowd
 			task.wait(0.05)
 		end
@@ -534,6 +534,7 @@ function Life.unload()
 	dismiss()
 end
 
+local half = 0
 local function step(dt: number)
 	local now = workspace:GetServerTimeNow()
 	local eye = workspace.CurrentCamera.CFrame.Position
@@ -575,8 +576,14 @@ local function step(dt: number)
 		table.clear(moved)
 		table.clear(places)
 	end
-	for _, f in crowd do
-		f.dummy:pose(f.stance, 0, 0, dt)
+	-- Half of them a frame: at 30 times a second nobody sees the difference.
+	half = 1 - half
+	for k, f in crowd do
+		f.owed += dt
+		if k % 2 == half then
+			f.dummy:pose(f.stance, 0, 0, f.owed)
+			f.owed = 0
+		end
 	end
 end
 

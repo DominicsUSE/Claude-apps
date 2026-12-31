@@ -48,6 +48,11 @@ local laid: any = setmetatable({
 	end,
 }, { __index = Realm })
 local movers: { (number, number) -> () } = {}
+local moved: { BasePart }, ways: { CFrame } = {}, {}
+local function put(part: BasePart, cf: CFrame)
+	table.insert(moved, part)
+	table.insert(ways, cf)
+end
 
 -- How far the drawing has come, for tests and for anyone looking in the Explorer.
 local function stage(name: string)
@@ -253,10 +258,23 @@ local function land(fine: boolean): boolean
 		skins[k + 1] = paint(TOP + k * SPAN)
 	end
 	local list = {}
-	for x = X0, X0 + NX * G - 1, TILE do
-		for z = Z0, Z0 + NZ * G - 1, TILE do
-			local d = math.max(apart(x + TILE / 2, z + TILE / 2) - TILE * 0.6, 0)
-			table.insert(list, { x, z, if d < 900 then (if fine then 32 else 64) elseif d < 2400 then 64 else 128, d })
+	local function away(x: number, z: number): number
+		return math.max(apart(x + TILE / 2, z + TILE / 2) - TILE * 0.6, 0)
+	end
+	for X = X0, X0 + NX * G - 1, TILE * 2 do
+		for Z = Z0, Z0 + NZ * G - 1, TILE * 2 do
+			local four, least = {}, math.huge
+			for k = 0, 3 do
+				local x, z = X + k % 2 * TILE, Z + k // 2 * TILE
+				local d = away(x, z)
+				least = math.min(least, d)
+				four[k + 1] = { x, z, if d < 900 then (if fine then 32 else 64) elseif d < 2400 then 64 else 128, d, TILE }
+			end
+			if least < 2400 then
+				table.move(four, 1, 4, #list + 1, list)
+			else -- far off, four squares are one thing to draw
+				table.insert(list, { X, Z, 128, least, TILE * 2 })
+			end
 		end
 	end
 	table.sort(list, function(a, b)
@@ -296,7 +314,7 @@ local function land(fine: boolean): boolean
 		part.Parent = folder
 	end
 	for _, t in list do
-		lay(t[1], t[2], TILE, t[3])
+		lay(t[1], t[2], t[5], t[3])
 	end
 	-- Whatever there was no room for is asked for again a little later. A square that never fits
 	-- leaves a gap; it does not take the rest along.
@@ -379,12 +397,19 @@ end
 local function woods(share: number)
 	local list = {}
 	local WIDE = 512
-	for x = X0, X0 + NX * G - 1, WIDE do
-		for z = Z0, Z0 + NZ * G - 1, WIDE do
-			local d = apart(x + WIDE / 2, z + WIDE / 2)
-			if d < 3000 then
-				table.insert(list, { x, z, d })
+	local function plot(x: number, z: number, wide: number)
+		local d = apart(x + wide / 2, z + wide / 2)
+		if wide > WIDE and d < 1700 then
+			for k = 0, 3 do
+				plot(x + k % 2 * WIDE, z + k // 2 * WIDE, WIDE)
 			end
+		elseif d < 3000 then
+			table.insert(list, { x, z, d, wide })
+		end
+	end
+	for x = X0, X0 + NX * G - 1, WIDE * 2 do
+		for z = Z0, Z0 + NZ * G - 1, WIDE * 2 do
+			plot(x, z, WIDE * 2) -- each square is one thing to draw, so far off they are larger
 		end
 	end
 	table.sort(list, function(a, b)
@@ -403,8 +428,9 @@ local function woods(share: number)
 		local gap = (if d < 700 then 19 elseif d < 1400 then 25 else 34) / math.sqrt(share)
 		local big = if d < 700 then 1 elseif d < 1400 then 1.15 else 1.4
 		local s: any = { p = {}, n = {}, t = {}, f = {}, c = {} }
-		for a = 0, WIDE - 1, gap do
-			for b = 0, WIDE - 1, gap do
+		local tiers = if d < 1400 then 3 else 2
+		for a = 0, spot[4] - 1, gap do
+			for b = 0, spot[4] - 1, gap do
 				local x, z = spot[1] + a + rng:NextNumber(0, gap), spot[2] + b + rng:NextNumber(0, gap)
 				local thick, seen = Realm.wood(x, z)
 				local roll, pick = rng:NextNumber(), rng:NextInteger(1, 3)
@@ -422,9 +448,9 @@ local function woods(share: number)
 							local c = if near and hue > 0.05 then BLOOM[pick % 2 + 1] else LEAF[math.clamp(math.floor((hue + 0.6) / 1.2 * 5) + 1, 1, 5)]
 							round(s, at, 24 * size, 9.5 * size, dim(c), c)
 						elseif not snow and hue > 0.12 then
-							conifer(s, at, 34 * size, 8 * size, LARCH[2], LARCH[pick], LARCH[3], 3)
+							conifer(s, at, 34 * size, 8 * size, LARCH[2], LARCH[pick], LARCH[3], tiers)
 						else
-							conifer(s, at, 40 * size, 8.6 * size, if snow then SPRUCE[pick] else DARK[pick], if snow then FROST[2] else SPRUCE[pick], if snow then FROST[pick] else SPRUCE[2], 3)
+							conifer(s, at, 40 * size, 8.6 * size, if snow then SPRUCE[pick] else DARK[pick], if snow then FROST[2] else SPRUCE[pick], if snow then FROST[pick] else SPRUCE[2], tiers)
 						end
 					end
 				end
@@ -574,18 +600,20 @@ local function life()
 			table.insert(movers, function(now)
 				local a = from + now * pace
 				local at = mid + V(math.cos(a) * r, 5.4 + math.sin(now * 0.8 + k) * 0.35, math.sin(a) * r * 0.6)
-				boat.CFrame = CFrame.lookAt(at, at + V(-math.sin(a), 0, math.cos(a) * 0.6)) * CFrame.Angles(0, 0, math.sin(now * 0.7 + k) * 0.04)
+				put(boat, CFrame.lookAt(at, at + V(-math.sin(a), 0, math.cos(a) * 0.6)) * CFrame.Angles(0, 0, math.sin(now * 0.7 + k) * 0.04))
 			end)
 		end
 	end
 	-- birds: a flock over each stretch where the land opens
+	local first = show(Hamlets.bird(), "Bird", M.SmoothPlastic, false, growth) -- one mesh for all, drawn in one go
+	if not first then
+		return
+	end
 	for k, spot in { { -6200, 1010, -2300 }, { -5600, 900, -700 }, { -6700, 1500, 1900 }, { -5500, 640, -4200 } } do
 		local birds = {}
 		for b = 1, 9 do
-			local bird = show(Hamlets.bird(), "Bird", M.SmoothPlastic, false, growth)
-			if not bird then
-				return
-			end
+			local bird = if k + b == 2 then first else first:Clone()
+			bird.Parent = growth
 			birds[b] = bird
 		end
 		table.insert(movers, function(now)
@@ -596,7 +624,7 @@ local function life()
 			for b, bird in birds do
 				local arm = (b // 2) * (if b % 2 == 0 then 1 else -1)
 				local at = lead - way * math.abs(arm) * 9 + side * arm * 8 + V(0, math.sin(now * 1.1 + b) * 1.5, 0)
-				bird.CFrame = CFrame.lookAt(at, at + way) * CFrame.Angles(0, 0, math.sin(now * 5.2 + b * 1.3) * 0.35)
+				put(bird, CFrame.lookAt(at, at + way) * CFrame.Angles(0, 0, math.sin(now * 5.2 + b * 1.3) * 0.35))
 			end
 		end)
 	end
@@ -613,10 +641,11 @@ local function build()
 	Realm.load()
 	local course = Courses.get("Alpine")
 	ground = Land.forCourse(course, Land.Styles.Alpine)
-	local q = Gfx.q
+	-- Built once and for good. Auto may start on High and fall in the first ride, so only High picked by hand gets it dense.
+	local dense = Gfx.q.far >= 400 and (State.setting("graphics") or 0) > 0
 	stage("land")
 	local began = os.clock()
-	if not land(q.far >= 400) then
+	if not land(dense) then
 		stage("not allowed")
 		folder:ClearAllChildren()
 		return
@@ -630,7 +659,7 @@ local function build()
 		task.wait(1)
 	end
 	stage("woods")
-	woods(if Gfx.q.far >= 400 then 1 else 0.5)
+	woods(if dense then 1 else 0.5)
 	life()
 	stage("done")
 	folder:SetAttribute("Trees", Country.trees)
@@ -683,6 +712,9 @@ function Country.init()
 				for _, move in movers do
 					move(clock, dt)
 				end
+				workspace:BulkMoveTo(moved, ways, Enum.BulkMoveMode.FireCFrameChanged)
+				table.clear(moved)
+				table.clear(ways)
 			end
 		end
 	end)
