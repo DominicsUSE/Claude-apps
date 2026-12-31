@@ -4,12 +4,12 @@ is, and how much air is in it."""
 import copy
 import sys
 import numpy as np
-from scipy.ndimage import gaussian_filter, gaussian_filter1d, label, map_coordinates
+from scipy.ndimage import gaussian_filter, gaussian_filter1d, label, map_coordinates, minimum_filter
 from scipy.spatial import cKDTree
 import geology as g
 import make as mk
 import rock
-from rock import SNOW, TURF, BRIGHT, ROCK
+from rock import BRIGHT, ROCK
 
 WATER = "F2F7F7"
 GRASS = np.array([.60, .66, .40])
@@ -78,7 +78,7 @@ def sheet_of(F, W, on, tone, u0, u1, count, origin, alpha=None, mat="SmoothPlast
     return rock.light(pack.piece(v, f, n, c, WATER, mat, alpha=alpha))
 
 
-def threads(F, W, line, wide, spans, count, seed, origin, step=3.0):
+def threads(F, W, line, wide, spans, count, seed, origin, step=3.0, thick=1.0):
     """Slender strings of drops that hang beside a fall and before it, each pointed at both ends.
     spans: the heights (foot, lip) between which water falls free."""
     rng, V, T, C = np.random.default_rng(seed), [], [], []
@@ -93,7 +93,7 @@ def threads(F, W, line, wide, spans, count, seed, origin, step=3.0):
         d = map_coordinates(W, [(s - F.s[0]) / F.du, (h - F.h[0]) / F.dh], order=1, mode="nearest")
         d = np.minimum.accumulate(d) - rng.uniform(.2, .7)
         t = np.linspace(0, 1, len(h))
-        own = rng.uniform(.35, 1.1) * np.sin(np.pi * t ** .6) ** .7 + .03
+        own = thick * rng.uniform(.35, 1.1) * np.sin(np.pi * t ** .6) ** .7 + .03
         x = np.stack([s - own, s + .2 * own, s + own], 1)
         out = np.stack([d, d - .45 * own, d], 1)
         c, r = (np.stack([np.interp(x, F.s, v[:, q]) for q in range(3)], -1) for v in (F.c, F.r))
@@ -115,7 +115,7 @@ def threads(F, W, line, wide, spans, count, seed, origin, step=3.0):
     for k in range(3):
         np.add.at(n, f[:, k], np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]))
     n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
-    return pack.piece(v, f, n, FOAM * np.concatenate(C)[:, None], WATER, "SmoothPlastic", alpha=.2)
+    return pack.piece(v, f, n, FOAM * .96 * np.concatenate(C)[:, None], WATER, "SmoothPlastic", alpha=.15)
 
 
 FALLS = ((94, 172), (12, 84), (-56, 1))  # the heights between which the fall across the gorge drops free
@@ -133,31 +133,37 @@ def gorge():
         h = H + 5 * g.noise(S / 38, S * 0, 92) + 7 * np.abs(u / 60) ** 2 + 2.5 * np.exp(-(u / 9) ** 2)
         d = np.interp(h, [-92, -60, -57, 0, 9, 11, 82, 92, 94, 166, 176, 196], [46, 74, 86, 89, 126, 132, 137, 182, 190, 196, 236, 262])
         d = d + 60 * g.smooth(np.abs(u) + 12 * g.noise(H / 26, S / 60, 93) + 9 * g.noise(H / 8, S / 30, 90), 30, 86) ** 1.2
-        d = d + 4.5 * np.exp(-((S - line(H)) / 11) ** 2)  # the notch the water has cut
+        # The notch the water has cut: shallow at each lip, and hollowed out below it, so that it falls clear of the rock.
+        clear = sum(g.smooth(h, foot - 1, foot + 7) - g.smooth(h, lip - 9, lip - 3) for foot, lip in FALLS)
+        d = d + (4.5 + 13 * clear) * np.exp(-((S - line(H)) / 15) ** 4)
         k = np.floor(B / 19)
         lies = B - (k + .5) * 19
         return d + 4 * g.smooth(g.noise(S / 26, k * 3.7, 94), -.1, .3) * (g.smooth(lies, -.3, .5) - g.smooth(lies, 0, 13)) - 8
-    F = rock.Face(land, 6040, 6222, side, 186, wall, step=.9, low=-90, dip=.05, seed=52, close=26, far=330, ragged=34, deep=240, large=(26, 11, 15), small=(11, 5, 6))
-    F.paint(.55)
+    F = rock.Face(land, 6040, 6222, side, 226, wall, step=.75, low=-90, dip=.05, seed=52, close=26, far=rock.RIM, above=16, ragged=34, deep=240, large=(23, 9, 12), small=(9, 4, 4.6))
+    F.paint(.55, warm=.1)
     near = np.exp(-((F.S - line(F.H)) / 15) ** 2)  # rock is black where the spray keeps it wet
     F.look *= 1 - .42 * near[..., None] * np.array([1, .97, .92])
-    laid = F.laid()
-    # Some of it has melted, low down more, and none is left near the water.
-    lies = g.noise(F.S / 34, F.D / 22, 95) + .5 * g.smooth(F.H, 0, 120) - 1.4 * np.exp(-((F.S - line(F.H)) / 20) ** 2) > 0
-    laid = np.where(lies, laid, F.D + 1.6)
-    W, on, air, thread = spill(F, line, lambda H: 11 + 3.0 * g.noise(H / 30, 0 * H, 96), 178, -86, 97)
+    bare = rock.thawed(F, 1.4 * np.exp(-((F.S - line(F.H)) / 24) ** 2))  # and none is left near the water
+
+    def wide(H):  # drawn together at each lip, and wider the further it has fallen
+        h, w = zip(*sorted(p for foot, lip in FALLS for p in ((foot, 11.5), ((foot + lip) / 2, 9.5), (lip - 10, 7.5), (lip, 7))))
+        return np.interp(H, h, w) * (1 + .22 * g.noise(H / 17, 0 * H, 96))
+    P = copy.copy(F)  # one lip for the whole width of it, whatever blocks there are in it
+    P.D = gaussian_filter(minimum_filter(F.D, (int(9 / F.du), 1)), (5 / F.du, .7 / F.dh))
+    W, on, air, thread = spill(P, line, wide, 178, -86, 97)
     for foot, lip in FALLS:
         print("\t{ %d, %.1f, %d, %d }," % (line(np.array(float(foot))), min(depths(F, W, line, (foot + 3, (foot + lip) / 2))), foot, lip))
-    color = MILKY + (FOAM - MILKY) * air[..., None]
-    color = color * (1 - .26 * g.smooth(-thread, -.1, .5) * (1 - air * .3))[..., None]
+    pale = np.array([.80, .88, .89])
+    color = pale + (FOAM - pale) * air[..., None]
+    color = color * (1 - .22 * g.smooth(-thread, -.1, .5))[..., None]
     mid = 6132
     origin = land.point(float(mid), side * (land.half(float(mid)) + 110), 20)
     levels = []
-    for n, k, w, how in ((4400, 560, 2000, rock.NEAR), (1500, 220, 700, rock.MIDDLE), (560, 60, 260, rock.FAR)):
-        out = rock.level(F, (laid, laid), 0, 6040, 6222, n, k, origin, "Snow", how)
-        out.append(sheet_of(F, W, on, color, 6090, 6170, w, origin))
+    for (n, k, w), lying, how in zip(((5400, 500, 1500), (1600, 220, 560), (560, 100, 220)), F.laid(bare=bare, slope=2.8), rock.LEVELS):
+        out = rock.level(F, lying, None, 6040, 6222, n, k, origin, "Snow", how)
+        out.append(sheet_of(F, W, on, color, 6090, 6170, w, origin, alpha=.3))
         if w > 300:
-            out.append(threads(F, W, line, lambda H: 0 * H + 13, FALLS, 90 if k > 300 else 40, 98, origin, 4.5 if k > 300 else 8.0))
+            out.append(threads(F, W, line, wide, FALLS, 90 if k > 300 else 40, 98, origin, 4.5 if k > 300 else 8.0))
         levels.append(out)
     return F, W, on, [levels], [(mid, side)]
 
@@ -241,23 +247,26 @@ def cascade(F, at, top, wide, seed, frozen=False):
         S, H = F.S, F.H
         # Columns that grew from different ledges, thick at the foot where the water runs out over the ice.
         u = braid(F, line, wide, seed + 60, 6, (1.3, 3.2)) / (1 + .9 * g.smooth(-H, -14, 0))
-        pipe = 1 - np.abs(g.noise(S / 1.7 + .4 * g.noise(H / 9, S / 9, seed + 7), H / 60, seed + 8)) * 2.2
+        pipe = 1 - np.abs(g.noise(S / 1.25 + .5 * g.noise(H / 9, S / 9, seed + 7), H / 45, seed + 8)) * 2.6
         body = np.sqrt(np.clip(1 - u * u, 0, 1))
-        ice = W - body * (.5 + .9 * np.maximum(pipe, 0) + 2.6 * g.smooth(-H, -9, -1)) + .5 * (body == 0)
-        ion = (u < 1 - .28 * np.maximum(-pipe, 0)) & (H < top) & (H > -1)
-        tone = .84 + .16 * g.smooth(pipe, -.4, .7) - .12 * g.smooth(g.noise(S / 5, H / 13, seed + 9), 0, .6)
-        pieces.append((ice, ion, tone[..., None] * (1 + g.smooth(g.noise(S / 6, H / 20, seed + 10), 0, .5)[..., None] * np.array([-.10, -.01, .0])), "Ice", None, rock.ICE))
+        ice = W - body * (.5 + 1.7 * np.maximum(pipe, 0) + 2.6 * g.smooth(-H, -9, -1)) + .5 * (body == 0)
+        ion = (u < 1 - .55 * np.maximum(-pipe, 0) * g.smooth(H, 4, 16)) & (H < top) & (H > -1)
+        tone = .72 + .28 * g.smooth(pipe, -.3, .8) - .12 * g.smooth(g.noise(S / 5, H / 13, seed + 9), 0, .6)
+        pieces.append((ice, ion, tone[..., None] * (1 + g.smooth(g.noise(S / 6, H / 20, seed + 10), 0, .5)[..., None] * np.array([-.10, -.01, .0])), "Ice", None, "D2DFE6"))
         on &= (np.abs(S - line(H)) < 1.5)
         W = np.minimum(W, ice - .15)
-    color = MILKY + (FOAM - MILKY) * np.clip(air + .15, 0, 1)[..., None]
-    pieces.append((W, on, color, "SmoothPlastic", None, WATER))
+    pale = np.array([.72, .80, .81])
+    color = pale + (FOAM * .97 - pale) * np.clip(air + .15, 0, 1)[..., None]
+    pieces.append((W, on, color, "SmoothPlastic", None if frozen else .5, WATER))  # wet rock shows through what runs
     levels = []
     for near, n in ((True, 1900), (True, 600), (False, 160)):
         out = []
         for D, keep, tone, mat, alpha, color_ in pieces:
-            q = F.cut(D, tone, F.s[0], F.s[-1], n, keep=keep, near=60, soft=2)
-            v, f, nn, c = rock.creased(q[0] - origin, q[1], q[2], 60)
+            q = F.cut(D, tone, F.s[0], F.s[-1], int(n * (1.4 if frozen else 1)), keep=keep, near=60, soft=1 if frozen else 2)
+            v, f, nn, c = rock.creased(q[0] - origin, q[1], q[2], 40 if frozen else 60)
             out.append(rock.light(pack.piece(v, f, nn, np.clip(c, 0, 1), color_, mat, alpha=alpha)))
+        if near and not frozen:
+            out.append(threads(F, W, line, lambda H: 0 * H + wide * .55, ((0, top * .52), (top * .48, top)), 44 if n > 600 else 18, seed + 20, origin, 3.0 if n > 600 else 6.0, .45))
         if near:
             out.append(rock.light(pack.piece(vs - origin, fs, ns, cs * BRIGHT, ROCK, "Rock")))
             out.append(rock.light(pack.piece(vw - origin, fw, np.tile([0, 1.0, 0], (len(vw), 1)), np.clip(cw, 0, 1), WATER, "SmoothPlastic")))

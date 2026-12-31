@@ -1,8 +1,6 @@
 """Finds where crags and outcrops belong on the alpine land: where a slope is steep enough, bent the right way and seen
 from the road. Prints the lines for AlpineRock.luau: { s, x, z, turn, tilt, size, variant }."""
-import sys
 import numpy as np
-from scipy.ndimage import gaussian_filter
 import geology as g
 import land
 
@@ -128,7 +126,8 @@ def show(name, rows):
 
 # Where faces made for one place stand: along the road, side, and how far out.
 FITTED = [(3292, 3600, 1, (20, 50, 80)), (3632, 4056, -1, (20, 50, 80)), (3296, 3596, -1, (110, 145, 180)), (4316, 4496, 1, (30, 60, 90)),
-          (4496, 5072, 1, (85, 115)), (7604, 7944, 1, (20, 50, 80)), (7600, 7960, -1, (130, 160, 190)), (7988, 8404, -1, (20, 50, 80)), (6050, 6214, 1, (60, 100, 140, 180, 220))]
+          (4496, 5072, 1, (85, 115)), (7604, 7944, 1, (20, 50, 80)), (7600, 7960, -1, (130, 160, 190)), (7988, 8404, -1, (20, 50, 80)), (5890, 6040, 1, (90, 130, 170, 210)),
+          (6050, 6214, 1, (60, 100, 140, 180, 220))]
 
 
 def taken():

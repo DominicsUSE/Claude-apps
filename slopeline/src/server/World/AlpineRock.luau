@@ -11,7 +11,7 @@ local M = Enum.Material
 local part = Kit.part
 
 local STONE, WARM = C(169, 171, 174), C(172, 167, 154)
-local SNOW, TURF, OLD = C(233, 238, 243), C(112, 120, 76), C(128, 122, 84)
+local SNOW, TURF, OLD = C(233, 238, 243), C(112, 120, 76), C(116, 114, 80)
 local REST = 0.82 -- how level the ground must be for a block to stay on it
 local WIND = math.atan2(-5, 11) -- the way the flags blow: turns a drift's tail downwind
 
@@ -23,10 +23,10 @@ local FACES = {
 	QuarryD = { 4640, 1 }, QuarryE = { 4736, 1 }, QuarryF = { 4832, 1 }, QuarryG = { 4928, 1 }, QuarryH = { 5024, 1 },
 	BendA = { 7660, 1 }, BendB = { 7776, 1 }, BendC = { 7888, 1 }, BendD = { 8040, -1 }, BendE = { 8144, -1 },
 	BendF = { 8248, -1 }, BendG = { 8352, -1 }, ValleyA = { 7640, -1 }, ValleyB = { 7736, -1 }, ValleyC = { 7824, -1 },
-	ValleyD = { 7920, -1 }, FlankA = { 3620, -1 }, FlankB = { 7624, 1 },
+	ValleyD = { 7920, -1 }, RavineA = { 5932, 1 }, RavineB = { 6028, 1 }, FlankA = { 3620, -1 }, FlankB = { 7624, 1 },
 }
 -- How far out the land they cover lies, where it is not right beside the road.
-local OUT = { Across = 145, Quarry = 100, Valley = 150, Flank = 75 }
+local OUT = { Across = 145, Quarry = 100, Valley = 150, Ravine = 150, Flank = 75 }
 
 -- Found by art/alps/place.py, where the slope is right and riders see it:
 -- { along the road, x, z, turned, tilted, size, variant }
