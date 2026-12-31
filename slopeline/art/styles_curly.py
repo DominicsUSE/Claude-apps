@@ -25,7 +25,12 @@ def _edge(p):
 
 # A cap worn backwards has its opening over the forehead: hair has to be seen in it
 _FRONT = lambda p: np.linalg.norm((p - [0, 5.97, -.6]) / [.27, .12, .2], axis=1)
-HAT = Fit(rim=_edge, room=lambda p: .02 + .03 * np.clip(2.2 - 2 * _FRONT(p), 0, 1), bare=lambda p: _FRONT(p) < 1, keep=.13)
+HAT = Fit(rim=_edge, room=lambda p: .02 + .012 * np.clip(2.2 - 2 * _FRONT(p), 0, 1), bare=lambda p: _FRONT(p) < 1, keep=.13)
+
+
+def fronted(under):
+    """The fit under a hat, with the hair that is seen in a cap worn backwards."""
+    return HAT if under is FITS["hat"] else under
 
 
 class Bulk(Volume):
@@ -48,7 +53,7 @@ class Curly(Style):
         return super()._locks(q, max(K, 34))
 
     def mesh(self, near, far, under=None, soften=None):
-        under = HAT if under is FITS["hat"] else under
+        under = fronted(under)
         return super().mesh(near, far, under, self.soft if soften is None else soften)
 
     def _dress(self, v, f, n, under):
