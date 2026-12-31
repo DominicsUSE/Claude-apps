@@ -59,6 +59,8 @@ Mood.set(id)
 a.nav("play", id, "Free")
 G.autopilot(a, {})
 check(G.waitFor("live", function() return Ride.phase == "live" end, 20), "riding")
+local dress = a.mod("Wardrobe").of(a.player.Character)
+if not off then check(dress and dress.shown and #dress.shown > 20 and dress.level == 0, "the rider is fully dressed when the run starts") end
 -- The camera has to be where the rider is for distances to mean anything.
 local function run(t) Mock.run(t, 1 / 30) end
 local function census(name)
