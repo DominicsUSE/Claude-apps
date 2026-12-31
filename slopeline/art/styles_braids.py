@@ -10,7 +10,6 @@ from human import above_hat
 from tress import GRAIN, Style, Volume, combed, lock
 from styles import CAP_GAP, NAPE, links, tie
 from styles_curly import fronted
-from styles_tied import wisps
 
 FINE = .0105  # studs between two samples along a strand: it winds too tightly for the usual step
 
@@ -91,6 +90,8 @@ def dots(lines):
 
 class Parted(Volume):
     """Hair that lies down to the skin at its partings as it does at the hairline."""
+
+    floor = .85
 
     def __init__(self, points, lines, near=.10, **kw):
         super().__init__(points, **kw)
@@ -182,8 +183,8 @@ class Combed(Style):
         self.lines, self.wide, self.afar = lines, wide, afar
 
     def mesh(self, near, far, under=None, **kw):
-        a, b = super().mesh(near, far, fronted(under), **kw)
-        return [parted(a, self.lines, self.wide), parted(b, self.lines, self.wide) if self.afar else b]
+        a, b = super().mesh(int(near * (.85 if under and self.lines else .985)), int(far * (.97 if self.afar and not under else 1)), fronted(under), **kw)  # a cut adds some
+        return [parted(a, self.lines, self.wide), parted(b, self.lines, self.wide) if self.afar and under is None else b]
 
 
 def twinbraids():
@@ -192,6 +193,7 @@ def twinbraids():
     back = np.radians(np.arange(24, 232, 1.0))  # round the middle of the head, and nobody parts hair with a ruler
     slip = .008 * np.sin(back * 3.1) + .004 * np.sin(back * 7 + 1)
     middle = np.array([scalp().at(np.degrees(np.arctan2(x, np.cos(b))), np.degrees(np.arcsin(np.sin(b) / np.hypot(1, x)))) for x, b in zip(slip, back)])
+    closed = np.r_[np.full(22, .0075), .005, 0]  # the hair of both sides meets again at the nape
     vol = Parted([(0, 90, .05), (0, 40, .036), (30, 60, .062), (-30, 60, .06), (70, 45, .062), (-70, 45, .06), (90, 15, .045), (-90, 15, .045), (180, 60, .055), (180, 15, .05), (180, -35, .013),
                   (125, 25, .066), (-125, 25, .064), (125, -10, .055), (-125, -10, .055), (118, -28, .05), (-118, -28, .05), (62, 0, .012), (-62, 0, .012)], [middle], soft=.09, seed=12)
 
@@ -216,12 +218,13 @@ def twinbraids():
                     q((178.6, -36, .002), (160, -35, .010), (144, -35, .020), (129, -34, .042)),
                     q((178, -46, .000), (161, -43.5, .002), (146, -40.5, .008), (131, -37, .030))]
             locks += combed(even(rows), 24, .115, np.array([.014, .028, .036, .036, .034, .03]), 90 + s, jitter=.007, length=(1, 1), vary=.13, m=12, taper=(.6, .95, 1.05, 1, .85, .62, .5, .3), bed=.5, root=.9, tip=.9)
-            end_ = [(s * .458, 4.70, -.475), (s * .43, 4.48, -.578), (s * .405, 4.29, -.632)]
+            end_ = [(s * .465, 4.735, -.545), (s * .437, 4.51, -.655), (s * .41, 4.31, -.715)]
             if lid:
-                body = [(s * .294, 5.36, .022), (s * (.265 + .004 * s), 5.24, .016), (s * (.273 + .004 * s), 5.13, .0), (s * .314, 5.045, -.04), (s * .367, 4.985, -.12), (s * .42, 4.93, -.22), (s * .450, 4.83, -.335), *end_]
-                size = (.028, .028, .033, .054, .076, .087, .090, .088, .078, .065)
+                # It starts inside the hair, or one sees a cut end on the neck, and is as thick as shell and neck allow
+                body = [(s * .325, 5.50, .040), (s * .318, 5.43, .034), (s * .278, 5.34, .026), (s * (.243 + .004 * s), 5.24, .016), (s * (.262 + .004 * s), 5.13, .0), (s * .314, 5.055, -.05), (s * .372, 5.01, -.145), (s * .432, 4.965, -.26), (s * .460, 4.875, -.39), *end_]
+                size = (.030, .043, .049, .050, .055, .068, .080, .087, .090, .088, .078, .065)
             else:
-                body = [T + [-s * .045, .05, .01], T + [s * .012, -.045, -.004], (s * .43, 5.22, -.045), (s * .462, 5.05, -.14), (s * .475, 4.89, -.30), *end_]
+                body = [T + [-s * .045, .05, .01], T + [s * .012, -.045, -.004], (s * .435, 5.24, -.055), (s * .472, 5.095, -.18), (s * .487, 4.935, -.36), *end_]
                 size = (.05, .080, .090, .092, .090, .084, .076, .064)
             face = [(s * 1, .1, .2)] * 3 * lid + [(s * .8, .2, .6), (s * .9, 0, .5), (s * 1, .1, 0), (s * .9, .2, -.5), (s * .5, .3, -.9), (s * .25, 0, -1), (s * .2, 0, -1)]
             three = weave(body, size, face, pitch=2.15, phase=.4 * s, seed=5 + s)
@@ -229,19 +232,17 @@ def twinbraids():
             end, way = P[-1], t[-1]
             brush = tuft(end + way * .012, way, (s * .2, 0, -1), .058, .20, 95 + s)
             # Under a helmet it swings from the edge of the shell on, and its first joint lies clear of the neck
-            top = [list(body[2]), *links(body[5:-1] + [end - way * .06], 5)[:4]] if lid else links(body[:-1] + [end - way * .06], 6)[:5]
+            top = [[s * (.273 + .004 * s), 5.13, .0], *links(body[7:-1] + [end - way * .06], 5)[:4]] if lid else links(body[:-1] + [end - way * .06], 6)[:5]
             bones = [*top, *links([end - way * .10, end + way * .2], 2)]
             name = "Left" if s < 0 else "Right"
-            tails += [dict(name="Tail" + name, hair=Style(None, three + brush, size=.010, fill=.012), budget=(1290, 290), pivot=body[0], opts=dict(map="over_strands", chain=bones, loose=.6)),
-                      dict(name="Tie" + name, role="tie", hair=tie(end, way, .053, .05), budget=(200, 50), pivot=body[0], opts=dict(color="C9574A", chain=bones, link=len(bones) - 1))]
+            at = (s * .294, 5.36, .022) if lid else body[0]  # where the neck of a head decides how far it moves in
+            tails += [dict(name="Tail" + name, hair=Style(None, three + brush, size=.010, fill=.012), budget=(1290, 290), pivot=at, opts=dict(map="over_strands", chain=bones, loose=.6, thick=.125)),
+                      dict(name="Tie" + name, role="tie", hair=tie(end, way, .053, .05), budget=(200, 50), pivot=at, opts=dict(color="C9574A", chain=bones, link=len(bones) - 1, thick=.125))]
         return locks, tails
-
-    # What the comb missed in front of the ears
-    loose = wisps([[(50, 12, .008), (55, 3, .024), (59, -10, .042), (62, -25, .044), (62, -40, .03)], [(-50, 12, .008), (-54, 4, .024), (-58, -8, .040), (-59, -20, .040), (-56, -32, .028)]], 13)
 
     def made(lid=False):
         locks, tails = plaited(lid)
-        return dict(hair=Combed(vol, locks + loose, lines=[middle], wide=.0075, afar=True, fill=0), tails=tails)
+        return dict(hair=Combed(vol, locks, lines=[(middle, closed)], afar=True, fill=0, trim=True), tails=tails)
     return {"open": made(), "lid": made(True)}
 
 
@@ -543,6 +544,8 @@ def outward(path):
 class Under(Volume):
     """Hair combed flat, but under a hat there is a braid on top of it to press down as well."""
 
+    floor = .8
+
     def full(self, phi, el):
         return Volume.full(self, phi, el) + .05
 
@@ -551,7 +554,7 @@ class Quilt:
     """The boxes of the lower half as one sheet that dives under the skin along every parting: that
     keeps them fine and straight. In each the hair is drawn from all sides to the foot of its braid."""
 
-    def __init__(self, boxes, high=.018, wide=.0065, cone=.020):
+    def __init__(self, boxes, high=.022, wide=.0065, cone=.034):
         self.boxes, self.high, self.wide, self.cone = boxes, high, wide, cone
 
     def mesh(self, near=None, far=None, under=None):
@@ -593,7 +596,7 @@ class Quilt:
         roots = np.array([scalp().at(*middle[round((a + b) / 2)]) for a, b in zip(x[:-1], x[1:])])
         m = scalp().near_gap(V)[1]
         d = np.linalg.norm(V - roots[own], axis=1)
-        V = V + m * (H + np.where(H > 0, self.cone * np.exp(-(d / .036) ** 2), 0))[:, None]
+        V = V + m * (H + np.where(H > 0, self.cone * np.exp(-(d / .062) ** 2), 0))[:, None]
         f, k = [], []
         for i in range(len(cols) - 1):
             for r in range(n - 1):
@@ -605,7 +608,7 @@ class Quilt:
         if ((out * (V[f[:, 0]] - CORE)).sum(1)).sum() < 0:
             f = f[:, ::-1]
         nor = mk.normals(V, f)
-        tone = np.where(H < 0, .5, np.interp(H, [.011, .016], [.78, 1.0])) * mk.shade(V, nor, [(V, f), (scalp().v, scalp().f)], rays=26, reach=.10, deep=.2, lift=.004)
+        tone = np.where(H < 0, .5, np.interp(H, [.011, .018], [.70, 1.0])) * np.interp(d, [.03, .16], [1.12, .86]) * mk.shade(V, nor, [(V, f), (scalp().v, scalp().f)], rays=26, reach=.10, deep=.2, lift=.004)
         # The strands run to the root; where they meet again is under the braid
         up = np.array([0, 1.0, 0])
         way = roots - CORE
@@ -725,8 +728,8 @@ def hanging(name, rows, chain, which, budget, loose=.5):
     """A bundle of braids and its beads on one chain."""
     pivot = np.array(chain[0], float)
     chain = links(chain, 6)
-    return [dict(name="Tail" + name, hair=Plaits(rows), budget=budget, pivot=pivot, opts=dict(map="over_strands", chain=chain, loose=loose)),
-            dict(name="Tie" + name, role="tie", hair=ends(rows, which), pivot=pivot, opts=dict(color=GOLD, chain=chain, link=len(chain) - 1))]
+    return [dict(name="Tail" + name, hair=Plaits(rows), budget=budget, pivot=pivot, opts=dict(map="over_strands", chain=chain, loose=loose, thick=.025)),
+            dict(name="Tie" + name, role="tie", hair=ends(rows, which), pivot=pivot, opts=dict(color=GOLD, chain=chain, link=len(chain) - 1, thick=.025))]
 
 
 def boxbraids():
@@ -856,13 +859,16 @@ def boxbraids():
     bared = lambda pads, lines, more=(): FromAfar(Combed(Under(high, soft=.06, seed=31), pads + list(more), lines=partings(lines), size=.0115, fill=0), whole(pads, more))
     unit = lambda *v: np.array(v) / np.linalg.norm(v)
     T, way = scalp().at(180, 30, .115), unit(0, .42, 1.0)
-    crown = dict(name="TailCrown", hair=Rows(*rowed(T, way), link=2.95), budget=(2500, 500), pivot=T)
-    bare = dict(hair=FromAfar(Quilt(low), whole(flat)), budget=(1300, 420), tails=[crown] + tied(T, way, [T + way * .09 + [0, .012, 0], (.01, 5.99, .57), (.018, 5.77, .625), (.012, 5.47, .63), (-.01, 5.16, .615), (-.02, 4.88, .61)], 5) + lower(6, 5.52))
+    braided = rowed(T, way)
+    # The rows once more as plain bands for the far level: without them its strands lie in all directions
+    bands = [lock(w["path"][:8], .050, .022, tone=.62 if i % 2 else 1.12, bed=.5) for i, w in enumerate(braided[0])]
+    crown = dict(name="TailCrown", hair=Rows(*braided, link=2.95), budget=(2500, 500), pivot=T)
+    bare = dict(hair=FromAfar(Quilt(low), whole(flat, bands)), budget=(1300, 420), tails=[crown] + tied(T, way, [T + way * .09 + [0, .012, 0], (.01, 5.99, .57), (.018, 5.77, .625), (.012, 5.47, .63), (-.01, 5.16, .615), (-.02, 4.88, .61)], 5) + lower(6, 5.52))
 
     # Through the opening of a cap, with the lower half hanging out from under its edge
     T, way = CAP_GAP + [0, .004, .035], unit(0, .08, 1)
     through = drawn(T, way, [(-164, 22), (-140, 12), (-118, 4), (180, 34), (164, 22), (140, 12), (118, 4)], .034, .4, .0255)
-    cap = dict(hair=bared(flat, LOWER, [l for w in through for l in weave(w["path"], w["r"], outward(w["path"]), pitch=2.5, tone=w["tone"], seed=w["seed"])]), budget=(1900, 420),
+    cap = dict(hair=bared(flat, LOWER[2:], [l for w in through for l in weave(w["path"], w["r"], outward(w["path"]), pitch=2.5, tone=w["tone"], seed=w["seed"])]), budget=(1900, 420),
                tails=tied(T, way, [(.012, 5.60, .60), (.025, 5.45, .69), (.025, 5.17, .70), (0, 4.86, .66)], 9, narrow=.6, band=.056) + lower(10, 5.46, -.065))
     # Under other hats: tied at the nape, clear of the edge
     T, way = NAPE + [0, 0, .05], unit(0, -.35, 1)
@@ -874,11 +880,11 @@ def boxbraids():
     first, box = rowed(scalp().at(180, 30, .115), unit(0, .42, 1.0), thin=.8, sink=.016)
     first = [dict(w, path=w["path"][:4] - np.outer([0, 0, .5, 1], scalp().near_gap(w["path"][3:4])[1][0]) * .03, r=w["r"][:4]) for w in first if w["path"][0, 1] > 5.9 and abs(w["path"][0, 0]) < .23]
     box = [[[(a, e, h - .006) for a, e, h in line] for line in g] for g in box if abs(g[1][0][0]) < 33]
-    hat = dict(hair=bared(front, LOWER[:1]), budget=(1100, 300), tails=[dict(name="TailCrown", hair=Plaits(swept, link=2.8, lying=True), budget=(1000, 200), pivot=T),
+    hat = dict(hair=bared(front, ()), budget=(1100, 300), tails=[dict(name="TailCrown", hair=Plaits(swept, link=2.8, lying=True), budget=(1000, 200), pivot=T),
                                                                             dict(name="TailFront", hair=Rows(first, box, link=2.8), budget=(500, 100), pivot=scalp().at(0, 80, 0))] + low_tail + temples(16, 5.52, -.10))
     # Under a helmet: folded up on the nape
     far_in = drawn(T - [0, 0, .03], way, [(s * p, e) for s in (1, -1) for p, e in ((104, 4), (113, -1), (124, -5), (137, -9), (153, -13), (113, -26))], .038, .3, .03, (-.02, .008))
     knot = NAPE + [.004, -.055, .035]
     core = lock([NAPE + [0, .03, -.10], NAPE + [0, 0, -.04], knot + [0, 0, .012]], .13, .13, taper=(.4, .95, 1, .9), tone=.7, rib=0)
-    lid = dict(hair=With(bared(front, LOWER[:1], [core] + [l for w in far_in for l in weave(w["path"], w["r"], outward(w["path"]), pitch=2.5, tone=w["tone"], seed=w["seed"])]), rolled(knot)), budget=(1900, 420))
+    lid = dict(hair=With(bared(front, (), [core] + [l for w in far_in for l in weave(w["path"], w["r"], outward(w["path"]), pitch=2.5, tone=w["tone"], seed=w["seed"])]), rolled(knot)), budget=(1900, 420))
     return {"open": bare, "cap": cap, "hat": hat, "lid": lid}

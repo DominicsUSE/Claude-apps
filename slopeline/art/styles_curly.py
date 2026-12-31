@@ -6,6 +6,7 @@ the head, and it opens at the end. Under a hat the turns grow together into one 
 curl is a ribbon of its own over a dark layer close to the head, so between two turns one looks
 into shade and never through.
 """
+from copy import copy
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates
 from scipy.spatial import ConvexHull, cKDTree
@@ -25,7 +26,7 @@ def _edge(p):
 
 # A cap worn backwards has its opening over the forehead: hair has to be seen in it
 _FRONT = lambda p: np.linalg.norm((p - [0, 5.97, -.6]) / [.27, .12, .2], axis=1)
-HAT = Fit(rim=_edge, room=lambda p: .02 + .012 * np.clip(2.2 - 2 * _FRONT(p), 0, 1), bare=lambda p: _FRONT(p) < 1, keep=.13)
+HAT = Fit(rim=_edge, room=lambda p: .02 + .003 * np.clip(2.2 - 2 * _FRONT(p), 0, 1), bare=FITS["hat"].bare, keep=.13)
 
 
 def fronted(under):
@@ -465,6 +466,13 @@ def holes(lines, r, rng, count, least, edge=((0, 40, 52, 62, 100, 130, 180), (35
     return out
 
 
+def sunk(level, much):
+    """The level with its normals turned from the sky, where much is 1."""
+    v, f, n, *rest = level
+    n = np.asarray(n) - np.multiply.outer(np.ones(len(v)) * much, [0, .8, 0])
+    return (v, f, n / np.linalg.norm(n, axis=1, keepdims=True), *rest)
+
+
 def curls():
     rng = np.random.default_rng(7)
     sides = [(90, 50), (-90, 50)], [(90, 15), (-90, 15)], [(62, 0), (-62, 0)]
@@ -517,11 +525,14 @@ def curls():
         phi, el, _ = polar(l[::3])
         on = el > hairline(phi) + 1
         if on.sum() > 2:
-            pads.append(lock([scalp().at(a, e, h) for a, e, h in np.c_[phi, el, np.maximum(close(phi, el), .004)][on]], .15, .03, taper=(.6, 1, 1, .8, .3), tone=.62, bed=.8, rib=.25))
+            pads.append(lock([scalp().at(a, e, h) for a, e, h in np.c_[phi, el, np.maximum(close(phi, el), .004)][on]], .15, .03, taper=(.6, 1, 1, .8, .3), tone=.86, bed=.8, rib=.25))
     under = Curly(close, pads, fill=.013, knit=.03, size=.018)
-    under.shade = ((0, .1), (.36, .52))
+    under.shade = ((0, .1), (.62, .86))  # any darker and it is a black hole under a light dye
     under = under.mesh(700, 60)[0]
+    # The curls stand between it and the sky. Lit like the outside it would shine through them, a pale patch
+    under = sunk(under, 1)
     afar = Curly(vol, [l for h in drawn for l in fused(h)], fill=.013, knit=.008, size=.018).mesh(3000, 1300)[1]
+    afar = sunk(afar, np.interp(afar[3], (.6, .95), (1, 0)))  # from afar the hollows are one piece with the curls
     # The longest ones, beside the cheeks and at the nape, hang free and bounce
     free = []
     for s in (-1, 1):
@@ -536,10 +547,36 @@ def curls():
     return out
 
 
+class Eared(Fit):
+    """The same fit, with room for hair that lies over the ears: pressed as low as elsewhere, it would
+    let the tips of them through."""
+
+    def limit(self, p):
+        by = np.clip(1.8 - np.abs(np.abs(polar(p)[0]) - 93) / 14, 0, 1) * np.clip(-self.rim(p) / .11, 0, 1) ** 1.5  # slowly, or it comes through a brim
+        return super().limit(p) + .075 * by
+
+
+def _brim(p):
+    """How far something is outside the underside of a bucket hat's brim, which hangs close to the temples."""
+    under = np.interp(-FITS["hat"].rim(p), [0, .04, .06, .08, .10, .12, .15, .2], [.021, .028, .036, .053, .066, .082, .16, .5])
+    return scalp().near_gap(p)[0] - under
+
+
+OVER = {"hat": Eared(HAT.rim, HAT.room, HAT.spring, _brim, HAT.keep, HAT.bare), "cap": Eared(*[getattr(FITS["cap"], k) for k in ("rim", "room", "spring", "wall", "keep", "bare")])}
+
+
+class Shed(Curly):
+    """What of the curls hangs out from under a hat."""
+
+    def mesh(self, near, far, under=None, soften=None):
+        k = next((k for k in OVER if under is FITS[k]), None)
+        return super().mesh(near, far, OVER.get(k, under), soften)
+
+
 def room(fit):
     """How high hair may be under each kind of hat. The shell of a helmet comes down over the ears and
     the nape, and is closest at the ears."""
-    limit = HAT.limit if fit == "hat" else FITS[fit].limit
+    limit = OVER.get(fit, FITS[fit]).limit
     if fit != "lid":
         return limit
     return lambda p: np.minimum(limit(p), np.interp(np.abs(polar(p)[0]), [40, 60, 80, 100, 114, 180], [.04, .042, .028, .030, .062, .068]))
@@ -560,24 +597,28 @@ def beneath(fit, lie):
     if fit == "lid":  # clear of the ears, which straps and pads need
         stop = np.where((np.abs(phi) > 70) & (np.abs(phi) < 108), 5.71, np.maximum(stop, np.where(np.abs(phi) < 80, 5.52, 0)))
     lines = fall(np.c_[phi, root], lean, np.where(long, .6, .42), np.where(long, .10, .15), rng, grow=.05, stop=stop, roof=roof)
+    if fit != "lid":  # by chance alone the skin over the ear can stay bare
+        over = np.array([(p, np.interp(.05, edge(np.array([scalp().at(p, e) for e in els])), els)) for p in (84, 94, 104, -84, -94, -104)])
+        lines += fall(over, np.tile([0, -.8, .05], (6, 1)), np.array([.46, .40, .52, .50, .38, .44]), .16, rng, grow=.05, stop=np.array([5.36, 5.42, 5.28, 5.30, 5.44, 5.37]), roof=roof)
     # and what is seen in the opening of a cap, behind or in front
     a = {"cap": [(150, 14), (163, 20), (176, 16), (-172, 21), (-160, 13), (-149, 17), (170, 10), (-178, 11)], "hat": [(-32, 40), (-22, 46), (-12, 41), (-2, 47), (7, 41), (16, 47), (26, 40), (34, 44)], "lid": []}[fit]
     if a:
-        lines += fall(np.array(a, float), rng.normal(size=(8, 3)) * [1, .2, 0], rng.uniform(.2, .3, 8), rng.uniform(.045, .075, 8), rng, roof=roof, shy=False)
+        lines += fall(np.array(a, float), rng.normal(size=(8, 3)) * [1, .2, 0], rng.uniform(.2, .3, 8) * (1 if fit == "cap" else .55), rng.uniform(.045, .075, 8), rng, roof=roof, shy=False)
     locks = []
     for k, line in enumerate(lines):
         size = rng.uniform(.8, 1.25)
         locks += coil(line, .047 * size, .135 * size * rng.uniform(.9, 1.3), .088 * size, .038, rng, roof=roof, start=.8, flat=.8)
-    return Curly(vol, locks, fill=.013, knit=.008)
+    return Shed(vol, locks, fill=.013, knit=.008)
 
 
 # ------------------------------------------------------------------ Afro
 
 # Hair this full hides most of the sideburn: a short square one is left
 AFRO = LINE.copy()
-AFRO[(AFRO[:, 0] > 55) & (AFRO[:, 0] < 80), 1] = (3, -5, -9, -8, 0)
+_burn = (AFRO[:, 0] > 55) & (AFRO[:, 0] < 80)
+AFRO[_burn, 1] = np.interp(AFRO[_burn, 0], [55, 59, 64, 68, 73, 78], [8, 3, -5, -9, -8, 0])
 PRESSED = AFRO.copy()  # and what a hat pushes down lies over the top of the ears
-PRESSED[(AFRO[:, 0] > 65) & (AFRO[:, 0] < 104), 1] = -5
+PRESSED[(AFRO[:, 0] > 65) & (AFRO[:, 0] < 104), 1] = -2.5
 
 
 class Fleece(Curly):
@@ -672,7 +713,8 @@ class Cloud:
 
     def __init__(self, count, seed, middle=(0, 5.835, -.155), size=(.765, .735, .785), line=LINE, over=.045, spare=.10, rough=.016, deep=.058):
         self.count, self.seed, self.middle, self.size, self.line = count, seed, np.array(middle), np.array(size), line
-        self.spare, self.rough, self.deep = spare, rough, deep
+        self.spare, self.rough, self.deep, self.roof, self.gone = spare, rough, deep, None, None
+        self.tall = .16  # where it stands so high its creases have their full depth
         # Its edge in section: up from the hairline, out over the skin and round to the full height
         self.low = np.radians(35)
         self.a = over / (1 - np.cos(self.low))
@@ -717,6 +759,10 @@ class Cloud:
         A, B, C = ((q / r) ** 2).sum(1), 2 * (q * o / r ** 2).sum(1), ((o / r) ** 2).sum() - 1
         out = (-B + np.sqrt(np.maximum(B * B - 4 * A * C, 0))) / 2 / A
         h = np.maximum(out - skin, .04) * (np.sin(th) + np.sin(self.low)) / (1 + np.sin(self.low))
+        if self.roof:  # cut to run out into the neck: at full height its edge would be a shelf
+            h = np.minimum(h, .045 + .5 * np.maximum(into + .02, 0))
+        for _ in range(6 if self.roof else 0):  # the further it stands out the higher its roof may be
+            h = np.minimum(h, self.roof(CORE + q * (skin + h)[:, None]) * .75)
         return CORE + q * (skin + h + up)[:, None], h
 
     def _seeds(self, rng, count):
@@ -726,6 +772,12 @@ class Cloud:
         d /= np.linalg.norm(d, axis=1, keepdims=True)
         x = self.into(d) + self.spare
         gap = .085 * (720 / count) ** .5
+        # Spaced out on the cloud itself, not on the head: in front it stands out furthest over the edge,
+        # and tufts spread evenly on the skin would be drawn long there
+        P = self.at(d)[0]
+        few = np.flatnonzero(x > .022)[:6000]
+        off, k = cKDTree(d[few]).query(d[few], k=2)
+        scale = np.sqrt(np.mean((np.linalg.norm(P[few] - P[few][k[:, 1]], axis=1) / off[:, 1]) ** 2))
         rim = [d[np.abs(x) < .006][0]]
         for q in d[np.abs(x) < .006]:
             if np.linalg.norm(np.array(rim) - q, axis=1).min() > gap * .8:
@@ -734,17 +786,18 @@ class Cloud:
         inn, wide = self._inward(rim), rng.uniform(.030, .050, len(rim))[:, None]
         unit = lambda q: q / np.linalg.norm(q, axis=1, keepdims=True)
         got, big, m = list(unit(rim + inn * wide)), [.8] * len(rim), len(rim)
-        d = d[x > .022]
+        d, P = d[x > .022], P[x > .022] / scale
         size = .92 * (9 / count) ** .5
-        for share, r in ((.20, 1.5), (.45, 1.05), (1, .70)):
-            tree = cKDTree(np.array(got))
-            for q in d[:int(12000 / r ** 2)]:
+        lie = list(self.at(np.array(got))[0] / scale)
+        for share, r in ((.13, 1.5), (.45, 1.0), (1, .72)):
+            tree = cKDTree(np.array(lie))
+            for q, o in zip(d[:int(12000 / r ** 2)], P):
                 if len(got) >= count * share + m:
                     break
-                near = [k for k in range(tree.n, len(got))] + tree.query_ball_point(q, size * 1.2)
-                if all(np.linalg.norm(got[k] - q) > size * (r + big[k]) * .5 * .92 for k in near):
-                    got.append(q), big.append(r)
-            d = d[int(12000 / r ** 2):]
+                near = [k for k in range(tree.n, len(got))] + tree.query_ball_point(o, size * 1.6)
+                if all(np.linalg.norm(lie[k] - o) > size * (r + big[k]) * .5 * .92 for k in near):
+                    got.append(q), big.append(r), lie.append(o)
+            d, P = d[int(12000 / r ** 2):], P[int(12000 / r ** 2):]
         return np.array(got), np.array(big), unit(rim - inn * wide), m
 
     def _out(self, d):
@@ -781,11 +834,14 @@ class Cloud:
         roll = lambda d: np.sin(d @ lump.T).sum(1) / 2.2
         size = np.concatenate([np.where(np.arange(N) < m, .8, big), np.ones(len(D) - N)])
         low = -deep * np.interp(size[t].mean(1), [.7, 1, 1.4], [.36, .6, 1.05]) * rng.uniform(.55, 1.3, len(t))
-        low = np.where(rng.uniform(size=len(t)) < .22, low * .3, low)
+        low = np.where(rng.uniform(size=len(t)) < .30, low * .3, low)
+        # Dark only where it is deep: were every crease as dark as the next, the tufts would look like stones
+        dark = np.interp(-low / deep, [.1, .3, .6, 1.1], [.98, .84, .62, .5])
+        dark = 1 - (1 - dark) * (.55 if self.roof else 1)
         cp, h = self.at(c, 0)
-        thick = np.clip(h / .16, .12, 1)
+        thick = np.clip(h / self.tall, .12, 1)
         away = self._out(c)
-        cp += away * ((low + roll(c) * .012) * thick)[:, None]
+        cp += away * np.maximum((low + roll(c) * .012) * thick, -(.4 if self.roof else .7) * h)[:, None]
         # the crease along the hairline lies under the skin
         low = cp[rimmed]
         for _ in range(6):
@@ -794,7 +850,7 @@ class Cloud:
             low += way / np.linalg.norm(way, axis=1, keepdims=True) * np.maximum(g + .035, 0)[:, None]
         cp[rimmed] = low
         high, h = self.at(D[:N], 0)
-        thick = np.clip(h / .16, .22, 1)
+        thick = np.clip(h / self.tall, .22, 1)
         away = self._out(D[:N])
         top = (rng.normal(size=N) * self.rough + roll(D[:N]) * .012 + .012 * (size[:N] - 1) + np.where((rng.uniform(size=N) < .25) & (size[:N] > 1.2), .018, 0)) * thick
         high += away * top[:, None]
@@ -832,40 +888,26 @@ class Cloud:
         V, F, T, U, o = [], [], [], [], 0
         for i in range(N):
             k, ring, a, b, n = side[i], cp[side[i]], *axes[i], len(side[i])
+            if self.gone and self.gone(ring).all():
+                continue
             j = np.arange(n)
             mid, free = _middle(np.c_[(ring - high[i]) @ a, (ring - high[i]) @ b], rng)
             free = max(free, .002)
+            foot = ring.mean(0)  # a tall tip on a small foot would be a thorn
+            stand, most = high[i] - foot, (.42 if self.roof else .62 if big[i] <= 1.2 else .8) * np.linalg.norm(ring - foot, axis=1).mean()
+            high[i] = foot + stand * min(1, most / max(np.linalg.norm(stand), 1e-9))
             mid = mid + rng.normal(size=2) * .14 * free
             tip = high[i] + a * mid[0] + b * mid[1]
-            v, f, tone = [tip[None]], [], [np.array([1.22])]
-            if rings and big[i] > 1.2:
+            v, f, tone = [tip[None]], [], [np.array([1.1])]
+            if rings and not self.roof and big[i] > 1.2:
                 w = rng.uniform(.52, .68, n)[:, None]
                 r1 = tip * (1 - w) + ring * w + away[i] * (deep * thick[i] * rng.uniform(.18, .42, n))[:, None]
                 v += [r1, ring]
-                tone += [np.full(n, 1.0), np.full(n, .34)]
+                tone += [np.full(n, 1.0), dark[k]]
                 f = [np.c_[0 * j, 1 + j, 1 + (j + 1) % n], np.c_[1 + j, 1 + n + j, 1 + n + (j + 1) % n], np.c_[1 + j, 1 + n + (j + 1) % n, 1 + (j + 1) % n]]
-            elif rings:
-                # A short ridge or a small three-cornered top, for a single point would be a thorn
-                m2 = 3 if big[i] > .9 and n > 4 else 2
-                turn = rng.uniform(0, 2 * np.pi) + np.arange(m2) * 2 * np.pi / m2
-                wide = free * rng.uniform(.42, .62)
-                top = tip + wide * (np.cos(turn)[:, None] * a + np.sin(turn)[:, None] * b) - away[i] * rng.uniform(0, .008, m2)[:, None]
-                q = ring - tip
-                near = np.argmax(np.cos(np.arctan2(q @ b, q @ a)[:, None] - turn), axis=1)
-                nxt = np.roll(near, -1)
-                cut = near != nxt
-                v = [top, ring]
-                tone = [np.full(m2, 1.16), np.full(n, .36)]
-                f = [np.c_[near, m2 + j, m2 + (j + 1) % n], np.c_[near, m2 + (j + 1) % n, nxt][cut]]
-                flat, q = np.concatenate(v) - tip, np.concatenate(f)
-                x, y = (flat @ a)[q], (flat @ b)[q]
-                if cut.sum() != m2 or ((x[:, 1] - x[:, 0]) * (y[:, 2] - y[:, 0]) - (x[:, 2] - x[:, 0]) * (y[:, 1] - y[:, 0])).min() < 0:
-                    v, tone, f = [tip[None], ring], [np.array([1.2]), np.full(n, .36)], [np.c_[0 * j, 1 + j, 1 + (j + 1) % n]]
-                elif m2 == 3:
-                    f.append(np.array([[0, 1, 2]]))
             else:
                 v.append(ring)
-                tone.append(np.full(n, .36))
+                tone.append(dark[k])
                 f = [np.c_[0 * j, 1 + j, 1 + (j + 1) % n]]
             v, th = np.concatenate(v), rng.uniform(0, 6.28)
             x, y = (v - tip) @ a, (v - tip) @ b
@@ -877,24 +919,30 @@ class Cloud:
         _, first, inv = np.unique(np.round(v * 20000).astype(np.int64), axis=0, return_index=True, return_inverse=True)
         n = mk.normals(v[first], inv.ravel()[f])[inv.ravel()]
         out = (v - CORE) / np.linalg.norm(v - CORE, axis=1, keepdims=True)
-        n = n + out * .35
+        n = n + out * .8  # hair this fine has no faces: the creases are dark, the light runs on over them
         n /= np.linalg.norm(n, axis=1, keepdims=True)
         return v, f, n, tone * mk.shade(v, n, [(v, f), (scalp().v, scalp().f)], rays=26, reach=.18, deep=.26, lift=.006), uv
 
+    def pressed(self, fit, bare):
+        """The same tufts under a hat: as low as it asks, full again below its edge, and none where
+        nobody can look. bare(p): where one looks in."""
+        out, rim = copy(self), FITS[fit].rim
+        # Closer at the temples and over the ears, where it would stand out like a flap
+        near = lambda p: np.interp(np.abs(polar(p)[0]), [50, 66, 100, 122], [.6, .38, .4, 1])
+        # In the opening of a cap there is room for a ponytail: one tuft that took it all would be a horn
+        limit = lambda p: np.where(rim(p) > 0, np.minimum(room(fit)(p), .06), room(fit)(p))
+        out.roof, out.gone, out.tall = lambda p: np.maximum(limit(p) * near(p), np.where((rim(p) > .07) | (np.abs(polar(p)[0]) < 48), .026, .036)), lambda p: (rim(p) > .035) & ~bare(p), .09
+        return out
+
     def mesh(self, near=None, far=None, under=None):
-        return self._level(self.count, True, self.deep), self._level(self.count // 3, False, self.deep * 1.5)
+        return self._level(self.count, True, self.deep), self._level(int(self.count * (.155 if self.roof else .235)), False, self.deep * 1.5)
 
 
 def afro():
-    """Picked out to a soft round cloud of tufts, even all round the head. Under a hat it is a dense
-    fleece of small rings, pressed down along the edge."""
-    out = {"open": dict(hair=Cloud(600, 8, line=AFRO), budget=(6700, 1330))}
-    shape = [(0, 90, .33), (0, 62, .31), (0, 46, .23), (0, 34, .13), (180, 55, .33), (180, 20, .29), (180, -12, .23), (180, -40, .13), (75, 50, .31), (-75, 50, .31), (95, 15, .28), (-95, 15, .28), (62, 12, .21), (-62, 12, .21), (125, -20, .22), (-125, -20, .22)]
-    for fit in ("hat", "cap", "lid"):
-        rim, line = FITS[fit].rim, AFRO if fit == "lid" else PRESSED
-        vol = Crowded(shape, room(fit), .05, most=.2, line=line, soft=.08, wave=1.6, seed=5)
-        seen = {"hat": lambda q: _FRONT(q) < 1.1, "cap": lambda q: (rim(q) < .3) & (q[:, 2] > .15), "lid": lambda q: False}[fit]
-        hair = Fleece(vol, fleece(vol, 210, np.random.default_rng(6), sizes=(.85, 1.1, 1.35), least=.66, line=line, shown=lambda q: (rim(q) < .07) | seen(q)), fill=.02, knit=.012)
-        hair.soft = 2
-        out[fit] = dict(hair=hair, budget=(1900, 420))
+    """Picked out to a soft round cloud of tufts, even all round the head. A hat presses it down, and
+    below the edge of the hat it swells out again."""
+    out = {"open": dict(hair=Cloud(790, 8, line=AFRO, spare=.16), budget=(6700, 1330))}
+    bare = {"hat": lambda q: _FRONT(q) < 1.1, "cap": lambda q: (FITS["cap"].rim(q) < .3) & (q[:, 2] > .15), "lid": lambda q: np.zeros(len(q), bool)}
+    for fit, many in (("hat", 578), ("cap", 530), ("lid", 725)):
+        out[fit] = dict(hair=Cloud(many, 8, line=AFRO if fit == "lid" else PRESSED, over=.03, spare=.16).pressed(fit, bare[fit]), budget=(1900, 420))
     return out

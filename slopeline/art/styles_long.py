@@ -8,7 +8,7 @@ import cloth
 import make as mk
 import studio as st
 from human import above_hat
-from hair import CORE, G, guide, polar, press, scalp, spline
+from hair import LINE, CORE, G, guide, polar, press, scalp, spline
 from styles import CAP_GAP, NAPE, links, tucked
 from tress import DEEP, Fit, Style, Volume, combed, lock
 
@@ -151,17 +151,19 @@ class Low(Fit):
         return self.room(p) + self.spring * np.maximum(-.045 - self.rim(p), 0) ** 1.15
 
 
-def opening(at, size, visor, room=0.0, brow=.03, wide=7):
+def opening(at, size, visor, room=0.0, brow=.03, wide=7, ear=0.0, close=.62):
     """Hair shows in the opening of a cap: where it is left standing, and how far it may swell there.
     brow: a fringe keeps this much more of its body as soon as it is clear of the rim. visor: at what
-    angle its ends are, where hair has to lie closer, over so many degrees (wide) to either side."""
+    angle its ends are, where hair has to lie closer (close), over so many degrees (wide) to either side. ear: how much further
+    than the rest hair stands off where it lies over the ears."""
     at, size = np.array(at), np.array(size)
     inside = lambda p, k: np.linalg.norm((p - at) / (size * k), axis=1)
 
     def left(p):
         under, front = np.maximum(-.015 - above_hat(p), 0), np.clip(-p[:, 2] / .15 - 2.3, 0, 1)
         ends = np.clip(2 - np.abs(np.abs(polar(p)[0]) - visor) / wide, 0, 1) * np.clip(4 - under / .06, 0, 1)
-        return .02 + room * np.clip(2 - 2 * inside(p, .6), 0, 1) + brow * np.clip((under - .01) / .04, 0, 1) * front - .62 * under ** 1.15 * ends
+        return .02 + room * np.clip(2 - 2 * inside(p, .6), 0, 1) + brow * np.clip((under - .01) / .04, 0, 1) * front - close * under ** 1.15 * ends \
+            + ear * np.clip(1.7 - np.abs(np.abs(polar(p)[0]) - 92) / 16, 0, 1) * np.clip(under / .09, 0, 1) ** 1.5
     return dict(bare=lambda p: inside(p, 1) < 1, room=left)
 
 BEHIND = opening(CAP_GAP, (.33, .19, .3), 57, .03)
@@ -169,11 +171,15 @@ BEFORE = opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=9)  # a cap worn bac
 
 # ------------------------------------------------------------------ Messy
 
+# Grown over the neck: cut there in a loose line of its own, for ends that hang free of it are thorns
+SHAG = np.r_[LINE[LINE[:, 0] < 108], [(112, -26), (124, -38), (138, -46), (155, -50), (180, -51)]]
+
+
 def messy():
     """Grown out: from a loose part it falls across the brow and over one ear, is pushed back behind the
     other, lies in layers down the back and turns out where it meets the neck."""
     vol = Volume([(0, 90, .09), (0, 70, .09), (0, 40, .055), (50, 50, .065), (-50, 50, .075), (180, 74, .09), (180, 50, .075), (180, 25, .065), (180, 0, .05), (180, -35, .025),
-                  (75, 40, .05), (70, 20, .04), (-70, 30, .05), (95, 20, .045), (-95, 15, .05), (125, 20, .055), (-125, 20, .055), (125, -20, .03), (-125, -20, .035), (62, 5, .018), (-62, 5, .018)], soft=.06, seed=6)
+                  (75, 40, .05), (70, 20, .04), (-70, 30, .05), (95, 20, .045), (-95, 15, .05), (125, 20, .055), (-125, 20, .055), (125, -20, .03), (-125, -20, .035), (62, 5, .018), (-62, 5, .018)], line=SHAG, wave=1.0, soft=.06, seed=6)
     # Underneath: it follows the neck, a few wide strands of unlike length that lean the same way
     neck = [([(108, 24, .05), (113, 2, .06), (118, -18, .05), (124, -31, .04), (132, -39, .03)], .21, .01),
             ([(132, 24, .06), (135, 0, .07), (141, -24, .055), (149, -41, .04), (161, -52, .03)], .27, .03, 4),
@@ -220,7 +226,7 @@ def messy():
             ([(-165, 84, .11), (-16, 68, .15), (-23, 50, .14), (-32, 32, .09), (-43, 14, .058), (-53, -4, .045)], .26, .02, 4),
             ([(-150, 84, .11), (-26, 68, .14), (-37, 48, .12), (-49, 28, .085), (-58, 9, .058), (-65, -15, .045)], .20, .0)]
     p += sheet(brow, 21, .16, .042, 28, .93) + clumps(aside + brow, .046, 25)
-    hair = Fine(vol, p, size=SIZE, fill=.04, knit=.018)
+    hair = Fine(vol, p, size=SIZE, fill=.04, knit=.018, trim=lambda phi, q: .4 * np.clip((124 - np.abs(phi)) / 10, 0, 1))
     return {"open": dict(hair=hair), "cap": dict(hair=Under(hair, Fit(spring=.7, **BEHIND))), "hat": dict(hair=Under(hair, Low(spring=.65, **BEFORE)))}
 
 # ------------------------------------------------------------------ Waves
@@ -287,12 +293,12 @@ def lengths(seed=45):
         rows = G(*rows)
         # A plain layer close behind keeps one from looking through between the locks
         inner = [r - np.c_[(r[:, :3] + [0, 0, .12]) * [1, 0, 1], r[:, 3] * 0] * .045 for r in rows]
-        locks = flowing(inner, max(count * 2 // 3, 5), wide * 1.2, thick, seed + 50, tone=.9, taper=(.3, .7, 1, 1, 1, 1, 1, .95, .85, .65, .4, .15), **{**kw, "ends": (.84, .90)})
-        locks += flowing(rows, count, wide, thick * np.array([1, 1, 1, 1.2, 1.9]), seed, taper=(.3, .65, .95, 1, 1.03, 1.03, 1, .95, .87, .76, .62, .49, .38, .28, .19, .10), **kw)
+        locks = flowing(inner, max(count * 2 // 3, 5), wide * 1.2, thick, seed + 53, tone=.9, taper=(.3, .7, 1, 1, 1, 1, 1, .95, .85, .65, .4, .15), **{**kw, "ends": (.84, .90)})
+        locks += flowing(rows, count, wide, thick * np.array([1, 1, 1, 1.2, 1.9]), seed, tone=1.05, tip=1.05, taper=(.3, .65, .95, 1, 1.03, 1.03, 1, .95, .87, .76, .62, .49, .38, .28, .19, .10), **kw)
         return dict(name=name, budget=budget, pivot=np.array(chain[0], float), opts=dict(map="over_strands", chain=links(chain, len(chain)), loose=.35), hair=Fine(None, locks, size=SIZE, fill=.065, knit=.018))
     half = lambda s: [(A(s * x0, 5.44, z0), A(s * x1, 5.16, z1), A(s * x2, 4.92, z2), A(s * x3, 4.60, z3), A(s * x4, y, z4)) for x0, z0, x1, z1, x2, z2, x3, z3, x4, z4, y in
-                      [(.42, -.04, .495, .04, .55, .20, .49, .43, .36, .54, 4.30), (.35, .10, .425, .23, .455, .39, .39, .53, .27, .60, 4.22), (.20, .21, .235, .37, .25, .505, .215, .585, .15, .64, 4.18)]]
-    back = half(-1) + [(A(.00, 5.44, .24), A(.00, 5.12, .42), A(.00, 4.84, .545), A(.00, 4.52, .62), A(.01, 4.16, .645))] + half(1)[::-1]
+                      [(.44, -.03, .51, .055, .55, .20, .49, .43, .36, .54, 4.30), (.375, .135, .44, .26, .455, .40, .39, .53, .27, .60, 4.22), (.215, .285, .24, .432, .25, .522, .215, .585, .15, .64, 4.18)]]
+    back = half(-1) + [(A(.00, 5.44, .30), A(.00, 5.12, .46), A(.00, 4.84, .56), A(.00, 4.52, .62), A(.01, 4.16, .645))] + half(1)[::-1]
     front = lambda s, long: [(A(s * .38, 5.42, -.39), A(s * .39, 5.14, -.475), A(s * .375, 4.86, -.55), A(s * .345, 4.58, -.62), A(s * .36, 4.32 + long, -.655)),
                              (A(s * .43, 5.42, -.26), A(s * .46, 5.14, -.36), A(s * .47, 4.86, -.49), A(s * .44, 4.58, -.60), A(s * .41, 4.27 + long, -.65)),
                              (A(s * .46, 5.42, -.10), A(s * .525, 5.18, -.14), A(s * .575, 4.92, -.26), A(s * .55, 4.64, -.46), A(s * .47, 4.36 + long, -.58))]
@@ -303,8 +309,8 @@ def lengths(seed=45):
 
 def gathered(seed):
     """Every lock drawn back flat over the ears and down to the nape."""
-    at, out = NAPE + [0, 0, .015], []
-    rows = [[(6, 34), (62, 46), (112, 30), (146, -4)], [(24, 29), (62, 36), (106, 20), (141, -12)], [(40, 25), (68, 27), (102, 12), (136, -19)], [(51, 13), (70, 18), (100, 6), (131, -25)],
+    at, out = NAPE + [0, 0, -.03], []
+    rows = [[(178, 22), (177, 6), (176, -10), (177, -24)], [(6, 34), (62, 46), (112, 30), (146, -4)], [(24, 29), (62, 36), (106, 20), (141, -12)], [(40, 25), (68, 27), (102, 12), (136, -19)], [(51, 13), (70, 18), (100, 6), (131, -25)],
             [(60, 0), (75, 10), (99, 1), (127, -30)], [(108, -12), (118, -20), (134, -31), (150, -37)], [(120, -33), (130, -37), (143, -40), (158, -42)], [(152, -45), (158, -45), (164, -45), (170, -44)]]
     for s in (-1, 1):
         g = G(*[((s * a[0], a[1], .004), (s * b[0], b[1], .02), (s * c[0], c[1], .026), (s * d[0], d[1], .03), ("at", *(at + [s * .012, 0, 0]))) for a, b, c, d in rows])
@@ -324,13 +330,14 @@ def waves():
         roots = [((x + s * 2, 29.5, .003), (s * 16, 38, .03), (s * 34, 43, .06), (s * 52, 29, .07), (s * 62, 3, .075), A(s * .385, 5.38, -.42), A(s * .395, 5.12, -.48), A(s * .41, 4.90, -.545)),
                  ((s * 28, 28.4, .003), (s * 36, 35, .022), (s * 48, 32, .045), (s * 58, 16, .058), (s * 65, -4, .066), A(s * .405, 5.36, -.38), A(s * .425, 5.12, -.44), A(s * .44, 4.92, -.51)),
                  ((s * 46, 21, .003), (s * 52, 21, .018), (s * 59, 13, .036), (s * 65, 0, .05), (s * 70, -12, .056), A(s * .425, 5.34, -.33), A(s * .45, 5.10, -.40), A(s * .47, 4.92, -.47))]
-        over = [((x + s * 1, 31, .005), (s * 17, 43, .05), (s * 38, 49, .095), (s * 56, 33, .11), (s * 65, 5, .105), A(s * .425, 5.38, -.42), A(s * .435, 5.12, -.48), A(s * .445, 4.88, -.55)),
-                ((x + s * 1, 42, .010), (s * 25, 54, .09), (s * 53, 53, .125), (s * 71, 32, .125), (s * 78, 5, .125), A(s * .49, 5.36, -.30), A(s * .505, 5.10, -.37), A(s * .505, 4.88, -.47)),
-                ((x + s * 1, 54, .015), (s * 38, 63, .12), (s * 73, 56, .135), (s * 89, 33, .13), (s * 93, 5, .135), A(s * .525, 5.36, -.17), A(s * .55, 5.12, -.20), A(s * .565, 4.90, -.29)),
+        over = [((x + s * 1, 31, .005), (s * 17, 43, .05), (s * 38, 49, .095), (s * 56, 33, .11), (s * 65, 5, .105), A(s * .425, 5.38, -.42), A(s * .415, 5.12, -.475), A(s * .39, 4.88, -.54)),
+                ((x + s * 1, 42, .010), (s * 25, 54, .09), (s * 53, 53, .125), (s * 71, 32, .125), (s * 78, 5, .125), A(s * .49, 5.36, -.30), A(s * .485, 5.10, -.37), A(s * .47, 4.88, -.47)),
+                ((x + s * 1, 54, .015), (s * 38, 63, .12), (s * 73, 56, .135), (s * 89, 33, .13), (s * 93, 5, .135), A(s * .525, 5.36, -.17), A(s * .535, 5.12, -.20), A(s * .54, 4.90, -.29)),
                 ((x + s * 1, 66, .02), (s * 58, 71, .125), (s * 95, 58, .135), (s * 107, 34, .125), (s * 109, 4, .135), A(s * .51, 5.34, .0), A(s * .55, 5.12, .03), A(s * .575, 4.90, .10)),
-                ((x + s * 3, 75, .03), (s * 100, 73, .13), (s * 121, 57, .135), (s * 127, 33, .125), (s * 128, 3, .135), A(s * .43, 5.32, .20), A(s * .465, 5.04, .31), A(s * .465, 4.74, .435)),
-                ((x + s * 40, 83, .05), (s * 146, 71, .135), (s * 150, 53, .135), (s * 152, 31, .13), (s * 153, 3, .135), A(s * .24, 5.30, .36), A(s * .25, 4.98, .485), A(s * .24, 4.66, .60)),
-                ((s * 165, 87, .06), (s * 180, 71, .135), (s * 180, 53, .135), (s * 180, 31, .13), (s * 180, 3, .135), A(0, 5.28, .41), A(0, 4.96, .535), A(0, 4.62, .635))]
+                ((x + s * 3, 75, .03), (s * 100, 73, .13), (s * 121, 57, .135), (s * 127, 33, .125), (s * 128, 3, .135), A(s * .455, 5.32, .22), A(s * .48, 5.04, .33), A(s * .467, 4.77, .428)),
+                ((x + s * 20, 80, .04), (s * 123, 72, .135), (s * 136, 55, .138), (s * 140, 32, .13), (s * 141, 3, .137), A(s * .375, 5.31, .34), A(s * .385, 5.01, .44), A(s * .368, 4.75, .508)),
+                ((x + s * 40, 83, .05), (s * 146, 71, .135), (s * 150, 53, .135), (s * 152, 31, .13), (s * 153, 3, .135), A(s * .255, 5.30, .395), A(s * .255, 4.98, .505), A(s * .243, 4.735, .574)),
+                ((s * 165, 87, .06), (s * 180, 71, .135), (s * 180, 53, .135), (s * 180, 31, .13), (s * 180, 3, .135), A(0, 5.28, .45), A(0, 4.96, .555), A(0, 4.70, .62))]
         return G(*roots), G(*over)
     # Behind the locks one sees a plain layer that rests on the shoulder, so that one never looks through to the neck
     low = [((s * a, 14, .05), (s * a, -12, .055), A(s * x, 5.30, z), A(s * x * 1.05, 5.10, z * 1.08), A(s * x * 1.09, y, z * 1.18)) for s, a, x, z, y in
@@ -339,12 +346,13 @@ def waves():
     p = flowing(G(*low), 20, .25, .055, 41, size=.02, ends=(.98, 1.01), tone=.88, taper=(.7, 1, 1, 1, 1, 1, .9, .5), m=14)
     for s, seed in ((1, 42), (-1, 43)):
         roots, over = side(s, 9)
-        p += flowing(roots, 7, .15, np.array([.02, .045, .06, .06, .06]), seed, ends=(.90, 1.05))
-        p += flowing(over, 16, .20, .070, seed + 10, ends=(.88, 1.08), groups=(.17, .36, .5, .72, .86), tight=.6)
+        p += flowing(roots, 7, .15, np.array([.02, .045, .06, .055, .036]), seed, ends=(.80, .94), tip=.96)
+        # Thin and at an end where the lengths come out from under it, or there is a ledge
+        p += flowing(over, 16, .20, .070 * np.array([1, 1, 1, 1, .9, .62, .42]), seed + 10, ends=(.96, 1.03), groups=(.15, .31, .43), tight=.1, tip=.96)
     top = Fine(vol, p, size=SIZE, fill=.04, knit=.018)
     # Under a helmet it is gathered low, folded up and pinned, so that nothing hangs out
     flat = Volume([(0, 90, .03), (12, 50, .012), (0, 35, .018), (180, 60, .035), (180, 20, .035), (180, -35, .016), (90, 40, .03), (-90, 40, .03), (110, 0, .024), (-110, 0, .024)], soft=.09, seed=9)
     return {"open": dict(hair=top, tails=lengths(), budget=(4000, 850)),
-            "cap": dict(hair=Under(top, Fit(spring=.65, **BEHIND)), tails=lengths(), budget=(2300, 500)),
-            "hat": dict(hair=Under(top, Low(spring=.9, **BEFORE)), tails=lengths(), budget=(2300, 500)),
-            "lid": dict(hair=Style(flat, gathered(47) + tucked(NAPE + [0, 0, .015], 48), size=SIZE))}
+            "cap": dict(hair=Under(top, Fit(spring=.7, soft=2.2, **opening(CAP_GAP, (.33, .19, .3), 57, .03, ear=.05))), tails=lengths(), budget=(2300, 500)),
+            "hat": dict(hair=Under(top, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, ear=.05, close=.4))), tails=lengths(), budget=(2300, 500)),
+            "lid": dict(hair=Style(flat, gathered(47), size=SIZE), budget=(1340, 300), tails=tucked(48))}

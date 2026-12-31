@@ -480,6 +480,7 @@ function Stock.take(name: string, take: Take, list: { any })
 				chain = chain,
 				link = part.link,
 				loose = part.loose,
+				thick = part.thick,
 				roof = if part.chain and take.roof then ROOF else nil,
 				bag = part.chain ~= nil and take.bag,
 				map = part.map,

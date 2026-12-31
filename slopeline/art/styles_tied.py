@@ -3,7 +3,7 @@ import numpy as np
 from hair import LINE, guide, hairline, scalp, spline
 from heads import step
 from tress import GRAIN, Style, Volume, combed, lock
-from styles import CAP_GAP, NAPE, links, pulled, tie
+from styles import CAP_GAP, NAPE, links, neck, pulled, tie, towards, tucked
 from styles_curly import fronted
 
 
@@ -38,13 +38,13 @@ def wound(at, way, wide, high, seed, first=(1, 0, 0), turns=.88, rope=.104, lean
     return out
 
 
-def wisps(rows, seed, wide=.044, thick=.030):
+def wisps(rows, seed, wide=.038, thick=.026):
     """Short strands that got away at the hairline: rows of guide points, thin and a little bent."""
     rng = np.random.default_rng(seed)
     out = []
     for r in rows:
         g = guide(*r)
-        out.append(lock(g[:, :3], wide * rng.uniform(.85, 1.15), thick, taper=(.8, 1, .95, .8, .55, .2), tone=rng.uniform(.98, 1.08), rib=.1, root=.9, bed=.3))
+        out.append(lock(g[:, :3], wide * rng.uniform(.85, 1.15), thick, taper=(.8, 1, .95, .85, .7, .4), tone=rng.uniform(.98, 1.08), rib=.1, root=.9, bed=.3, free=True))
     return out
 
 
@@ -160,24 +160,23 @@ def bun():
     """A top knot. Under a cap the knot is worn low and sits in the opening at the back; under other
     hats it lies flat on the nape, and under a helmet it is folded away."""
     flat = lambda k: Volume([(0, 90, .05 * k), (0, 35, .024), (180, 60, .05 * k), (180, 20, .036 * k), (180, -35, .014), (90, 40, .036 * k), (-90, 40, .034 * k), (110, 0, .02), (-110, 0, .02)], soft=.10, seed=21)
-    loose = lambda n=4: wisps([[(47, 19, .01), (49, 10, .03), (55, -6, .05), (60, -24, .055), (61, -42, .045), (57, -54, .03)], [(56, 4, .012), (61, -8, .03), (65, -22, .036), (68, -36, .02)],
-                           [(-49, 17, .01), (-52, 8, .03), (-57, -6, .045), (-59, -20, .045), (-55, -33, .03)],
-                           [(150, -38, .012), (153, -45, .015), (158, -50, .012), (165, -54, .008)]][:n], 5)
+    loose = lambda: wisps([[(47, 19, .01), (50, 10, .020), (56, -5, .026), (61, -20, .024), (63, -33, .016), (61, -42, .008)],
+                           [(-49, 17, .01), (-52, 8, .020), (-58, -6, .025), (-62, -19, .020), (-62, -30, .008)]], 5)
     band = "8C5A6B"
     T, way = np.array([.005, 6.165, .055]), np.array([.03, .95, .29])
     way = way / np.linalg.norm(way)
     close = Drawn([(0, 90, .05), (0, 62, .036), (0, 38, .026), (180, 60, .05), (180, 20, .036), (180, -35, .014), (90, 40, .036), (-90, 40, .034), (110, 0, .02), (-110, 0, .02)], soft=.13, wave=1.5, seed=21)
-    top = dict(hair=Style(close, raised(T + way * .02, way, 71, uneven=.05) + loose() + wound(T + way * .122, way, .156, .100, 7, first=(1, 0, .3), lean=(.016, .01), rope=.110), fill=.016),
+    top = dict(hair=Style(close, raised(T + way * .02, way, 71, uneven=.05) + loose(), fill=.016, trim=towards(T, .03), apart=wound(T + way * .122, way, .156, .100, 7, first=(1, 0, .3), lean=(.016, .01), rope=.110)),
                tails=[dict(name="Tie", role="tie", hair=tie(T + way * .012, way, .078, .046), budget=(200, 50), pivot=T, opts=dict(color=band)),
                      dict(name="TailFine", hair=Fine(strays(T, 6)), pivot=T)])
     # Through the opening of a cap: the neck of the knot is as narrow as the opening asks
-    T2, way2 = CAP_GAP + [0, 0, -.02], np.array([0, .06, 1.0])
-    C2 = CAP_GAP + [.004, .0, .084]
+    T2, way2 = CAP_GAP + [0, 0, -.068], np.array([0, .06, 1.0])
+    C2 = CAP_GAP + [.004, .0, .010]
     chain = links([T2, C2, C2 + [0, 0, .09]], 3)
-    cap = dict(hair=Style(flat(.8), pulled(CAP_GAP + [0, .02, -.03], 62, .5) + loose(3)), tails=[
-        dict(name="TailBun", hair=Style(None, wound(C2, way2, .128, .062, 8, first=(0, 1, 0), rope=.092), size=.011, fill=.014), budget=(1200, 260), pivot=T2, opts=dict(map="over_strands", chain=chain, loose=.12)),
+    cap = dict(hair=Style(flat(.8), pulled(scalp().at(180, -6, .02), 62, .5), trim=True, apart=neck(T2, way2)), tails=[
+        dict(name="TailBun", hair=Style(None, wound(C2, way2, .118, .066, 8, first=(0, 1, 0), rope=.092), size=.011, fill=.014), budget=(1200, 260), pivot=T2, opts=dict(map="over_strands", chain=chain, loose=.12)),
         dict(name="Tie", role="tie", hair=tie(T2, way2, .055, .036), budget=(200, 50), pivot=T2, opts=dict(color=band, chain=chain, link=1))])
-    way3 = np.array([0, -.22, 1.0])
-    low = dict(hair=Fronted(flat(.7), swept(NAPE + [0, 0, .015], 73, .7) + loose(3) + wound(NAPE + [.006, -.076, .036], way3, .106, .045, 9, first=(0, 1, 0), rope=.080), fill=.016))
-    lid = dict(hair=Style(flat(.7), swept(NAPE + [0, 0, .02], 73, .7) + wound(NAPE + [.004, -.030, .022], (0, -.12, 1.0), .092, .032, 10, first=(0, 1, 0), rope=.070), fill=.016))
+    way3 = np.array([0, -.50, 1.0])
+    low = dict(hair=Fronted(flat(.7), swept(NAPE + [0, 0, -.035], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1340, 300), tails=tucked(9, (.006, -.070, -.020), way3, .092, .064, .086))
+    lid = dict(hair=Style(flat(.7), swept(NAPE + [0, 0, -.03], 73, .7), fill=.016, trim=towards(NAPE)), budget=(1340, 300), tails=tucked(10))
     return {"open": top, "cap": cap, "hat": low, "lid": lid}

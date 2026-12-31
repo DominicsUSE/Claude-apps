@@ -46,6 +46,9 @@ class Volume:
         self.high = high
         self.grid = np.where(inside, least + (high - least) * np.sqrt(np.clip(1 - (1 - x) ** 2, 0, 1)), np.interp(into, [0, .012, .05], [least, DEEP * .6, DEEP * 1.3]))
         self.into = np.where(inside, into, -into)
+        # As high as locks may stand at the hairline: from nothing, in a soft curve, whatever their ends do
+        x = np.clip(into / np.interp(np.abs(ph), [80, 130], [.06, .22]), 0, 1)  # slower at the neck, where it tapers
+        self.brink = np.where(inside, least * .5 + (high + .10 - least) * np.sqrt(np.clip(1 - (1 - x) ** 2, 0, 1)) * (.35 + .65 * x), self.grid)
 
     def _read(self, g, phi, el):
         return map_coordinates(g, [phi + 180, el + 90], order=1, mode="nearest")
@@ -56,15 +59,19 @@ class Volume:
     def full(self, phi, el):
         return self._read(self.high, phi, el)
 
+    def edge(self, phi, el):
+        return self._read(self.brink, phi, el)
+
 
 # ------------------------------------------------------------------ locks
 
 TAPER = (.55, .9, 1, .98, .86, .56, .10)
 
-def lock(path, wide, thick, taper=TAPER, tone=1.0, up=None, roll=0.0, rib=.16, root=.8, tip=1.1, seed=0, bed=.35):
+def lock(path, wide, thick, taper=TAPER, tone=1.0, up=None, roll=0.0, rib=.16, root=.8, tip=1.1, seed=0, bed=.35, free=False):
     """One lock. path: points on the head or in space; wide, thick: full size of its section;
     up: which way its back faces (worked out from the head when left out); rib: depth of its ridges;
-    bed: how far it is sunk into what it lies on, as a share of its thickness."""
+    bed: how far it is sunk into what it lies on, as a share of its thickness;
+    free: it may leave the hairline where the style is trimmed."""
     p = np.asarray(path, float)
     run = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
     m = max(int(run / STEP) + 1, 6)
@@ -95,12 +102,12 @@ def lock(path, wide, thick, taper=TAPER, tone=1.0, up=None, roll=0.0, rib=.16, r
     p = p + n * (b * (1 - 2 * bed))[:, None]
     rng = np.random.default_rng(int(abs(p[:3].sum()) * 1e5) % 2 ** 31 + seed)
     tone = tone * np.interp(u, [0, .2, .7, 1], [root, .95, 1.0, tip])
-    return dict(p=p, t=t, n=n, s=side, a=a, b=b, tone=tone, u=u * run, rib=np.full(m, rib), beat=np.full(m, rng.uniform(1.1, 1.9)), ph=np.full(m, rng.uniform(0, 6.28)), off=np.full(m, rng.uniform(0, 1)))
+    return dict(p=p, t=t, n=n, s=side, a=a, b=b, tone=tone, u=u * run, rib=np.full(m, rib), beat=np.full(m, rng.uniform(1.1, 1.9)), ph=np.full(m, rng.uniform(0, 6.28)), off=np.full(m, rng.uniform(0, 1)), free=np.full(m, bool(free)))
 
 
 def combed(guides, count, wide, thick, seed=1, vary=.16, tone=1.0, **kw):
     """Locks side by side between guides: hair.comb with lock() for every path."""
-    own = {k: kw.pop(k) for k in ("taper", "rib", "root", "tip", "bed", "up") if k in kw}
+    own = {k: kw.pop(k) for k in ("taper", "rib", "root", "tip", "bed", "up", "free") if k in kw}
     roll = kw.pop("roll", 0)
     out = []
 
@@ -112,10 +119,16 @@ def combed(guides, count, wide, thick, seed=1, vary=.16, tone=1.0, **kw):
 
 
 class Style:
-    def __init__(self, volume=None, locks=(), size=.013, knit=.014, fill=.03, low=None, high=None, cut=None):
-        self.volume, self.size, self.knit, self.fill, self.cut = volume, size, knit, fill, cut
+    def __init__(self, volume=None, locks=(), size=.013, knit=.014, fill=.03, low=None, high=None, cut=None, trim=None, apart=()):
+        """trim: the locks end at the hairline in one clean line, or, where it is a function of phi and the place, that far above the skin they may cross it.
+        apart: locks that stand clear of the head, a knot or the way to a tie, which no hat presses."""
+        self.volume, self.size, self.knit, self.fill, self.cut, self.trim = volume, size, knit, fill, cut, trim
         self.locks = list(locks)
-        L = {k: np.concatenate([l[k] for l in self.locks]) for k in self.locks[0]} if self.locks else None
+        self.apart = Style(None, apart, size, knit, 0) if apart else None
+        keys = [k for k in self.locks[0] if k != "free"] if self.locks else []
+        L = {k: np.concatenate([l[k] for l in self.locks]) for k in keys} if self.locks else None
+        if L:  # locks made elsewhere need not say it
+            L["free"] = np.concatenate([l.get("free", np.zeros(len(l["p"]), bool)) for l in self.locks])
         self.L = L
         if L:
             L["id"] = np.concatenate([np.full(len(l["p"]), i) for i, l in enumerate(self.locks)])
@@ -124,6 +137,8 @@ class Style:
         if L:
             r = np.maximum(L["a"], L["b"])[:, None] + .03
             box = [np.minimum(box[0], (L["p"] - r).min(0)), np.maximum(box[1], (L["p"] + r).max(0))]
+        if apart:
+            box = [np.minimum(box[0], self.apart.low), np.maximum(box[1], self.apart.high)]
         self.low, self.high = box[0] if low is None else np.array(low), box[1] if high is None else np.array(high)
 
     def base(self, q):
@@ -145,21 +160,38 @@ class Style:
         return np.maximum(d, np.abs(z) - STEP * .75), j, x, z
 
     def field(self, q, under=None):
-        shrink = 1.0
+        shrink, there = 1.0, q
         if under is not None:
             q, shrink, wall = under.open_up(self, q)
         a = self.base(q)
-        if self.L:
+        L = self.L
+        if L:
             b = np.full(len(q), 9.0)
             near = self.tree.query(q, distance_upper_bound=.22, workers=2)[0] < 9
             if near.any():
-                b[near] = self._locks(q[near])[0].min(1)
-            e = np.clip(.5 + .5 * (a - b) / self.knit, 0, 1)
-            a = a * (1 - e) + b * e - self.knit * e * (1 - e)
+                d, j, _, _ = self._locks(q[near])
+                if self.trim:
+                    out = L["free"][j]
+                    loose = np.full(len(q), 9.0)
+                    loose[near] = np.where(out, d, 9).min(1)
+                    d = np.where(out, 9, d)
+                b[near] = d.min(1)
+            a = self._knit(a, b)
+            if self.trim:
+                phi, el, _ = polar(q)
+                a = np.maximum(a, scalp().near_gap(q)[0] - self.volume.edge(phi, el) - (self.trim(phi, q) if callable(self.trim) else 0))
+                if near.any():
+                    a = self._knit(a, loose)
         if self.cut is not None:
             a = np.maximum(a, self.cut(q))
         a = a / shrink
-        return a if under is None else np.maximum(a, wall)
+        if under is not None:
+            a = np.maximum(a, wall)
+        return self._knit(a, self.apart.field(there)) if self.apart else a
+
+    def _knit(self, a, b):
+        e = np.clip(.5 + .5 * (a - b) / self.knit, 0, 1)
+        return a * (1 - e) + b * e - self.knit * e * (1 - e)
 
     def mesh(self, near, far, under=None, soften=1):
         import trimesh
@@ -219,6 +251,9 @@ class Style:
             r = max(int(round(self.fill / size)), 1)
             ball = np.sum(np.stack(np.meshgrid(*[np.arange(-r, r + 1)] * 3)) ** 2, 0) <= r * r + 1
             d = maximum_filter(minimum_filter(d, footprint=ball), footprint=ball)
+            if self.cut is not None:  # but a parting stays open
+                q = low + idx.reshape(-1, 3)[close] * size
+                d.reshape(-1)[close] = np.maximum(d.reshape(-1)[close], self.cut(q if under is None else under.open_up(self, q)[0]))
         for ax in range(3):  # closed at the edge of the box
             i = [slice(None)] * 3
             for i[ax] in (0, -1):
@@ -242,6 +277,10 @@ class Style:
         mid = at[f].mean(1)
         d, j, _, _ = self._locks(mid, 16)
         own = self.L["id"][j[np.arange(len(j)), d.argmin(1)]]
+        if self.apart:
+            clear = v[f].mean(1)
+            e, j, _, _ = self.apart._locks(clear, 16)
+            own = np.where(e.min(1) < d.min(1), self.apart.L["id"][j[np.arange(len(j)), e.argmin(1)]] + len(self.locks), own)
         # A triangle on its own among others follows them
         e = np.sort(np.r_[f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]], 1)
         key = e[:, 0] * len(v) + e[:, 1]
@@ -262,17 +301,20 @@ class Style:
         ids, inv = np.unique(corner, axis=0, return_inverse=True)
         inv = inv.ravel()
         q, w = at[ids[:, 0]], ids[:, 1]
+        q[w >= len(self.locks)] = v[ids[w >= len(self.locks), 0]]
+        every = self.locks + (self.apart.locks if self.apart else [])
         uv, tone = np.zeros((len(ids), 2)), np.ones(len(ids))
-        start = np.r_[0, np.cumsum([len(l["p"]) for l in self.locks])]
         for i in np.unique(w):
             k = np.flatnonzero(w == i)
-            l = self.locks[i]
+            l = every[i]
             r = q[k][:, None] - l["p"][None]
             best = (r ** 2).sum(2).argmin(1)
             r = r[np.arange(len(k)), best]
             x, z = (r * l["s"][best]).sum(1), (r * l["t"][best]).sum(1)
             uv[k] = np.c_[x / GRAIN[0] + l["off"][0], (l["u"][best] + z) / GRAIN[1] + l["off"][0] * 7 % 1]
             tone[k] = l["tone"][best]
+        # The strands change at a border between two locks, the shade does not: it would show every triangle
+        tone = (np.bincount(ids[:, 0], tone, len(v)) / np.maximum(np.bincount(ids[:, 0], minlength=len(v)), 1))[ids[:, 0]]
         return v[ids[:, 0]], inv.reshape(-1, 3), n[ids[:, 0]], tone * sky[ids[:, 0]], uv
 
 
@@ -282,10 +324,11 @@ class Fit:
     """What something on the head does to the hair. rim(p): height above its lower edge, negative
     below. room: how thick hair may be right under it, a number or a function of p. Hair under it is pressed flat and keeps its
     locks; below the edge it springs back over `spring` studs. Hair more than `keep` above the edge is
-    left out, except where bare(p) says one can look in."""
+    left out, except where bare(p) says one can look in. soft: how hard the bend is where it has its
+    full height again; 2 makes one long slope of it."""
 
-    def __init__(self, rim=h.above_hat, room=.02, spring=1.1, wall=None, keep=.09, bare=None):
-        self.rim, self.room, self.spring, self.wall, self.keep, self.bare = rim, room, spring, wall, keep, bare
+    def __init__(self, rim=h.above_hat, room=.02, spring=1.1, wall=None, keep=.09, bare=None, soft=9):
+        self.rim, self.room, self.spring, self.wall, self.keep, self.bare, self.soft = rim, room, spring, wall, keep, bare, soft
 
     def limit(self, p):
         a = self.rim(p)
@@ -295,11 +338,24 @@ class Fit:
         d, n = scalp().near_gap(q)
         phi, el, _ = polar(q)
         tall = np.maximum(style.volume.full(phi, el), 0) + .03 if style.volume is not None else np.full(len(q), .03)
-        r = np.maximum(tall / np.maximum(self.limit(q), .004), 1)
+        r = (1 + np.minimum(tall / np.maximum(self.limit(q), .004), 60) ** self.soft) ** (1 / self.soft)
         r = np.where(self.rim(q) < -.45, 1, r)
-        lift = np.maximum(d, 0) * (r - 1)
+        d = np.maximum(d, 0)
+        lift = d * (r - 1)
+        if getattr(style.volume, "floor", 0):  # what lies underneath keeps its share, or the skin shows through it
+            v = np.maximum(style.volume(phi, el), 1e-4)
+            b = np.maximum(np.minimum(style.volume.floor * tall / r, v), v / r)
+            lift = np.where(d < b, d * v / b, v + (d - b) * (tall - v) / np.maximum(tall / r - b, 1e-4)) - d
         wall = np.full(len(q), -9.0) if self.wall is None else self.wall(q)
         return q + n * np.minimum(lift, .4)[:, None], np.maximum(r * .7, 1), wall
+
+    def sink(self, v):
+        """From afar a hat has few faces, and they cut its corners: what it covers goes down to the scalp."""
+        d, n = scalp().near_gap(v)
+        down = np.maximum(d - .004, 0) * .9 * np.clip((self.rim(v) + .03) / .03, 0, 1)
+        if self.bare:  # a little where one can look in
+            down = np.where(self.bare(v), np.minimum(down, .012), down)
+        return v - n * down[:, None]
 
     def hides(self, p):
         gone = self.rim(p) > self.keep

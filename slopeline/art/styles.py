@@ -8,6 +8,11 @@ from hair import G, LINE, around_head, guide, hairline, scalp, spline
 from tress import Fit, Style, TAPER, Volume, combed, lock
 
 
+def towards(T, front=0.0):
+    """Trims tied hair at the hairline, but not where it leaves the head for its tie. front: how far
+    above the skin it may cross the line over the forehead."""
+    return lambda phi, q: front * np.clip((50 - np.abs(phi)) / 8, 0, 1) + .3 * np.clip(2.2 - np.linalg.norm(q - T, axis=1) / .08, 0, 1)
+
 def ring(el0, el1, up, count, wide, thick, seed, turn=0.0, line=LINE, phis=None, mid=.5, start=.02, end=.01, **kw):
     """Locks all round the head, combed from elevation el0 down to el1 above the hairline."""
     f = lambda x, p: x(p) if callable(x) else x
@@ -33,7 +38,7 @@ def crop():
     p += combed(rows((84, 76, 66, 57), (.085, .115, .125, .10), 2), 15, .125, .042, 13, length=(.8, 1.08), jitter=.016, **choppy)
     p += combed(rows((74, 64, 53, 43), (.10, .125, .125, .085), 2), 16, .12, .040, 17, length=(.8, 1.08), jitter=.016, tone=1.02, **choppy)
     p += combed(rows((62, 51, 40, 31), (.11, .125, .105, .055), 2), 17, .115, .036, 19, length=(.84, 1.08), jitter=.014, tone=1.03, **choppy)
-    return Style(vol, p)
+    return Style(vol, p, trim=lambda phi, q: .05 * np.clip((40 - np.abs(phi)) / 10, 0, 1))
 
 
 # ------------------------------------------------------------------ tied back
@@ -78,6 +83,22 @@ def pulled(T, seed=51, lift=1.0):
     return out
 
 
+def neck(T, way, wide=.040, count=7, seed=9):
+    """Hair on its way from the head through the opening of a cap to a tie at T: a cone that no cap
+    presses, since it stands in the opening."""
+    rng = np.random.default_rng(seed)
+    T, way = np.array(T, float), np.array(way, float) / np.linalg.norm(way)
+    side = np.cross([0, 1.0, 0], way)
+    up, foot, out = np.cross(way, side), scalp().at(180, -6), []
+    for a in np.arange(count) * 2 * np.pi / count + rng.uniform(-.15, .15, count):
+        c, s = np.cos(a), np.sin(a)
+        off = side * c + up * s
+        low = scalp().at(180 - 13 * c, -5 + 8.5 * s, .004)
+        path = [low, low * .55 + (foot * .6 + T * .4 + off * wide) * .45, T - way * .05 + off * wide * 1.15, T + off * wide, T + way * .03 + off * wide]
+        out.append(lock(path, np.interp(np.linspace(0, 1, 5), [0, .5, 1], [.13, .075, .058]), .044, taper=(.7, 1, 1, 1, 1), up=np.tile(off, (5, 1)), tone=rng.uniform(.95, 1.05), root=.8, tip=.9, bed=.5))
+    out.append(lock([foot, foot * .5 + T * .5, T + way * .03], .085, .085, taper=(1.2, 1, .9), up=np.tile(up, (3, 1)), tone=.8, rib=0, bed=.5))
+    return out
+
 def tail(path, radius, count=9, seed=1, twist=.25, flat=.9, loose=.25):
     """A bound length of hair. path: its middle line, radius: how fat it is along that. Locks wind
     lazily round the middle and end at different lengths, so the tip is hair and not a cone."""
@@ -103,17 +124,11 @@ def tail(path, radius, count=9, seed=1, twist=.25, flat=.9, loose=.25):
     return out
 
 
-def tucked(at, seed, wide=.15, high=.115, deep=.075):
-    """A tail folded up on itself and pinned flat against the nape, to go under a helmet."""
-    rng = np.random.default_rng(seed)
-    out = []
-    for i, lift in enumerate(np.linspace(-1, 1, 6)):
-        th = np.linspace(-1.25, 1.25, 9)
-        round_ = np.sqrt(max(1 - (lift * .85) ** 2, .05))
-        p = np.array(at) + np.stack([np.sin(th) * wide * round_, lift * high * .8 + .02 * np.sin(th * 2 + i), np.cos(th) * deep * round_ - .01], 1)
-        up = np.stack([np.sin(th) * .6, np.full(9, lift * .8), np.cos(th)], 1)
-        out.append(lock(p if i % 2 else p[::-1], .062, .042, taper=(.6, 1, 1.05, 1, .6), up=up if i % 2 else up[::-1], tone=rng.uniform(.94, 1.04), bed=.6, root=.9, tip=.9))
-    return out
+def tucked(seed, at=(.004, -.074, -.052), way=(0, -.5, 1.0), wide=.070, high=.040, rope=.064):
+    """The length wound into a small knot that lies on the nape, to go under a helmet. A part of its own:
+    in the head's, a thing so small would come out with corners."""
+    from styles_tied import wound
+    return [dict(name="TailBun", hair=Style(None, wound(NAPE + at, way, wide, high, seed, first=(0, 1, 0), rope=rope), size=.010, fill=.014), budget=(560, 120), pivot=NAPE)]
 
 
 def links(path, n):
@@ -143,15 +158,16 @@ def ponytail():
 
     def made(T, way, path, radius, seed, lift=1.0):
         T, way = np.array(T, float), np.array(way, float) / np.linalg.norm(way)
-        return dict(hair=Style(flat(lift), pulled(T + way * .02, seed, lift)), tails=[
+        cap = lift == .8  # laid flat to the opening, and from there on clear of the cap
+        locks = pulled(scalp().at(180, -6, .02), seed, .6) if cap else pulled(T + way * .02, seed, lift)
+        return dict(hair=Style(flat(lift), locks, trim=towards(T), apart=neck(T, way) if cap else ()), tails=[
             dict(fall, hair=Style(None, tail([T, *path], radius, seed=seed), size=.013, fill=.02), pivot=T, opts=dict(map="over_strands", chain=links([T, *path], 6))),
             dict(name="Tie", role="tie", hair=tie(T, way, .058), budget=(200, 50), pivot=T, opts=dict(color="3A3F4A", chain=links([T, *path], 6), link=1))])
     up = made((.005, 5.88, .47), (0, .35, 1), [(.015, 5.92, .58), (.03, 5.78, .72), (.03, 5.45, .75), (.0, 5.08, .69), (-.025, 4.78, .66)], (.05, .085, .118, .122, .105, .075, .035), 61)
-    cap = made(CAP_GAP + [0, .0, .03], (0, .1, 1), [(.012, 5.60, .60), (.025, 5.44, .70), (.025, 5.15, .70), (0, 4.85, .65), (-.02, 4.58, .64)], (.05, .085, .115, .118, .10, .072, .035), 62, .8)
+    cap = made(CAP_GAP + [0, .0, .015], (0, .1, 1), [(.012, 5.60, .60), (.025, 5.44, .70), (.025, 5.15, .70), (0, 4.85, .65), (-.02, 4.58, .64)], (.05, .085, .115, .118, .10, .072, .035), 62, .8)
     low = made(NAPE + [0, 0, .045], (0, -.35, 1), [(.008, 5.24, .46), (.02, 5.08, .535), (.02, 4.85, .56), (0, 4.6, .565), (-.02, 4.36, .575)], (.045, .075, .098, .10, .09, .065, .03), 63, .7)
     # Under a helmet the length is folded away: a small flat knot at the nape and nothing that swings
-    knot = tucked(NAPE + [0, 0, .015], 64)
-    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(NAPE + [0, 0, .02], 63, .7) + knot))}
+    return {"open": up, "cap": cap, "hat": low, "lid": dict(hair=Style(flat(.7), pulled(NAPE + [0, 0, -.03], 63, .7), trim=towards(NAPE)), budget=(1340, 300), tails=tucked(64))}
 
 
 # ------------------------------------------------------------------ finished parts
@@ -168,8 +184,8 @@ def _arch(p):
     return np.abs(np.arctan2(p[:, 0], -p[:, 2] - .12))
 
 def _brow(p):
-    u = h.above_hat(p)
-    return .02 + .022 * np.clip((.5 - _arch(p)) / .15, 0, 1) * np.clip((u - .10) / .05, 0, 1)
+    """Hair stands a little higher where that opening is; not more, or it shows in the folds of a beanie."""
+    return .02 + .003 * np.clip((.5 - _arch(p)) / .15, 0, 1) * np.clip((h.above_hat(p) - .10) / .05, 0, 1)
 
 FITS = {"open": None, "cap": Fit(room=_gap, bare=lambda p: np.linalg.norm((p - CAP_GAP) / [.33, .19, .3], axis=1) < 1), "hat": Fit(room=_brow, bare=lambda p: (_arch(p) < .62) & (h.above_hat(p) < .34)), "lid": Fit()}
 
@@ -201,6 +217,8 @@ def build(name, only=None):
             continue
         one = made.get(fit) or made["open"]
         near, far = one["hair"].mesh(*one.get("budget", (4400, 900) if fit == "open" else (1900, 420)), under=under)
+        if under is not None:
+            far = (under.sink(far[0]), *far[1:])
         parts.append(H.lay(near, far, "hair", "SmoothPlastic", when=fit, map="over_strands"))
         for t in one.get("tails", []):
             near, far = t["hair"].mesh(*t.get("budget", (1300, 320)))
