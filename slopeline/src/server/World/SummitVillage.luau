@@ -199,6 +199,33 @@ return function(site: Site)
 	thing(up, on(38, -14) * CFrame.new(0, 0.4, 0) * CFrame.Angles(0, math.pi / 2, 0), "Skirack", 1)
 	thing(up, on(120, 15) * CFrame.new(0, 0.4, 0) * CFrame.Angles(0, -math.pi / 2, 0), "Logbench")
 
+	-- Nobody walks further than this (the unseen wall in Hub.luau stands right behind): a farm gate,
+	-- shut across the foot of the street, says so and why, and snow is heaped up on both sides of it.
+	do
+		local gate = Kit.model(site.folder, "Streetgate", true)
+		local foot = O * CFrame.new(site.street(3.7), -0.15, RADIUS + 3.7)
+		local frame, rails = hex("463A31"), hex("7D6E5E")
+		for _, x in { -1, 1 } do
+			part(gate, V(1, 5.4, 1), foot * CFrame.new(x * 9.2, 2.2, 0), frame, M.Wood, { collide = true })
+			part(gate, V(1.4, 0.4, 1.4), foot * CFrame.new(x * 9.2, 5.05, 0), Kit.Snow, M.Snow, { shadow = false })
+			for _, y in { 0.8, 2.1, 3.4 } do
+				part(gate, V(8.5, 0.5, 0.35), foot * CFrame.new(x * 4.45, y, 0), rails, M.Wood, { collide = y > 3 })
+			end
+			part(gate, V(8.5, 0.28, 0.6), foot * CFrame.new(x * 4.45, 3.78, 0), Kit.Snow, M.Snow, { shadow = false })
+			for _, at in { 0.45, 8.4 } do
+				part(gate, V(0.5, 3.6, 0.5), foot * CFrame.new(x * at, 2.05, -0.02), frame, M.Wood)
+			end
+			part(gate, V(8.1, 0.45, 0.3), foot * CFrame.new(x * 4.45, 2.1, 0.3) * CFrame.Angles(0, 0, x * 0.31), rails, M.Wood, { shadow = false })
+			-- The plough's heaps close the rest, as far as the corners of the houses
+			Kit.model_of(drifts, "Drift", round(x * 8.2, 97.5), 0.9, 1, 2 + x)
+		end
+		part(gate, V(6.9, 2.5, 0.2), foot * CFrame.new(0, 2.5, -0.36), hex("9A4238"), M.Wood, { shadow = false })
+		for _, line in { { 1.3, 2.95, "Street closed" }, { 0.8, 1.9, "Snow is sliding off the roofs" } } do
+			local board = part(gate, V(6.5, line[1], 0.2), foot * CFrame.new(0, line[2], -0.42), hex("E4DFD3"), M.Wood, { shadow = false })
+			Kit.text(board, Enum.NormalId.Front, line[3], hex("3A302A"), 0.86)
+		end
+	end
+
 	---------------------------------------------------------------- the cable car up from the valley
 	do
 		local lift = Kit.model(site.folder, "Gondola", true)

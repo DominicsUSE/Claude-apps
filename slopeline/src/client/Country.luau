@@ -583,6 +583,7 @@ end
 -- triangle holds a conifer. Who sees the woods stands or rides where we know, so each tree is given
 -- the picture whose size suits its distance, and across a valley a strip of wood stands for several.
 local SHEET = 512
+local sheet: any = nil -- once it is painted; it is never painted again
 local BROAD = 8 -- from this kind on they are broadleaves; before it 0 to 2 spruce, 3 fir, 4 a young spruce, 5 and 6 larch, 7 a dead one
 
 local function card(s: any, left: Vector3, right: Vector3, face: Vector3, tall: number, x: number, y: number, w: number, h: number, pointed: boolean, turned: boolean)
@@ -758,7 +759,7 @@ local function plant(set: Set, s: any, shadow: boolean): boolean
 			part.DoubleSided = false
 			part.CastShadow = shadow
 			part.CFrame = set.at * CFrame.new(offset)
-			Paint.dress(part, "woods")
+			sheet:Clone().Parent = part
 			part.Parent = set.growth
 		end
 	end
@@ -1098,15 +1099,23 @@ local function build()
 		task.wait(1)
 	end
 	stage("woods")
-	while not Paint.skin("woods") do -- asked for with the land, it is there by now
-		if Paint.failed then
-			return
+	for _ = 1, 300 do -- asked for with the land, it is there by now
+		while not Gfx.q.meshes do
+			task.wait(1)
+		end
+		sheet = Paint.skin("woods")
+		if sheet or Paint.failed then
+			break
 		end
 		task.wait(0.2)
 	end
-	slopes(dense)
+	if sheet then -- no trees at all, rather than cards with nothing on them
+		slopes(dense)
+	end
 	summit.folder:SetAttribute("Stage", "done")
-	woods(if dense then 1 else 0.5)
+	if sheet then
+		woods(if dense then 1 else 0.5)
+	end
 	life()
 	stage("done")
 	folder:SetAttribute("Trees", Country.trees)
