@@ -127,7 +127,7 @@ def fringe(b, bough, steps, rng, hang=(1.15, 0.55), row=None):
         v = np.stack([p, p + edge * wide], 1).reshape(-1, 3)
         face = side * s * np.sin(fall)[:, None] + over * np.cos(fall)[:, None]
         n = unit(face * .8 + out * .45 + UP * .25)
-        shade = bough.light * (.62 + .43 * np.minimum(u * 1.6, 1))
+        shade = bough.light * (.7 + .35 * np.minimum(u * 1.6, 1))
         tone = np.stack([shade, shade * .84], 1).reshape(-1, 1)
         r = (first + (s > 0)) % 2
         uv = np.stack([np.repeat(u, 2), np.tile([r * ROW + .008, r * ROW + .285], steps + 1)], 1)
@@ -673,7 +673,7 @@ MODELS = {
         rounded_tree(rounded(49, 14, 1.5, 6, .25, puffs=62, size=1.6, limbs=7, tint=ROWAN, bark="7E776D", stems=5, foot=2, lobes=.35, cells=(3,)), "leaves", flex=.025, rate=1.4)],
 }
 # What turns the painted leaves into each tree's own green
-MAPLE, BEECH, BIRCH, ROWAN = (.67, .76, .58), (.72, .82, .6), (.78, .85, .63), (.61, .71, .56)
+MAPLE, BEECH, BIRCH, ROWAN = (.68, .75, .66), (.73, .81, .68), (.79, .84, .71), (.62, .7, .63)
 
 SLOPES = (0, .35, .7, 1.05, 1.4)
 STEP = 150

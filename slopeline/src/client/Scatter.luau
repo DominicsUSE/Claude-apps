@@ -238,7 +238,7 @@ local function chooseWild(material: Enum.Material, s: number, out: number, x: nu
 			if out > 6 and r < 0.4 and Noise.fbm(x / 19, z / 19, 44.6, 1) > 0.22 then
 				return "snowling" -- young spruce come up in troops, where one old tree fell
 			end
-			return if r < 0.07 then "drift" elseif r < 0.15 then "stone1" elseif r < 0.2 then "snowling" elseif r < 0.27 then "branch" elseif r < 0.32 then "bough" elseif r < 0.38 then "stalks" else nil
+			return if r < 0.07 then "drift" elseif r < 0.12 then "stone1" elseif r < 0.17 then "snowling" elseif r < 0.28 then "branch" elseif r < 0.37 then "bough" elseif r < 0.44 then "cones" elseif r < 0.5 then "stalks" elseif r < 0.56 and out > 8 then "needles" else nil
 		end
 		return if r < 0.13 then "drift" elseif r < 0.21 then "stone1" elseif r < 0.3 then "stone2" elseif r < 0.44 then "stalks" elseif r < 0.48 and s < 3000 then "snowling" else nil
 	elseif material == M.Rock or material == M.Slate then

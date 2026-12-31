@@ -18,7 +18,7 @@ local part = Kit.part
 local TREES: { [string]: any } = {
 	Spruce = { look = "tiers", color = rgb(58, 80, 60), { 72, 27, 9, 1.15 }, { 62, 7, 10, 1.2 }, { 55, 4, 6.5, 0.95 }, { 27, 1.5, 6, 0.5 }, { 69, 21, 11, 1.75 } },
 	Fir = { look = "tiers", color = rgb(52, 74, 60), { 68, 22, 10, 1.35 }, { 56, 8, 10, 1.2 }, { 34, 2, 8, 0.7 } },
-	Larch = { look = "tiers", color = rgb(116, 133, 80), bare = rgb(112, 98, 84), { 64, 20, 10, 1.25 }, { 52, 8, 10, 1.1 }, { 28, 3, 6.5, 0.5 }, { 50, 14, 12, 1.9 } },
+	Larch = { look = "tiers", color = rgb(116, 133, 80), bare = rgb(128, 117, 106), { 64, 20, 10, 1.25 }, { 52, 8, 10, 1.1 }, { 28, 3, 6.5, 0.5 }, { 50, 14, 12, 1.9 } },
 	StonePine = { look = "balls", color = rgb(56, 78, 62), { 41, 5, 9, 1.35 }, { 31, 1.5, 7, 0.95 }, { 48, 23, 9.5, 1 }, { 36, 13, 9.5, 1 } },
 	MountainPine = { look = "bush", color = rgb(60, 84, 60), { 5, 0, 7, 0 }, { 6, 0, 9, 0 }, { 4, 0, 5, 0 } },
 	Maple = { look = "balls", color = rgb(98, 118, 68), { 50, 11, 20, 2.3 }, { 38, 9, 13, 1.3 } },
@@ -162,17 +162,19 @@ return function(ctx: any)
 			part(m, V(wide * 1.4, tall * 0.7, wide * 1.1), cf * CFrame.Angles(0.1, 0, 0.12) * CFrame.new(0, tall * 0.2, 0), white, M.LeafyGrass)
 			return
 		end
-		if tree.look == "tiers" and far then
+		local spire = tree.look == "tiers"
+		if spire and far then
 			crown = -1 -- one that others hide is drawn green to the ground and needs no trunk
 		else
-			part(m, V(girth * 1.7, tall * 0.86 + 5, girth * 1.7), cf * CFrame.new(0, tall * 0.43 - 2.5, 0), if kind == "Birch" then PALE else BARK, M.Wood)
+			local stem = 5 + crown + (tall - crown) * (if spire then 0.2 else 0.6)
+			part(m, V(girth * 1.7, stem, girth * 1.7), cf * CFrame.new(0, stem / 2 - 5, 0), if kind == "Birch" then PALE else BARK, M.Wood)
 		end
 		local high = tall - crown
-		if tree.look == "tiers" then
+		if spire then
 			-- Quarters of a pyramid with their points at the trunk. Two that face apart make a ragged
 			-- spire from every side.
 			for k = 0, 1 do
-				local w, h = wide * (1.2 - 0.25 * k), high * (0.9 - 0.06 * k)
+				local w, h = wide * (if leaf == tree.bare then 0.8 else 1.1) * (1 - 0.2 * k), high * (0.9 - 0.06 * k)
 				part(m, V(w, h, w), cf * CFrame.Angles(0, k * 2.9, 0) * CFrame.new(-w / 2, crown + h / 2 + high * 0.16 * k, w / 2), if k == 1 then white else leaf:Lerp(white, 0.35), M.LeafyGrass, { shape = "Corner" })
 			end
 		else

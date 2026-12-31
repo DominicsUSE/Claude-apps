@@ -389,7 +389,7 @@ return function(blocks: any, RECIPES: any)
 
 	local function spruce(v: number, m: number): (number, number, number)
 		local k = shade(v, m, 0.25)
-		return 0.16 + 0.2 * k, 0.215 + 0.235 * k, 0.175 + 0.145 * k
+		return 0.195 + 0.24 * k, 0.26 + 0.275 * k, 0.21 + 0.18 * k
 	end
 
 	local function rime(tone: Tone, least: number, most: number, by: number): Tone
@@ -475,7 +475,7 @@ return function(blocks: any, RECIPES: any)
 	-- Stone pine, and below the pass its cousin the Scots pine. Mountain pine wears the same needles.
 	local function cembra(v: number, m: number): (number, number, number)
 		local k = shade(v, m, 0.25)
-		return 0.17 + 0.2 * k, 0.225 + 0.225 * k, 0.185 + 0.16 * k
+		return 0.2 + 0.235 * k, 0.265 + 0.26 * k, 0.22 + 0.185 * k
 	end
 
 	local function pines(size: number, rng: Random, pause: () -> ()): Art
