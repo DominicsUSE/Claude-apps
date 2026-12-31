@@ -104,16 +104,6 @@ function Kit.model_of(parent: Instance, kind: string, cf: CFrame, scale: number?
 	return m
 end
 
-function Kit.pine(parent: Instance, at: Vector3, scale: number, rng: Random, snow: number)
-	local cf = CFrame.new(at) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)
-	local green = rgb(34, 74, 58):Lerp(rgb(58, 104, 66), rng:NextNumber())
-	local tip = green:Lerp(rgb(236, 242, 247), snow)
-	parent = grown(parent, "Pine", cf, scale, snow)
-	part(parent, Vector3.new(1.5, 6, 1.5) * scale, cf * CFrame.new(0, 2 * scale, 0), rgb(84, 62, 46), M.Wood)
-	Kit.pyramid(parent, 9.6 * scale, 13 * scale, cf * CFrame.new(0, 3.4 * scale, 0), green, M.Grass)
-	Kit.pyramid(parent, 6.6 * scale, 13 * scale, cf * CFrame.new(0, 9.4 * scale, 0) * CFrame.Angles(0, 0.7, 0), tip, if snow > 0.4 then M.Snow else M.Grass)
-end
-
 function Kit.palm(parent: Instance, at: Vector3, scale: number, rng: Random)
 	local cf = CFrame.new(at - Vector3.yAxis * 2) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0)
 	parent = grown(parent, "Palm", cf * CFrame.new(0, 2, 0), scale)
@@ -273,35 +263,6 @@ function Kit.chalet(parent: Instance, cf: CFrame, w: number, d: number, floors: 
 	part(parent, Vector3.new(3.8, 0.7, 3.8), stack * CFrame.new(0, pitch / 2 + 2.8, 0), if o.snow then SNOW else o.base, if o.snow then M.Snow else M.Slate, { shadow = false })
 end
 
--- A clock tower with a spire. `cf` is its foot, clock to -Z.
-function Kit.tower(parent: Instance, cf: CFrame, tall: number, o: House)
-	part(parent, Vector3.new(15, tall + 14, 15), cf * CFrame.new(0, tall / 2 - 7, 0), o.base:Lerp(Kit.Chalk, 0.45), M.Plaster, { query = true, tag = "Wall" })
-	for _, x in { -1, 1 } do
-		for _, z in { -1, 1 } do
-			part(parent, Vector3.new(2, tall, 2), cf * CFrame.new(x * 7, tall / 2, z * 7), o.base, M.Cobblestone, { shadow = false })
-		end
-	end
-	part(parent, Vector3.new(17.4, 1.4, 17.4), cf * CFrame.new(0, tall, 0), o.trim, M.Wood)
-	for _, x in { -1, 1 } do
-		for _, z in { -1, 1 } do
-			part(parent, Vector3.new(1.4, 8, 1.4), cf * CFrame.new(x * 6.4, tall + 4.6, z * 6.4), o.trim, M.Wood)
-		end
-	end
-	part(parent, Vector3.new(4.4, 4.6, 4.4), cf * CFrame.new(0, tall + 5.4, 0), rgb(176, 136, 62), M.Metal)
-	Kit.pyramid(parent, 19, 26, cf * CFrame.new(0, tall + 8.4, 0), o.roof, o.roofMaterial)
-	if o.snow then
-		Kit.pyramid(parent, 13, 18, cf * CFrame.new(0, tall + 17, 0), SNOW, M.Snow, { shadow = false })
-	end
-	part(parent, Vector3.new(0.4, 5, 0.4), cf * CFrame.new(0, tall + 36, 0), rgb(176, 136, 62), M.Metal, { shadow = false })
-	for k = 0, 3 do
-		local face = cf * CFrame.Angles(0, k * math.pi / 2, 0) * CFrame.new(0, tall - 7, -7.7)
-		part(parent, Vector3.new(0.3, 8.6, 8.6), face * CFrame.Angles(0, math.pi / 2, 0), o.trim, M.Wood, { shape = "Cylinder", shadow = false })
-		part(parent, Vector3.new(0.3, 7.6, 7.6), face * CFrame.new(0, 0, -0.1) * CFrame.Angles(0, math.pi / 2, 0), rgb(250, 238, 206), M.Neon, { shape = "Cylinder", shadow = false, alpha = 0.1 })
-		part(parent, Vector3.new(0.4, 3.4, 0.2), face * CFrame.new(0, 0, -0.3) * CFrame.Angles(0, 0, 0.5) * CFrame.new(0, 1.4, 0), Kit.Ink, M.Metal, { shadow = false })
-		part(parent, Vector3.new(0.5, 2.4, 0.2), face * CFrame.new(0, 0, -0.3) * CFrame.Angles(0, 0, -1.4) * CFrame.new(0, 1, 0), Kit.Ink, M.Metal, { shadow = false })
-	end
-end
-
 ---------------------------------------------------------------- street furniture
 
 -- `cf` stands on the ground; the lamp hangs toward -Z.
@@ -319,19 +280,6 @@ function Kit.bench(parent: Instance, cf: CFrame, wood: Color3, collide: boolean?
 	for _, x in { -3.6, 3.6 } do
 		part(parent, Vector3.new(0.6, 2, 2.2), cf * CFrame.new(x, 1, 0), Kit.Ink, M.Metal, { shadow = false })
 		part(parent, Vector3.new(0.5, 2.2, 0.3), cf * CFrame.new(x, 3.2, 1.45), Kit.Ink, M.Metal, { shadow = false }) -- holds the back
-	end
-end
-
--- A stack of cut logs, lying along X.
-function Kit.logs(parent: Instance, cf: CFrame, rng: Random, snow: boolean?)
-	for row = 0, 2 do
-		for k = 1, 4 - row do
-			local thick = rng:NextNumber(1.7, 2.1)
-			part(parent, Vector3.new(11 + rng:NextNumber(-0.6, 0.6), thick, thick), cf * CFrame.new(0, 1 + row * 1.7, (k - (5 - row) / 2) * 2), rgb(126, 90, 60):Lerp(rgb(150, 112, 76), rng:NextNumber()), M.Wood, { shape = "Cylinder", shadow = row == 2 })
-		end
-	end
-	if snow then
-		part(parent, Vector3.new(10.6, 0.5, 4), cf * CFrame.new(0, 5.4, 0), SNOW, M.Snow, { shadow = false })
 	end
 end
 
@@ -456,10 +404,13 @@ end
 local SHIRTS = { rgb(206, 226, 60), rgb(232, 104, 78), rgb(92, 178, 220), rgb(236, 232, 222), rgb(238, 178, 66), rgb(116, 98, 190), rgb(48, 116, 104), rgb(172, 52, 66), rgb(58, 72, 110) }
 local HATS = { rgb(40, 32, 28), rgb(96, 62, 40), rgb(196, 52, 52), rgb(236, 232, 222), rgb(52, 90, 150), rgb(206, 226, 60), rgb(26, 26, 30), rgb(176, 130, 76) }
 local TROUSERS = { rgb(44, 50, 70), rgb(62, 58, 54), rgb(98, 84, 66), rgb(34, 36, 40), rgb(74, 88, 110) }
-function Kit.fan(parent: Instance, cf: CFrame, rng: Random, seated: boolean?)
+function Kit.fan(parent: Instance, cf: CFrame, rng: Random, seated: boolean?, stance: number?)
 	local scale = rng:NextNumber(0.86, 1.04)
 	local down = if seated then -0.55 else 0
 	local m = grown(parent, if seated then "Sitter" else "Fan", cf * CFrame.Angles(0, rng:NextNumber(-0.35, 0.35), 0), scale)
+	if stance then -- one of the four in Shapes; left out, the place decides
+		m:SetAttribute("Variant", stance)
+	end
 	local function piece(name: string, size: Vector3, at: Vector3, color: Color3, material: Enum.Material, shape: string?)
 		part(m, size * scale, cf * CFrame.new(at * scale), color, material, { shadow = false, name = name, shape = shape })
 	end

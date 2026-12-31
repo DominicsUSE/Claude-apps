@@ -95,7 +95,10 @@ local function dump(name, from)
 		for w in string.gmatch(from, "[^,]+") do table.insert(n, tonumber(w)) end
 		local V3 = a.C.env.Vector3
 		local mid = a.C.require(G.shared.Places).Hub
-		Mock.camera.CFrame = a.C.env.CFrame.lookAt(mid + V3.new(n[1], n[2], n[3]), mid + V3.new(n[4], n[5], n[6]))
+		-- As somebody on foot sees it: the menu's rider is gone, and everything has the detail it shows from here.
+		if a.mod("State").scene ~= "walk" then a.nav("walk") end
+		Mock.camera.CFrame, Mock.camera.FieldOfView = a.C.env.CFrame.lookAt(mid + V3.new(n[1], n[2], n[3]), mid + V3.new(n[4], n[5], n[6])), 70
+		Mock.run(3, 1 / 15)
 	end
 	local eye = Mock.camera.CFrame.Position
 	local parts, meshes, list, lamps = {}, {}, {}, {}
@@ -312,6 +315,7 @@ for k = 5, #process.args do
 	t0 = t
 	for n, from in if hub then string.split(hub, "/") else { false } do
 		dump(`{id}_{level}_{KIND or math.floor(rain * 10)}_{t}{if n > 1 then "_" .. n else ""}`, from)
+		if k < #process.args and a.mod("State").scene == "walk" and n == #string.split(hub, "/") then a.nav("home") end
 		Mock.run(1 / 30, 1 / 30) -- gives the menu its camera back
 	end
 end

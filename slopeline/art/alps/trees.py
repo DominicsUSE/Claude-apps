@@ -910,6 +910,9 @@ def group(name):
     if name == "SpruceStand":
         s = spruces(0)
         return stands((pick(s, (0, 4, 0, 1, 2, 0, 3)), pick(s, (1, 0, 0, 3, 0, 2, 0))))
+    if name == "SpruceStandLoaded":  # over the summit village, seen from nearer and against the sky
+        s = spruces(1)
+        return stands((pick(s, (0, 1, 2, 0, 2, 0, 3)), pick(s, (1, 0, 2, 3, 0, 2, 0))))
     if name == "LarchStand":
         a, b = MODELS["Larch"](), spruces(0)
         return stands(([a[0], a[1], b[0], a[0], a[2], a[1], b[2]], [a[1], b[0], a[0], a[3], a[1], b[3], a[0]]))
@@ -917,13 +920,13 @@ def group(name):
     return stands(([a[0], b[0], a[1], c[0], a[2], b[1], a[1]], [b[0], a[1], c[0], a[0], b[2], a[0], c[1]]))
 
 
-STANDS = ("SpruceStand", "LarchStand", "MixedStand")
+STANDS = {"SpruceStand": STEP, "SpruceStandLoaded": 340, "LarchStand": STEP, "MixedStand": STEP}  # how far the finer level reaches
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or [*MODELS, *STANDS]:
         if name == "layouts":  # for the table in src/server/World/AlpineWoods.luau
             print(*("{ " + ", ".join(f"{{ {x:.1f}, {z:.1f}, {s:.2f} }}" for x, z, s, _ in spots) + " }" for spots in LAYOUTS), sep="\n")
         elif name in STANDS:
-            pack(name, group(name), reach=(STEP, 900))
+            pack(name, group(name), reach=(STANDS[name], 900))
         else:
             pack(name, MODELS[name](), reach=REACH)

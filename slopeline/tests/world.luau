@@ -54,7 +54,7 @@ Mock.onVoxels = function(region, mats, occs)
 		end
 	end end
 end
-local DRAWN = { Pine = true, Palm = true, Rock = true, Fan = true, Sitter = true } -- shapes that Foliage draws by code
+local DRAWN = { Palm = true, Rock = true, Fan = true, Sitter = true } -- shapes that Foliage draws by code
 for _, f in fs.readDir(Mock.ROOT .. "/src/client/Alps") do DRAWN[(string.gsub(f, "%.luau$", ""))] = true end
 local want = process.args[2]
 local Courses = S.require(shared.Courses)

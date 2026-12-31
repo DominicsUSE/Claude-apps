@@ -190,20 +190,22 @@ function StandIns.thing(m: Model, at: CFrame, boxes: { any }, snow: number, pain
 	end
 end
 
--- One of the things above, model and stand-in together.
-function StandIns.put(parent: Instance, kind: string, cf: CFrame, snow: number, variant: number?, scale: number?): Model
+-- One of the things above, model and stand-in together. `like` names other boxes for a variant that
+-- is built differently.
+function StandIns.put(parent: Instance, kind: string, cf: CFrame, snow: number, variant: number?, scale: number?, like: string?): Model
 	local size = scale or 1
 	local m = Kit.model_of(parent, kind, cf, size, snow, variant)
 	local boxes = {}
-	for _, b in StandIns.THINGS[kind] do
+	for _, b in StandIns.THINGS[like or kind] do
 		table.insert(boxes, { b[1] * size, b[2] * size, b[3], b[4], b[5] })
 	end
 	StandIns.thing(m, cf, boxes, snow)
 	return m
 end
 
--- A simple version of a tree from a few parts: a spire, or clouds of leaves on a trunk.
-function StandIns.tree(m: Model, cf: CFrame, kind: string, variant: number, scale: number, snow: number, far: boolean?)
+-- A simple version of a tree from a few parts: a spire, or clouds of leaves on a trunk. A `fine`
+-- spire wears three skirts, for the few that people walk past.
+function StandIns.tree(m: Model, cf: CFrame, kind: string, variant: number, scale: number, snow: number, far: boolean?, fine: boolean?)
 	local tree = StandIns.TREES[kind]
 	local tall, crown, wide, girth = tree[variant][1] * scale, tree[variant][2] * scale, tree[variant][3] * scale, tree[variant][4] * scale
 	local leaf = if tree.bare and snow > 0.35 then tree.bare else tree.color
@@ -220,7 +222,14 @@ function StandIns.tree(m: Model, cf: CFrame, kind: string, variant: number, scal
 		part(m, V(girth * 1.7, stem, girth * 1.7), cf * CFrame.new(0, stem / 2 - 5, 0), if kind == "Birch" then PALE else BARK, M.Wood)
 	end
 	local high = tall - crown
-	if spire then
+	if spire and fine then
+		for k = 0, 5 do
+			local tier = k // 2
+			local w, h = wide * (1.25 - 0.32 * tier), high * (0.5 - 0.03 * tier)
+			local cone = cf * CFrame.new(0, crown + high * (0.27 * tier - 0.02) + h / 2, 0) * CFrame.Angles(0, tier * 0.7 + k % 2 * math.pi, 0)
+			part(m, V(w, h, w), cone * CFrame.new(-w / 2, 0, w / 2), leaf:Lerp(white, 0.35 + 0.25 * tier), M.LeafyGrass, { shape = "Corner" })
+		end
+	elseif spire then
 		-- Quarters of a pyramid with their points at the trunk. Two that face apart make a ragged
 		-- spire from every side.
 		for k = 0, 1 do
