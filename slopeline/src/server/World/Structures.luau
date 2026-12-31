@@ -229,11 +229,12 @@ local function tunnel(course: any, look: Look, parent: Instance, zone: any)
 			continue
 		end
 		local long = step + math.abs(course.curvature[i]) * step * half + 0.4
-		part(model, V(half * 2 + 6, 2.4, long), cf * CFrame.new(0, 27, 0), lining:Lerp(Kit.Ink, 0.25), M.Concrete, { query = true, tag = "Wall" })
+		part(model, V(half * 2 + 6, 2.4, long - 0.1), cf * CFrame.new(0, 27, 0), lining:Lerp(Kit.Ink, 0.25), M.Concrete, { query = true, tag = "Wall" })
 		for _, side in { -1, 1 } do
 			part(model, V(2.4, 32, long), cf * CFrame.new(side * (half + 1.4), 11, 0), lining, M.Concrete, { query = true, tag = "Wall" })
-			-- The corner between wall and roof is cut off, as bored tunnels have it.
-			part(model, V(1.2, 8.6, long), cf * CFrame.new(side * (half - 2.4), 23.2, 0) * CFrame.Angles(0, 0, side * math.rad(48)), lining:Lerp(Kit.Ink, 0.12), M.Concrete, { shadow = false })
+			-- The corner between wall and roof is cut off, as bored tunnels have it. Each of the three ends
+			-- a little before the last, so that no two faces lie in one plane at the mouth.
+			part(model, V(1.2, 8.6, long - 0.2), cf * CFrame.new(side * (half - 2.4), 23.2, 0) * CFrame.Angles(0, 0, side * math.rad(48)), lining:Lerp(Kit.Ink, 0.12), M.Concrete, { shadow = false })
 			-- Pale tiles to the height of a door, so the lights have something to shine on.
 			part(model, V(0.3, 7, long), cf * CFrame.new(side * (half + 0.1), 4.6, 0), if neon then rgb(60, 66, 92) else rgb(206, 204, 194), if neon then M.Metal else M.CeramicTiles, { shadow = false })
 			part(model, V(0.35, 0.7, long), cf * CFrame.new(side * (half + 0.05), 8.4, 0), if neon then (if side < 0 then look.line else look.accent) else rgb(214, 126, 40), if neon then M.Neon else M.SmoothPlastic, { shadow = false })

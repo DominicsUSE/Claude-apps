@@ -555,7 +555,7 @@ local function buildPaint(course: any, look: Look, parent: Instance)
 			for ahead = 0, 200, 20 do
 				tight = math.max(tight, math.abs(course.curvature[Track.split(main, math.min(s + ahead, course.length - 8))]))
 			end
-			if tight > 1 / 520 and paintable(course, s - 215, s - 185) then
+			if tight > 1 / 520 and s - 215 > course.startS + 36 and paintable(course, s - 215, s - 185) then -- clear of the word at the start
 				word("SLOW", s - 212, 0, 1.25, 4, white)
 			end
 		end
@@ -807,6 +807,9 @@ local function buildSigns(course: any, look: Look, parent: Instance)
 		local at = Track.point(course.main, s, side * (Track.halfAt(course.main, s) + out), up).Position
 		if onOtherPath(course, course.main, (Track.split(course.main, s)), at - V(0, up, 0), 9) then
 			return nil
+		end
+		if course.def.theme == "Neon" then -- no ground there to stand on: a bracket from the edge of the deck
+			part(model, V(out + 0.6, 0.5, 0.5), Track.point(course.main, s, side * (Track.halfAt(course.main, s) + out / 2), -1.2), steel, M.Metal, { shadow = false })
 		end
 		local back = Track.point(course.main, math.max(s - 50, 1)).Position
 		return CFrame.lookAt(at, V(back.X, at.Y, back.Z))
