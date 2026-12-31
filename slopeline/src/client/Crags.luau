@@ -24,7 +24,7 @@ local grid: buffer, waters: buffer, woods: buffer = nil :: any, nil :: any, nil 
 -- their fields are: those stand on the land as Realm has it.
 local W2, H2 = NX // 2, NZ // 2
 local broken: buffer = nil :: any
-local rugged: buffer = nil :: any -- the same for the skins, which may show bare rock beside a house as well
+local rugged: buffer = nil :: any -- the same for the skins, which may show bare rock beside a house and between a few trees as well
 
 -- Spreads it a little, so that a crest between two walls is as broken as they are.
 local function eased(raw: buffer): buffer
@@ -48,7 +48,7 @@ local function eased(raw: buffer): buffer
 end
 
 local function survey(calm: { { number } })
-	local raw = buffer.create(W2 * H2 * 4)
+	local raw, bare = buffer.create(W2 * H2 * 4), buffer.create(W2 * H2 * 4)
 	local function still(x: number, z: number, r: number)
 		table.insert(calm, { x, z, r })
 	end
@@ -65,18 +65,21 @@ local function survey(calm: { { number } })
 			local a, b, c = buffer.readf32(grid, k), buffer.readf32(grid, k + e), buffer.readf32(grid, k + s)
 			local slope = math.sqrt((b - a) ^ 2 / (e * e * 16) + (c - a) ^ 2 / (if s == NX * 8 then 1024 else 256))
 			local v = math.clamp((slope - 0.62) * 1.7, 0, 1)
+			local open = v
 			if v > 0 then
 				local q = j * 2 * NX + i * 2
 				local w = math.max(buffer.readu8(woods, q) % 16, buffer.readu8(woods, q + 1) % 16, buffer.readu8(woods, q + NX) % 16, buffer.readu8(woods, q + NX + 1) % 16)
-				v = if buffer.readu8(waters, q) > 0 then -1 elseif w > 1 then -0.6 else v
+				local lake = buffer.readu8(waters, q) > 0
+				v, open = if lake then -1 elseif w > 1 then -0.6 else v, if lake then -1 elseif w > 5 then -0.6 else v
 			end
 			buffer.writef32(raw, (j * W2 + i) * 4, v)
+			buffer.writef32(bare, (j * W2 + i) * 4, open)
 		end
 		if j % 8 == 0 then
 			breathe()
 		end
 	end
-	rugged = eased(raw)
+	rugged = eased(bare)
 	for _, c in calm do
 		local r = c[3] // 32 + 1
 		local ci, cj = (c[1] - X0) // 32, (c[2] - Z0) // 32
