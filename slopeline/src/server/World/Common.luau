@@ -75,10 +75,10 @@ local Looks: { [string]: Look } = {
 -- How people build here, for Kit.chalet.
 local HOMES: { [string]: { any } } = {
 	Alpine = {
-		{ base = rgb(150, 147, 139), wall = rgb(112, 88, 70), trim = rgb(74, 58, 47), shutter = rgb(84, 99, 82) },
-		{ base = rgb(208, 203, 191), wall = rgb(96, 72, 56), trim = rgb(66, 52, 43), shutter = rgb(118, 66, 58) },
-		{ base = rgb(160, 154, 143), wall = rgb(128, 106, 84), trim = rgb(84, 68, 55), shutter = rgb(86, 104, 116) },
-		{ base = rgb(200, 193, 177), wall = rgb(86, 66, 54), trim = rgb(122, 100, 78), shutter = rgb(136, 114, 72) },
+		{ base = rgb(146, 142, 136), wall = rgb(142, 98, 62), trim = rgb(84, 56, 38), shutter = rgb(62, 98, 78) },
+		{ base = rgb(224, 218, 204), wall = rgb(112, 76, 50), trim = rgb(66, 46, 34), shutter = rgb(156, 52, 44) },
+		{ base = rgb(158, 150, 138), wall = rgb(176, 132, 88), trim = rgb(96, 66, 44), shutter = rgb(46, 78, 120) },
+		{ base = rgb(210, 200, 180), wall = rgb(92, 66, 48), trim = rgb(168, 124, 78), shutter = rgb(186, 140, 58) },
 	},
 	Coastal = {
 		{ base = rgb(236, 226, 206), wall = rgb(246, 238, 222), trim = rgb(128, 92, 62), shutter = rgb(46, 112, 128) },
