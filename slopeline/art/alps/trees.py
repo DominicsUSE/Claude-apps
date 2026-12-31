@@ -137,7 +137,7 @@ def fringe(b, bough, steps, rng, hang=(1.15, 0.55), row=None):
 def snowcap(b, bough, steps, rng, wide, thick, start=.16):
     """Snow lying along a bough: lumps that cling to the spine and thin out before the tip."""
     p, way = bough.line(8)
-    u = np.linspace(start + rng.uniform(0, .1), rng.uniform(.84, 1.0), steps + 1)
+    u = np.linspace(start + rng.uniform(0, .24), rng.uniform(.72, 1.0), steps + 1)
     at = np.stack([np.interp(u, np.linspace(0, 1, 9), p[:, k]) for k in range(3)], 1)
     w = np.stack([np.interp(u, np.linspace(0, 1, 9), way[:, k]) for k in range(3)], 1)
     side = unit(np.cross(w, UP))
@@ -148,7 +148,7 @@ def snowcap(b, bough, steps, rng, wide, thick, start=.16):
     off = side * (rng.normal(0, .16, steps + 1) * wide)[:, None]
     v = np.stack([at - side * left - over * left * .8, at + off + over * tall, at + side * right - over * right * .8], 1).reshape(-1, 3)
     n = np.stack([unit(-side + over * .35), unit(over + UP), unit(side + over * .35)], 1).reshape(-1, 3)
-    tone = np.tile([.84, 1.0, .84], steps + 1)
+    tone = np.tile([.74, 1.0, .74], steps + 1)
     b.add(v, grid(steps + 1, 3), n, np.repeat(tone[:, None], 3, 1))
 
 
@@ -293,8 +293,8 @@ def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7, open=Fa
             fringe(b, q, k, rng, hang=hang)
             if hang[0] < 0 and near:  # brushes that stand up need a second, flatter pair to fill the bough
                 fringe(b, Bough(q.root, q.azimuth, q.long * .96, q.low, q.high, q.wide * 1.1, q.light * .86, q.bend), max(k - 1, 1), rng, hang=(-.15, -.35))
-            if load and rng.random() < .94 and (near or q.long > t["reach"] * .45):
-                snowcap(w, q, k if near else 1, rng, q.wide * (.21 if near else .25) * load, (.3 + .07 * q.long) * load)
+            if load and rng.random() < .86 and (near or q.long > t["reach"] * .45):
+                snowcap(w, q, k if near else 1, rng, q.wide * (.17 if near else .22) * load, (.3 + .07 * q.long) * load)
         if near:
             levels.append([trunk(t, 9, 8, load > 0, **sway), b.done(**leaf, **sway)] + ([w.done(color="EEF2F6", mat="Snow", **sway)] if load else []))
             continue
