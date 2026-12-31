@@ -61,7 +61,7 @@ local HIGH_NEAR, HIGH_FAR = 110, 420
 
 type Standing = { part: BasePart, key: string, clear: number? }
 -- `last`: the level that means the server's own parts.
-type Tree = { model: Model, kind: string, shape: string, item: any?, last: number, cf: CFrame, scale: number, snow: number, variant: number, level: number, want: number, shown: { Standing }, d: number, here: boolean, big: number }
+type Tree = { model: Model, kind: string, shape: string, item: any?, last: number, cf: CFrame, scale: number, snow: number, variant: number, level: number, want: number, shown: { Standing }, d: number, here: boolean }
 
 local folder: Folder = nil :: any
 local trees: { [Model]: Tree } = {}
@@ -73,7 +73,7 @@ local free: { [string]: { BasePart } } = {}
 local SPARE = 20 -- parts kept for each mesh when nothing shows them
 local wears: { [string]: string } = {} -- which painted map the parts under a key wear
 local fading: { any } = {}
-local baking: { any } = {} -- { d: how near the closest tree waiting for it is, for its size, run }
+local baking: { any } = {} -- { d: how near the closest tree waiting for it is, run }
 local bakery, cooking = false, 0
 local nextLook = 0
 local BEYOND = 4500 -- further than this is another course
@@ -111,7 +111,7 @@ local function parts(tree: Tree, lod: number): { any }
 	return if tree.item then tree.item.variants[tree.variant][lod + 1] else KINDS[tree.kind].pieces
 end
 
--- Makes what is waiting, what looks largest first: a few thousandths of a second of work in each frame,
+-- Makes what is waiting, nearest first: a few thousandths of a second of work in each frame,
 -- and several at a time, since most of a mesh's making is waiting for Roblox.
 local function bake()
 	while #baking > 0 do
@@ -147,10 +147,10 @@ local function original(tree: Tree, k: number, lod: number): any
 	if originals[key] or Shapes.failed then
 		return originals[key]
 	elseif asked[key] then
-		asked[key].d = math.min(asked[key].d, tree.d / tree.big)
+		asked[key].d = math.min(asked[key].d, tree.d)
 		return nil
 	end
-	local order = { d = tree.d / tree.big }
+	local order = { d = tree.d }
 	function order.run()
 		local piece = parts(tree, lod)[k]
 		local shape = if item then Alps.shape(item, piece, Shapes.breathe) else piece.make(lod, variant)
@@ -319,7 +319,7 @@ local function look(part: { [Model]: Tree })
 	for _, tree in part do
 		local far = (tree.cf.Position - eye).Magnitude
 		tree.d, tree.here = far * zoom / math.max(tree.scale, 0.4), far < BEYOND
-		if tree.here and tree.item and not prepared[tree.shape] and (not coming or tree.d / tree.big < (coming :: Tree).d / (coming :: Tree).big) then
+		if tree.here and tree.item and not prepared[tree.shape] and (not coming or tree.d < (coming :: Tree).d) then
 			coming = tree
 		end
 		local want = tree.last
@@ -333,7 +333,7 @@ local function look(part: { [Model]: Tree })
 	end
 	if #due > 40 then
 		table.sort(due, function(a, b)
-			return a.d / a.big < b.d / b.big
+			return a.d < b.d
 		end)
 	end
 	local swaps = 0
@@ -466,7 +466,7 @@ function Foliage.init()
 		local tree: Tree = {
 			model = model :: Model, kind = model.Name, shape = `{model.Name}{variant}`, item = item, last = last, cf = cf, scale = model:GetAttribute("Scale") :: number, snow = model:GetAttribute("Snow") :: number,
 			variant = variant,
-			level = last, want = last, shown = {}, d = 0, here = false, big = if item then item.reach[1] / HIGH_NEAR else 1,
+			level = last, want = last, shown = {}, d = 0, here = false,
 		}
 		trees[tree.model] = tree
 		count = count % ROUND + 1
