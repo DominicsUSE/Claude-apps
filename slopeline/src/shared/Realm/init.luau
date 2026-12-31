@@ -122,9 +122,8 @@ end
 -- becomes the other.
 Realm.EDGE, Realm.JOIN = 230, 40
 
--- The land as the server lays it. `ground` is the roadside's own, which says how far the road is.
-function Realm.lie(x: number, z: number, ground: (number, number) -> (number, number)): number
-	local g, e = ground(x, z)
+-- The land as the server lays it, given the roadside's own ground there and how far the road is.
+function Realm.join(x: number, z: number, g: number, e: number): number
 	if e < Realm.EDGE then
 		return g
 	end
@@ -134,6 +133,10 @@ function Realm.lie(x: number, z: number, ground: (number, number) -> (number, nu
 		h = g + (h - g) * t * t * (3 - 2 * t)
 	end
 	return h
+end
+
+function Realm.lie(x: number, z: number, ground: (number, number) -> (number, number)): number
+	return Realm.join(x, z, ground(x, z))
 end
 
 local SINK = 11 -- the far land lies this far under the near terrain it continues

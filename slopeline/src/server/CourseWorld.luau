@@ -46,6 +46,17 @@ function CourseWorld.build(course: any, parent: Instance)
 		end
 		Terrain.fill(chunks, ground, Land.painter(course.def.theme, course.top, course.bottom), style.reach, sea)
 	end
+	-- Everything below is built on the land as it will lie: past the roadside that is the high
+	-- country, which Highlands lays last of all.
+	local roadside = ground
+	if course.def.theme == "Alpine" and Shared:FindFirstChild("Realm") then
+		local Realm = require(Shared.Realm)
+		Realm.load()
+		ground = function(x: number, z: number): (number, number, any, any)
+			local h, edge, under, loose = roadside(x, z)
+			return Realm.join(x, z, h, edge), edge, under, loose
+		end
+	end
 	for _, job in {
 		function() buildRoad(course, look, folder) end,
 		function() buildRamps(course, look, folder) end,
@@ -86,7 +97,7 @@ function CourseWorld.build(course: any, parent: Instance)
 		job()
 		task.wait()
 	end
-	return folder, ground
+	return folder, roadside
 end
 
 return CourseWorld

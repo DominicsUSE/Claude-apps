@@ -137,19 +137,24 @@ local function dump(name)
 				end
 			end
 		end
-		local STEP = 5 -- studs between points, 221 a side
-		local x0, z0 = eye.X // STEP * STEP, eye.Z // STEP * STEP
-		for x = x0 - 110 * STEP, x0 + 110 * STEP, STEP do
-			for z = z0 - 110 * STEP, z0 + 110 * STEP, STEP do
-				local h, edge, under = ground(x, z)
-				if under then -- leave the mouth of a tunnel open
-					for _, o in { { 8, 0 }, { -8, 0 }, { 0, 8 }, { 0, -8 } } do if select(3, ground(x + o[1], z + o[2])) == nil and ground(x + o[1], z + o[2]) < under then edge = 1e4 end end
+		-- A fine sheet round the eye and a coarse one round that, as far as a place streams in.
+		local function sheet(step, half, hole)
+			local x0, z0, d = eye.X // step * step, eye.Z // step * step, {}
+			for x = x0 - half * step, x0 + half * step, step do
+				for z = z0 - half * step, z0 + half * step, step do
+					if math.max(math.abs(x - eye.X), math.abs(z - eye.Z)) < hole then table.insert(d, 0) table.insert(d, "") continue end
+					local h, edge, under = ground(x, z)
+					if under then -- leave the mouth of a tunnel open
+						for _, o in { { 8, 0 }, { -8, 0 }, { 0, 8 }, { 0, -8 } } do if select(3, ground(x + o[1], z + o[2])) == nil and ground(x + o[1], z + o[2]) < under then edge = 1e4 end end
+					end
+					local dx, dz = ground(x + 2, z) - h, ground(x, z + 2) - h
+					table.insert(d, math.floor(h * 10) / 10) table.insert(d, if edge > (style.reach or 330) then "" else paint(x, h, z, math.max(math.abs(dx), math.abs(dz)) / 2, edge).Name)
 				end
-				local dx, dz = ground(x + 2, z) - h, ground(x, z + 2) - h
-				table.insert(land, math.floor(h * 10) / 10) table.insert(land, if edge > (style.reach or 330) then "" else paint(x, h, z, math.max(math.abs(dx), math.abs(dz)) / 2, edge).Name)
 			end
+			return { x = x0 - half * step, z = z0 - half * step, n = half * 2 + 1, step = step, d = d }
 		end
-		land = { x = x0 - 110 * STEP, z = z0 - 110 * STEP, n = 221, step = STEP, d = land }
+		land = sheet(5, 110, 0)
+		if not hub then land.far = sheet(16, 95, 534) end
 	end
 	-- Emitters as they run, so that what is in the air can be judged too.
 	local fx = {}

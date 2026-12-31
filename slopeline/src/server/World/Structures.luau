@@ -73,7 +73,7 @@ local function kettle(course: any, look: Look, parent: Instance, zone: any)
 			part(bore, V(2, 31, 48.2), cf * CFrame.new(side * 28.1, 14.6, 0), cast, M.Concrete, { query = true, tag = "Wall" })
 			part(bore, V(0.4, 7.4, 48.2), cf * CFrame.new(side * 27.2, 4, 0), pale, M.Concrete, { shadow = false })
 			part(bore, V(1, 15, 48.2), cf * CFrame.new(side * 21.6, 24.6, 0) * CFrame.Angles(0, 0, side * math.rad(52)), cast:Lerp(Kit.Ink, 0.16), M.Concrete, { shadow = false })
-			part(bore, V(5, 1, 48.2), cf * CFrame.new(side * 24.7, 0.1, 0), cast, M.Concrete, { shadow = false })
+			part(bore, V(5.4, 1, 48.2), cf * CFrame.new(side * 24.5, 0.1, 0), cast, M.Concrete, { shadow = false })
 		end
 		for _, z in { 12, -12 } do -- one row of lamps, off the middle
 			part(model, V(1.2, 0.3, 5.4), cf * CFrame.new(-8.5, 25.1, z), rgb(255, 214, 156), M.Neon, { shadow = false, tag = "Lamp" })
