@@ -89,7 +89,6 @@ local waters: { [Instance]: { ParticleEmitter } } = {}
 local casting = false
 local nextLook = 0
 
-Life.lines = lines
 Life.moving = 0 -- cabins and carriages on the move
 Life.fans = 0
 
@@ -356,7 +355,7 @@ end
 
 -- Where a cabin is `t` seconds after it left the upper hall: the place on its rope, the way it
 -- faces, and how free it is to swing.
-function Life.aboard(round: any, t: number): (Vector3, Vector3, number)
+local function aboard(round: any, t: number): (Vector3, Vector3, number)
 	for _, r in round.ropes do
 		if t < r.takes then
 			local at, k = t * FAST, 1
@@ -409,7 +408,7 @@ end
 local function cablecar(line: Line, now: number, eye: Vector3)
 	local round = line.round
 	for k = 1, round.count do
-		local p, way, free = Life.aboard(round, (k / round.count * round.takes + now) % round.takes)
+		local p, way, free = aboard(round, (k / round.count * round.takes + now) % round.takes)
 		local c = line.cars[k]
 		if (p - eye).Magnitude < SIGHT then
 			local fresh = not c
