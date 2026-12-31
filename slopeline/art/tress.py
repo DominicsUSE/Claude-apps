@@ -337,7 +337,12 @@ class Fit:
         tall = np.maximum(style.volume.full(phi, el), 0) + .03 if style.volume is not None else np.full(len(q), .03)
         r = (1 + np.minimum(tall / np.maximum(self.limit(q), .004), 60) ** self.soft) ** (1 / self.soft)
         r = np.where(self.rim(q) < -.45, 1, r)
-        lift = np.maximum(d, 0) * (r - 1)
+        d = np.maximum(d, 0)
+        lift = d * (r - 1)
+        if getattr(style.volume, "floor", 0):  # what lies underneath keeps its share, or the skin shows through it
+            v = np.maximum(style.volume(phi, el), 1e-4)
+            b = np.maximum(np.minimum(style.volume.floor * tall / r, v), v / r)
+            lift = np.where(d < b, d * v / b, v + (d - b) * (tall - v) / np.maximum(tall / r - b, 1e-4)) - d
         wall = np.full(len(q), -9.0) if self.wall is None else self.wall(q)
         return q + n * np.minimum(lift, .4)[:, None], np.maximum(r * .7, 1), wall
 
