@@ -14,6 +14,7 @@ ART = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("CHECK", f"{os.environ['S']}/check")
 HAIR = ["Buzz", "Crop", "Undercut", "SidePart", "Messy", "Curls", "Afro", "Waves", "Bun", "Ponytail", "BoxBraids", "TwinBraids"]
 FIT = {"Cap": "cap", "SkateLid": "lid", "Aero": "lid", "FullFace": "lid"}  # as in shared/Catalog; "hat" for the rest
+ROWS = {"BoxBraids"}  # styles that are many rows with skin between: there a loose bit is one without roots in the skin
 HATS = ["Cap", "CapBack", "Beanie", "Bucket", "SkateLid", "Aero", "FullFace"]
 
 
@@ -188,7 +189,8 @@ def measure(name, hats=HATS):
                     import trimesh
                     body = trimesh.Trimesh(v, f, process=False).split(only_watertight=False)
                     if who == "hair" and worn is None:
-                        say(where, "loose bits beside the hair", len(body) - 1)
+                        free = [b for b in body if h.scalp().near_gap(np.array(b.vertices))[0].min() > -.02] if name in ROWS else body[1:]
+                        say(where, "loose bits beside the hair", len(free))
                     size = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
                     say(where, f"{who}: faces of no size", int((size < 1e-7).sum()))
                 if lid and level == 0:
