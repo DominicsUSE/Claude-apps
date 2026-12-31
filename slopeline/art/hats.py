@@ -66,6 +66,17 @@ def raw_skull(q):
     return r - radius(d2 / np.maximum(r, 1e-6)[:, None])
 
 
+def clear(p, least, most=None):
+    """Points moved straight out until they stand `least` off the widest of the eight heads (its ears left
+    out), and with `most` also in, to lie no further off than that."""
+    from hair import scalp
+    q = np.array(p, float).reshape(-1, 3)
+    for _ in range(4):
+        d, n = scalp().near_gap(q)
+        q = q + n * (np.maximum(least - d, 0) - (np.maximum(d - most, 0) if most is not None else 0))[:, None]
+    return q.reshape(np.shape(p))
+
+
 def skull_block():
     if "b" not in _skull:
         b = Block(raw_skull, (-0.8, 4.7, -1.15), (0.8, 6.7, 0.85), 0.022)
@@ -193,7 +204,7 @@ def Beanie():
     """Rib knit. Every rib is two faces with a rounded back drawn by their normals and a sharp valley
     between it and the next; towards the crown every second valley closes, the way ribs are taken in."""
     kit = Kit()
-    ribs = 30
+    ribs = 36
     a = (np.arange(ribs)[:, None] + np.array([0, .5, 1])).ravel() / ribs * 2 * np.pi  # valley, back, valley
     crest = np.tile([0.0, 1, 0], ribs)
     lean = np.tile([-1.0, 0, 1], ribs)
@@ -205,14 +216,15 @@ def Beanie():
         d = deep * np.clip(c * 1.7, .2, 1)
         return on(a, th, off - d * (1 - crest) * (1 - shut * close) + d * .25)
     uneven = lambda a, k: wave(a, (2, .010, 1.0 + k), (3, .008, 2.2 - k), (5, .004, 3 * k))
-    # Cuff: up the inside, round the edge, up the outside and rolled in again at the top. (up, out, tone)
-    cuff = [(.07, .012, .45), (-.03, .016, .55), (-.068, .040, .8), (-.03, .074, .97), (.10, .088, 1), (.26, .086, 1), (.375, .072, .95), (.405, .046, .7), (.36, .030, .4)]
+    # Cuff: from under the edge, up the outside and rolled in again at the top. (up, out, tone)
+    cuff = [(-.068, .034, .7), (-.03, .074, .97), (.10, .088, 1), (.26, .086, 1), (.375, .072, .95), (.405, .046, .7), (.36, .030, .4)]
 
     def turned(a, crest, shut, up, out):
         fold = (up > .2) * wave(a, (2, .022, .4), (3, .016, 2.0)) + (up < 0) * wave(a, (2, .008, 1), (3, .006, 2)) - .012 * np.sin(a) ** 2 * (up < 0)
         return wool(a, crest, shut, up + fold, out + (out > .06) * wave(a, (1, .004, 2), (4, .005, 1)), .019 if out > .035 else .004, 0)
     # Crown: more cloth than head. It stands up a little, falls to the back and folds over itself there
-    crown = [.355, .47, .60, .72, .83, .95, 1.09, 1.23, 1.37, 1.49]
+    crown = [.355, .48, .61, .74, .87, 1.01, 1.16, 1.33, 1.49]
+    shutting = lambda th: np.clip((th - .82) / .34, 0, 1)
 
     def fallen(a, crest, shut, th):
         rear = .5 - .5 * np.cos(a)
@@ -223,54 +235,64 @@ def Beanie():
         off = off + over * (.050 * g(.70 + .05 * np.sin(a * 2), .17) - .034 * g(1.0 + .06 * np.sin(a * 2 + 1), .10) + .02 * g(1.25, .15))
         side = np.exp(-(np.angle(np.exp(1j * (a - 1.5))) / .55) ** 2)
         off = off + side * (.016 * g(.62, .10) - .018 * g(.80, .08))
-        p = wool(a, crest, shut, th, off, .018, np.clip((th - .95) / .25, 0, 1))
+        p = wool(a, crest, shut, th, off, .018, shutting(th))
         return p + (UP * -.012 - FORE * .052) * s[..., None] if np.ndim(s) else p + (UP * -.012 - FORE * .052) * s
 
-    def knit(a, crest, shut, lean, cuff, crown):
-        """Rings of a tube with this many columns, as (points, normals, tones)."""
-        out = []
-        for rings in ([(turned(a, crest, shut, u, o), t, 0) for u, o, t in cuff], [(fallen(a, crest, shut, th), .62 if k == 0 else 1, th) for k, th in enumerate(crown)]):
-            p = np.stack([r[0] for r in rings])
-            smooth_ = np.stack([np.stack([np.convolve(np.r_[q[-6:], q, q[:6]], np.ones(7) / 7, "same")[6:-6] for q in ring.T], 1) for ring in p])
-            du = np.gradient(smooth_, axis=0)
-            da = np.roll(smooth_, -3, 1) - np.roll(smooth_, 3, 1)
-            n = unit(np.cross(da, du))
-            if len(crown) and (n[2:-2] * (p[2:-2] - AT)).sum() < 0:
-                n = -n
-            tilt = np.stack([lean * (1 - shut * np.clip((r[2] - .95) / .25, 0, 1)) for r in rings])
-            n = unit(n + unit(da) * tilt[..., None] * 1.05)
-            t = np.stack([r[1] * (1 - .42 * (1 - crest) * (1 - shut * np.clip((r[2] - .95) / .25, 0, 1))) for r in rings])
-            out.append((p, n, t))
-        return out
+    def knit(rings, shut, lean):
+        """Rings of ribs, (points, tone, height), with the normals and tones of wool. shut: columns whose valley closes."""
+        p = np.stack([r[0] for r in rings])
+        smooth_ = np.stack([np.stack([np.convolve(np.r_[q[-6:], q, q[:6]], np.ones(7) / 7, "same")[6:-6] for q in ring.T], 1) for ring in p])
+        du = np.gradient(smooth_, axis=0)
+        da = np.roll(smooth_, -3, 1) - np.roll(smooth_, 3, 1)
+        open_ = np.stack([1 - shut * shutting(r[2]) for r in rings])
+        n = unit(unit(np.cross(da, du)) + unit(da) * (lean * open_)[..., None] * 1.05)
+        return p, n, np.stack([r[1] * np.ones(len(lean)) for r in rings]) * (1 - .42 * np.abs(lean) * open_)
 
-    def tube(p, n, t, pairs):
+    def tube(p, n, t, pairs, top=False):
         """pairs: which columns stand side by side; two valleys on one spot are not joined."""
         m, k, _ = p.shape
         f = []
         for i in range(m - 1):
             for x, y in pairs:
                 f += [(i * k + x, i * k + y, (i + 1) * k + y), (i * k + x, (i + 1) * k + y, (i + 1) * k + x)]
-        v, n = p.reshape(-1, 3), n.reshape(-1, 3)
-        return v, facing(v, np.array(f), n), n, t.ravel()
+        v, n, t = p.reshape(-1, 3), n.reshape(-1, 3), t.ravel()
+        if top:  # drawn together, a little sunk
+            last = (m - 1) * k
+            f += [(last + x, last + y, len(v)) for x, y in pairs]
+            v, n, t = np.r_[v, [v[last:].mean(0) - UP * .006]], np.r_[n, [UP]], np.r_[t, .55]
+        f = np.array(f)
+        way_ = np.einsum("ij,ij->i", np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), n[f].sum(1))
+        return v, f if way_.sum() > 0 else f[:, ::-1], n, t
 
-    def body(a, crest, shut, lean, pairs, cuff, crown):
-        parts = []
-        for k, (p, n, t) in enumerate(knit(a, crest, shut, lean, cuff, crown)):
-            v, f, n, t = tube(p, n, t, pairs)
-            if k:  # drawn together at the top, a little sunk
-                last = np.arange(len(v) - len(a), len(v))
-                mid = v[last].mean(0) - UP * .006
-                f = np.r_[f, facing(np.r_[v, [mid]], np.array([(last[x], last[y], len(v)) for x, y in pairs]), np.r_[n, [UP]])]
-                v, n, t = np.r_[v, [mid]], np.r_[n, [UP]], np.r_[t, .55]
-            parts.append((v, f, n, t))
-        k = len(parts[0][0])
-        return np.r_[parts[0][0], parts[1][0]], np.r_[parts[0][1], parts[1][1] + k], np.r_[parts[0][2], parts[1][2]], np.r_[parts[0][3], parts[1][3]]
-    near = [(3 * i + j, 3 * i + j + 1) for i in range(ribs) for j in (0, 1)]
-    v, f, n, t = body(a, crest, shut, lean, near, cuff, crown)
+    def body(columns, joined, cuff, crown):
+        """columns: (angle, crest, shut, lean) of each; joined: the same with every closed valley left out."""
+        a, crest, shut, lean = columns
+        side = lambda k: [(3 * i + j, 3 * i + j + 1) for i in range(k // 3) for j in (0, 1)]
+        low = knit([(fallen(a, crest, shut, th), .62 if k == 0 else 1, th) for k, th in enumerate(crown) if th <= 1.16], shut, lean)
+        top = knit([(fallen(*joined[:3], th), 1, th) for th in crown if th >= 1.16], joined[2], joined[3])
+        nudge = np.tile([1e-6, 0, -1e-6], len(joined[0]) // 3)
+        for fine, coarse in zip(low, top):  # where they meet, the finer row lies on the edges of the coarser one
+            rows = coarse[0].reshape(len(nudge), -1)
+            fine[-1] = np.stack([np.interp(a + np.tile([2e-6, 0, -2e-6], ribs), joined[0] + nudge, r, period=2 * np.pi) for r in rows.T], 1).reshape(fine[-1].shape)
+        out = [tube(*knit([(turned(a, crest, shut, u, o), t, 0) for u, o, t in cuff], shut, lean), side(len(a))), tube(*low, side(len(a))), tube(*top, side(len(joined[0])), True)]
+        c_ = (np.arange(ribs) + .5) / ribs * 2 * np.pi  # the inside of the cuff, plain
+        ring = [clear(turned(c_, 1, 0, .07, .012), .012), clear(turned(c_, 1, 0, -.035, .014), .012), turned(c_, 1, 0, -.0665, .0335)]
+        v, f = loft(ring, True)
+        f = facing(v, f, AT - v)
+        out.append((v, f, mk.normals(v, f), np.repeat([.45, .55, .7], ribs)))
+        k = np.cumsum([0] + [len(o[0]) for o in out])
+        return np.concatenate([o[0] for o in out]), np.concatenate([o[1] + q for o, q in zip(out, k)]), np.concatenate([o[2] for o in out]), np.concatenate([o[3] for o in out])
+    m = ribs // 2
+    two = ((np.arange(m)[:, None] + np.array([0, .5, 1])).ravel() / m * 2 * np.pi, np.tile([0.0, 1, 0], m), np.zeros(m * 3), np.tile([-1.0, 0, 1], m))
+    v, f, n, t = body((a, crest, shut, lean), two, cuff, crown)
     p = kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 0, tone=t, n=n)
     m = 20
     b = np.arange(m) / m * 2 * np.pi
-    p.light = body(b, np.full(m, .6), np.zeros(m), np.zeros(m), [(i, (i + 1) % m) for i in range(m)], [cuff[k] for k in (1, 3, 5, 7)], [crown[k] for k in (0, 2, 4, 6, 8)])
+    round_ = [(i, (i + 1) % m) for i in range(m)]
+    plain = lambda rings, top=False: tube(*knit(rings, np.zeros(m), np.zeros(m)), round_, top)
+    parts = [plain([(turned(b, .6, 0, u, o), t, 0) for u, o, t in ((-.03, .016, .55), (-.03, .074, .97), (.26, .086, 1), (.405, .046, .7))]), plain([(fallen(b, .6, 0, th), .8, th) for th in (.355, .60, .83, 1.09, 1.37)], True)]
+    k = len(parts[0][0])
+    p.light = tuple(np.concatenate([x, y + k if i == 1 else y]) for i, (x, y) in enumerate(zip(*parts)))
 
     # Woven label, sewn to the cuff across one rib: it lies on the backs and dips into the valleys
     c_, w, h_, pitch = 2.5 / ribs * 2 * np.pi, .36, .16, 2 * np.pi / ribs
@@ -300,8 +322,9 @@ def cap(turn=0.0):
     back = turn != 0
     W, H = .43, .43  # the opening behind: half its width and its height, as angles
 
-    def P(a, t, off=0.0):
-        """The cloth. The two front panels are stiffened and stand up square, the rest follows the head."""
+    def P(a, t, off=0.0, sewn=.008):
+        """The cloth. The two front panels are stiffened and stand up square, the rest follows the head.
+        sewn: how deep the seams between the panels are."""
         a, t = np.broadcast_arrays(np.asarray(a, float), np.asarray(t, float))
         d = way(a + turn, t)
         r = radius(d.reshape(-1, 3)).reshape(a.shape)
@@ -319,7 +342,7 @@ def cap(turn=0.0):
         r = np.maximum(form + lie, r + .04)
         # Panels are drawn in where they are sewn together
         away = np.abs((a / (np.pi / 3) + .5) % 1 - .5) * np.pi / 3 * np.maximum(c, .05) * r
-        r = r - .008 * np.exp(-(away / .014) ** 2) * np.clip((1.5 - t) * 3, 0, 1)
+        r = r - sewn * np.exp(-(away / .014) ** 2) * np.clip((1.5 - t) * 3, 0, 1)
         return AT + d * (r + off)[..., None]
 
     def N(a, t, e=.012):
@@ -329,21 +352,26 @@ def cap(turn=0.0):
 
     arch = lambda d: H * np.clip(1 - np.abs(np.clip(d / W, -1, 1)) ** 2.3, 0, 1) ** (1 / 2.3)
     foot_ = -.022
-    # Columns: one in every seam, one under each line of thread beside it, the arch evenly round
-    seam, beside, cols = np.pi / 3, .045, []
-    for k in range(-2, 3):
-        cols += [k * seam - beside, k * seam, k * seam + beside]
-    for k in (-2, -1, 0, 1):
-        cols += [k * seam + seam * x for x in ((.24, .5, .76) if k in (-1, 0) else (.27, .5, .73))]
-    side = W * np.array([1, .96, .82, .6, .34, .1, 0])
-    cols += [s * (np.pi - d) for s in (-1, 1) for d in side if s > 0 or d] + [s * (2 * seam + x) for s in (-1, 1) for x in (.25, .43)]
-    cols = np.array(sorted(cols))
+    # Columns: one in every seam, one under each line of thread beside it, the arch evenly round. Threads keep
+    # their distance from the seam, so towards the button these columns open out and the rest make way.
+    seam = np.pi / 3
+    beside = lambda t: np.minimum(.0245 / (.56 * np.maximum(np.cos(t), .01)), .2)
+    half = [(0, 0, 0), (0, 0, 1)]  # (angle at the hem, angle at the top, side of a seam it keeps to)
+    half += [(seam * x, seam * y, 0) for x, y in ((.24, .3), (.5, .5), (.76, .7))] + [(seam, seam, k) for k in (-1, 0, 1)]
+    half += [(seam * (1 + x), seam * (1 + y), 0) for x, y in ((.27, .3), (.5, .5), (.73, .7))] + [(2 * seam, 2 * seam, k) for k in (-1, 0, 1)]
+    rest = [2 * seam + .25, 2 * seam + .43, *(np.pi - W * np.array([1, .96, .82, .6, .34]))]
+    half += [(a, y, 0) for a, y in zip(rest, 2 * seam + seam * np.linspace(.28, .72, len(rest)))] + [(np.pi, np.pi, -1), (np.pi, np.pi, 0)]
+    every = sorted([*half, *[(-a, -y, -k) for a, y, k in half if (a, k) not in ((0, 0), (np.pi, 0))]], key=lambda c_: (c_[0], c_[2]))
+    foot_a, top_a, keeps = (np.array(x) for x in zip(*every))
+    cols = foot_a + keeps * beside(0)
     low = np.where(np.pi - np.abs(cols) < W, np.maximum(arch(np.pi - np.abs(cols)), foot_), foot_)
     steps = np.array([0, .10, .23, .37, .51, .65, .79, .91, 1])
-    ts = low + (1.47 - low) * steps[:, None]
-    v, f, n = grid(P, cols, ts, True)
-    n = N(np.broadcast_to(cols, ts.shape), ts).reshape(-1, 3)
-    away = np.abs((cols / seam + .5) % 1 - .5) * seam
+    ts = low + (1.50 - low) * steps[:, None]  # to under the button
+    spread = np.clip(steps, 0, 1)[:, None] ** 1.4
+    way_round = foot_a + (top_a - foot_a) * spread + keeps * np.where(steps[:, None] > 0, beside(ts), beside(0))
+    v, f, n = grid(P, way_round, ts, True)
+    n = N(way_round, ts).reshape(-1, 3)
+    away = np.abs((foot_a / seam + .5) % 1 - .5) * seam + np.abs(keeps)
     tone = np.broadcast_to(np.where(away < .01, .72, 1), ts.shape).ravel()
     kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 170, tone=tone, n=n)
     # The hem turns in to the head, where the sweatband meets the hair
@@ -351,11 +379,12 @@ def cap(turn=0.0):
     h_ = np.full(len(hem), foot_)
     inner = lambda t, off: on(hem + turn, t, off)
     edge = P(hem, h_)
-    v, f = loft([edge, inner(foot_ - .016, .036), inner(foot_ - .002, .012)], False)
+    snug = lambda off: clear(inner(foot_ - .002, off), off)
+    v, f = loft([edge, clear(inner(foot_ - .016, .036), .02), snug(.012)], False)
     if (mk.normals(v, f) @ UP).sum() > 0:
         f = f[:, ::-1]
     kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 60, tone=np.repeat([.95, .8, .6], len(hem)))
-    v, f = loft([on(hem[1:-1] + turn, t, off) for t, off in ((foot_ - .002, .012), (.2, .02))], False)  # stops short of the opening
+    v, f = loft([snug(.012)[1:-1], on(hem[1:-1] + turn, .2, .02)], False)  # stops short of the opening
     if (mk.normals(v, f) * (v - AT)).sum() > 0:
         f = f[:, ::-1]
     kit.add(v, f, "Head", "second", "Fabric", ALL_OF, 0, tone=np.full(len(v), .8))
@@ -363,15 +392,15 @@ def cap(turn=0.0):
     # Peak: bent over the brow, two layers with a rounded edge between them
     U = 17
     u = np.sin(np.linspace(-1, 1, U) * np.pi / 2 * .86) / np.sin(np.pi / 2 * .86)
-    wide = 61 * D
+    wide = 58 * D
     ahead = unit(np.array([0, -.30 if back else -.13, 1.0 if back else -1.0]))
-    root = P(u * wide, .06 + .05 * (1 - u ** 2), -.004 - .016 * u ** 12)
+    root = P(u * wide, .022 + .088 * (1 - u ** 2), -.004 - .022 * u ** 12)
     long_ = .37 * np.clip(1 - np.abs(u) ** 2.6, 0, 1) ** .78
-    bend = (.11 if back else .035) * np.abs(u) ** 2
+    bend = (.12 if back else .070) * u ** 2 * (1 - u ** 8)  # its two corners run out into the hem
 
     def Q(t):
         t = np.reshape(t, (-1, 1)) * np.ones(U)
-        return root + ahead * (long_ * t)[..., None] + np.array([0, -1.0, 0]) * (bend * t + .016 * t ** 2)[..., None] + np.array([1.0, 0, 0]) * (root[:, 0] * .07 * t)[..., None]
+        return root + ahead * (long_ * t)[..., None] + np.array([0, -1.0, 0]) * (bend * t + .016 * (1 - u ** 8) * t ** 2)[..., None] + np.array([1.0, 0, 0]) * (root[:, 0] * .07 * t)[..., None]
     lay = Q(np.linspace(0, 1, 4))
     sheet = lambda p: loft(list(p), False)
     v, f = sheet(lay)
@@ -411,19 +440,18 @@ def cap(turn=0.0):
 
     # Twin rows of thread beside every seam, eyelets, button
     lines, spots, ways = [], [], []
+    for i in np.flatnonzero(keeps):  # on the edges of the cloth, or it would dip under
+        a, t = way_round[:, i], ts[:, i]
+        on_cloth = t[0] + (.02 if t[0] < 0 else .095)
+        up_ = np.r_[on_cloth, t[(t > on_cloth + .03) & (t < 1.36)], 1.36]
+        a = np.interp(up_, t, a)
+        lines.append((P(a, up_), N(a, up_)))
     for k in range(-2, 4):
-        for d in (-beside, beside):
-            a = k * seam + d if k < 3 else np.pi + d * .955
-            t0 = foot_ if k < 3 else arch(d * .955)
-            t = t0 + (1.47 - t0) * steps[1:-1]  # on the rows of the cloth, or it would dip under
-            t0 += .02 if k < 3 else .095
-            t = np.r_[t0, t[t > t0 + .03], 1.40]
-            lines.append((P(a, t), N(a, t)))
         a = (k + .5) * seam
-        spots.append(P(a, .93))
+        spots.append(P(a, .93) - N(a, .93) * .003)
         ways.append(N(a, .93))
     threads(kit, lines)
-    v, f = rings_(spots, ways, .026)
+    v, f = rings_(spots, ways, .024)
     kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 0, tone=np.tile(np.r_[np.full(7, .72), np.full(7, .9), .2], 6))
     c0 = P(0.0, 1.5) * .5 + P(np.pi, 1.5) * .5
     ang = np.arange(10) / 10 * 2 * np.pi
@@ -434,7 +462,7 @@ def cap(turn=0.0):
     b = np.sin(np.linspace(-1, 1, 17) * np.pi / 2) * W
     t = arch(b)
     b, t = np.r_[-W, b, W], np.r_[foot_ - .012, np.maximum(t, .03), foot_ - .012]
-    p, q = P(np.pi + b, t), N(np.pi + b, t, .02)
+    p, q = P(np.pi + b, t, 0, 0), N(np.pi + b, t, .02)
     run = unit(np.gradient(p, axis=0))
     e = unit(np.cross(run, q))
     mid = P(np.pi, .2)
@@ -443,33 +471,42 @@ def cap(turn=0.0):
     kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 46, n=n, tone=np.repeat([.75, 1, 1, .85, .6, .5], len(p)))
     threads(kit, [((p + e * .021 + q * .0105)[1:-1], q[1:-1])])
     # What one sees of the inside through the opening
-    ok = np.pi - np.abs(cols) < W + .6
-    b = (cols[ok] % (2 * np.pi))
-    b, t = b[np.argsort(b)], low[ok][np.argsort(b)]
-    b, t = b[::2] if len(b) % 2 else b, t[::2] if len(t) % 2 else t
-    v, f = loft([P(np.pi + (b - np.pi) * 1.07, t + .045 + (1.25 - t) * x, -.012) for x in (0, .3, .65, 1)], False)
+    b = np.array([0, .16, .28, .36, .40, .425, .45, .66, 1.05])
+    b = np.r_[-b[:0:-1], b]
+    t = np.where(np.abs(b) < W, arch(b) + .012, foot_ + .004)
+    v, f = loft([P(np.pi + b, t + (1.5 - t) * x, -.024 if x else -.015) for x in (0, .3, .66, 1)], False)
     if (mk.normals(v, f) * (v - AT)).sum() > 0:
         f = f[:, ::-1]
     kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 0, tone=np.full(len(v), .6))
     # The strap runs behind the border at both ends, through a buckle
     b = np.pi + np.linspace(-W - .13, W + .13, 13)
-    draw = .008 if back else -.004  # to the brow; behind it lies on the hair
-    lie = lambda b, t, o: P(b, t, o - draw * np.clip(np.cos((b - np.pi) * 3), 0, 1))
+
+    def lie(b, t, o):
+        """Between its ends it is pulled in: to the brow, or behind to the hair, which has to get out over it."""
+        k = np.clip(np.cos((np.asarray(b, float) - np.pi) / (W + .10) * np.pi / 2), 0, 1)[..., None] ** (.6 if back else 1)
+        off = o + (.028 + .16 * np.clip(t, 0, .2) if back else .055)  # on skin at its lower edge, on hair at its upper
+        p = P(b, t, o)
+        return p * (1 - k) + clear(p, off, off if back else .3) * k
     at, broad = (.092, .098) if back else (.020, .064)  # hair on its way out needs the room above it
     q = lie(b, at, -.016)
-    flat_ = lambda q: unit((q - AT) - ((q - AT) @ UP)[:, None] * UP)
-    v, f = band(q, flat_(q), broad, .012, [(-1, -1), (-.96, .7), (.96, .7), (1, -1)], (False, False))
+
+    def flat_(b):
+        """The way the strap faces."""
+        n = unit(np.cross(np.gradient(lie(b, at, -.016), axis=0), lie(b, at + .06, -.016) - lie(b, at - .06, -.016)))
+        return n * np.sign((n * way(b + turn, at)).sum())
+    v, f = band(q, flat_(b), broad, .012, [(-1, -1), (-.96, .7), (.96, .7), (1, -1)], (False, False))
     kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 24, tone=np.full(len(v), .9))
     seams = at - (broad - .024), at + (broad - .024)
-    lines = [(lie(b, t, -.0095), flat_(q)) for t in seams]
+    lines = [(lie(b, t, -.0095), flat_(b)) for t in seams]
     b = np.pi + np.linspace(-.13, .19, 5)
-    q = lie(b, at, -.003)
-    v, f = band(q, flat_(q), broad - .008, .012, [(-1, -1), (-.96, .7), (.96, .7), (1, -1)], (True, False))
+    q = lie(b, at, -.001)
+    v, f = band(q, flat_(b), broad - .008, .012, [(-1, -1), (-.96, .7), (.96, .7), (1, -1)], (True, False))
     v, f, n = flat(v, f, 50)
     kit.add(v, f, "Head", "main", "Fabric", ALL_OF, 0, n=n)
-    threads(kit, lines + [(lie(np.full(4, np.pi - .105), np.linspace(*seams, 4), .0045), flat_(q)[:1].repeat(4, 0))], width=.005)
-    mid = lie(np.array([np.pi + .2 - .03, np.pi + .2 + .03]), at, -.004)
-    o = flat_(mid).mean(0)
+    threads(kit, lines + [(lie(np.full(4, np.pi - .105), np.linspace(*seams, 4), .0045), flat_(b)[:1].repeat(4, 0))], width=.005)
+    b = np.array([np.pi + .2 - .03, np.pi + .2 + .03])
+    mid = lie(b, at, -.004)
+    o = flat_(b).mean(0)
     kit.add(*buckle(mid.mean(0), unit(mid[1] - mid[0]), o, .07, broad + (.026 if back else .018), .011), "Head", "third", "Metal", ALL_OF, 12, fixed="9A9DA1")
     return kit
 
