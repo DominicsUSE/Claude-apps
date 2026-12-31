@@ -154,16 +154,7 @@ local function original(tree: Tree, k: number, lod: number): any
 	function order.run()
 		local piece = parts(tree, lod)[k]
 		local shape = if item then Alps.shape(item, piece, Shapes.breathe) else piece.make(lod, variant)
-		-- A skin hides the colours of its mesh, so what they come to on average tints the skin instead.
-		local tint: Color3? = nil
-		if item and piece.skin and shape.c and #shape.c > 0 then
-			local r, g, b = 0, 0, 0
-			for _, c in shape.c do
-				r, g, b = r + c // 65536, g + c // 256 % 256, b + c % 256
-			end
-			local whole = #shape.c * 200
-			tint = Color3.new(math.min(r / whole, 1), math.min(g / whole, 1), math.min(b / whole, 1))
-		end
+		local tint = if item and piece.skin then Alps.tint(shape) else nil
 		local part, offset = Shapes.bake(shape)
 		if asked[key] ~= order then -- let go of in the meantime
 			if part then

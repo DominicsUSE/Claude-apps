@@ -91,8 +91,9 @@ local SKIES: { [string]: Paint } = {
 -- sun stand (degrees from north to the east, degrees up), chosen so that it rakes across the road
 -- and the hills leave most of it in light. The big moves are in the tunnel, unseen.
 local HERE = { exposure = 0, density = 1, haze = 0, glare = 0, cool = 0, warm = 1, mild = 0, saturation = 0, low = 0, mist = 0, open = 0, sun = Vector2.new(68, 32), late = Vector2.new(-46, 14) }
-local PASS_SUN, PASS_LATE = Vector2.new(50, 41), Vector2.new(-58, 13)
+local PASS_SUN, PASS_LATE = Vector2.new(50, 41), Vector2.new(-58, 15)
 local WOOD_LATE = Vector2.new(-15, 17) -- further round, or the ridge on the left would hide it
+local VALLEY_LATE = Vector2.new(-42, 15) -- in the gap north of the far range, which stands 15 degrees high at -46
 local ALONG: { [string]: { any } } = {
 	Alpine = {
 		{ s = 0, exposure = 0.03, density = 0.78, haze = -0.3, cool = 1, warm = 0.95, sun = PASS_SUN, late = PASS_LATE },
@@ -111,8 +112,8 @@ local ALONG: { [string]: { any } } = {
 		{ s = 6300, density = 1.05, haze = 0.12, glare = 0.05, cool = 0.3, warm = 1.1, mild = 0.45, mist = 1, low = 0.65 },
 		{ s = 6700, density = 1, haze = 0.1, cool = 0.1, warm = 1.2, mild = 0.6, low = 0.85 },
 		{ s = 7500, density = 1.05, haze = 0.15, warm = 1.25, mild = 0.8, low = 1 },
-		{ s = 8450, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, low = 1 },
-		{ s = 9720, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, low = 1 },
+		{ s = 8450, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, low = 1, late = VALLEY_LATE },
+		{ s = 9720, density = 1.15, haze = 0.3, glare = 0.05, warm = 1.3, mild = 1, low = 1, late = VALLEY_LATE },
 	},
 	Hub = { { s = 0, exposure = 0.03, density = 0.85, cool = 0.4, sun = Vector2.new(52, 38), late = Vector2.new(-50, 13) } },
 }

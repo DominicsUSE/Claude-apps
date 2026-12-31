@@ -166,4 +166,14 @@ function Alps.shape(item: Item, piece: Piece, pause: Pause?): any
 	return s
 end
 
+-- A painted skin hides the colours of its mesh, so what they come to on average tints the skin instead.
+function Alps.tint(shape: any): Color3?
+	local r, g, b = 0, 0, 0
+	for _, c in shape.c do
+		r, g, b = r + c // 65536, g + c // 256 % 256, b + c % 256
+	end
+	local whole = #shape.c * 200
+	return if whole > 0 then Color3.new(math.min(r / whole, 1), math.min(g / whole, 1), math.min(b / whole, 1)) else nil
+end
+
 return Alps

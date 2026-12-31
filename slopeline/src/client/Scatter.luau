@@ -184,7 +184,8 @@ local function restock()
 		end
 		if not meshes[kind] and (alpine or not m.wild) then
 			local piece = if m.wild then wild.variants[m.wild][1][1] else nil
-			local part, offset = Shapes.bake(if piece then Alps.shape(wild, piece, Shapes.breathe) else { p = table.clone(m.shape.p), n = m.shape.n, t = m.shape.t, f = m.shape.f })
+			local shape = if piece then Alps.shape(wild, piece, Shapes.breathe) else { p = table.clone(m.shape.p), n = m.shape.n, t = m.shape.t, f = m.shape.f }
+			local part, offset = Shapes.bake(shape)
 			if not part then
 				return
 			end
@@ -195,7 +196,7 @@ local function restock()
 			part.Material, part.Color = KINDS[kind][4], KINDS[kind][3]
 			if piece then
 				part.Material, part.Color = M[piece.mat or "Grass"], Color3.fromHex(piece.color or "FFFFFF")
-				m.skin = piece.skin
+				m.skin, m.tint = piece.skin, if piece.skin then Alps.tint(shape) else nil
 			end
 			part.CastShadow = false
 			part.CFrame = HIDDEN
@@ -214,7 +215,7 @@ local function restock()
 		end
 		m.bare = not skin
 		if skin and not meshes[kind].part:FindFirstChildWhichIsA("SurfaceAppearance") then
-			skin:Clone().Parent = meshes[kind].part
+			Paint.dress(meshes[kind].part, m.skin, m.tint)
 		end
 	end
 	if not Gfx.q.meshes or turn ~= restocked then

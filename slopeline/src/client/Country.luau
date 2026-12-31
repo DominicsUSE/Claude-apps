@@ -36,6 +36,8 @@ local RIM = 90 -- the grid's own edge, where the water ran off it, is left out
 Country.trees = 0
 
 local folder: Folder = nil :: any
+local growth: Folder = nil :: any -- the woods and what lives there: away while the preset has no meshes
+local vapours: { [ParticleEmitter]: number } = {} -- smoke and spray, and how much of it there is in full
 local road: { Vector3 } = {}
 local lanes: { Vector3 } = {}
 local ground: any = nil -- the roadside's own land
@@ -54,7 +56,7 @@ end
 
 local since = 0
 local function breathe()
-	if os.clock() - since > (if State.scene == "ride" then 0.003 else 0.006) then
+	if os.clock() - since > (if State.scene == "ride" then 0.002 else 0.006) then
 		task.wait()
 		since = os.clock()
 	end
@@ -122,10 +124,10 @@ local function paint(z0: number): any?
 				local wood = buffer.readu8(woods, at) % 16 / 15
 				if wood > 0.12 then
 					local k = math.clamp((wood + grain * 0.5) * 1.5, 0, 1)
-					local gold = math.clamp((broad + math.noise(px / 95, z / 95, 7.7)) * 1.6 - 0.25, 0, 1) * (if high < 960 then 1 else 0)
-					r += (44 + gold * 86 - r) * k
-					g += (62 + gold * 30 - g) * k
-					bl += (48 - gold * 8 - bl) * k
+					local young = math.clamp((broad + math.noise(px / 95, z / 95, 7.7)) * 1.6 - 0.25, 0, 1) * (if high < 960 then 1 else 0)
+					r += (44 + young * 34 - r) * k
+					g += (62 + young * 28 - g) * k
+					bl += (48 + young * 8 - bl) * k
 				end
 				local snowy = math.clamp((high - Realm.snowline(px, z)) / 90 + 0.5, 0, 1) * math.clamp((1.28 + grain * 0.35 - slope) * 3, 0, 1)
 				if wood > 0.3 then
@@ -145,8 +147,10 @@ local function paint(z0: number): any?
 			end
 			r, g, bl = math.clamp(r * shade, 0, 255), math.clamp(g * shade, 0, 255), math.clamp(bl * shade, 0, 255)
 			buffer.writeu32(pixels, (y * SKIN + x) * 4, 0xFF000000 + r // 1 + g // 1 * 256 + bl // 1 * 65536)
+			if x % 128 == 127 then
+				breathe()
+			end
 		end
-		breathe()
 	end
 	-- the rivers, white where they fall
 	for _, run in Atlas.rivers do
@@ -259,7 +263,7 @@ local function land(fine: boolean): boolean
 		return a[4] < b[4]
 	end)
 	-- A mesh may be 2048 studs tall at most, so the sheerest squares go in four.
-	local function lay(x: number, z: number, size: number, step: number): boolean
+	local function lay(x: number, z: number, size: number, step: number, tried: number?): boolean
 		local which = if z + size / 2 < TOP + SPAN then 1 else 2
 		local shape = tile(x, z, size, step, TOP + (which - 1) * SPAN)
 		local low, high = math.huge, -math.huge
@@ -272,7 +276,12 @@ local function land(fine: boolean): boolean
 		end
 		local part, offset = Shapes.bake(shape)
 		if not part then
-			return false
+			-- No room for it just now. One square that never fits leaves a gap, it does not take the rest along.
+			if Shapes.failed or (tried or 0) >= 12 then
+				return not Shapes.failed
+			end
+			task.wait(5)
+			return lay(x, z, size, step, (tried or 0) + 1)
 		end
 		part.Name = "Land"
 		part.Material = M.SmoothPlastic
@@ -303,8 +312,9 @@ end
 local SPRUCE = { ink(rgb(46, 74, 58)), ink(rgb(54, 84, 62)), ink(rgb(40, 66, 56)) }
 local DARK = { ink(rgb(30, 50, 42)), ink(rgb(36, 58, 46)), ink(rgb(28, 46, 40)) }
 local FROST = { ink(rgb(206, 218, 226)), ink(rgb(186, 202, 212)), ink(rgb(222, 232, 240)) }
-local LARCH = { ink(rgb(206, 150, 58)), ink(rgb(188, 128, 48)), ink(rgb(216, 168, 78)) }
-local LEAF = { ink(rgb(96, 124, 60)), ink(rgb(168, 104, 44)), ink(rgb(190, 142, 56)), ink(rgb(150, 74, 44)), ink(rgb(116, 132, 64)) }
+-- Late spring, as light as the painted larches and broadleaves of the roadside come out on average
+local LARCH = { ink(rgb(74, 86, 54)), ink(rgb(64, 76, 48)), ink(rgb(84, 97, 60)) }
+local LEAF = { ink(rgb(66, 82, 46)), ink(rgb(76, 88, 52)), ink(rgb(86, 98, 58)), ink(rgb(70, 78, 48)), ink(rgb(82, 96, 52)) }
 local BLOOM = { ink(rgb(240, 196, 208)), ink(rgb(248, 222, 226)) }
 
 local function dim(c: number): number -- the same colour in its own shade
@@ -375,6 +385,9 @@ local function woods(share: number)
 		town = if site.kind == "town" then site else town
 	end
 	for _, spot in list do
+		while not Gfx.q.meshes do -- turned down meanwhile
+			task.wait(1)
+		end
 		local rng = Random.new(spot[1] * 7 + spot[2])
 		local d = spot[3]
 		local gap = (if d < 700 then 19 elseif d < 1400 then 25 else 34) / math.sqrt(share)
@@ -411,14 +424,14 @@ local function woods(share: number)
 		if #s.f >= 30 then
 			local part, offset = Shapes.bake(s)
 			if not part then
-				return
+				continue
 			end
 			part.Name = "Woods"
 			part.Material = M.Plaster
 			part.DoubleSided = false
 			part.CastShadow = d < 700
 			part.CFrame = CFrame.new(offset)
-			part.Parent = folder
+			part.Parent = growth
 		end
 	end
 end
@@ -439,6 +452,8 @@ local function smoke(at: Vector3, props: any): ParticleEmitter
 			(p :: any)[k] = v
 		end
 	end
+	vapours[p] = p.Rate
+	p.Rate *= Gfx.q.particles
 	p.Parent = holder
 	holder.Parent = folder
 	return p
@@ -506,7 +521,7 @@ end
 
 ---------------------------------------------------------------- places and what moves
 
-local function show(shape: any, name: string, material: Enum.Material, cast: boolean): BasePart?
+local function show(shape: any, name: string, material: Enum.Material, cast: boolean, into: Instance?): BasePart?
 	if #shape.f < 3 then
 		return nil
 	end
@@ -514,7 +529,7 @@ local function show(shape: any, name: string, material: Enum.Material, cast: boo
 	if part then
 		part.Name, part.Material, part.CastShadow = name, material, cast
 		part.CFrame = CFrame.new(offset)
-		part.Parent = folder
+		part.Parent = into or folder
 	end
 	return part
 end
@@ -539,7 +554,7 @@ end
 local function life()
 	-- sails on the great lake, each on its own slow round
 	for k = 1, 9 do
-		local boat = show(Hamlets.boat(k), "Boat", M.SmoothPlastic, false)
+		local boat = show(Hamlets.boat(k), "Boat", M.SmoothPlastic, false, growth)
 		if boat then
 			local rng = Random.new(k * 17)
 			local mid = V(-5750 + rng:NextNumber(-500, 500), 296, -6050 - rng:NextNumber(0, 700))
@@ -555,7 +570,7 @@ local function life()
 	for k, spot in { { -6200, 1010, -2300 }, { -5600, 900, -700 }, { -6700, 1500, 1900 }, { -5500, 640, -4200 } } do
 		local birds = {}
 		for b = 1, 9 do
-			local bird = show(Hamlets.bird(), "Bird", M.SmoothPlastic, false)
+			local bird = show(Hamlets.bird(), "Bird", M.SmoothPlastic, false, growth)
 			if not bird then
 				return
 			end
@@ -575,7 +590,7 @@ local function life()
 	end
 	-- flocks and herds at pasture
 	for _, herd in { { -6860, 1395, 16, "sheep" }, { -6110, -2010, 14, "sheep" }, { -6650, 2350, 9, "deer" }, { -5090, -4700, 14, "sheep" } } do
-		show(Hamlets.herd(herd[1], herd[2], herd[3], herd[4], laid), "Herd", M.SmoothPlastic, false)
+		show(Hamlets.herd(herd[1], herd[2], herd[3], herd[4], laid), "Herd", M.SmoothPlastic, false, growth)
 	end
 end
 
@@ -597,26 +612,43 @@ local function build()
 	stage("places")
 	places()
 	falls()
-	if q.meshes then
-		stage("woods")
-		woods(if q.far >= 400 then 1 else 0.5)
-		life()
-	end
-	stage("done")
 	folder:SetAttribute("Took", os.clock() - began)
+	stage("no woods")
+	while not Gfx.q.meshes do -- until the player, or Auto, turns it up
+		task.wait(1)
+	end
+	stage("woods")
+	woods(if Gfx.q.far >= 400 then 1 else 0.5)
+	life()
+	stage("done")
 	folder:SetAttribute("Trees", Country.trees)
+end
+
+-- Only the pass road sees the country from inside. From the summit and the other courses one looks
+-- at its cut edge, where the slopes that face there would hang in the sky by themselves.
+function Country.show(place: string)
+	folder.Parent = if place == "Alpine" then workspace else nil
 end
 
 function Country.init()
 	folder = Instance.new("Folder")
 	folder.Name = "SlopelineCountry"
-	folder.Parent = workspace
 	stage("waiting")
 	local course = Courses.get("Alpine")
 	for i = 1, course.n, 16 do
 		table.insert(road, course.main.P[i])
 	end
 	lanes = Realm.lanes(course)
+	growth = Instance.new("Folder")
+	growth.Name = "Growth"
+	local function adapt()
+		growth.Parent = if Gfx.q.meshes then folder else nil
+		for p, rate in vapours do
+			p.Rate = rate * Gfx.q.particles
+		end
+	end
+	State.on("Graphics", adapt)
+	adapt()
 	task.spawn(function()
 		while true do
 			task.wait(1)
