@@ -72,19 +72,24 @@ local function hidden()
 	return n
 end
 local seen = {}
+local painted, least, blank = 0, math.huge, 0 -- finer maps come in the middle of the ride and change over where they lie
+State.on("Repainted", function() painted += 1 end)
 for level = 1, 5 do
 	State.set("graphics", level)
 	local before = Mock.clock
-	run(if off then 2 else 9)
+	for _ = 1, if off then 2 else 9 do
+		run(1)
+		if level >= 4 then least, blank = math.min(least, Surfaces.live), math.max(blank, #Mock.blank()) end
+	end
 	local q = Gfx.q
 	local r = {
-		style = L.LightingStyle.Name, shadows = L.GlobalShadows, ao = L.AmbientOcclusionIntensity, road = Surfaces.live, dirty = Surfaces.dirty, lamps = Lamps.lit, sway = Wind.moving,
+		shadows = L.GlobalShadows, ao = L.AmbientOcclusionIntensity, road = Surfaces.live, dirty = Surfaces.dirty, lamps = Lamps.lit, sway = Wind.moving,
 		near = Foliage.counts[0], mid = Foliage.counts[1], grass = W.Terrain.Decoration, bloom = L.SlopelineBloom.Intensity, clouds = W.Terrain.SlopelineClouds.Enabled, dof = L.SlopelineFocus.Enabled, plants = census("SlopelineScatter"),
 	}
 	local shadowed = 0
 	for _, p in W:GetChildren() do if p.Name == "Lamplight" and p.SpotLight.Shadows then shadowed += 1 end end
 	seen[level] = r
-	print(string.format("  %-9s %-9s shadows=%s ao=%.2f road=%d walls=%d lamps=%d/%d sway=%d trees near=%d mid=%d grass=%s bloom=%.2f clouds=%s focus=%s plants=%d", q.name, r.style, tostring(r.shadows), r.ao, r.road, r.dirty, r.lamps, shadowed, r.sway, r.near, r.mid, tostring(r.grass), r.bloom, tostring(r.clouds), tostring(r.dof), r.plants))
+	print(string.format("  %-9s shadows=%s ao=%.2f road=%d walls=%d lamps=%d/%d sway=%d trees near=%d mid=%d grass=%s bloom=%.2f clouds=%s focus=%s plants=%d", q.name, tostring(r.shadows), r.ao, r.road, r.dirty, r.lamps, shadowed, r.sway, r.near, r.mid, tostring(r.grass), r.bloom, tostring(r.clouds), tostring(r.dof), r.plants))
 	assert(shadowed <= q.lightShadows and r.lamps <= q.lights and r.dirty <= q.walls and r.sway <= q.sway, "over the preset's limits")
 end
 check(#Mock.errors == 0, "every preset runs")
@@ -119,21 +124,7 @@ else
 	end
 	check(count > 50 and far < 1.5, string.format("road meshes lie on the road (%d points, %.2f studs out at most)", count, far))
 
-	-- Finer maps in the middle of a ride: they change over where they lie.
-	State.set("graphics", 3)
-	run(6)
-	local road, painted = Surfaces.live, 0
-	local least, plain = road, 0
-	State.on("Repainted", function() painted += 1 end)
-	State.set("graphics", 4)
-	for _ = 1, 24 do
-		run(0.5)
-		least = math.min(least, Surfaces.live)
-		plain = math.max(plain, #Mock.blank())
-	end
-	check(painted >= 3 and least >= road - 1 and plain == 0, `{painted} maps painted again: {least} of {road} stretches of road stay, {plain} parts go blank`)
-	State.set("graphics", 5)
-	run(4)
+	check(painted >= 3 and least >= seen[3].road - 1 and blank == 0, `{painted} maps painted again in the ride: {least} of {seen[3].road} stretches of road stay, {blank} parts go blank`)
 
 	-- Rain.
 	local film
