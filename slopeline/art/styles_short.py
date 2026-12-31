@@ -411,11 +411,11 @@ class Parting:
     def off(self, q):
         """How far q lies beside the line, in studs. Where the hair has closed over it, that is far."""
         a, j = self._near(q)
-        return a + (self.lift[j] > .03)
+        return a + (self.wide[j] < .002)
 
     def __call__(self, q):
         a, j = self._near(q)
-        out = a - self.wide[j]
+        out = np.sqrt(a ** 2 + .016 ** 2) - .016 - self.wide[j]  # round at the bottom: a sharp one breaks up into beads
         most = self.lift[j] + np.where(out > 0, self.high * (1 - np.exp(-np.maximum(out, 0) / self.slow)), out * 2)
         return np.minimum(scalp().near_gap(q)[0] - most, .03)
 
