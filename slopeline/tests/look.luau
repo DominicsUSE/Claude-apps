@@ -94,7 +94,8 @@ local function dump(name)
 				local o = raw[p].props._size
 				e.g = { p.Size.X / o.X, p.Size.Y / o.Y, p.Size.Z / o.Z }
 				local sa = p:FindFirstChildWhichIsA("SurfaceAppearance")
-				if sa then e.maps, e.tint, e.cut = maps(raw[sa].props._maps), (if sa.Color then sa.Color:ToHex() else "ffffff"), sa.AlphaMode.Name == "Transparency" e.over = sa.AlphaMode.Name == "Overlay" e.skin = sa.Name end
+				if sa then e.maps, e.tint, e.cut = maps(raw[sa].props._maps), (if sa.Color then sa.Color:ToHex() else "ffffff"), sa.AlphaMode.Name == "Transparency" e.over = sa.AlphaMode.Name == "Overlay" e.skin = sa.Name
+				elseif p.TextureContent then e.maps, e.tint, e.skin = maps({ ColorMap = p.TextureContent }), "ffffff", "Texture" end
 			else
 				e.k = if p.ClassName == "WedgePart" then "Wedge" elseif p.ClassName == "CornerWedgePart" then "Corner" elseif p.ClassName == "Part" then if p.Shape.Name == "CornerWedge" then "Corner" else p.Shape.Name else "Block"
 				for _, x in p:GetChildren() do
@@ -126,20 +127,34 @@ local function dump(name)
 			ground, paint = G.server.require(G.serverScript.Hub).ground, function(_, _, _, slope) return { Name = if slope > 1.2 then "Rock" else "Snow" } end
 		else
 			ground, paint = Land.forCourse(course, style), Land.painter(course.def.theme, course.top, course.bottom)
-		end
-		local STEP = 5 -- studs between points, 221 a side
-		local x0, z0 = eye.X // STEP * STEP, eye.Z // STEP * STEP
-		for x = x0 - 110 * STEP, x0 + 110 * STEP, STEP do
-			for z = z0 - 110 * STEP, z0 + 110 * STEP, STEP do
-				local h, edge, under = ground(x, z)
-				if under then -- leave the mouth of a tunnel open
-					for _, o in { { 8, 0 }, { -8, 0 }, { 0, 8 }, { 0, -8 } } do if select(3, ground(x + o[1], z + o[2])) == nil and ground(x + o[1], z + o[2]) < under then edge = 1e4 end end
+			if id == "Alpine" then -- server/Highlands goes on where the roadside ends
+				local Realm, near = a.C.require(G.shared.Realm), ground
+				Realm.load()
+				ground = function(x, z)
+					local h, edge, under = near(x, z)
+					if edge < Realm.EDGE then return h, edge, under end
+					return Realm.lie(x, z, near), 99, nil
 				end
-				local dx, dz = ground(x + 2, z) - h, ground(x, z + 2) - h
-				table.insert(land, math.floor(h * 10) / 10) table.insert(land, if edge > (style.reach or 330) then "" else paint(x, h, z, math.max(math.abs(dx), math.abs(dz)) / 2, edge).Name)
 			end
 		end
-		land = { x = x0 - 110 * STEP, z = z0 - 110 * STEP, n = 221, step = STEP, d = land }
+		-- A fine sheet round the eye and a coarse one round that, as far as a place streams in.
+		local function sheet(step, half, hole)
+			local x0, z0, d = eye.X // step * step, eye.Z // step * step, {}
+			for x = x0 - half * step, x0 + half * step, step do
+				for z = z0 - half * step, z0 + half * step, step do
+					if math.max(math.abs(x - eye.X), math.abs(z - eye.Z)) < hole then table.insert(d, 0) table.insert(d, "") continue end
+					local h, edge, under = ground(x, z)
+					if under then -- leave the mouth of a tunnel open
+						for _, o in { { 8, 0 }, { -8, 0 }, { 0, 8 }, { 0, -8 } } do if select(3, ground(x + o[1], z + o[2])) == nil and ground(x + o[1], z + o[2]) < under then edge = 1e4 end end
+					end
+					local dx, dz = ground(x + 2, z) - h, ground(x, z + 2) - h
+					table.insert(d, math.floor(h * 10) / 10) table.insert(d, if edge > (style.reach or 330) then "" else paint(x, h, z, math.max(math.abs(dx), math.abs(dz)) / 2, edge).Name)
+				end
+			end
+			return { x = x0 - half * step, z = z0 - half * step, n = half * 2 + 1, step = step, d = d }
+		end
+		land = sheet(5, 110, 0)
+		if not hub then land.far = sheet(16, 95, 534) end
 	end
 	-- Emitters as they run, so that what is in the air can be judged too.
 	local fx = {} -- left out when empty, under a roof: it would be written as an object, not a list

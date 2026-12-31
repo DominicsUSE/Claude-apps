@@ -99,7 +99,9 @@ local function backdrop(course: any, look: Look, parent: Instance, rng: Random)
 		Kit.massif(model, turn, V(math.min(size.X, 2040), size.Y, math.min(size.Z, 2040)), kind, seed, rock, if kind == "Coast" then nil else rgb(238, 243, 248))
 	end
 	if theme == "Alpine" then
-		country(model)
+		if not Shared:FindFirstChild("Realm") then -- Highlands and client/Country make this land when they are there
+			country(model)
+		end
 	elseif theme == "Coastal" then
 		-- Real water is poured near the course (Terrain.flood). This carries on to the horizon,
 		-- and near in it is the sea bed.

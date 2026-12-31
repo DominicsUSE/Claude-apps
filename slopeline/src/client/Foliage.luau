@@ -65,7 +65,7 @@ type Tree = { model: Model, kind: string, item: any?, last: number, cf: CFrame, 
 
 local folder: Folder = nil :: any
 local trees: { [Model]: Tree } = {}
-local originals: { [string]: { part: BasePart, offset: Vector3 } } = {}
+local originals: { [string]: { part: BasePart, offset: Vector3, tint: Color3? } } = {}
 local asked: { [string]: any } = {}
 local free: { [string]: { BasePart } } = {}
 local fading: { any } = {}
@@ -145,7 +145,18 @@ local function original(tree: Tree, k: number, lod: number): any
 	local order = { d = tree.d }
 	function order.run()
 		local piece = parts(tree, lod)[k]
-		local part, offset = Shapes.bake(if item then Alps.shape(item, piece) else piece.make(lod, variant))
+		local shape = if item then Alps.shape(item, piece) else piece.make(lod, variant)
+		-- A skin hides the colours of its mesh, so what they come to on average tints the skin instead.
+		local tint: Color3? = nil
+		if item and piece.skin and shape.c and #shape.c > 0 then
+			local r, g, b = 0, 0, 0
+			for _, c in shape.c do
+				r, g, b = r + c // 65536, g + c // 256 % 256, b + c % 256
+			end
+			local whole = #shape.c * 200
+			tint = Color3.new(math.min(r / whole, 1), math.min(g / whole, 1), math.min(b / whole, 1))
+		end
+		local part, offset = Shapes.bake(shape)
 		if part then
 			part.Name = kind
 			part.DoubleSided = item == nil or piece.skin ~= nil
@@ -153,7 +164,7 @@ local function original(tree: Tree, k: number, lod: number): any
 				part.Color, part.Material = Color3.fromHex(piece.color or "FFFFFF"), Enum.Material[piece.mat or "SmoothPlastic"]
 				part.Transparency = piece.alpha or 0
 			end
-			originals[key] = { part = part, offset = offset }
+			originals[key] = { part = part, offset = offset, tint = tint }
 		else
 			asked[key] = nil
 		end
@@ -214,7 +225,11 @@ local function pieces(tree: Tree, lod: number): { Standing }?
 		if not part then
 			part = source.part:Clone()
 			if skin then
-				(Paint.skin(skin) :: any):Clone().Parent = part
+				local worn = (Paint.skin(skin) :: any):Clone()
+				if source.tint then
+					worn.Color = source.tint
+				end
+				worn.Parent = part
 			end
 		end
 		if piece.copy or piece.like or piece.role then

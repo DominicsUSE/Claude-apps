@@ -530,7 +530,9 @@ end
 
 local MADE = Enum.CreateContentResult.Success
 
-local function upload(pixels: buffer): any?
+-- `open` leaves the image editable. A SurfaceAppearance takes nothing else from a game's own
+-- scripts, and goes blank when the image is destroyed, so those stay open for good.
+local function upload(pixels: buffer, open: boolean): (any?, any?)
 	local size = math.round(math.sqrt(buffer.len(pixels) / 4)) -- a map of one single value may be tiny
 	local image = AssetService:CreateEditableImage({ Size = Vector2.new(size, size) })
 	if not image then
@@ -538,19 +540,25 @@ local function upload(pixels: buffer): any?
 	end
 	image:WritePixelsBuffer(Vector2.zero, Vector2.new(size, size), pixels)
 	local live = Content.fromObject(image)
+	if open then
+		return live, image
+	end
 	-- A fixed copy costs far less memory than an editable one.
 	local ok, result, fixed = pcall(AssetService.CreateDataModelContentAsync, AssetService, live)
 	if ok and result == MADE then
 		image:Destroy()
 		return fixed
 	end
-	return live
+	return live, image
 end
+
+-- Only ever used map by map, on decals.
+local FLAT = { rust = true, grime = true }
 
 -- Road maps are seen from two studs away; the rest manage with half of that.
 local FULL = { asphalt = true, wear = true, puddle = true }
 
-type Set = { size: number, maps: { [string]: any }, skin: SurfaceAppearance }
+type Set = { size: number, maps: { [string]: any }, skin: SurfaceAppearance, images: { any }? }
 local sets: { [string]: Set } = {}
 local queue: { string } = {}
 local working = false
@@ -574,6 +582,7 @@ local function allowed(): boolean
 	return ok
 end
 
+local grumbled = false
 local function make(name: string, size: number): Set?
 	local began = os.clock()
 	local pixels = Paint.render(name, size, function()
@@ -583,24 +592,38 @@ local function make(name: string, size: number): Set?
 			began = os.clock()
 		end
 	end)
-	local maps = {}
+	local maps, images = {}, {}
+	local function fail(why: any?): nil
+		for _, image in images do -- half a set only takes room from the others
+			image:Destroy()
+		end
+		if why and not grumbled then
+			grumbled = true
+			warn("Slopeline: a painted texture could not be used: " .. tostring(why))
+		end
+		return nil
+	end
 	for map, data in pixels do
-		local ok, content = pcall(upload, data)
+		local ok, content, image = pcall(upload, data, not FLAT[name])
+		table.insert(images, if ok then image else nil)
 		if not ok or not content then
-			return nil
+			return fail(if ok then nil else content)
 		end
 		maps[map] = content
 		task.wait()
 	end
+	if FLAT[name] then
+		return { size = size, maps = maps, skin = nil :: any }
+	end
 	local ok, skin = pcall(AssetService.CreateSurfaceAppearanceAsync, AssetService, maps)
 	if not ok or not skin then
-		return nil
+		return fail(skin)
 	end
 	-- An overlay hides the mesh's own colours wherever its alpha is 1: such a map must leave alpha out
 	-- where the shading of the mesh is to show.
 	skin.AlphaMode = if name == "asphalt" or string.sub(name, 1, 5) == "over_" then Enum.AlphaMode.Overlay else Enum.AlphaMode.Transparency
 	skin.Name = name
-	return { size = size, maps = maps, skin = skin }
+	return { size = size, maps = maps, skin = skin, images = images }
 end
 
 local function work()
@@ -613,6 +636,14 @@ local function work()
 				local set = make(name, size)
 				local again = sets[name] ~= nil
 				if set then
+					local old = sets[name] and sets[name].images
+					if old then
+						task.delay(8, function() -- once nothing wears it any more
+							for _, image in old do
+								image:Destroy()
+							end
+						end)
+					end
 					sets[name] = set
 					State.fire(if again then "Repainted" else "Painted", name)
 				elseif not again then

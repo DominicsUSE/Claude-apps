@@ -25,9 +25,9 @@ local LOOKS: { [string]: any } = {
 		contrast = 0.08, saturation = 0.05, bloom = 0.42, rays = 0.13, water = rgb(22, 96, 116), cloud = rgb(255, 238, 220),
 	},
 	Neon = {
-		latitude = 20, brightness = 1.4, ambient = rgb(84, 78, 116), outdoor = rgb(96, 90, 134), exposure = 0.4,
+		latitude = 20, brightness = 2.4, ambient = rgb(150, 142, 196), outdoor = rgb(172, 164, 220), exposure = 0.9,
 		air = { density = 0.31, offset = 0, color = rgb(108, 78, 170), decay = rgb(38, 24, 78), glare = 0, haze = 1.9 },
-		contrast = 0.1, saturation = 0.08, bloom = 0.85, rays = 0, water = rgb(40, 40, 90), cloud = rgb(120, 96, 168),
+		contrast = 0.1, saturation = 0.08, bloom = 0.45, rays = 0, water = rgb(40, 40, 90), cloud = rgb(120, 96, 168),
 	},
 }
 local STORM, GREY = rgb(150, 158, 168), rgb(120, 126, 136)

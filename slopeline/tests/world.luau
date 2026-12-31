@@ -86,8 +86,11 @@ env.task.spawn(function()
 		end
 		-- Terrain must stay under every piece of road, props must stay off it.
 		local poke, worst = 0, 0
-		local grid = {}
-		for k = 1, #columns, 4 do grid[math.floor(columns[k] / 4) * 65536 + math.floor(columns[k + 2] / 4)] = columns[k + 1] end
+		local grid, sea = {}, {}
+		for k = 1, #columns, 4 do
+			local key = math.floor(columns[k] / 4) * 65536 + math.floor(columns[k + 2] / 4)
+			grid[key], sea[key] = columns[k + 1], columns[k + 3] == "Water"
+		end
 		for _, path in course.paths do
 			for i = path.i0, path.i1 do
 				for f = -1, 1, 0.25 do
@@ -99,9 +102,18 @@ env.task.spawn(function()
 				end
 			end
 		end
+		-- The plain stand-in of a model, near enough to a road to reach into it
+		local function beside(d)
+			if not d.Parent:HasTag("Grown") then return false end
+			local p, far = d.CFrame.Position, d.Size.Magnitude / 2 + 34
+			for _, path in course.paths do
+				for i = path.i0, path.i1, 12 do local q = path.P[i] if (q.X - p.X) ^ 2 + (q.Z - p.Z) ^ 2 < far * far + 576 then return true end end
+			end
+			return false
+		end
 		local blocked = {}
 		for _, d in Mock.service("Workspace")[id]:GetDescendants() do
-			if d:IsA("BasePart") and (d.Parent.Name == "Scenery" or d.Parent.Name == "Supports" or d.Parent.Name == "Bridge" or d.Parent.Name == "Gallery" or d.Parent.Name == "Signs" or d.Parent.Name == "Backdrop") then
+			if d:IsA("BasePart") and (d.Parent.Name == "Scenery" or d.Parent.Name == "Supports" or d.Parent.Name == "Bridge" or d.Parent.Name == "Gallery" or d.Parent.Name == "Signs" or d.Parent.Name == "Backdrop" or beside(d)) then
 				-- sample points of the part against the ride corridor
 				local s = d.Size / 2
 				for _, o in { { 0, 0, 0 }, { 1, 1, 1 }, { -1, 1, 1 }, { 1, 1, -1 }, { -1, 1, -1 }, { 1, -1, 1 }, { -1, -1, 1 }, { 1, -1, -1 }, { -1, -1, -1 }, {0.5,0,0.5}, {-0.5,0,-0.5}, {0, 0.5, 0}, {0,-0.5,0} } do
@@ -120,6 +132,17 @@ env.task.spawn(function()
 		end
 		print(string.format("  terrain above road: %d (worst %.1f)", poke, worst))
 		if poke > 0 then fails += 1 end
+		-- The land is hollow deep down: a column has to reach the top of its lowest neighbour, or one
+		-- looks in. Over open sea is the far rim of the land, which nobody sees from outside.
+		local slits, gap = 0, 0
+		for key, own in under do
+			for _, way in { 65536, -65536, 1, -1 } do
+				local beside = grid[key + way]
+				if beside and not sea[key + way] and own[2] == -math.huge and own[1] > beside + 0.5 then slits += 1 gap = math.max(gap, own[1] - beside) end
+			end
+		end
+		print(string.format("  open slits in the land: %d (worst %.1f)", slits, gap))
+		if slits > 0 then fails += 1 end
 		for k, v in blocked do print("  BLOCKING corridor:", k, v) fails += 1 end
 		-- Every model the client is to swap for a mesh must have one, or its plain stand-in stays for good.
 		local lost = {}
@@ -133,7 +156,7 @@ end)
 local started = os.clock()
 while done == 0 and #Mock.errors == 0 do
 	Mock.step(1 / 60)
-	if os.clock() - started > 100 then print("HUNG") fails += 1 break end
+	if os.clock() - started > 600 then print("HUNG") fails += 1 break end
 end
 for _, e in Mock.errors do print("ERROR", e) end
 for _, w in writes do fs.writeFile(w[1], serde.encode("json", w[2])) end

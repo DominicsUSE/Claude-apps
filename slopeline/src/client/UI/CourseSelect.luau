@@ -106,6 +106,17 @@ function CourseSelect.build(body: Frame, args: any, nav: any): any
 				nav.open("Play", { course = id })
 			end,
 		})
+		if id == "Alpine" then
+			local bw = if compact then 88 else 128
+			local chart = Kit.button(side, pw - bw - (if compact then 16 else 26), h - foot - (if compact then 44 else 66), bw, if compact then 36 else 48, {
+				text = "Map",
+				size = if compact then 20 else 26,
+				on = function()
+					nav.open("Chart")
+				end,
+			})
+			chart.hit.ZIndex = 4
+		end
 		if not usable(id) then
 			go.set(if ReplicatedStorage:GetAttribute("Failed_" .. id) then "Closed" else "Being built")
 		end

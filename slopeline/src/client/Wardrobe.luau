@@ -357,21 +357,40 @@ end
 -- Builds a look at one level of detail, then swaps it in all at once.
 local function build(d: any, level: number)
 	local look = d.look
-	local made = {}
+	local made, left, wrong = {}, 0, nil
 	local since = os.clock()
+	-- All pieces are asked for together. Each takes a few frames, and one after the other a rider
+	-- stood on the grid in plain boxes.
 	for k, g in d.groups do
 		if (level > 0 and g.fine) or (level == 0 and g.coarse) then
 			continue
 		end
-		local c = if Shapes.failed then nil else mesh(g, level)
-		if not alive(d) or d.look ~= look then
-			return
+		made[k] = false
+		if not Shapes.failed then
+			left += 1
+			task.spawn(function()
+				local ok, c = pcall(mesh, g, level)
+				if ok then
+					made[k] = c or false
+				else
+					wrong = c
+				end
+				left -= 1
+			end)
 		end
-		made[k] = c or false
 		if os.clock() - since > 0.004 then
 			task.wait()
 			since = os.clock()
 		end
+		if not alive(d) or d.look ~= look then
+			return
+		end
+	end
+	while left > 0 do
+		task.wait()
+	end
+	if wrong then
+		error(wrong, 0)
 	end
 	if not alive(d) or d.look ~= look then
 		return

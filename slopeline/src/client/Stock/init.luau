@@ -472,7 +472,9 @@ function Stock.take(name: string, take: Take, list: { any })
 				garment = name,
 				key = `{name}/{index}/{on}{if soft then "/" .. (take.build :: string) else ""}{if take.fitted then "/" .. take.fitted else ""}{if take.slim then "/" .. take.slim else ""}`,
 				color = if part.color then Color3.fromHex(part.color) else take.dyes[part.role] or take.dyes.main or Color3.new(1, 1, 1),
-				material = (Enum.Material :: any)[part.mat],
+				-- Roblox's Fabric is a chunky knit at a fixed size, far too big for clothes. Plaster is matte
+				-- and plain, so the painted checks and folds show.
+				material = if part.mat == "Fabric" then Enum.Material.Plaster else (Enum.Material :: any)[part.mat],
 				name = part.name,
 				pivot = if part.pivot then V(part.pivot[1], part.pivot[2], part.pivot[3]) - (home :: Vector3) + slide else nil,
 				chain = chain,
