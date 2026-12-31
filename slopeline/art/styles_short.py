@@ -495,7 +495,7 @@ def sidepart():
     neat = dict(taper=(.6, .95, 1, 1, .92, .68, .12), bed=.5, vary=.16, m=8, rib=.18, roll=5)
     soft = dict(neat, taper=(.6, .95, 1, 1, .95, .8, .55, .3, .12), m=11)  # ends that thin out on the way, some sooner than others
     # What lies under them is closed and ends in one clean line, as a barber leaves it
-    p = ring(lambda q: hairline(q) + np.interp(abs(q), [40, 60, 110, 180], [12, 24, 30, 44]), lambda q: np.interp(abs(q), [92, 100, 112, 122], [1, 5, 5, 1]), lambda q: np.interp(abs(q), [40, 60, 110, 180], [.02, .02, .022, .03]), 50, .11, .020, 71, turn=10, length=(.97, 1.01), end=.008, taper=(.7, 1, 1.05, 1.0, .75), vary=.08, tone=.97, phis=np.linspace(60, 286, 15), jitter=.010, m=6, bed=.55)
+    p = ring(lambda q: hairline(q) + np.interp(abs(q), [40, 60, 110, 180], [12, 24, 30, 44]), lambda q: np.interp(abs(q), [92, 100, 112, 122], [1, 5, 5, 1]), lambda q: np.interp(abs(q), [40, 60, 110, 180], [.02, .02, .022, .03]), 50, .11, .020, 71, turn=10, length=(.97, 1.01), end=.008, taper=(.7, 1, 1.05, 1.0, .75), vary=.08, tone=.97, phis=np.linspace(60, 286, 15), jitter=.010, m=6, bed=.55, root=.98)  # they begin where the others thin out, so no dark roots
     p += combed(back, 13, .125, .034, 72, jitter=.011, length=(.93, 1.03), **soft)  # shorter, and their ends make a ledge across the back
     p += combed(under, 16, .115, .032, 73, jitter=.009, length=(.90, 1.03), **soft)
     p += combed(over, 21, .135, .040, 74, jitter=.010, length=(.92, 1.06), **neat)
