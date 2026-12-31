@@ -5,6 +5,7 @@
 
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Noise = require(Shared.Noise)
+local Places = require(Shared.Places)
 local Kit = require(script.Parent.Parent.Kit)
 local Arena = require(script.Parent.Arena)
 local StandIns = require(script.Parent.StandIns)
@@ -43,6 +44,13 @@ return function(site: Site)
 		end
 		return true
 	end
+	-- The menu looks past its rider at the mountains to the west: no tree may stand in that picture.
+	local stage = Places.Showroom.Position
+	local gaze = O:VectorToWorldSpace(V(-0.9, 0, -0.435))
+	local function inPicture(p: Vector3): boolean
+		local away = V(p.X - stage.X, 0, p.Z - stage.Z)
+		return away.Magnitude < 260 and away.Unit:Dot(gaze) > 0.76
+	end
 
 	-- A place round the plaza that looks at its middle: `deg` from the foot of the street, `r` out.
 	local function round(deg: number, r: number, turn: number?): CFrame
@@ -67,8 +75,8 @@ return function(site: Site)
 		end
 		return cf
 	end
-	local function thing(parent: Instance, cf: CFrame, kind: string, variant: number?)
-		StandIns.put(parent, kind, cf, WINTER, variant)
+	local function thing(parent: Instance, cf: CFrame, kind: string, variant: number?, like: string?)
+		StandIns.put(parent, kind, cf, WINTER, variant, nil, like)
 	end
 	-- Lights stand apart from the models, which hide their stand-ins.
 	local lights = Kit.model(site.folder, "Lights")
@@ -121,8 +129,11 @@ return function(site: Site)
 	sign(home, 8.86, -11.55, 11, 1.1, "Cheese Cellar")
 	porch(home, -9.6, 7.8, -11.3)
 	thing(ring, round(54.5, 98), "Noticeboard", 1)
-	thing(ring, round(57, 107, -20), "Woodpile", 2)
+	thing(ring, round(57, 107, -20), "Woodpile", 2, "Trunks")
 	-- The road-keepers: their engine house, and the plough that has cleared the square this morning.
+	for deg = 80, 98, 6 do
+		part(ring, V(13, 3, 28), round(deg, 117) * CFrame.new(0, -1.65, 0), hex("4F5052"), M.Asphalt, { shadow = false })
+	end
 	home = house(ring, round(100, 104, 4), "Firehouse", 1, "brown", "red")
 	porch(home, 0, 9.6, -12.2)
 	local truck = round(87.5, 112, 5) * CFrame.new(0, -0.15, 0)
@@ -134,10 +145,8 @@ return function(site: Site)
 	part(plough, V(14, 5.6, 1), truck * CFrame.new(0, 2.9, -14.4) * CFrame.Angles(0, 0.24, 0), hex("98542C"), M.Metal)
 	claim(truck.Position, 15)
 
-	for deg = -92, 92, 23 do
-		if deg ~= 0 then
-			lamp(ring, round(deg, 86))
-		end
+	for _, deg in { -82, -58, -32, -9.5, 9.5, 31, 62, 88 } do -- between the fronts, so none stands before a sign
+		lamp(ring, round(deg, 86))
 	end
 
 	---------------------------------------------------------------- the street
@@ -145,12 +154,6 @@ return function(site: Site)
 	for along = 6, site.long - 2, 14 do
 		local slope = on(along, 0) * CFrame.Angles(math.atan(0.13), 0, 0)
 		part(up, V(17, 2, 15), slope * CFrame.new(0, -0.6, 0), SETTS, M.Cobblestone, { shadow = false })
-		for _, side in { -1, 1 } do -- what the plough has pushed aside
-			for z = -3.5, 3.5, 7 do
-				local thick = rng:NextNumber(3.6, 4.6)
-				part(up, V(rng:NextNumber(9, 11), thick, thick), slope * CFrame.new(side * rng:NextNumber(9.8, 10.4), -0.7, z) * CFrame.Angles(0, math.pi / 2 + rng:NextNumber(-0.05, 0.05), rng:NextNumber(-0.05, 0.05)), Kit.Snow, M.Snow, { shape = "Cylinder", shadow = false })
-			end
-		end
 		claim(slope.Position, 14)
 	end
 	-- Each house: how far up, on which side, and what it is. Their doors are level with the middle of their fronts.
@@ -225,8 +228,8 @@ return function(site: Site)
 		end
 		part(lift, V(12.6, 0.4, 4.4), door * CFrame.new(0, 7.7, -1.8) * CFrame.Angles(math.rad(-14), 0, 0), hex("463A31"), M.WoodPlanks)
 		part(lift, V(12.8, 0.9, 4.3), door * CFrame.new(0, 8.3, -1.8) * CFrame.Angles(math.rad(-14), 0, 0), Kit.Snow, M.Snow, { shadow = false })
-		local board = part(lift, V(22, 2.8, 0.3), door * CFrame.new(0, 10.6, -0.2), hex("4E3D30"), M.Wood, { shadow = false })
-		Kit.text(board, Enum.NormalId.Front, "Summit Gondola", hex("D9CDB2"), 0.72, Enum.Font.Antique)
+		local board = part(lift, V(20, 2.8, 0.3), door * CFrame.new(0, 10.6, -0.2), hex("4E3D30"), M.Wood, { shadow = false })
+		Kit.text(board, Enum.NormalId.Front, "Summit Station", hex("D9CDB2"), 0.72, Enum.Font.Antique)
 		for z = -16, 16, 16 do
 			claim((cf * CFrame.new(0, 0, z)).Position, 20)
 		end
@@ -344,7 +347,7 @@ return function(site: Site)
 		local plain = string.gsub(string.gsub(kind, "Loaded", ""), "Dusted", "")
 		local cf = CFrame.new(at) * CFrame.Angles(rng:NextNumber(-0.03, 0.03), rng:NextNumber(0, 6.28), rng:NextNumber(-0.03, 0.03))
 		local m = Kit.model_of(woods, kind, cf, scale, WINTER, variant)
-		StandIns.tree(m, cf, plain, variant, scale, WINTER)
+		StandIns.tree(m, cf, plain, variant, scale, WINTER, false, true)
 		if solid then
 			(m:FindFirstChildWhichIsA("BasePart") :: BasePart).CanCollide = true
 		end
@@ -364,7 +367,7 @@ return function(site: Site)
 			local fall = V(ground(at.X + 12, at.Z) - ground(at.X - 12, at.Z), 0, ground(at.X, at.Z + 12) - ground(at.X, at.Z - 12)) / 24
 			local steep = fall.Magnitude
 			-- Nobody sees what grows down the far side of the ridge.
-			if steep > 1.75 or at.Y < O.Y - 12 or not free(at, 17) or Noise.fbm(at.X / 90, at.Z / 90, 44.4, 2) < -0.12 then
+			if steep > 1.75 or at.Y < O.Y - 12 or inPicture(at) or not free(at, 17) or Noise.fbm(at.X / 90, at.Z / 90, 44.4, 2) < -0.12 then
 				continue
 			end
 			local band = 1
@@ -386,7 +389,7 @@ return function(site: Site)
 			end
 			cf += V(0, low * 0.75 + high * 0.25, 0)
 			claim(at, 17)
-			local m = Kit.model_of(woods, "SpruceStand", cf, 1, WINTER, (band - 1) * 2 + way)
+			local m = Kit.model_of(woods, "SpruceStandLoaded", cf, 1, WINTER, (band - 1) * 2 + way)
 			for k, spot in StandIns.LAYOUTS[way] do
 				if k == 1 or k == 4 or k == 6 then
 					StandIns.tree(m, cf * CFrame.new(spot[1], StandIns.SLOPES[band] * spot[2], spot[2]) * CFrame.Angles(0, k, 0), "Spruce", 1, spot[3], WINTER, true)
@@ -400,7 +403,7 @@ return function(site: Site)
 	for _ = 1, 420 do
 		local d = rng:NextNumber(122, 250)
 		local at = laid(rng:NextNumber(-106, 106), d)
-		if normal(at).Y < 0.5 or at.Y < O.Y - 25 or not free(at, 6) then
+		if normal(at).Y < 0.5 or at.Y < O.Y - 25 or inPicture(at) or not free(at, 6) then
 			continue
 		end
 		local r = rng:NextNumber()
