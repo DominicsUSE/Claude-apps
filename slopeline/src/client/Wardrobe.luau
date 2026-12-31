@@ -121,11 +121,11 @@ local function mesh(g: any, level: number): any
 			local hangs = g.chain and not g.link and level == 0
 			if hangs and not Shapes.stiff then
 				Strand.rig(shape, g.chain)
-				part, offset = Shapes.bake(shape)
+				part, offset = Shapes.bake(shape, false, true)
 				shape.j = nil
 			end
 			if not part and not (g.skin and Shapes.stiff) then
-				part, offset = Shapes.bake(shape)
+				part, offset = Shapes.bake(shape, false, true)
 			end
 			if part then
 				c.part, c.offset = part, offset
@@ -134,7 +134,7 @@ local function mesh(g: any, level: number): any
 			else
 				c.cuts = {}
 				for _, cut in Stock.cut(join(g, level)) do
-					local piece, at = Shapes.bake(cut.shape)
+					local piece, at = Shapes.bake(cut.shape, false, true)
 					if not piece then
 						return nil
 					end
@@ -149,18 +149,6 @@ local function mesh(g: any, level: number): any
 	end
 	c.used = clock
 	return c
-end
-
--- Lays a painted map over a part, or a fresh copy of it. None yet: it comes when it is painted.
-local function mapped(p: BasePart, name: string)
-	local skin = Paint.skin(name)
-	if skin then
-		local old = p:FindFirstChildOfClass("SurfaceAppearance")
-		if old then
-			old:Destroy()
-		end
-		skin:Clone().Parent = p
-	end
 end
 
 local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Instance, tint: any?): any
@@ -179,7 +167,7 @@ local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Insta
 	weld.Part0, weld.Part1, weld.C0 = limb, p, at
 	weld.Parent = p
 	if g.map and not tint then
-		mapped(p, g.map)
+		Paint.dress(p, g.map) -- no map yet: it comes when it is painted
 	end
 	p.Parent = into
 	return { part = p, weld = weld, at = at, g = g }
@@ -729,7 +717,7 @@ function Wardrobe.init()
 		for _, d in dressed do
 			for _, w in d.shown or {} do
 				if w.g.map == name and not d.tint then
-					mapped(w.part, name)
+					Paint.dress(w.part, name)
 				end
 			end
 		end

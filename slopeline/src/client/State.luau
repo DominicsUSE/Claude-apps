@@ -32,6 +32,11 @@ function State.fire(name: string, ...: any)
 	end
 end
 
+-- Whether the clock of a run is going. Work that can wait takes less of each frame then.
+function State.racing(): boolean
+	return State.scene == "ride" and State.run ~= nil and workspace:GetServerTimeNow() > State.run.startAt - 1
+end
+
 function State.setting(name: string): any
 	return if State.profile then State.profile.settings[name] else nil
 end

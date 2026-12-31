@@ -14,6 +14,13 @@ local function make(class, name, parent, props)
 	return item
 end
 
+-- Every player loads all of this when joining, so models that nothing shows stay out: the ridges
+-- that stood round the pass road before shared/Realm brought the real country.
+local realm = fs.isDir("src/shared/Realm")
+local function idle(path)
+	return realm and path:match("/Alps/Massif%d+%.luau$") ~= nil
+end
+
 -- init.* turns its folder into the script itself, as Rojo does.
 local count = 0
 local function mount(dir, name, parent)
@@ -32,7 +39,7 @@ local function mount(dir, name, parent)
 		local path = dir .. "/" .. f
 		if fs.isDir(path) then
 			mount(path, f, node)
-		elseif not f:match("^init%.") then
+		elseif not f:match("^init%.") and not idle(path) then
 			local base, kind = f:match("^(.-)%.(%a+)%.luau$")
 			local script = make(if kind == "client" then "LocalScript" elseif kind == "server" then "Script" else "ModuleScript", base or f:gsub("%.luau$", ""), node)
 			script.Source = fs.readFile(path)
@@ -128,7 +135,7 @@ end
 local function check(dir)
 	for _, f in fs.readDir(dir) do
 		local path = dir .. "/" .. f
-		if fs.isDir(path) then check(path) else assert(sources[fs.readFile(path)], path .. " was left out of the place") end
+		if fs.isDir(path) then check(path) elseif not idle(path) then assert(sources[fs.readFile(path)], path .. " was left out of the place") end
 	end
 end
 check("src")

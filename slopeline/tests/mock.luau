@@ -548,7 +548,8 @@ Mock.meshApi = false
 Mock.meshes, Mock.images = 0, 0
 -- One enum newer than Lune's copy of Roblox's.
 local MADE = { Name = "Success", Value = 1 }
-EnumLib = setmetatable({ CreateContentResult = { Success = MADE }, CompressionAlgorithm = { Zstd = "Enum.CompressionAlgorithm.Zstd" } }, { __index = function(_, k) return roblox.Enum[k] end })
+local ATTRIBUTE = { Vertex = "v", Normal = "n", UV = "t", Color = "c", Face = "f" }
+EnumLib = setmetatable({ CreateContentResult = { Success = MADE }, MeshAttribute = ATTRIBUTE, CompressionAlgorithm = { Zstd = "Enum.CompressionAlgorithm.Zstd" } }, { __index = function(_, k) return roblox.Enum[k] end })
 local ContentLib = { fromObject = function(o) assert(raw[o], "Content.fromObject needs an object") return { __content = true, object = o } end }
 Mock.ContentLib = ContentLib
 local function api(name) if not Mock.meshApi then error(name .. " is not available: Mesh / Image APIs are not enabled for this experience", 3) end end
@@ -575,16 +576,43 @@ function Methods.CreateEditableMesh(self)
 	Mock.crowd = math.max(Mock.crowd, Mock.open)
 	return m
 end
+local NORMAL, UV, COLOR = 1e6, 2e6, 3e6 -- an id tells what kind of thing it belongs to
 function Methods.AddVertex(self, p) assert(typeOf(p) == "Vector3" and p.X == p.X) table.insert(raw[self].v, p) assert(#raw[self].v <= 60000) return #raw[self].v end
-function Methods.AddNormal(self, n) assert(typeOf(n) == "Vector3" and math.abs(n.Magnitude - 1) < 0.01, "normal is not a unit vector: " .. tostring(n)) table.insert(raw[self].n, n) return #raw[self].n end
-function Methods.AddUV(self, t) assert(typeOf(t) == "Vector2" and t.X == t.X and t.Y == t.Y) table.insert(raw[self].t, t) return #raw[self].t end
-function Methods.SetUV(self, id, t) assert(raw[self].t[id] and typeOf(t) == "Vector2" and t.X == t.X) raw[self].t[id] = t end
+function Methods.AddNormal(self, n) assert(typeOf(n) == "Vector3" and math.abs(n.Magnitude - 1) < 0.01, "normal is not a unit vector: " .. tostring(n)) table.insert(raw[self].n, n) return NORMAL + #raw[self].n end
+function Methods.AddUV(self, t) assert(typeOf(t) == "Vector2" and t.X == t.X and t.Y == t.Y) table.insert(raw[self].t, t) return UV + #raw[self].t end
+function Methods.SetUV(self, id, t) id -= UV assert(raw[self].t[id] and typeOf(t) == "Vector2" and t.X == t.X) raw[self].t[id] = t end
 function Methods.AddTriangle(self, a, b, c) assert(raw[self].v[a] and raw[self].v[b] and raw[self].v[c], "unknown vertex") table.insert(raw[self].f, { a, b, c }) assert(#raw[self].f <= 20000) return #raw[self].f end
-function Methods.SetFaceNormals(self, f, ids) for _, k in ids do assert(raw[self].n[k]) end raw[self].f[f].n = ids end
+local function corners(list, ids, from)
+	assert(#ids == 3)
+	local out = {}
+	for q, k in ids do assert(list[k - from], "an id of another kind") out[q] = k - from end
+	return out
+end
+function Methods.SetFaceNormals(self, f, ids) raw[self].f[f].n = corners(raw[self].n, ids, NORMAL) end
 local SIX = { [61] = 0 }
 for k = 1, 64 do SIX[("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"):byte(k)] = k - 1 end
-function Methods.AddColor(self, c, alpha) assert(typeOf(c) == "Color3" and alpha >= 0 and alpha <= 1) local list = raw[self].c or {} raw[self].c = list table.insert(list, c) return #list end
-function Methods.SetFaceColors(self, f, ids) assert(#ids == 3) for _, k in ids do assert(raw[self].c[k]) end raw[self].f[f].c = ids end
+function Methods.AddColor(self, c, alpha) assert(typeOf(c) == "Color3" and alpha >= 0 and alpha <= 1) local list = raw[self].c or {} raw[self].c = list table.insert(list, c) return COLOR + #list end
+function Methods.SetFaceColors(self, f, ids) raw[self].f[f].c = corners(raw[self].c, ids, COLOR) end
+-- The same in bunches, as Roblox announced them. `Mock.bunches` = false plays an engine without.
+Mock.bunches = true
+local ADD = { v = "AddVertex", n = "AddNormal", t = "AddUV" }
+function Methods.BatchAdd(self, kind, list)
+	assert(Mock.bunches, "BatchAdd is not a valid member of EditableMesh")
+	local out = {}
+	for k, x in list do
+		out[k] = if kind == "f" then Methods.AddTriangle(self, x[1], x[2], x[3]) else Methods[ADD[kind]](self, x)
+	end
+	return out
+end
+function Methods.BatchSetFaceAttributes(self, faces, sets)
+	assert(#faces == #sets)
+	for k, f in faces do
+		local id = sets[k][1]
+		Methods[if id > COLOR then "SetFaceColors" elseif id > UV then "SetFaceUVs" else "SetFaceNormals"](self, f, sets[k])
+	end
+end
+function Methods.GetFaceVertices(self, f) local x = raw[self].f[f] return { x[1], x[2], x[3] } end
+function Methods.GetFaceNormals(self, f) local out = {} for q, k in raw[self].f[f].n do out[q] = k + NORMAL end return out end
 -- Bones, and points tied to them. `Mock.stiff` plays an engine that ignores them.
 Mock.stiff = false
 function Methods.AddBone(self, o)
@@ -638,7 +666,7 @@ function Methods.DecompressBuffer(self, b, how)
 	Mock.unpacking -= 1
 	return out
 end
-function Methods.SetFaceUVs(self, f, ids) for _, k in ids do assert(raw[self].t[k]) end raw[self].f[f].t = ids end
+function Methods.SetFaceUVs(self, f, ids) raw[self].f[f].t = corners(raw[self].t, ids, UV) end
 function Methods.CreateDataModelContentAsync(self, content)
 	assert(content.__content, "needs Content")
 	mtask.wait(0.01)
@@ -669,6 +697,16 @@ function Methods.CreateSurfaceAppearanceAsync(self, maps)
 	local sa = Mock.make("SurfaceAppearance", "SurfaceAppearance")
 	raw[sa].props._maps = maps
 	return sa
+end
+-- Skins worn in the world whose images are gone: Roblox shows those blank.
+function Mock.blank()
+	local list = {}
+	for _, d in Methods.GetDescendants(Mock.service("Workspace")) do
+		for _, c in raw[d].props._maps or {} do
+			if raw[c.object].destroyed then table.insert(list, raw[raw[d].parent].props.Name) break end
+		end
+	end
+	return list
 end
 function Methods.HasTag(self, t) return raw[self].tags[t] == true end
 function Methods.RemoveTag(self, t) raw[self].tags[t] = nil if Mock.tagged[t] then Mock.tagged[t][self] = nil end end

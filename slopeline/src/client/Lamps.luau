@@ -11,7 +11,7 @@ local Mood = require(script.Parent.Mood)
 local Lamps = {}
 Lamps.lit = 0
 
-type Lamp = { holder: Part, light: SpotLight, on: BasePart?, next: BasePart?, glow: number, kind: { range: number, full: number }? }
+type Lamp = { holder: Part, light: SpotLight, on: BasePart?, next: BasePart?, glow: number, bright: number, kind: { range: number, full: number }? }
 local pool: { Lamp } = {}
 local nextLook = 0
 local REACH, FULL = 230, 4.5
@@ -64,7 +64,7 @@ local function look()
 		light.Angle, light.Range, light.Brightness = 130, 48, 0
 		light.Parent = holder
 		holder.Parent = workspace
-		table.insert(pool, { holder = holder, light = light, on = nil, next = nil, glow = 0, kind = nil })
+		table.insert(pool, { holder = holder, light = light, on = nil, next = nil, glow = 0, bright = -1, kind = nil })
 	end
 	local wanted = Mood.gloom > 0.5
 	for lamp in out do
@@ -140,8 +140,12 @@ function Lamps.init()
 			elseif l.on then
 				l.glow = math.min(l.glow + dt * 3, 1)
 			end
-			l.light.Brightness = l.glow * (if l.kind == INSIDE then INSIDE.full * Mood.deep elseif l.kind then l.kind.full else FULL)
-			l.light.Enabled = l.glow > 0
+			local bright = l.glow * (if l.kind == INSIDE then INSIDE.full * Mood.deep elseif l.kind then l.kind.full else FULL)
+			if bright ~= l.bright then -- most burn steadily or stand by, and a write costs even so
+				l.bright = bright
+				l.light.Brightness = bright
+				l.light.Enabled = l.glow > 0
+			end
 			lit += if l.glow > 0 then 1 else 0
 		end
 		Lamps.lit = lit

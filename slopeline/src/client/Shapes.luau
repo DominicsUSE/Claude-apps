@@ -16,6 +16,7 @@ local sin, cos, pi = math.sin, math.cos, math.pi
 -- `weave` repeats to a stud.
 export type Shape = { p: { Vector3 }, n: { Vector3 }, t: { Vector2 }, f: { number }, c: { number }?, weave: number?, j: { { number } }?, w: { { number } }?, rig: { any }? }
 
+Shapes.racing = false -- a run is on; Surfaces says so
 Shapes.failed = false -- Roblox does not allow meshes made in the game
 Shapes.stiff = false -- ... or allows them but does not bend them
 
@@ -819,23 +820,29 @@ function Shapes.seam(s: Shape, cf: CFrame, x0: number, x1: number, u0: number, u
 end
 
 -- Lets the game draw a frame when making a mesh takes too long. However many are being made at
--- once, together they get one short slice of each frame. Everything that calls this runs in a thread.
-local SLICE = 0.005
-local frame, opened, since = 0, -1, 0
+-- once, together they get one short slice of each frame, longer while no run is on, and `first`,
+-- the road, most of it. Everything that calls this runs in a thread.
+local SLICE, IDLE, REST = 0.005, 0.01, 0.4
+local frame, opened, since, rushed = 0, -1, 0, -9
 RunService.Heartbeat:Connect(function()
 	frame += 1
 end)
-local function breathe()
+local function breathe(first: boolean?)
+	local slice = if Shapes.racing then SLICE else IDLE
 	while true do
 		if opened ~= frame then
 			opened, since = frame, os.clock()
 		end
-		if os.clock() - since < SLICE then
+		if first then
+			rushed = frame
+		end
+		if os.clock() - since < (if first or frame - rushed > 1 then slice else slice * REST) then
 			return
 		end
 		task.wait()
 	end
 end
+Shapes.breathe = breathe
 
 ---------------------------------------------------------------- beside the road
 -- Rails, walls, gutters and banked snow. All of it is swept or set along the true edge of the
@@ -890,7 +897,7 @@ end
 function Shapes.sweep(s: Shape, edges: { Edge }, cut: (e: Edge, k: number) -> { { number } }, round: boolean?): Shape
 	local last: { number }? = nil
 	for k, e in edges do
-		breathe()
+		breathe(true)
 		local c = cut(e, k)
 		local m = #c
 		local row = {}
@@ -1215,7 +1222,7 @@ function Shapes.masonry(s: Shape, at: EdgeAt, s0: number, s1: number, o: Wall): 
 			return (k + lot(row, o.seed + 5) + (lot(k, row * 7.3 + o.seed) - 0.5) * 0.7) * long
 		end
 		local y0 = floor0
-		breathe()
+		breathe(true)
 		floor0 = if row == 0 then high else floor0 + high
 		local ceiling = floor0
 		for k = floor(s0 / long) - 2, math.ceil(s1 / long) + 1 do
@@ -1678,7 +1685,7 @@ function Shapes.plough(s: Shape, at: EdgeAt, s0: number, s1: number, side: numbe
 	end
 	local grid: { { { number } } } = {}
 	for k, e in rows do
-		breathe()
+		breathe(true)
 		local h, d = tall(e.s), e.s
 		local foot, sound = front(d)
 		local slow, quick, block = math.noise(d / 27, side * 2.7, 1.3), math.noise(d / 3.3, side * 6.1, 4.2), lot(floor(d / 2.3), side + 9) - 0.5
@@ -1778,7 +1785,8 @@ end
 
 -- Moves a shape so the middle of its box is the origin, which is where a part's CFrame sits,
 -- and turns every face to look the way its normals point. Returns how far it moved and its size.
-function Shapes.centre(s: Shape): (Vector3, Vector3)
+-- `first` as for `Shapes.bake`; without it, it is all done in one go.
+function Shapes.centre(s: Shape, pause: ((first: boolean?) -> ())?, first: boolean?): (Vector3, Vector3)
 	local low, high = s.p[1], s.p[1]
 	for _, p in s.p do
 		low, high = low:Min(p), high:Max(p)
@@ -1792,6 +1800,9 @@ function Shapes.centre(s: Shape): (Vector3, Vector3)
 		local a, b, c = f[k], f[k + 1], f[k + 2]
 		if (s.p[b] - s.p[a]):Cross(s.p[c] - s.p[a]):Dot(s.n[a] + s.n[b] + s.n[c]) < 0 then
 			f[k + 1], f[k + 2] = c, b
+		end
+		if pause and k % 768 == 1 then
+			pause(first)
 		end
 	end
 	return mid, high - low
@@ -1825,62 +1836,137 @@ local function bones(mesh: any, s: Shape, ps: { number }, offset: Vector3)
 	return ids
 end
 
--- Fills a mesh with a shape that has shades. Cloth is textured from the side each face looks to.
-local function shaded(mesh: any, s: Shape, c: { number }): { number }
-	local ps, ns, cs = {}, {}, {}
-	local ink: { [number]: number } = {}
-	for k, p in s.p do
-		ps[k], ns[k] = mesh:AddVertex(p), mesh:AddNormal(s.n[k])
-		local v = c[k]
-		local id = ink[v]
-		if not id then
-			id = mesh:AddColor(Color3.new(math.min(v // 65536 / 200, 1), math.min(v // 256 % 256 / 200, 1), math.min(v % 256 / 200, 1)), 1)
-			ink[v] = id
+-- Handing over a mesh point by point costs more than the rest of making it, so points and faces go
+-- to the engine in bunches. Should it not take them as described, that shows in the first bunch, and
+-- from then on they go one by one.
+local BUNCH = 256
+local bunched, proven = true, false
+local SINGLE = { Vertex = "AddVertex", Normal = "AddNormal", UV = "AddUV", Color = "AddColor" }
+
+local function add(mesh: any, kind: string, list: { any }, first: boolean?): { number }
+	local ids = table.create(#list)
+	for from = 1, #list, BUNCH do
+		local to = math.min(from + BUNCH - 1, #list)
+		if bunched and kind ~= "Color" then -- of colours there are few, and each brings a second value
+			local some, what = table.move(list, from, to, 1, {}), (Enum :: any).MeshAttribute[kind]
+			local got = mesh:BatchAdd(what, some)
+			assert(#got == #some, `{#got} ids for {#some} of {kind}`)
+			table.move(got, 1, #got, from, ids)
+		else
+			local one = mesh[SINGLE[kind]]
+			for k = from, to do
+				ids[k] = if kind == "Color" then one(mesh, list[k], 1) else one(mesh, list[k])
+			end
 		end
-		cs[k] = id
-		if k % 256 == 0 then
-			breathe()
-		end
+		breathe(first)
 	end
+	return ids
+end
+
+type Corners = { { number } }
+-- `corners` holds the points of each face, and each list of `given` what else those corners have.
+local function faces(mesh: any, corners: Corners, given: { [string]: Corners }, first: boolean?)
+	for from = 1, #corners, BUNCH do
+		local to = math.min(from + BUNCH - 1, #corners)
+		if bunched then
+			local got = mesh:BatchAdd((Enum :: any).MeshAttribute.Face, table.move(corners, from, to, 1, {}))
+			assert(#got == to - from + 1, `{#got} ids for {to - from + 1} faces`)
+			for _, list in given do
+				mesh:BatchSetFaceAttributes(got, table.move(list, from, to, 1, {}))
+			end
+			if not proven then
+				local points, normals = mesh:GetFaceVertices(got[#got]), mesh:GetFaceNormals(got[#got])
+				for q = 1, 3 do
+					assert(points[q] == corners[to][q] and normals[q] == given.SetFaceNormals[to][q], "a face came out otherwise")
+				end
+				proven = true
+			end
+		else
+			for k = from, to do
+				local c = corners[k]
+				local id = mesh:AddTriangle(c[1], c[2], c[3])
+				for set, list in given do
+					mesh[set](mesh, id, list[k])
+				end
+			end
+		end
+		breathe(first)
+	end
+end
+
+-- Fills a mesh with a shape that has shades. Cloth is textured from the side each face looks to.
+local function shaded(mesh: any, s: Shape, c: { number }, first: boolean?): { number }
+	local inks: { Color3 }, tints: { Vector2 } = {}, {}
+	local cs, ink: { [number]: number } = {}, {}
+	for k, v in c do
+		if not ink[v] then
+			table.insert(inks, Color3.new(math.min(v // 65536 / 200, 1), math.min(v // 256 % 256 / 200, 1), math.min(v % 256 / 200, 1)))
+			ink[v] = #inks
+		end
+		cs[k] = ink[v]
+	end
+	local ps, ns, ids = add(mesh, "Vertex", s.p, first), add(mesh, "Normal", s.n, first), add(mesh, "Color", inks, first)
 	local uv: { { [number]: number } } = { {}, {}, {} }
 	local f, weave = s.f, s.weave or WEAVE
 	local given = if s.t and #s.t == #s.p then s.t else nil
+	local corners: Corners, normals: Corners, colors: Corners, maps: Corners = {}, {}, {}, {}
 	for k = 1, #f, 3 do
 		local a, b, d = f[k], f[k + 1], f[k + 2]
-		local id = mesh:AddTriangle(ps[a], ps[b], ps[d])
-		mesh:SetFaceNormals(id, { ns[a], ns[b], ns[d] })
-		mesh:SetFaceColors(id, { cs[a], cs[b], cs[d] })
+		local i = (k + 2) // 3
+		corners[i], normals[i] = { ps[a], ps[b], ps[d] }, { ns[a], ns[b], ns[d] }
+		colors[i] = { ids[cs[a]], ids[cs[b]], ids[cs[d]] }
 		local n = s.n[a] + s.n[b] + s.n[d]
 		local x, y, z = math.abs(n.X), math.abs(n.Y), math.abs(n.Z)
 		local axis = if y > x and y > z then 2 elseif x > z then 1 else 3
-		local own, ids = uv[if given then 1 else axis], { a, b, d }
-		for q, point_ in ids do
-			local t = own[point_]
-			if not t then
+		local own, map = uv[if given then 1 else axis], { a, b, d }
+		for q, point_ in map do
+			if not own[point_] then
 				local p = s.p[point_]
-				t = mesh:AddUV(if given then given[point_] elseif axis == 1 then V2(p.Z, p.Y) * weave elseif axis == 2 then V2(p.X, p.Z) * weave else V2(p.X, p.Y) * weave)
-				own[point_] = t
+				table.insert(tints, if given then given[point_] elseif axis == 1 then V2(p.Z, p.Y) * weave elseif axis == 2 then V2(p.X, p.Z) * weave else V2(p.X, p.Y) * weave)
+				own[point_] = #tints
 			end
-			ids[q] = t
+			map[q] = own[point_]
 		end
-		mesh:SetFaceUVs(id, ids)
-		if k % 256 == 1 then
-			breathe()
+		maps[i] = map
+		if i % BUNCH == 0 then
+			breathe(first)
 		end
 	end
+	local ts = add(mesh, "UV", tints, first)
+	for _, map in maps do
+		map[1], map[2], map[3] = ts[map[1]], ts[map[2]], ts[map[3]]
+	end
+	faces(mesh, corners, { SetFaceNormals = normals, SetFaceColors = colors, SetFaceUVs = maps }, first)
 	return ps
 end
 
+-- Puts all of a shape into an empty mesh. Returns the ids of its texture points, and its bones.
+local function fill(mesh: any, s: Shape, offset: Vector3, first: boolean?): ({ number }, { [number]: number }?)
+	if s.c then
+		local ps = shaded(mesh, s, s.c, first)
+		return {}, if s.j then bones(mesh, s, ps, offset) else nil
+	end
+	local ps, ns, ts = add(mesh, "Vertex", s.p, first), add(mesh, "Normal", s.n, first), add(mesh, "UV", s.t, first)
+	local corners: Corners, normals: Corners, maps: Corners = {}, {}, {}
+	for k = 1, #s.f, 3 do
+		local a, b, c = s.f[k], s.f[k + 1], s.f[k + 2]
+		table.insert(corners, { ps[a], ps[b], ps[c] })
+		table.insert(normals, { ns[a], ns[b], ns[c] })
+		table.insert(maps, { ts[a], ts[b], ts[c] })
+	end
+	faces(mesh, corners, { SetFaceNormals = normals, SetFaceUVs = maps }, first)
+	return ts, nil
+end
+
 -- Roblox sets aside room for the largest possible mesh each time one is opened for editing, so
--- only a few fit at once. Whoever comes when they are taken waits here for a turn.
+-- only a few fit at once. Whoever comes when they are taken waits here for a turn, and gives it
+-- back as soon as the mesh is closed again.
 local TURNS, PATIENCE = 3, 20
 local open = 0
+local urgent, others = 0, 0 -- while any that go first are waiting, everyone else shares one turn
 
-local function cast(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { number }?)
-	local offset = Shapes.centre(s)
-	if Shapes.failed then
-		return nil, offset
-	end
+-- The shape as something a part can be made of, and what goes with it. Nil if there is no room.
+local function cast(s: Shape, offset: Vector3, keep: boolean?, first: boolean?): (any?, any?, any, any)
 	local ok, mesh = pcall(AssetService.CreateEditableMesh, AssetService)
 	local deadline = os.clock() + PATIENCE
 	while ok and not mesh and os.clock() < deadline do -- the room of the last one is not free at once
@@ -1889,56 +1975,79 @@ local function cast(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { numb
 	end
 	if not ok then
 		Shapes.failed = true
-		return nil, offset
+		return nil
 	elseif not mesh then
-		return nil, offset -- out of budget for now
+		return nil -- out of budget for now
 	end
-	local ps, ns, ts = {}, {}, {}
-	local f = s.f
-	local skin = nil
-	if s.c then
-		ps = shaded(mesh, s, s.c)
-		f = {}
-		if s.j then
-			skin = bones(mesh, s, ps, offset)
+	local together = bunched
+	local filled, ts, skin = pcall(fill, mesh, s, offset, first)
+	if not filled then
+		mesh:Destroy()
+		if not together then
+			error(ts, 0)
 		end
-	else
-		for k, p in s.p do
-			ps[k], ns[k], ts[k] = mesh:AddVertex(p), mesh:AddNormal(s.n[k]), mesh:AddUV(s.t[k])
+		if bunched then
+			bunched = false
+			warn("Slopeline: meshes are filled point by point: " .. tostring(ts))
 		end
-	end
-	for k = 1, #f, 3 do
-		local a, b, c = f[k], f[k + 1], f[k + 2]
-		local id = mesh:AddTriangle(ps[a], ps[b], ps[c])
-		mesh:SetFaceNormals(id, { ns[a], ns[b], ns[c] })
-		mesh:SetFaceUVs(id, { ts[a], ts[b], ts[c] })
+		return cast(s, offset, keep, first)
 	end
 	local content = Content.fromObject(mesh)
-	local fixed = false
-	if not keep then -- frees the editable copy, which has a small budget; bones survive baking
+	if not keep then -- a fixed copy, bones and all, needs the mesh no longer
 		local fine, result, cheap = pcall(AssetService.CreateDataModelContentAsync, AssetService, content)
 		if fine and result == MADE then
-			content, fixed = cheap, true
+			mesh:Destroy()
+			return cheap, nil, nil, skin
 		end
 	end
-	local made, part = pcall(AssetService.CreateMeshPartAsync, AssetService, content, { CollisionFidelity = Enum.CollisionFidelity.Box, RenderFidelity = Enum.RenderFidelity.Precise })
-	if fixed or not made then
-		mesh:Destroy()
+	return content, mesh, ts, skin
+end
+
+-- Makes a MeshPart of a shape. Yields. `keep` leaves the mesh editable and returns it with
+-- its UV ids, for surfaces that move. `first` goes before most that is not. Nil when
+-- Roblox will not allow it.
+function Shapes.bake(s: Shape, keep: boolean?, first: boolean?): (MeshPart?, Vector3, any?, { number }?)
+	local offset = Shapes.centre(s, breathe, first)
+	urgent += if first then 1 else 0
+	while open >= TURNS or urgent > 0 and others > 0 and not first do
+		task.wait()
+	end
+	urgent -= if first then 1 else 0
+	if Shapes.failed then
+		return nil, offset
+	end
+	open += 1
+	others += if first then 0 else 1
+	local fine, content, mesh, ts, skin = pcall(cast, s, offset, keep, first)
+	open -= 1
+	others -= if first then 0 else 1
+	if not fine then
+		error(content, 0)
+	elseif not content then
+		return nil, offset
+	end
+	local function make(): MeshPart
+		return AssetService:CreateMeshPartAsync(content, { CollisionFidelity = Enum.CollisionFidelity.Box, RenderFidelity = Enum.RenderFidelity.Precise })
+	end
+	local made, part = pcall(make)
+	if not made then -- once more, before a whole stretch of road is thrown away for one part of it
+		task.wait(1)
+		made, part = pcall(make)
 	end
 	if not made then
-		if not fixed then
+		if mesh then
 			mesh:Destroy()
 		end
 		return nil, offset
 	end
 	if skin then
-		local fine, bends = pcall(function()
+		local fine_, bends = pcall(function()
 			return (part :: any).HasSkinnedMesh
 		end)
-		if not fine or not bends then
+		if not fine_ or not bends then
 			Shapes.stiff = true
 			part:Destroy()
-			if not fixed then
+			if mesh then
 				mesh:Destroy()
 			end
 			return nil, offset
@@ -1964,21 +2073,6 @@ local function cast(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { numb
 	part.CanCollide, part.CanTouch, part.CanQuery = false, false, false
 	part.DoubleSided = s.c ~= nil -- one looks up sleeves and into hoods
 	return part, offset, if keep then mesh else nil, if keep then ts else nil
-end
-
--- Makes a MeshPart of a shape. Yields. `keep` leaves the mesh editable and returns it with
--- its UV ids, for surfaces that move. Nil when Roblox will not allow it.
-function Shapes.bake(s: Shape, keep: boolean?): (MeshPart?, Vector3, any?, { number }?)
-	while open >= TURNS do
-		task.wait()
-	end
-	open += 1
-	local fine, part, offset, mesh, ids = pcall(cast, s, keep)
-	open -= 1
-	if not fine then
-		error(part, 0)
-	end
-	return part, offset, mesh, ids
 end
 
 return Shapes

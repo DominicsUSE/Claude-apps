@@ -3,7 +3,8 @@
 -- Surface maps, painted by code when the game starts: colour, normal, roughness and
 -- cut-outs. Every map tiles, and every one is a real map handed to Roblox's own
 -- physically based renderer. Ask for one with `Paint.skin` or `Paint.surface`: the answer is
--- nil until it has been painted, a few milliseconds a frame, in the order things were asked for.
+-- nil until it has been painted, a few milliseconds a frame: the road's maps first, then the
+-- others in the order they were asked for. A large map is painted small to begin with.
 --
 -- Roblox caps images made at runtime at 1024 x 1024.
 
@@ -557,15 +558,29 @@ local FLAT = { rust = true, grime = true }
 
 -- Road maps are seen from two studs away; the rest manage with half of that.
 local FULL = { asphalt = true, wear = true, puddle = true }
+-- Without all of these there is no road in detail, so nothing else is begun before them.
+local ROAD = { asphalt = true, line = true, puddle = true, wear = true }
+local SOON = 256 -- a map to be larger than this is painted at this size first
 
-type Set = { size: number, maps: { [string]: any }, skin: SurfaceAppearance, images: { any }? }
+type Set = { size: number, tried: number?, maps: { [string]: any }, skin: SurfaceAppearance, images: { any }? }
 local sets: { [string]: Set } = {}
-local queue: { string } = {}
-local working = false
 
 local function sizeOf(name: string): number
 	return if FULL[name] then Gfx.q.texture else math.max(Gfx.q.texture // 2, 128)
 end
+
+-- The size a map is to be painted at next, or nil if there is nothing to do. In a ride a map that
+-- is larger than it need be stays as it is.
+local function due(name: string): number?
+	local size, set = sizeOf(name), sets[name]
+	if set and (set.size == size or set.tried == size or set.size > size and State.scene == "ride") then
+		return nil
+	end
+	return if set then size else math.min(size, SOON)
+end
+
+local first: { string } = {} -- maps there are none of yet
+local finer: { string } = {} -- and those that are to be painted again at another size
 
 -- Whether this experience may make images at all, found out before any work is done.
 local function allowed(): boolean
@@ -583,12 +598,14 @@ local function allowed(): boolean
 end
 
 local grumbled = false
-local function make(name: string, size: number): Set?
+local function make(name: string, size: number, again: boolean): Set?
 	local began = os.clock()
 	local pixels = Paint.render(name, size, function()
 		-- Work harder behind menus, where a dropped frame costs nobody a race.
-		if os.clock() - began > (if State.scene == "ride" then 0.003 else 0.007) then
-			task.wait()
+		if os.clock() - began > (if State.racing() then 0.003 else 0.007) then
+			repeat
+				task.wait()
+			until not again or #first == 0
 			began = os.clock()
 		end
 	end)
@@ -626,15 +643,19 @@ local function make(name: string, size: number): Set?
 	return { size = size, maps = maps, skin = skin, images = images }
 end
 
-local function work()
-	working = true
+local working: { [any]: boolean } = {}
+
+local function work(queue: { string })
+	working[queue] = true
 	if allowed() then
 		while #queue > 0 do
 			local name = queue[1]
-			local size = sizeOf(name)
-			if Gfx.q.texture > 0 and not (sets[name] and sets[name].size == size) then
-				local set = make(name, size)
-				local again = sets[name] ~= nil
+			local size, again = due(name), queue == finer
+			if Gfx.q.texture > 0 and size then
+				local set = make(name, size, again)
+				if again then
+					sets[name].tried = size -- if there is no room for it now, the one there is will do
+				end
 				if set then
 					local old = sets[name] and sets[name].images
 					if old then
@@ -653,7 +674,7 @@ local function work()
 			table.remove(queue, 1)
 		end
 	end
-	working = false
+	working[queue] = false
 end
 
 local function want(name: string): Set?
@@ -662,10 +683,18 @@ local function want(name: string): Set?
 		return nil
 	end
 	local set = sets[name]
-	if not (set and set.size == sizeOf(name)) and not table.find(queue, name) then
-		table.insert(queue, name)
-		if not working then
-			task.spawn(work)
+	local queue = if set then finer else first
+	if due(name) and not table.find(queue, name) then
+		local at = #queue + 1
+		if not set and ROAD[name] and at > 1 then
+			at = 2 -- the one in front is being painted
+			while ROAD[queue[at]] do
+				at += 1
+			end
+		end
+		table.insert(queue, at, name)
+		if not working[queue] then
+			task.spawn(work, queue)
 		end
 	end
 	return set
@@ -675,6 +704,24 @@ end
 function Paint.skin(name: string): SurfaceAppearance?
 	local set = want(name)
 	return if set then set.skin else nil
+end
+
+-- Lays a map over a part, in place of the one it wears, whose tint it keeps. Everything that wears
+-- a map must do this when "Repainted" names it: the old one goes blank a few seconds later.
+function Paint.dress(part: Instance, name: string, tint: Color3?)
+	local skin = Paint.skin(name)
+	if skin then
+		local old = part:FindFirstChildWhichIsA("SurfaceAppearance")
+		local new = skin:Clone()
+		local color = tint or old and old.Color
+		if color then
+			new.Color = color
+		end
+		if old then
+			old:Destroy()
+		end
+		new.Parent = part
+	end
 end
 
 -- The maps by themselves, for decals.

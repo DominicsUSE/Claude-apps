@@ -380,16 +380,6 @@ function Kit.pole(parent: Instance, cf: CFrame, tall: number, snow: boolean?): {
 	return ends
 end
 
--- Slats on posts, to stop the snow drifting: along X, 15 studs.
-function Kit.fence(parent: Instance, cf: CFrame, wood: Color3, rng: Random)
-	for _, x in { -6.5, 0, 6.5 } do
-		part(parent, Vector3.new(0.6, 8.6, 0.6), cf * CFrame.new(x, 1.8, 0.4) * CFrame.Angles(rng:NextNumber(-0.05, 0.05), 0, rng:NextNumber(-0.04, 0.04)), wood, M.Wood, { shadow = false })
-	end
-	for k = 0, 3 do
-		part(parent, Vector3.new(15, 0.8, 0.25), cf * CFrame.new(0, 1.4 + k * 1.3, 0) * CFrame.Angles(0, 0, rng:NextNumber(-0.02, 0.02)), wood:Lerp(Kit.Chalk, rng:NextNumber(0, 0.25)), M.WoodPlanks, { shadow = k == 3 })
-	end
-end
-
 -- A lattice mast with a bank of lights, which look toward -Z.
 function Kit.floodlight(parent: Instance, cf: CFrame, tall: number, light: Color3)
 	for _, x in { -0.9, 0.9 } do

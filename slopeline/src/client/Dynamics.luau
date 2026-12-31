@@ -144,9 +144,25 @@ end
 local HIDDEN = CFrame.new(0, 20000, 0) -- up, because Roblox destroys what falls too low
 local TURNS = { CFrame.identity, CFrame.Angles(0, 0, math.rad(60)), CFrame.Angles(0, 0, math.rad(120)), CFrame.Angles(0, math.pi / 2, 0) }
 
+-- Gathered over a frame and moved together.
+local moved: { BasePart }, places: { CFrame } = {}, {}
+local function move(part: BasePart, cf: CFrame)
+	table.insert(moved, part)
+	table.insert(places, cf)
+end
+
+local shown = 0 -- how many of the pool stand on the course; the rest are out of sight already
 local function placeBolt(item: any, cf: CFrame)
 	for k, slab in item.slabs do
-		slab.CFrame = cf * TURNS[k]
+		move(slab, cf * TURNS[k])
+	end
+end
+
+local function moveAll()
+	if #moved > 0 then
+		workspace:BulkMoveTo(moved, places, Enum.BulkMoveMode.FireCFrameChanged)
+		table.clear(moved)
+		table.clear(places)
 	end
 end
 
@@ -199,6 +215,8 @@ function Dynamics.load(id: string)
 		pool[k] = boltModel()
 		placeBolt(pool[k], HIDDEN)
 	end
+	shown = 0
+	moveAll()
 end
 
 function Dynamics.unload()
@@ -253,7 +271,7 @@ local function step(dt: number)
 				cf = cf * CFrame.new(0, 4, 0) * CFrame.Angles(0, 0, -lat / 4) * CFrame.new(0, -4, 0)
 			end
 			for _, piece in m.offsets do
-				piece.part.CFrame = cf * piece.rel
+				move(piece.part, cf * piece.rel)
 			end
 		end
 	end
@@ -283,9 +301,11 @@ local function step(dt: number)
 			end
 		end
 	end
-	for k = slot, #pool do
+	for k = slot, shown do
 		placeBolt(pool[k], HIDDEN)
 	end
+	shown = slot - 1
+	moveAll()
 
 	if Ride.ghost and Ride.phase == "live" then
 		local cf = Ride.ghostAt(clock - State.run.startAt)

@@ -74,10 +74,19 @@ local function hidden()
 	return n
 end
 local seen = {}
+local painted, least, blank = 0, math.huge, 0 -- finer maps come in the middle of the ride and change over where they lie
+State.on("Repainted", function() painted += 1 end)
 for level = 1, 5 do
 	State.set("graphics", level)
 	local before = Mock.clock
-	run(if off then 2 else 9)
+	for _ = 1, if level == 4 then 10 else 0 do
+		run(0.1)
+		least = math.min(least, Surfaces.live)
+	end
+	for _ = 1, if off then 2 elseif level == 4 then 8 else 9 do
+		run(1)
+		if level >= 4 then blank = math.max(blank, #Mock.blank()) end
+	end
 	local q = Gfx.q
 	local r = {
 		shadows = L.GlobalShadows, ao = L.AmbientOcclusionIntensity, road = Surfaces.live, dirty = Surfaces.dirty, lamps = Lamps.lit, sway = Wind.moving,
@@ -120,6 +129,8 @@ else
 		end
 	end
 	check(count > 50 and far < 1.5, string.format("road meshes lie on the road (%d points, %.2f studs out at most)", count, far))
+
+	check(painted >= 3 and least >= seen[3].road - 1 and blank == 0, `{painted} maps painted again in the ride: {least} of {seen[3].road} stretches of road stay, {blank} parts go blank`)
 
 	-- Rain.
 	local film

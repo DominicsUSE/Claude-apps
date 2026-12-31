@@ -61,19 +61,24 @@ local HIGH_NEAR, HIGH_FAR = 110, 420
 
 type Standing = { part: BasePart, key: string, clear: number? }
 -- `last`: the level that means the server's own parts.
-type Tree = { model: Model, kind: string, item: any?, last: number, cf: CFrame, scale: number, snow: number, variant: number, level: number, want: number, shown: { Standing }, d: number }
+type Tree = { model: Model, kind: string, shape: string, item: any?, last: number, cf: CFrame, scale: number, snow: number, variant: number, level: number, want: number, shown: { Standing }, d: number, here: boolean }
 
 local folder: Folder = nil :: any
 local trees: { [Model]: Tree } = {}
-local originals: { [string]: { part: BasePart, offset: Vector3, tint: Color3? } } = {}
+local ROUND = 5 -- they are gone through in so many parts, each looked at five times a second
+local rounds: { { [Model]: Tree } } = {}
+local originals: { [string]: { part: BasePart, offset: Vector3, tint: Color3?, item: any? } } = {}
 local asked: { [string]: any } = {}
 local free: { [string]: { BasePart } } = {}
+local SPARE = 20 -- parts kept for each mesh when nothing shows them
+local wears: { [string]: string } = {} -- which painted map the parts under a key wear
 local fading: { any } = {}
 local baking: { any } = {} -- { d: how near the closest tree waiting for it is, run }
 local bakery, cooking = false, 0
 local nextLook = 0
 local BEYOND = 4500 -- further than this is another course
 local prepared: { [string]: boolean } = {} -- kinds and variants whose every level has been asked for
+local coming: Tree? = nil -- the nearest seen whose kind and variant has not
 
 -- Things shown in full, in a lighter form, and as plain parts
 Foliage.counts = { [0] = 0, 0, 0 }
@@ -111,7 +116,7 @@ end
 local function bake()
 	while #baking > 0 do
 		local started = os.clock()
-		while #baking > 0 and cooking < 6 and os.clock() - started < 0.004 do
+		while #baking > 0 and cooking < (if State.racing() then 6 else 12) and os.clock() - started < 0.004 do
 			local best = 1
 			for k, order in baking do
 				if order.d < baking[best].d then
@@ -145,7 +150,7 @@ local function original(tree: Tree, k: number, lod: number): any
 	local order = { d = tree.d }
 	function order.run()
 		local piece = parts(tree, lod)[k]
-		local shape = if item then Alps.shape(item, piece) else piece.make(lod, variant)
+		local shape = if item then Alps.shape(item, piece, Shapes.breathe) else piece.make(lod, variant)
 		-- A skin hides the colours of its mesh, so what they come to on average tints the skin instead.
 		local tint: Color3? = nil
 		if item and piece.skin and shape.c and #shape.c > 0 then
@@ -157,14 +162,18 @@ local function original(tree: Tree, k: number, lod: number): any
 			tint = Color3.new(math.min(r / whole, 1), math.min(g / whole, 1), math.min(b / whole, 1))
 		end
 		local part, offset = Shapes.bake(shape)
-		if part then
+		if asked[key] ~= order then -- let go of in the meantime
+			if part then
+				part:Destroy()
+			end
+		elseif part then
 			part.Name = kind
 			part.DoubleSided = item == nil or piece.skin ~= nil
 			if item then
 				part.Color, part.Material = Color3.fromHex(piece.color or "FFFFFF"), Enum.Material[piece.mat or "SmoothPlastic"]
 				part.Transparency = piece.alpha or 0
 			end
-			originals[key] = { part = part, offset = offset, tint = tint }
+			originals[key] = { part = part, offset = offset, tint = tint, item = item }
 		else
 			asked[key] = nil
 		end
@@ -181,9 +190,14 @@ end
 local function takeBack(list: { Standing })
 	for _, s in list do
 		Wind.drop(s.part)
-		s.part.Parent = nil
-		free[s.key] = free[s.key] or {}
-		table.insert(free[s.key], s.part)
+		local spare = free[s.key] or {}
+		free[s.key] = spare
+		if #spare < SPARE then
+			s.part.Parent = nil
+			table.insert(spare, s.part)
+		else
+			s.part:Destroy()
+		end
 	end
 end
 
@@ -195,6 +209,11 @@ local function boxes(tree: Tree, on: boolean)
 	end
 end
 
+-- The painted map a piece of a tree wears.
+local function coat(tree: Tree, piece: any): string?
+	return if tree.snow > 0.35 and piece.skin and piece.snowy then piece.snowy else piece.skin
+end
+
 -- Everything a tree needs at a level, or nil while some of it is still being made.
 local function pieces(tree: Tree, lod: number): { Standing }?
 	local def, list = KINDS[tree.kind], parts(tree, lod)
@@ -203,7 +222,7 @@ local function pieces(tree: Tree, lod: number): { Standing }?
 		if piece.only == "snow" and tree.snow <= 0 then
 			continue
 		end
-		local skin = if piece.skin then (if tree.snow > 0.35 and piece.snowy then piece.snowy else piece.skin) else nil
+		local skin = coat(tree, piece)
 		if not original(tree, k, lod) or (skin and not Paint.skin(skin)) then
 			ready = false
 		end
@@ -219,17 +238,14 @@ local function pieces(tree: Tree, lod: number): { Standing }?
 		end
 		local like = if piece.like or piece.role then tree.model:FindFirstChild(piece.like or piece.role) or first else first
 		local source = originals[`{tree.kind}{k}{lod}{tree.variant}`]
-		local skin = if piece.skin then (if tree.snow > 0.35 and piece.snowy then piece.snowy else piece.skin) else nil
+		local skin = coat(tree, piece)
 		local key = `{tree.kind}{k}{lod}{tree.variant}{skin}`
 		local part = free[key] and table.remove(free[key])
 		if not part then
 			part = source.part:Clone()
 			if skin then
-				local worn = (Paint.skin(skin) :: any):Clone()
-				if source.tint then
-					worn.Color = source.tint
-				end
-				worn.Parent = part
+				wears[key] = skin
+				Paint.dress(part, skin, source.tint)
 			end
 		end
 		if piece.copy or piece.like or piece.role then
@@ -287,7 +303,7 @@ local function show(tree: Tree, level: number): boolean
 	return true
 end
 
-local function look()
+local function look(part: { [Model]: Tree })
 	local q = Gfx.q
 	local camera = workspace.CurrentCamera
 	local eye = camera.CFrame.Position
@@ -297,10 +313,14 @@ local function look()
 	for _, f in fading do
 		busy[f.tree] = true
 	end
-	for _, tree in trees do
-		tree.d = (tree.cf.Position - eye).Magnitude * zoom / math.max(tree.scale, 0.4)
+	for _, tree in part do
+		local far = (tree.cf.Position - eye).Magnitude
+		tree.d, tree.here = far * zoom / math.max(tree.scale, 0.4), far < BEYOND
+		if tree.here and tree.item and not prepared[tree.shape] and (not coming or tree.d < (coming :: Tree).d) then
+			coming = tree
+		end
 		local want = tree.last
-		if q.meshes and not Shapes.failed and not (tree.item and tree.d > BEYOND) then
+		if q.meshes and not Shapes.failed and (tree.here or not tree.item) then
 			want = if tree.item then Foliage.step(tree.d, tree.level, tree.item.reach, q.near, q.far) else Foliage.level(tree.d, tree.level, q.near, q.far)
 		end
 		if want ~= tree.level and not busy[tree] then
@@ -315,7 +335,7 @@ local function look()
 	end
 	local swaps = 0
 	for _, tree in due do
-		if swaps >= 150 then
+		if swaps >= 30 then
 			break
 		elseif #fading >= 40 and (tree.d <= SEEN or not tree.item) then -- far changes do not fade and need not wait
 			continue
@@ -334,19 +354,18 @@ end
 
 -- With nothing else to make, makes what the ride will need further down the road, a tree a time.
 local function prepare()
-	if #baking > 0 or not Gfx.q.meshes then
+	local tree = coming
+	if not tree or #baking > 0 or not Gfx.q.meshes then
 		return
 	end
-	for _, tree in trees do
-		local shape = `{tree.kind}{tree.variant}`
-		if tree.item and not prepared[shape] and tree.d < BEYOND then
-			prepared[shape] = true
-			for lod = 0, tree.last - 1 do
-				for k in parts(tree, lod) do
-					original(tree, k, lod)
-				end
+	prepared[tree.shape], coming = true, nil
+	for lod = 0, tree.last - 1 do
+		for k, piece in parts(tree, lod) do
+			original(tree, k, lod)
+			local skin = coat(tree, piece)
+			if skin then
+				Paint.skin(skin) -- asked for now, it is there when the tree is near
 			end
-			return
 		end
 	end
 end
@@ -365,13 +384,62 @@ local function clear()
 			counted(tree, 1)
 		end
 	end
-	-- Their maps may have been painted again, so start with new copies.
+end
+
+-- Lets go of every mesh made for the models in `Alps`, and of the models.
+local function forget()
+	clear()
 	for _, list in free do
 		for _, p in list do
 			p:Destroy()
 		end
 	end
 	table.clear(free)
+	for key, source in originals do
+		if source.item then
+			source.part:Destroy()
+			originals[key] = nil
+		end
+	end
+	table.clear(baking)
+	table.clear(asked)
+	table.clear(prepared)
+	coming = nil
+	Alps.rest()
+end
+
+-- On to another course, which needs none of what was made for the last one.
+local place: string? = nil
+function Foliage.load(id: string)
+	if place and place ~= id then
+		forget()
+	end
+	place = id
+end
+
+-- A map was painted again: what wears it changes over, and spares are made new when needed.
+local function redress(name: string)
+	local function each(list: { Standing })
+		for _, s in list do
+			if wears[s.key] == name then
+				Paint.dress(s.part, name)
+			end
+		end
+	end
+	for _, tree in trees do
+		each(tree.shown)
+	end
+	for _, f in fading do
+		each(f.old)
+	end
+	for key, list in free do
+		if wears[key] == name then
+			for _, p in list do
+				p:Destroy()
+			end
+			free[key] = nil
+		end
+	end
 end
 
 function Foliage.init()
@@ -379,6 +447,10 @@ function Foliage.init()
 	folder = Instance.new("Folder")
 	folder.Name = "SlopelineFoliage"
 	folder.Parent = workspace
+	for k = 1, ROUND do
+		rounds[k] = {}
+	end
+	local count, turn = 0, 0
 	local function arrived(model: Instance)
 		local cf = model:GetAttribute("At")
 		local item = if KINDS[model.Name] then nil else Alps.item(model.Name)
@@ -387,11 +459,15 @@ function Foliage.init()
 		end
 		local p = cf.Position
 		local last, variants = if item then #item.reach else 2, if item then #item.variants else KINDS[model.Name].variants
-		trees[model :: Model] = {
-			model = model :: Model, kind = model.Name, item = item, last = last, cf = cf, scale = model:GetAttribute("Scale") :: number, snow = model:GetAttribute("Snow") :: number,
-			variant = model:GetAttribute("Variant") or math.floor(math.abs(p.X * 7.3 + p.Z * 3.1)) % variants + 1,
-			level = last, want = last, shown = {}, d = 0,
+		local variant = model:GetAttribute("Variant") or math.floor(math.abs(p.X * 7.3 + p.Z * 3.1)) % variants + 1
+		local tree: Tree = {
+			model = model :: Model, kind = model.Name, shape = `{model.Name}{variant}`, item = item, last = last, cf = cf, scale = model:GetAttribute("Scale") :: number, snow = model:GetAttribute("Snow") :: number,
+			variant = variant,
+			level = last, want = last, shown = {}, d = 0, here = false,
 		}
+		trees[tree.model] = tree
+		count = count % ROUND + 1
+		rounds[count][tree.model] = tree
 		Foliage.counts[2] += 1
 	end
 	for _, model in CollectionService:GetTagged("Grown") do
@@ -402,6 +478,9 @@ function Foliage.init()
 		local tree = trees[model :: Model]
 		if tree then
 			trees[model :: Model] = nil
+			for _, part in rounds do
+				part[model :: Model] = nil
+			end
 			for k = #fading, 1, -1 do
 				if fading[k].tree == tree then
 					takeBack(fading[k].old)
@@ -412,13 +491,18 @@ function Foliage.init()
 			counted(tree, -1)
 		end
 	end)
-	State.on("Graphics", clear)
-	State.on("Repainted", clear)
+	State.on("Graphics", function()
+		if not Gfx.q.meshes then
+			forget()
+		end
+	end)
+	State.on("Repainted", redress)
 	RunService.PreRender:Connect(function(dt)
 		local now = os.clock()
 		if now > nextLook then
-			nextLook = now + 0.2
-			look()
+			nextLook = now + 0.2 / ROUND
+			turn = turn % ROUND + 1
+			look(rounds[turn])
 			prepare()
 		end
 		for k = #fading, 1, -1 do

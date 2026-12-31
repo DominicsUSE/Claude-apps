@@ -16,7 +16,8 @@ export type Piece = {
 	color: string?, mat: string?, skin: string?, snowy: string?, role: string?, flex: number?, rate: number?, alpha: number?,
 	points: number, faces: number, tones: number, low: { number }, unit: number, uv: { number }?, at: number,
 }
-export type Item = { variants: { { { Piece } } }, reach: { number }, data: buffer }
+-- `left`: how many of its pieces have not been asked for since the data was unpacked.
+export type Item = { variants: { { { Piece } } }, reach: { number }, name: string, data: buffer?, count: number, left: number }
 
 -- How often a Roblox material repeats in a stud of a model.
 local WEAVE = { Rock = 0.05, Slate = 0.07, Basalt = 0.06, Granite = 0.06, Limestone = 0.06, Snow = 0.06, Ice = 0.05, Glacier = 0.04, Grass = 0.08, LeafyGrass = 0.08, Ground = 0.07, Mud = 0.07, Wood = 0.14, WoodPlanks = 0.11, Cobblestone = 0.1, Brick = 0.12, RoofShingles = 0.12, ClayRoofTiles = 0.1, Concrete = 0.07, Plaster = 0.06 }
@@ -31,36 +32,43 @@ function Alps.has(name: string): boolean
 	return script:FindFirstChild(name) ~= nil
 end
 
+local function unpack(name: string): buffer
+	return EncodingService:DecompressBuffer(EncodingService:Base64Decode(buffer.fromstring(require(script:FindFirstChild(name)) :: any)), Enum.CompressionAlgorithm.Zstd)
+end
+
 function Alps.item(name: string): Item?
 	local got = open[name]
 	if got ~= nil then
 		return got or nil
 	end
-	local module = script:FindFirstChild(name)
-	if not module then
+	if not Alps.has(name) then
 		open[name] = false
 		return nil
 	end
-	local data = EncodingService:DecompressBuffer(EncodingService:Base64Decode(buffer.fromstring(require(module) :: any)), Enum.CompressionAlgorithm.Zstd)
+	local data = unpack(name)
 	local head = buffer.readu32(data, 0)
 	local item = HttpService:JSONDecode(buffer.readstring(data, 4, head))
-	local at = 4 + head
+	local at, count = 4 + head, 0
 	for _, levels in item.variants do
 		for _, level in levels do
 			for _, piece in level do
 				piece.at = at
 				at += room(piece)
+				count += 1
 			end
 		end
 	end
 	assert(at == buffer.len(data), name)
-	item.data = data
+	item.name, item.data, item.count, item.left = name, data, count, count
 	open[name] = item
 	return item
 end
 
+type Pause = () -> ()
+local function straight() end
+
 -- Undoes art/make.py `planes`: differences from the number before, zigzagged, low bytes then high.
-local function wide(data: buffer, at: number, count: number, planes: number): { { number } }
+local function wide(data: buffer, at: number, count: number, planes: number, pause: Pause): { { number } }
 	local out = {}
 	for k = 0, planes - 1 do
 		local row, last = table.create(count, 0), 0
@@ -69,6 +77,9 @@ local function wide(data: buffer, at: number, count: number, planes: number): { 
 			local z = readu8(data, low + i) + readu8(data, high + i) * 256
 			last += if z % 2 == 0 then z // 2 else -(z + 1) // 2
 			row[i + 1] = last
+			if i % 1024 == 1023 then
+				pause()
+			end
 		end
 		out[k + 1] = row
 	end
@@ -84,11 +95,29 @@ local function bytes(data: buffer, at: number, count: number): { number }
 	return row
 end
 
--- The shape of a piece, ready for `Shapes.bake`.
-function Alps.shape(item: Item, piece: Piece): any
-	local data, at, count = item.data, piece.at, piece.points
+-- Lets go of all unpacked data; what is asked for again is unpacked again.
+function Alps.rest()
+	for _, item in open do
+		if item then
+			item.data = nil
+		end
+	end
+end
+
+-- The shape of a piece, ready for `Shapes.bake`. The largest take a whole frame to unpack, so `pause`
+-- is called now and then.
+function Alps.shape(item: Item, piece: Piece, pause: Pause?): any
+	pause = pause or straight
+	if not item.data then
+		item.data, item.left = unpack(item.name), item.count
+	end
+	local data: buffer, at, count = item.data :: buffer, piece.at, piece.points
+	item.left -= 1
+	if item.left == 0 then -- each becomes a mesh once, so that was all
+		item.data = nil
+	end
 	local low, unit = piece.low, piece.unit
-	local q = wide(data, at, count, 3)
+	local q = wide(data, at, count, 3, pause)
 	at += count * 6
 	local a, b = bytes(data, at, count), bytes(data, at + count, count)
 	at += count * 2
@@ -106,10 +135,13 @@ function Alps.shape(item: Item, piece: Piece): any
 			x, y = (1 - math.abs(y)) * (if x >= 0 then 1 else -1), (1 - math.abs(x)) * (if y >= 0 then 1 else -1)
 		end
 		s.n[i] = V(x, y, z).Unit
+		if i % 256 == 0 then
+			pause()
+		end
 	end
 	local uv = piece.uv
 	if uv then
-		local t = wide(data, at, count, 2)
+		local t = wide(data, at, count, 2, pause)
 		at += count * 4
 		for i = 1, count do
 			s.t[i] = V2(uv[1] + t[1][i] * uv[3], uv[2] + t[2][i] * uv[3])
@@ -127,6 +159,9 @@ function Alps.shape(item: Item, piece: Piece): any
 		local id = newest - (readu8(data, at + i) + readu8(data, at + n + i) * 256)
 		s.f[i + 1] = id + 1
 		newest = math.max(newest, id + 1)
+		if i % 1024 == 1023 then
+			pause()
+		end
 	end
 	return s
 end
