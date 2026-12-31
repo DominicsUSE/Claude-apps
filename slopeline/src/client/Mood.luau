@@ -41,8 +41,9 @@ local ROSE = rgb(244, 196, 172)
 -- sky is seen; snow throws light into every corner, so that is never far below. Contrast stays low
 -- because it takes the dark tones to black first. Exposure hardly changes with the weather: it is
 -- kept for eyes getting used to the dark.
--- `soft`, `diffuse`, `specular` and the sun's true shadows need the Realistic lighting style (Future
--- in older places). The Soft style of the Low preset leaves out the shadows and most of the sky's light.
+-- `soft` and the lamps' own shadows and highlights only work in the Realistic lighting style (Future in
+-- older places). Only the place file can choose it, a running game cannot. The Low preset has no
+-- shadows and takes less light from the sky, so it gets a little more fill.
 local SKIES: { [string]: Paint } = {
 	clear = {
 		bright = 3.35, shift = rgb(126, 88, 46), ambient = rgb(124, 126, 130), outdoor = rgb(178, 181, 186), diffuse = 0.32, specular = 0.6,
@@ -334,7 +335,7 @@ local function paint()
 
 	Lighting.Brightness, Lighting.ColorShift_Top, Lighting.ColorShift_Bottom = p.bright, p.shift, Color3.new()
 	Lighting.ShadowSoftness = p.soft
-	-- Without Realistic lighting there is less bounced light to go round, so more is given.
+	-- Low takes less light from the sky, so more is given.
 	local fill: number = if q.realistic then 1 elseif here then 1.12 else 1.4
 	local function lit(c: Color3): Color3
 		return Color3.new(math.min(c.R * fill, 1), math.min(c.G * fill, 1), math.min(c.B * fill, 1))
