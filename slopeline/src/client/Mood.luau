@@ -61,6 +61,12 @@ local SKIES: { [string]: Paint } = {
 		exposure = 0.03, soft = 0.2, density = 0.18, offset = 0.12, haze = 1.05, glare = 0.45, air = rgb(234, 212, 190), decay = rgb(146, 158, 188),
 		cover = 0.46, thick = 0.35, puff = rgb(255, 230, 208), contrast = 0.02, saturation = -0.03, bloom = 0.2, rays = 0.06, water = rgb(72, 100, 112),
 	},
+	-- The last hour on the heights: a red sun on the peaks, and shade as blue as the sky it comes from.
+	alight = {
+		bright = 2.3, shift = rgb(255, 104, 20), ambient = rgb(96, 96, 108), outdoor = rgb(110, 111, 130), diffuse = 0.32, specular = 0.6,
+		exposure = 0, soft = 0.2, density = 0.2, offset = 0.12, haze = 1.2, glare = 0.5, air = rgb(255, 190, 142), decay = rgb(212, 152, 128),
+		cover = 0.42, thick = 0.35, puff = rgb(255, 208, 178), contrast = 0.03, saturation = 0.06, bloom = 0.2, rays = 0.06, water = rgb(82, 96, 112),
+	},
 	grey = {
 		bright = 1.5, shift = rgb(14, 10, 4), ambient = rgb(126, 127, 129), outdoor = rgb(196, 196, 195), diffuse = 0.35, specular = 0.5,
 		exposure = 0.06, soft = 0.8, density = 0.28, offset = 0.08, haze = 1.5, glare = 0, air = rgb(198, 202, 208), decay = rgb(172, 180, 192),
@@ -87,10 +93,11 @@ local SKIES: { [string]: Paint } = {
 -- What the ride adds to it, by distance down the course, which on this road is also height: from
 -- thin, cold, clear air at the pass to milder and hazier air in the valley, and on the way the dim
 -- wood, the open cliff and the damp gorge. `low` is how much of the snow has turned to rain, `open`
--- how much daylight gets in under a roof. `sun` and `late` are where the morning and the evening
--- sun stand (degrees from north to the east, degrees up), chosen so that it rakes across the road
--- and the hills leave most of it in light. The big moves are in the tunnel, unseen.
-local HERE = { exposure = 0, density = 1, haze = 0, glare = 0, cool = 0, warm = 1, mild = 0, saturation = 0, low = 0, mist = 0, open = 0, sun = Vector2.new(68, 32), late = Vector2.new(-46, 14) }
+-- how much daylight gets in under a roof, `alight` how red the evening is, `thin` how much of the
+-- place's own `density` and `haze` still counts when it snows. `sun` and `late` are where the
+-- morning and the evening sun stand (degrees from north to the east, degrees up), chosen so that it
+-- rakes across the road and the hills leave most of it in light. The big moves are in the tunnel, unseen.
+local HERE = { exposure = 0, density = 1, haze = 0, glare = 0, cool = 0, warm = 1, mild = 0, saturation = 0, low = 0, mist = 0, open = 0, alight = 0, thin = 0, sun = Vector2.new(68, 32), late = Vector2.new(-46, 14) }
 local PASS_SUN, PASS_LATE = Vector2.new(50, 41), Vector2.new(-58, 15)
 local WOOD_LATE = Vector2.new(-15, 17) -- further round, or the ridge on the left would hide it
 local VALLEY_LATE = Vector2.new(-42, 15) -- in the gap north of the far range, which stands 15 degrees high at -46
@@ -118,7 +125,7 @@ local ALONG: { [string]: { any } } = {
 	-- From the summit one looks ten thousand studs down the valley, through the thin air of the heights.
 	-- By day the sun stands over the village, beside the view, and rakes along both ranges. In the evening it
 	-- comes in low over the eastern range: on the plaza, on the menu's rider and on the peaks behind them.
-	Hub = { { s = 0, exposure = 0.03, density = 0.55, haze = -0.35, cool = 0.6, sun = Vector2.new(150, 41), late = Vector2.new(78, 23) } },
+	Hub = { { s = 0, exposure = 0.03, density = 0.55, haze = -0.35, cool = 0.6, alight = 1, thin = 1.15, sun = Vector2.new(150, 41), late = Vector2.new(88, 20.5) } },
 }
 -- Mountain flakes start in the middle of the air, so they fade in and out, and are never quite solid.
 local SOFTLY = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.15, 0.25), NumberSequenceKeypoint.new(0.85, 0.25), NumberSequenceKeypoint.new(1, 1) })
@@ -250,7 +257,7 @@ local function mountain(sky: any, here: Paint): Paint
 	-- What falls comes out of a cloud: with it the sun softens, whether it lands as snow or as rain.
 	local lid, fall = ramp(0.5, 1, sky.cloud + 0.4 * (sky.falls or 0)), ramp(0.45, 1, sky.snow)
 	local p = blend(SKIES.clear, SKIES.broken, math.clamp(sky.cloud / 0.4, 0, 1))
-	p = blend(p, SKIES.gold, if late then 1 - lid else 0)
+	p = blend(p, blend(SKIES.gold, SKIES.alight, here.alight), if late then 1 - lid else 0)
 	p = blend(p, SKIES.grey, lid)
 	p = blend(p, SKIES.snowing, fall)
 	p = blend(p, SKIES.raining, ramp(0.1, 0.9, sky.rain))
@@ -263,8 +270,9 @@ local function mountain(sky: any, here: Paint): Paint
 	end
 	local open = 1 - math.max(fall, fog) -- in thick weather every place looks alike
 	p.exposure += here.exposure * open
-	p.density = math.min(p.density * (1 + (here.density - 1) * open), 0.6)
-	p.haze += here.haze * open
+	local own = math.max(open, here.thin * fall)
+	p.density = math.min(p.density * (1 + (here.density - 1) * own), 0.6)
+	p.haze += here.haze * own
 	p.glare += here.glare * open
 	p.saturation += here.saturation
 	local c: Color3, w: Color3 = p.outdoor, p.shift

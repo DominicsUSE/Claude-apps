@@ -184,17 +184,15 @@ return function(site: Site)
 	part(up, V(48, 26, 50), yard * CFrame.new(-1, -14, 7), hex("8E8A82"), M.Cobblestone) -- its yard is walled up where the hill falls away
 	part(up, V(47, 0.8, 49), yard * CFrame.new(-1, -1, 7), Kit.Snow, M.Snow, { shadow = false })
 	house(up, yard, "Church", 1, "grey")
-	for k = 0, 2, 2 do
-		for _, side in { -1, 1 } do
-			lamp(up, on(80 + k * 33 + (if side > 0 then 34 else 0), side * 10.8) * CFrame.new(0, 0.3, 0) * CFrame.Angles(0, -side * math.pi / 2, 0))
-		end
+	for _, l in { { 80, -1 }, { 114, 1 }, { 146, -1 }, { 191, 1 } } do -- in the gaps between the fronts, clear of the balconies
+		lamp(up, on(l[1], l[2] * 10.8) * CFrame.new(0, 0.3, 0) * CFrame.Angles(0, -l[2] * math.pi / 2, 0))
 	end
 	for k = 0, 3 do -- a string of bulbs from house to house
 		local a, b = on(58 + k * 38, 11.6).Position + V(0, 15, 0), on(62 + k * 38, -11.6).Position + V(0, 15, 0)
-		Kit.wire(up, a, b, 1.6, 4, 0.12, Kit.Ink)
+		Kit.wire(up, a, b, 1.6, 5, 0.12, Kit.Ink)
 		for j = 1, 4 do
 			local t = j / 5
-			part(up, V(0.55, 0.7, 0.55), CFrame.new(a:Lerp(b, t) - V(0, 6.4 * t * (1 - t) + 0.5, 0)), LIGHT, M.Neon, { shape = "Ball", shadow = false })
+			part(up, V(0.55, 0.7, 0.55), CFrame.new(a:Lerp(b, t) - V(0, 6.4 * t * (1 - t) + 0.3, 0)), LIGHT, M.Neon, { shape = "Ball", shadow = false })
 		end
 	end
 	thing(up, on(38, 13.4) * CFrame.new(0, 0.4, 0) * CFrame.Angles(0, -math.pi / 2, 0), "Sled", 1)
@@ -355,7 +353,7 @@ return function(site: Site)
 	end
 	-- A few old ones among the houses.
 	tree("SpruceLoaded", 4, laid(-7.5, 126), 1)
-	tree("SpruceLoaded", 2, laid(56.5, 116), 0.6)
+	tree("SpruceLoaded", 2, laid(52.5, 120), 0.6)
 	tree("SpruceLoaded", 2, laid(-82, 113), 0.55)
 	tree("SpruceLoaded", 2, laid(-60, 128), 0.72)
 	tree("SpruceLoaded", 2, laid(31.5, 130), 0.66)
