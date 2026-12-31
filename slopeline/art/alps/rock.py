@@ -166,9 +166,10 @@ class Face:
             D0, self.rise = H / land.rise, land.rise
         there = D0 < far + 5
         self.rim = np.inf
-        self.D0 = np.where(there, D0, np.where(there, D0, 0).max(1, keepdims=True) + (above if behind is None else behind))  # over a ridge there is no hill
-        if behind is not None:  # but the rock goes straight up from it
-            D0 = self.D0
+        self.D0 = np.where(there, D0, np.where(there, D0, 0).max(1, keepdims=True) + above)  # over a ridge there is no hill
+        if behind is not None:  # but the rock goes on up from it, leaning back
+            ridge = np.where(there, H, low).max(1, keepdims=True)
+            self.D0 = D0 = self.D0 + np.where(there, 0, behind - above + .55 * np.maximum(H - ridge, 0))
         y = c[:, 1:2] + H
         self.y, self.B = y, y + dip * S + g.fbm(S / 80, y / 60, 2, 31) * 9
         # The line the rock is meant to keep: `wall` gives depth for (along, up, among the beds).
@@ -190,9 +191,9 @@ class Face:
         # Its rim runs into the land, along the top and at both ends.
         top = np.where(there, H, -99).max(1)  # the land ends below the top of some faces
         top = gaussian_filter1d(minimum_filter(top, int(5 / step)), 4 / step, mode="nearest")[:, None]
-        rim = above - jag * (.6 * g.smooth(g.noise(S / 34, S * 0, seed + 70), -.5, .5) + .4 * g.hashed(np.floor(S / 24 + .25 * g.noise(H / 14, S * 0, seed + 71)), seed=seed + 71))  # a skyline of blocks
+        rim = above - jag * (.5 * g.smooth(g.noise(S / 40, S * 0, seed + 70), -.5, .5) + .3 * g.smooth(g.noise(S / 13, S * 0, seed + 72), -.5, .5) + .2 * g.hashed(np.floor(S / 9 + .5 * g.noise(H / 9, S * 0, seed + 71)), seed=seed + 71))  # a skyline of blocks
         self.rim = np.minimum(top + rim, self.h[-1] - 2)
-        tail = (self.rim - H) / (3 if jag else 9)
+        tail = (self.rim - H) / (7 if jag else 9)
         drawn = ragged * g.smooth(g.fbm(H / 30, self.B / 24, 2, seed + 60), -.4, .4)  # its ends keep no straight line
         tail = np.minimum(tail, (S - s0 - drawn) / 14 + .25 * g.noise(H / 11, H * 0, 3))
         tail = np.minimum(tail, (s1 - S - drawn[:, ::-1]) / 14 + .25 * g.noise(H / 11, H * 0, 4))
@@ -958,7 +959,7 @@ def thawed(F, dry=0.0):
 def ravine():
     """The wall that leads along the gorge to the fall. It makes the skyline there."""
     return fitted("Ravine", [
-        (5884, 6076, 1, 2, dict(high=196, low=-56, follow=True, wall=benches(27, 26, 8, 4), seed=35, dip=.06, close=60.0, far=RIM, above=ABOVE, ragged=20, step=.9, deep=190, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
+        (5820, 6076, 1, 3, dict(high=196, low=-56, follow=True, wall=benches(27, 26, 8, 4), seed=35, dip=.06, close=60.0, far=RIM, above=ABOVE, ragged=20, step=.9, deep=190, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
     ], snowy=.6, counts=((3800, 500), (1200, 200), (460, 70)), reach=(260, 520, 1300), least=(.8, 1, 1.6), bare=thawed, slope=2.4)
 
 
@@ -966,7 +967,7 @@ def crown():
     """The top of the mountain above the cornice, where the land alone would be a row of spikes against the sky. Its foot
     stands behind the head of the cornice."""
     return fitted("Crown", [
-        (3576, 3880, -1, 3, dict(high=304, low=112, follow=True, wall=benches(27, 26, 19, 4, 90), seed=39, dip=.17, close=30.0, far=RIM, above=60, behind=6, jag=26, ragged=16, step=1.0, deep=225, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
+        (3576, 3880, -1, 3, dict(high=304, low=112, follow=True, wall=benches(27, 26, 19, 4, 90), seed=39, dip=.17, close=30.0, far=RIM, above=52, behind=4, jag=30, ragged=16, step=1.0, deep=225, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
     ], snowy=.7, counts=((3400, 600), (1100, 240), (440, 90)), reach=(260, 520, 1300), least=(.8, 1, 1.6), slope=2)
 
 
