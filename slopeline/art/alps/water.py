@@ -139,7 +139,7 @@ def gorge():
         k = np.floor(B / 19)
         lies = B - (k + .5) * 19
         return d + 4 * g.smooth(g.noise(S / 26, k * 3.7, 94), -.1, .3) * (g.smooth(lies, -.3, .5) - g.smooth(lies, 0, 13)) - 8
-    F = rock.Face(land, 6040, 6222, side, 226, wall, step=.75, low=-90, dip=.05, seed=52, close=26, far=rock.RIM, above=16, ragged=34, deep=240, large=(23, 9, 12), small=(9, 4, 4.6))
+    F = rock.Face(land, 6040, 6222, side, 252, wall, step=.75, low=-90, dip=.05, seed=52, close=26, far=rock.RIM, above=rock.ABOVE, ragged=34, deep=240, large=(23, 9, 12), small=(9, 4, 4.6))
     F.paint(.55, warm=.1)
     near = np.exp(-((F.S - line(F.H)) / 15) ** 2)  # rock is black where the spray keeps it wet
     F.look *= 1 - .42 * near[..., None] * np.array([1, .97, .92])
@@ -153,7 +153,7 @@ def gorge():
     W, on, air, thread = spill(P, line, wide, 178, -86, 97)
     for foot, lip in FALLS:
         print("\t{ %d, %.1f, %d, %d }," % (line(np.array(float(foot))), min(depths(F, W, line, (foot + 3, (foot + lip) / 2))), foot, lip))
-    pale = np.array([.80, .88, .89])
+    pale = np.array([.86, .92, .93])
     color = pale + (FOAM - pale) * air[..., None]
     color = color * (1 - .22 * g.smooth(-thread, -.1, .5))[..., None]
     mid = 6132
@@ -161,7 +161,7 @@ def gorge():
     levels = []
     for (n, k, w), lying, how in zip(((5400, 500, 1500), (1600, 220, 560), (560, 100, 220)), F.laid(bare=bare, slope=2.8), rock.LEVELS):
         out = rock.level(F, lying, None, 6040, 6222, n, k, origin, "Snow", how)
-        out.append(sheet_of(F, W, on, color, 6090, 6170, w, origin, alpha=.3))
+        out.append(sheet_of(F, W, on, color, 6090, 6170, w, origin, alpha=.12))
         if w > 300:
             out.append(threads(F, W, line, wide, FALLS, 90 if k > 300 else 40, 98, origin, 4.5 if k > 300 else 8.0))
         levels.append(out)
@@ -239,6 +239,8 @@ def cascade(F, at, top, wide, seed, frozen=False):
     W, on, air, thread = spill(F, line, lambda H: 0 * H + wide * 2, top, .1, seed, split=.8)
     strands = braid(F, line, wide, seed, *((5, (.5, 1.5)) if frozen else (7, (.12, .75))))
     on &= strands < 1
+    if not frozen:  # it comes apart into long slits
+        on &= g.noise(F.S / .8 + .4 * g.noise(F.H / 7, F.S / 5, seed + 5), F.H / 22, seed + 6) > -.08 - .3 * g.smooth(F.H, top - 5, top)
     air = np.clip(air + .35 * (1 - strands), 0, 1)
     W = W - .22 * np.sqrt(np.clip(1 - strands ** 2, 0, 1))
     print("\t{ %d, %d, %d, %s }," % (at, side, top, ", ".join(map(str, depths(F, W, line, (2, top / 2, top - 3))))))
@@ -255,9 +257,9 @@ def cascade(F, at, top, wide, seed, frozen=False):
         pieces.append((ice, ion, tone[..., None] * (1 + g.smooth(g.noise(S / 6, H / 20, seed + 10), 0, .5)[..., None] * np.array([-.10, -.01, .0])), "Ice", None, "D2DFE6"))
         on &= (np.abs(S - line(H)) < 1.5)
         W = np.minimum(W, ice - .15)
-    pale = np.array([.72, .80, .81])
-    color = pale + (FOAM * .97 - pale) * np.clip(air + .15, 0, 1)[..., None]
-    pieces.append((W, on, color, "SmoothPlastic", None if frozen else .5, WATER))  # wet rock shows through what runs
+    pale = np.array([.66, .74, .75])
+    color = pale + (FOAM * .9 - pale) * np.clip(air + .15, 0, 1)[..., None]
+    pieces.append((W, on, color, "SmoothPlastic", None if frozen else .6, WATER))  # wet rock shows through what runs
     levels = []
     for near, n in ((True, 1900), (True, 600), (False, 160)):
         out = []
@@ -266,7 +268,7 @@ def cascade(F, at, top, wide, seed, frozen=False):
             v, f, nn, c = rock.creased(q[0] - origin, q[1], q[2], 40 if frozen else 60)
             out.append(rock.light(pack.piece(v, f, nn, np.clip(c, 0, 1), color_, mat, alpha=alpha)))
         if near and not frozen:
-            out.append(threads(F, W, line, lambda H: 0 * H + wide * .55, ((0, top * .52), (top * .48, top)), 44 if n > 600 else 18, seed + 20, origin, 3.0 if n > 600 else 6.0, .45))
+            out.append(threads(F, W, line, lambda H: 0 * H + wide * .55, ((0, top * .52), (top * .48, top)), 64 if n > 600 else 24, seed + 20, origin, 3.5 if n > 600 else 7.0, .36))
         if near:
             out.append(rock.light(pack.piece(vs - origin, fs, ns, cs * BRIGHT, ROCK, "Rock")))
             out.append(rock.light(pack.piece(vw - origin, fw, np.tile([0, 1.0, 0], (len(vw), 1)), np.clip(cw, 0, 1), WATER, "SmoothPlastic")))

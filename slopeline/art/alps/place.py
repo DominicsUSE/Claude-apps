@@ -29,13 +29,15 @@ def lean(X, Z, r):
     return np.arctan2(k[:, 0], k[:, 1]), np.degrees(np.arctan(steep)), off, k[:, 2]
 
 
-def seen(X, Y, Z, reach=420):
-    """How large a spot looks from the road at best, riding downhill, and from where."""
+def seen(X, Y, Z, turn, reach=420):
+    """How large a spot looks from the road at best, riding downhill, and from where. Rock is worth nothing from behind,
+    where it is only a slab of snow or turf: a slope that falls away from the road beside it does not count."""
     s = np.arange(20, land.MAIN[-1, 1] * 4 - 20, 24.0)
     eye, ahead = land.point(s, 0, 8), land.point(s + 40) - land.point(s)
     ahead[:, 1] = 0
     ahead /= np.linalg.norm(ahead, axis=1, keepdims=True)
-    best, where, nearest = np.zeros(len(X)), np.zeros(len(X)), np.full(len(X), 1e9)
+    best, where, nearest, back = np.zeros(len(X)), np.zeros(len(X)), np.full(len(X), 1e9), np.zeros(len(X), bool)
+    up = np.stack([np.sin(turn), np.cos(turn)], 1)
     P = np.stack([X, Y, Z], 1)
     t = np.linspace(.04, .97, 40)
     for k in range(len(s)):
@@ -43,15 +45,16 @@ def seen(X, Y, Z, reach=420):
         far = np.linalg.norm(d, axis=1)
         on = np.flatnonzero(far < reach)
         at = far[on] < nearest[on]
-        nearest[on[at]], where[on[at]] = far[on[at]], s[k]
+        faces = (d[on][:, [0, 2]] * up[on]).sum(1) / far[on]
+        nearest[on[at]], where[on[at]], back[on[at]] = far[on[at]], s[k], faces[at] < .1
         front = (d[on][:, [0, 2]] @ ahead[k][[0, 2]]) / far[on]
-        on = on[(front > .35) & (1 / far[on] > best[on])]
+        on = on[(front > .35) & (faces > .1) & (1 / far[on] > best[on])]
         if len(on) == 0:
             continue
         ray = eye[k] + d[on][:, None] * t[:, None]
         clear = (np.nan_to_num(land.ground(ray[..., 0], ray[..., 2]), nan=-1e4) < ray[..., 1]).all(1)
         best[on[clear]] = 1 / far[on[clear]]
-    return best, where
+    return best * ~(back & (nearest < 260)), where
 
 
 def choose(rows, apart, limit, tall=None):
@@ -86,7 +89,7 @@ def spots(shape, slope, base, sizes, off, variants, avoid=(), step=12.0):
     turn, steep, bent, y = lean(X, Z, wide * .7)
     ok = (steep > slope[0]) & (steep < slope[1]) & (bent < off * wide * .7) & (land.edge(X, Z) > 10)
     X, Z, turn, steep, bent, y = [a[ok] for a in (X, Z, turn, steep, bent, y)]
-    big, where = seen(X, y + wide * .2, Z)
+    big, where = seen(X, y + wide * .2, Z, turn)
     rows = []
     for k in np.flatnonzero((big > 0) & (where > 420)):
         rough = [float(g.hashed(np.array([int(X[k])]), np.array([int(Z[k])]), seed=n)[0]) for n in (4, 6)]

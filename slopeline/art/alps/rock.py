@@ -604,7 +604,7 @@ def crags():
         (106, 72, dict(dip=-.12, ledges=(20, 6.5), lean=.28)), (78, 92, dict(dip=.07, lean=.17))]):
         F = crag(58, wide, tall, 300 + k, **o)
         F.paint(.5)
-        made.append([standing(F, lying, n, m, how) for (n, m), lying, how in zip(((4200, 700), (1200, 220), (420, 110)), F.laid(), LEVELS)])
+        made.append([standing(F, lying, n, m, how) for (n, m), lying, how in zip(((4200, 700), (1200, 240), (400, 150)), F.laid(), LEVELS)])
     return made
 
 
@@ -616,7 +616,7 @@ def outcrops():
         F = crag(33, wide, tall, 400 + k, big=.35, step=.36, top=10, crumb=20, out=1.2, above=1.75, roof=tall * .8, broken=.30, large=(9, 6, 5), small=(4.2, 2.8, 2), **{"ledges": (9, 2.2), "lean": .16, **o})
         F.paint(.5)
         bare = g.fbm(F.S / 11, (F.D + F.H) / 13, 2, 480 + k) < -.3  # bare rock shows through on top
-        made.append([standing(F, lying, n, m, how) for (n, m), lying, how in zip(((1200, 250), (380, 85), (130, 36)), F.laid(least=(.3, .4, .6), bare=bare), LEVELS)])
+        made.append([standing(F, lying, n, m, how) for (n, m), lying, how in zip(((1150, 230), (360, 110), (120, 60)), F.laid(least=(.3, .4, .6), bare=bare), LEVELS)])
     return made
 
 
@@ -918,7 +918,8 @@ def across():
     ], counts=((2400, 480), (800, 170), (360, 60)), reach=(260, 520, 1300))
 
 
-RIM = 206  # so far from the road the land goes on; its brow is a cut edge, which rock has to stand before and above
+# So far from the road the land goes on. Its brow is a cut edge, and rock has to stand before it and so much above.
+RIM, ABOVE = 206, 36
 
 
 def thawed(F, dry=0.0):
@@ -929,7 +930,7 @@ def thawed(F, dry=0.0):
 def ravine():
     """The wall that leads along the gorge to the fall. It makes the skyline there."""
     return fitted("Ravine", [
-        (5884, 6076, 1, 2, dict(high=170, low=-56, follow=True, wall=benches(27, 26, 8, 4), seed=35, dip=.06, close=60.0, far=RIM, above=16, ragged=20, step=.9, deep=190, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
+        (5884, 6076, 1, 2, dict(high=196, low=-56, follow=True, wall=benches(27, 26, 8, 4), seed=35, dip=.06, close=60.0, far=RIM, above=ABOVE, ragged=20, step=.9, deep=190, large=(24, 10, 13), small=(9.5, 4.2, 4.8), big=1.4)),
     ], snowy=.6, counts=((3800, 500), (1200, 200), (460, 70)), reach=(260, 520, 1300), least=(.8, 1, 1.6), bare=thawed, slope=2.4)
 
 
