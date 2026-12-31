@@ -2026,8 +2026,12 @@ def cross(b, at, tall, lod, seed=0):
 
 
 def heap(b, at, r, tall, count, seed, lod, tip=.16):
-    """Stones laid by hand into a cone."""
+    """Stones laid by hand into a cone. From far off the cone is all there is to see."""
     rnd = np.random.default_rng(seed)
+    if lod == 2:
+        v, f = put(lathe([(0, -1), (r, -1), (r, tall * .04), (r * .62, tall * .42), (r * tip * 1.2, tall), (0, tall)], 9), at)
+        b.add((v, f), "Rock", tone=STONE[1] * .8 * rnd.uniform(.8, 1.15, len(v))[:, None], angle=24)
+        return 0
     done = 0
     y = 0.0
     while y < tall:
@@ -2181,7 +2185,7 @@ def KettleCairn():
     """Stones carried up by everyone who crossed, with the snow of last night on them."""
     def cairn(lod):
         b = Bag()
-        heap(b, (0, -.3, 0), 5.2, 12.0, 0, 12, min(lod, 1))
+        heap(b, (0, -.3, 0), 5.2, 12.0, 0, 12, lod)
         if lod < 2:
             snowcap(b, [[-.9, 11.6, 0], [.9, 11.6, 0]], 1.8, .9, seed=2, sides=6, step=.7)
         if lod == 0:
@@ -2350,6 +2354,14 @@ def KettleSlabs():
     def stack(seed, lod):
         r = np.random.default_rng(seed)
         b = Bag()
+        if lod == 2:  # one block of the size and colour of the stack
+            if seed == 3:
+                v, f = slab([[-5.4, 0], [-3.4, 5.2], [3.4, 5.2], [5.4, 0]], -4.6, 4.6)
+                v = v[:, [2, 1, 0]]
+            else:
+                v, f = box((10.4, 5.2 if seed == 1 else 3.2, 4.1), (0, 3.1 if seed == 1 else 2.1, 0))
+            b.add(toward_out((v, f)), "Slate", tone=rgb("646A6F") * .95, angle=20)
+            return b.level(0)
         if seed == 3:  # standing slabs leaning on an A-frame
             for x in (-5, 0, 5):
                 for s_ in (-1, 1):
@@ -2409,7 +2421,8 @@ def KettleTinshed():
             c = rgb("8B8F8E") * (1 - streak[:, None]) + rgb("7D5038") * streak[:, None]
             m = toward((v, f), way)
             b.add(m, "CorrodedMetal", tone=c * (.86 + .2 * noise(v, 2.2, seed))[:, None], angle=15)
-            b.add((v - np.asarray(way) * .12, m[1][:, ::-1]), "CorrodedMetal", tone=rgb("4A3A30"), angle=15)
+            if lod < 2:
+                b.add((v - np.asarray(way) * .12, m[1][:, ::-1]), "CorrodedMetal", tone=rgb("4A3A30"), angle=15)
         sheet((-L, 0, W), (5.5, 0, 0), (0, H, 0), 1, (0, 0, 1))
         sheet((-.2, 0, W), (L + .2, 0, 0), (0, H, 0), 2, (0, 0, 1))
         sheet((-L, 0, -W), (2 * L, 0, 0), (0, B, 0), 3, (0, 0, -1))
@@ -2418,10 +2431,11 @@ def KettleTinshed():
             b.add(toward(fan(np.array([[x, H, -W], [x, H, W], [x, B, -W]])), [way, 0, 0]), "CorrodedMetal", tone=rgb("77695E"))
         sheet((-L - .7, B + .2, -W - .6), (2 * L + 1.4, 0, 0), (0, H - B - .1, 2 * W + 1.6), 9, (0, 1, .17))
         # The door hangs open; planks and a window beside it
-        b.add(put(box((3.2, 6.6, .25), (1.6, 3.3, 0)), (-3.5, 0, W + .1), turn("y", -64)), "WoodPlanks", tone=GREY_WOOD * .8)
         b.add(box((3.4, 6.8, .1), (-1.85, 3.4, W - .5)), "Wood", tone=.06)
-        b.add(box((3.4, 2.4, .3), (4.4, 4.6, W + .05)), "Wood", tone=GREY_WOOD * .7)
-        b.add(box((2.8, 1.8, .35), (4.4, 4.6, W + .06)), "Glass", tone=rgb("3E4A50"))
+        if lod < 2:
+            b.add(put(box((3.2, 6.6, .25), (1.6, 3.3, 0)), (-3.5, 0, W + .1), turn("y", -64)), "WoodPlanks", tone=GREY_WOOD * .8)
+            b.add(box((3.4, 2.4, .3), (4.4, 4.6, W + .05)), "Wood", tone=GREY_WOOD * .7)
+            b.add(box((2.8, 1.8, .35), (4.4, 4.6, W + .06)), "Glass", tone=rgb("3E4A50"))
         if lod == 0:
             b.add(tube([[-6, B - .2, -1.4], [-6, B + 3.6, -1.4]], .4, 8), "CorrodedMetal", tone=RUST)
             b.add(put(lathe([(.1, .7), (.9, .15), (.9, 0), (0, 0)][::-1], 8), (-6, B + 3.9, -1.4)), "CorrodedMetal", tone=RUST)
