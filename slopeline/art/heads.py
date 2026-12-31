@@ -269,6 +269,14 @@ class Net:
         self.free = 1 - step(d, .45, .97)
         self.free[self.lips] = 1
         self.patch = ((d < 1) | self.lips)[self.f].any(1)
+        # The mouth is a stiff piece that turns with the head: the skin it meets must not follow the
+        # neck, or a slit opens under the jaw. From its edge down the neck takes over again
+        edge = self.q[np.unique(self.f[self.patch])]
+        k = 1 - step(np.sqrt(((self.q[:, None] - edge[None]) ** 2).sum(2)).min(1), .01, .14)
+        H = h.BONES.index("Head")
+        self.w = self.w / self.w.sum(1, keepdims=True)
+        self.w = self.w * (1 - k)[:, None]
+        self.w[:, H] += k
 
     def simple(self, v):
         """The same head with quiet ears and nostrils, to be seen from far away."""
