@@ -45,7 +45,8 @@ local function group(pieces: { any }): { any }
 		local id = `{garment}|{p.limb}|{p.color:ToHex()}|{p.material.Name}|{p.name}|{p.alpha}|{p.shine}|{p.deck}|{p.id}|{p.map}|{if p.garment then p.skin else p.fine}`
 		local g = index[id]
 		if not g then
-			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, chain = p.chain, link = p.link, loose = p.loose, thick = p.thick, roof = p.roof, bag = p.bag, map = p.map, shut = p.shut, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
+			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, chain = p.chain, chains = p.chains, build = p.build, link = p.link, loose = p.loose, thick = p.thick, roof = p.roof, bag = p.bag, hood = p.hood, map = p.map, shut = p.shut, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
+			g.dye = p.dye -- what a stand-in for it is coloured, where the mesh has its colours in itself
 			index[id] = g
 			table.insert(out, g)
 		end
@@ -118,10 +119,16 @@ local function mesh(g: any, level: number): any
 			c.empty = true
 		else
 			local part, offset
-			local hangs = g.chain and not g.link and level == 0
+			local hangs = (g.chain and not g.link or g.chains) and level == 0
 			if hangs and not Shapes.stiff then
-				Strand.rig(shape, g.chain)
+				if g.chains then
+					shape.rig = Strand.bones(g.chains)
+				else
+					Strand.rig(shape, g.chain)
+				end
 				part, offset = Shapes.bake(shape, false, true)
+			end
+			if hangs then
 				shape.j = nil
 			end
 			if not part and not (g.skin and Shapes.stiff) then
@@ -151,6 +158,15 @@ local function mesh(g: any, level: number): any
 	return c
 end
 
+-- Single hairs are nothing but their map: without it they do not show, and it has to bring the colour.
+local SHEER = "wisps"
+local function cover(g: any, p: BasePart)
+	Paint.dress(p, g.map, if g.map == SHEER then g.color else nil)
+	if g.map == SHEER and p:FindFirstChildWhichIsA("SurfaceAppearance") then
+		p.Transparency = 0
+	end
+end
+
 local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Instance, tint: any?): any
 	p.Name = g.name or "Piece"
 	p.Color, p.Material = g.color, g.material
@@ -166,8 +182,11 @@ local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Insta
 	local weld = Instance.new("Weld")
 	weld.Part0, weld.Part1, weld.C0 = limb, p, at
 	weld.Parent = p
+	if g.map == SHEER then
+		p.Transparency = 1
+	end
 	if g.map and not tint then
-		Paint.dress(p, g.map) -- no map yet: it comes when it is painted
+		cover(g, p) -- no map yet: it comes when it is painted
 	end
 	p.Parent = into
 	return { part = p, weld = weld, at = at, g = g }
@@ -205,6 +224,9 @@ local function plain(d: any, groups: { any }, into: Instance, list: { any })
 			mesh_.Parent = p
 		end
 		table.insert(list, part(g, d.limbs[limb], p, at, into, d.tint))
+		if g.dye and not d.tint then
+			p.Color = g.dye
+		end
 	end
 	local cloth, most = {}, {}
 	local function better(t: any, key: string, room: number, g: any, e: any)
@@ -320,14 +342,42 @@ local function tidy(list: { any }?)
 end
 
 -- Something that hangs from the head: finds or starts the chain that moves it. A band rides on a link.
-local function hang(d: any, w: any)
-	local g = w.g
-	local id = `{g.chain[1]}`
+local function hung(d: any, g: any, chain: { Vector3 }): any
+	local id = `{chain[1]}`
 	local h = d.hangs[id]
 	if not h then
-		h = { strand = Strand.new(g.chain, { loose = g.loose, thick = g.thick, roof = g.roof, bag = g.bag }), bones = {}, stiff = {}, bands = {} }
+		h = { strand = Strand.new(chain, { loose = g.loose, thick = g.thick, roof = g.roof, bag = g.bag, hood = g.hood, build = g.build, curtain = g.chains ~= nil }), bones = {}, stiff = {}, bands = {} }
 		d.hangs[id] = h
 	end
+	return h
+end
+
+-- Hair that is one with its lengths: each of its chains moves the bones that are its own. Where
+-- meshes do not bend it stays as it is.
+local function drape(d: any, w: any)
+	local first, last = 1, nil
+	for i, chain in w.g.chains do
+		local h = nil
+		for k = 1, #chain - 1 do
+			local bone = w.part:FindFirstChild("Link" .. first + k - 1)
+			if bone then
+				h = h or hung(d, w.g, chain)
+				table.insert(h.bones, { bone = bone, link = k, bind = CFrame.new(chain[k]) })
+			end
+		end
+		first += #chain - 1
+		-- The outermost two swing in front of the shoulders, each by itself. The rest is one sheet
+		h = if i > 1 and i < #w.g.chains then h else nil
+		if h and last then
+			Strand.beside(last.strand, h.strand)
+		end
+		last = h
+	end
+end
+
+local function hang(d: any, w: any)
+	local g = w.g
+	local h = hung(d, g, g.chain)
 	local found = false
 	for _, b in w.part:GetChildren() do
 		if b:IsA("Bone") then
@@ -422,7 +472,9 @@ local function build(d: any, level: number)
 	d.named, d.hangs = {}, {}
 	d.wheels, d.deck = {}, {}
 	for _, w in list do
-		if w.g.chain then
+		if w.g.chains then
+			drape(d, w)
+		elseif w.g.chain then
 			hang(d, w)
 		elseif w.g.name then
 			table.insert(d.named, w)
@@ -732,7 +784,7 @@ function Wardrobe.init()
 		for _, d in dressed do
 			for _, w in d.shown or {} do
 				if w.g.map == name and not d.tint then
-					Paint.dress(w.part, name)
+					cover(w.g, w.part)
 				end
 			end
 		end

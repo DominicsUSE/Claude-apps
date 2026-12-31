@@ -10,7 +10,7 @@ the edge at the hairline is one clean line that runs on under the skin.
     level0, level1 = s.mesh(2000, 500, under=fit)    # the same hair with something on the head
 """
 import numpy as np
-from scipy.ndimage import map_coordinates, maximum_filter, minimum_filter
+from scipy.ndimage import gaussian_filter1d, map_coordinates, maximum_filter, minimum_filter
 from scipy.spatial import cKDTree
 import human as h
 import make as mk
@@ -28,7 +28,9 @@ DEEP = -.075  # hair runs this far under the largest head's skin, so it meets th
 class Volume:
     """Height of the hair above the scalp, blended from heights at a few places."""
 
-    def __init__(self, points, line=LINE, soft=.07, kappa=14, wave=.8, seed=0, least=.008):
+    def __init__(self, points, line=LINE, soft=.07, kappa=14, wave=.8, seed=0, least=.008, brink=(.06, .22)):
+        """soft: over how many studs hair reaches its height behind the hairline, a number or a function of the angle; brink: the
+        same for locks, in front and at the neck."""
         p = np.array(points, float)
         a, e = np.radians(p[:, 0]), np.radians(p[:, 1])
         w = np.stack([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)], 1)
@@ -42,12 +44,12 @@ class Volume:
         rim = np.c_[np.sin(np.radians(th)) * np.cos(np.radians(le)), np.sin(np.radians(le)), -np.cos(np.radians(th)) * np.cos(np.radians(le))]
         into = cKDTree(rim).query(d.reshape(-1, 3))[0].reshape(ph.shape) * .47
         inside = el > hairline(ph, line, wave, seed)
-        x = np.clip(into / soft, 0, 1)
+        x = np.clip(into / (soft(np.abs(ph)) if callable(soft) else soft), 0, 1)
         self.high = high
         self.grid = np.where(inside, least + (high - least) * np.sqrt(np.clip(1 - (1 - x) ** 2, 0, 1)), np.interp(into, [0, .012, .05], [least, DEEP * .6, DEEP * 1.3]))
         self.into = np.where(inside, into, -into)
         # As high as locks may stand at the hairline: from nothing, in a soft curve, whatever their ends do
-        x = np.clip(into / np.interp(np.abs(ph), [80, 130], [.06, .22]), 0, 1)  # slower at the neck, where it tapers
+        x = np.clip(into / np.interp(np.abs(ph), [80, 130], brink), 0, 1)  # slower at the neck, where it tapers
         self.brink = np.where(inside, least * .5 + (high + .10 - least) * np.sqrt(np.clip(1 - (1 - x) ** 2, 0, 1)) * (.35 + .65 * x), self.grid)
 
     def _read(self, g, phi, el):
@@ -119,10 +121,11 @@ def combed(guides, count, wide, thick, seed=1, vary=.16, tone=1.0, **kw):
 
 
 class Style:
-    def __init__(self, volume=None, locks=(), size=.013, knit=.014, fill=.03, low=None, high=None, cut=None, trim=None, apart=()):
+    def __init__(self, volume=None, locks=(), size=.013, knit=.014, fill=.03, low=None, high=None, cut=None, trim=None, apart=(), flow=False):
         """trim: the locks end at the hairline in one clean line, or, where it is a function of phi and the place, that far above the skin they may cross it.
-        apart: locks that stand clear of the head, a knot or the way to a tie, which no hat presses."""
-        self.volume, self.size, self.knit, self.fill, self.cut, self.trim = volume, size, knit, fill, cut, trim
+        apart: locks that stand clear of the head, a knot or the way to a tie, which no hat presses.
+        flow: one strand map over all of it instead of one for every lock, for long sheets of many locks."""
+        self.volume, self.size, self.knit, self.fill, self.cut, self.trim, self.flow = volume, size, knit, fill, cut, trim, flow
         self.locks = list(locks)
         self.apart = Style(None, apart, size, knit, 0) if apart else None
         keys = [k for k in self.locks[0] if k != "free"] if self.locks else []
@@ -276,7 +279,7 @@ class Style:
         at = v if under is None else under.open_up(self, v)[0]
         mid = at[f].mean(1)
         d, j, _, _ = self._locks(mid, 16)
-        own = self.L["id"][j[np.arange(len(j)), d.argmin(1)]]
+        own, way = self.L["id"][j[np.arange(len(j)), d.argmin(1)]], self.L["t"][j[np.arange(len(j)), d.argmin(1)]]
         if self.apart:
             clear = v[f].mean(1)
             e, j, _, _ = self.apart._locks(clear, 16)
@@ -314,8 +317,232 @@ class Style:
             uv[k] = np.c_[x / GRAIN[0] + l["off"][0], (l["u"][best] + z) / GRAIN[1] + l["off"][0] * 7 % 1]
             tone[k] = l["tone"][best]
         # The strands change at a border between two locks, the shade does not: it would show every triangle
-        tone = (np.bincount(ids[:, 0], tone, len(v)) / np.maximum(np.bincount(ids[:, 0], minlength=len(v)), 1))[ids[:, 0]]
-        return v[ids[:, 0]], inv.reshape(-1, 3), n[ids[:, 0]], tone * sky[ids[:, 0]], uv
+        tone = np.bincount(ids[:, 0], tone, len(v)) / np.maximum(np.bincount(ids[:, 0], minlength=len(v)), 1)
+        if self.flow:
+            uv, point, g = strands(v, f, way, self.flow)
+            ids, inv = point[:, None], g.ravel()
+        # Roots darker, tips lighter, and darkest where one lock lies against the next
+        d, j, _, _ = self._locks(at, 16)
+        i = self.L["id"][j]
+        first = d.min(1)
+        near = np.where(i == i[np.arange(len(i)), d.argmin(1)][:, None], 9, d).min(1) - first
+        deep = np.exp(-np.maximum(near, 0) / .010)
+        e = np.r_[f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]
+        deep = deep * .6 + .4 * np.bincount(e[:, 0], deep[e[:, 1]], len(v)) / np.maximum(np.bincount(e[:, 0], minlength=len(v)), 1)
+        tone = (tone ** 1.25 * (1 - .24 * deep))[ids[:, 0]] * 1.15  # as light on the whole as before
+        shade = tone * sky[ids[:, 0]]
+        return v[ids[:, 0]], inv.reshape(-1, 3), n[ids[:, 0]], (shade ** 4 + .50 ** 4) ** .25, uv  # never so dark that it reads as a hole
+
+
+def strands(v, f, way, cut=None, turn=.35, firm=1.5):
+    """Texture coordinates for hair that is one solid of many locks: one map over all of it, drawn so that its strands follow
+    the way of the hair on every face. Laid lock by lock the strands break off at each border, as in carved wood.
+    way: the direction on each face. turn: where it turns more sharply from one face to the next (as a cosine), at a parting or
+    round the tips, the map is cut, and between two places where cut(one, other) says so: hair that falls to all sides from
+    one parting goes full circle round it, which no map can without an end somewhere. For the same reason what faces the head has a map
+    of its own. firm: strands rather stand closer or wider than leave the way.
+    Answers the coordinates, the point each one belongs to, and the faces."""
+    from scipy.sparse import coo_matrix, identity
+    from scipy.sparse.csgraph import connected_components
+    from scipy.sparse.linalg import spsolve
+    F, unit = len(f), lambda x: x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    area, n = np.linalg.norm(n, axis=1) / 2, unit(n)
+    flat = lambda t: unit(t - n * (t * n).sum(1, keepdims=True))
+    t = flat(way)
+    # Faces side by side, and the frame of the edge between them, in which a direction goes over from one to the other
+    face, a, b = np.tile(np.arange(F), 3), np.r_[f[:, 0], f[:, 1], f[:, 2]], np.r_[f[:, 1], f[:, 2], f[:, 0]]
+    key = np.minimum(a, b) * len(v) + np.maximum(a, b)
+    o = np.argsort(key, kind="stable")
+    k = np.flatnonzero(key[o][:-1] == key[o][1:])
+    x, y = o[k], o[k + 1]
+    A, B, along = face[x], face[y], unit(v[b[x]] - v[a[x]])
+    sideA, sideB = np.cross(n[A], along), np.cross(n[B], along)
+    over = lambda t, i, side, other: along * (t[i] * along).sum(1, keepdims=True) + other * (t[i] * side).sum(1, keepdims=True)
+    for _ in range(12):
+        ab, ba = over(t, A, sideA, sideB), over(t, B, sideB, sideA)
+        like = np.maximum((ab * t[B]).sum(1), 0)[:, None] ** 2
+        s = t * 1.0
+        np.add.at(s, B, ab * like), np.add.at(s, A, ba * like)
+        t = flat(s)
+    kept = (over(t, A, sideA, sideB) * t[B]).sum(1) > turn
+    mid = v[f].mean(1)
+    if callable(cut):
+        kept &= ~cut(mid[A], mid[B])
+    m = n * 1.0
+    for _ in range(4):  # in the large, so that the line between the two sides runs smoothly
+        s = m * 1.0
+        np.add.at(s, B, m[A]), np.add.at(s, A, m[B])
+        m = unit(s)
+    inner = (m * unit(mid - np.c_[mid[:, 0] * 0, np.minimum(mid[:, 1], CORE[1]), mid[:, 0] * 0 + CORE[2] + .1])).sum(1) < -.4
+    for _ in range(2):  # no patches of a few faces
+        same = inner[A] == inner[B]
+        part = connected_components(coo_matrix((np.ones(same.sum()), (A[same], B[same])), (F, F)), directed=False)[1]
+        inner = inner ^ (np.bincount(part)[part] < 40)
+    kept &= inner[A] == inner[B]
+    corner = lambda i, p: i + F * (f[i] == p[:, None]).argmax(1)
+    i, j = np.r_[corner(A, a[x]), corner(A, b[x])][np.r_[kept, kept]], np.r_[corner(B, a[x]), corner(B, b[x])][np.r_[kept, kept]]
+    N, at = connected_components(coo_matrix((np.ones(len(i)), (i, j)), (3 * F, 3 * F)), directed=False)
+    g = at.reshape(3, F).T
+    # On each face the slope of a coordinate along two directions, by its three corners
+    p, q = v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]
+    pp, pq, qq = (p * p).sum(1), (p * q).sum(1), (q * q).sum(1)
+    det = np.maximum(pp * qq - pq ** 2, 1e-12)
+
+    def slope(d):
+        dp, dq = (d * p).sum(1), (d * q).sum(1)
+        x, y = (qq * dp - pq * dq) / det, (pp * dq - pq * dp) / det
+        return coo_matrix((np.r_[-x - y, x, y], (np.tile(np.arange(F), 3), np.r_[g[:, 0], g[:, 1], g[:, 2]])), (F, N)).tocsr()
+    w = np.sqrt(np.maximum(area, 1e-8) * (pp * qq > 0))
+    D, C = slope(t), slope(np.cross(n, t))
+    uv = np.zeros((N, 2))
+    for c, (one, none) in enumerate(((C, D), (D, C))):
+        M, H = one.multiply(w[:, None]).tocsr(), none.multiply(firm * w[:, None] if c == 0 else w[:, None]).tocsr()
+        uv[:, c] = spsolve((M.T @ M + H.T @ H + identity(N) * 1e-9).tocsc(), M.T @ w) / GRAIN[c]
+    sheet = connected_components(coo_matrix((np.ones(2 * F), (np.r_[g[:, 0], g[:, 1]], np.r_[g[:, 1], g[:, 2]])), (N, N)), directed=False)[1]
+    uv += np.random.default_rng(3).uniform(0, 1, (sheet.max() + 1, 2))[sheet]
+    point = np.zeros(N, int)
+    point[g.ravel()] = f.ravel()
+    return uv, point, g
+
+
+# ------------------------------------------------------------------ single hairs at an edge
+
+def meets(v, f, at=.004, least=.5):
+    """The lines where a mesh of hair goes into the skin, each as (points, way into the hair, closed), longest first."""
+    ids, inv = np.unique(np.round(v, 4), axis=0, return_inverse=True)
+    f = inv.reshape(-1)[f]
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
+    g = scalp().near_gap(ids)[0] - at
+    links, spots, into = {}, {}, {}
+    high = g[f] > 0
+    for t in f[high.any(1) & ~high.all(1)]:
+        cut = [tuple(sorted((t[i], t[(i + 1) % 3]))) for i in range(3) if (g[t[i]] > 0) != (g[t[(i + 1) % 3]] > 0)]
+        a, b, c = ids[t]
+        e1, e2 = b - a, c - a
+        m = np.array([[e1 @ e1, e1 @ e2], [e1 @ e2, e2 @ e2]])
+        x = np.linalg.solve(m + np.eye(2) * 1e-12, [g[t[1]] - g[t[0]], g[t[2]] - g[t[0]]])
+        for k in cut:
+            spots[k] = ids[k[0]] + (ids[k[1]] - ids[k[0]]) * (g[k[0]] / (g[k[0]] - g[k[1]]))
+            into[k] = into.get(k, 0) + e1 * x[0] + e2 * x[1]
+        for p, q in (cut, cut[::-1]):
+            links.setdefault(p, []).append(q)
+    out, left = [], set(links)
+    while left:
+        start = next((k for k in left if len(links[k]) == 1), None) or next(iter(left))
+        row = [start]
+        left.discard(start)
+        while True:
+            on = next((k for k in links[row[-1]] if k in left), None)
+            if on is None:
+                break
+            row.append(on)
+            left.discard(on)
+        closed = len(row) > 3 and row[0] in links[row[-1]]
+        p, w = np.array([spots[k] for k in row]), np.array([into[k] for k in row])
+        if np.linalg.norm(np.diff(p, axis=0), axis=1).sum() > least:
+            out.append((p, w, closed))
+    return sorted(out, key=lambda x: -len(x[0]))
+
+
+OUTER = ((0, .055), (40, .055), (60, .060), (72, .055), (80, .030), (104, .030), (116, .060), (180, .100))  # how far hairs run out over the skin, by angle
+
+
+def wisps(style, near, under=None, outer=OUTER, inner=.050, seed=1, budget=600, lines=None, lean=1.1, where=None, at=.004):
+    """Single hairs along the edge of a style, for the map "wisps": strips that start on the hair, lie down on the
+    skin and run out there, in the direction the locks have at that place. Near level only.
+    style: gives the locks; near: its mesh, as mesh() answers it; outer: how far they reach by angle round the head, inner:
+    how far back in the hair they begin; lines: edges of its own instead of the hairline, as meets() answers them;
+    lean: how much they may slant; where(points): nought where there should be none; at: how high over the skin the edge is
+    looked for: hair that rises in a roll has its edge a little further out than it touches the head."""
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    rng, S = np.random.default_rng(seed), scalp()
+    v, f, _, tone = near[:4]
+    tree = BVHTree.FromPolygons(v.tolist(), f.tolist())
+    shade, tone = cKDTree(v), np.asarray(tone, float).reshape(len(v), -1)[:, 0]
+    unit = lambda x: x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
+
+    def onto(p, n, up):  # up onto whatever is there, hair or skin
+        out, way, hair = [], [], []
+        for q, m in zip(p, n):
+            hit = tree.ray_cast(Vector(q + m * .3), Vector(-m), .33)
+            out.append(np.array(hit[0]) if hit[0] is not None else q)
+            way.append(np.array(hit[1]) if hit[0] is not None else m)
+            hair.append(hit[0] is not None)
+        way = np.array(way)
+        return np.array(out) + unit(n + way * .5) * up, unit(n * 1.2 + way), np.array(hair)
+    every = lines if lines is not None else meets(v, f, at)
+    total = sum(np.linalg.norm(np.diff(p, axis=0), axis=1).sum() for p, _, _ in every)
+    V, F, N, T, U, o = [], [], [], [], [], 0
+    for sheet, (rows, share, first, last) in enumerate((((-1, -.5, 0, 1), .62, .01, .49), ((-.45, 0, 1), .38, .51, .99))):
+        gap = max(total / (budget * share / (2 * len(rows) - 2)), .03)
+        for p, w, closed in every:
+            # Evenly spaced and without the corners of the mesh
+            run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(np.r_[p, p[:1]] if closed else p, axis=0), axis=1))]
+            fine = np.arange(0, run[-1], .008)
+            mode = "wrap" if closed else "nearest"
+            even = lambda a, s: gaussian_filter1d(np.stack([np.interp(fine, run, np.r_[x, x[:1]] if closed else x) for x in a.T], 1), s, axis=0, mode=mode)
+            line, into = even(p, 2.5), even(unit(w), 4)
+            many = max(int(run[-1] / gap), 3)
+            j = np.round(np.linspace(0, len(fine) - 1, many + 1)).astype(int) if not closed else np.round(np.arange(many + 1) / many * len(fine)).astype(int) % len(fine)
+            along = unit(np.roll(line, -3, 0) - np.roll(line, 3, 0))[j]
+            e, into = line[j], into[j]
+            n = S.gap(e)[1]
+            into = unit(into - n * (into * n).sum(1, keepdims=True))
+            # The way the hair lies there, turned to point out of it
+            at = e if under is None else under.open_up(style, e)[0]
+            d, k = style.tree.query(at, k=8)
+            t = (style.L["t"][k] / (d[..., None] + .01)).sum(1)
+            t = unit(t - n * (t * n).sum(1, keepdims=True))
+            t = np.where((t * into).sum(1, keepdims=True) > 0, -t, t)
+            across = np.clip((t * along).sum(1) / np.maximum(-(t * into).sum(1), .15), -lean, lean)
+            across = gaussian_filter1d(across, 1.2, mode=mode) + (rng.uniform(-.15, .15) if sheet else 0)
+            way = unit(-into + along * across[:, None])
+            phi = np.abs(np.degrees(np.arctan2(e[:, 0], -(e[:, 2] + .19))))
+            far = np.interp(phi, *np.array(outer, float).T) * (1.55 if sheet else 1) * rng.uniform(.85, 1.15, len(e))
+            if closed:
+                far[-1] = far[0]
+            back = inner * (1 + .3 * sheet)
+            q, m, z = [], [], []
+            for r in rows:
+                x = e + way * (far if r > 0 else back)[..., None] * r if r > 0 else e + way * back * r
+                g, nn = S.gap(x)
+                x = x - nn * g[:, None]
+                if r <= 0:
+                    x, nn, _ = onto(x, nn, .005 + .003 * sheet)
+                    q.append(x), m.append(nn), z.append(np.full(len(x), .5 if r == 0 else 0))
+                else:
+                    lies = onto(x, nn, 0)[2]
+                    q.append(x + nn * (.006 + .003 * sheet)), m.append(nn), z.append(np.ones(len(x)))
+            q, m, z = np.stack(q, 1), np.stack(m, 1), np.stack(z, 1)
+            ok = np.ones(len(e)) if where is None else np.asarray(where(e), float)
+            ok = (ok > .5) & ~lies  # where hair lies beyond the line, too, it is no edge
+            if under is not None:
+                ok &= under.rim(q[:, -2]) < .02
+            c = gaussian_filter1d(tone[shade.query(q[:, 0])[1]], 2, mode=mode)  # as light as the hair they come out of
+            length = np.r_[0, np.cumsum(np.linalg.norm(np.diff(e, axis=0), axis=1))]
+            turns = max(round(length[-1] / .5), 1) if closed else length[-1] / .5
+            u = length / length[-1] * turns + sheet * .37
+            down = np.array([(r + 1) * back if r <= 0 else back + np.mean(far) for r in rows])
+            down = (down - down[0]) / (down[-1] - down[0])
+            R = len(rows)
+            V.append(q.reshape(-1, 3)), N.append(m.reshape(-1, 3))
+            T.append(np.c_[np.repeat(c, R), z.reshape(-1), z.reshape(-1) * 0])
+            U.append(np.c_[np.repeat(u, R), np.tile(first + (last - first) * down, len(e))])
+            for i in range(len(e) - 1):
+                if ok[i] and ok[i + 1]:
+                    for r in range(R - 1):
+                        a, b = o + i * R + r, o + (i + 1) * R + r
+                        F += [(a, b, a + 1), (b, b + 1, a + 1)]
+            o += len(e) * R
+    if not F:
+        return None
+    v, f, n = np.concatenate(V), np.array(F), np.concatenate(N)
+    g = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    f = np.where(((g * n[f].sum(1)).sum(1) < 0)[:, None], f[:, ::-1], f)
+    ids, inv = np.unique(f.ravel(), return_inverse=True)
+    return v[ids], inv.reshape(-1, 3), n[ids], np.concatenate(T)[ids], np.concatenate(U)[ids]
 
 
 # ------------------------------------------------------------------ under a hat

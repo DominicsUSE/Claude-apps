@@ -1,23 +1,23 @@
 """The short styles: Buzz, Undercut and SidePart. See styles.py and tress.py.
 
-Clipped hair has no locks. `Nap` is a thin layer of even height, laid out from the hairline inward so
-that its edge is one clean line, with the strand map laid small and short along the way hair grows.
+Clipped hair has no locks. `Nap` is a thin layer of even height, laid out from the hairline inward, that
+thins out to bare skin at its edge. A map of stubble lies on it along the way hair grows.
 """
 import copy, os
 import numpy as np
 from scipy.ndimage import gaussian_filter, gaussian_filter1d, map_coordinates, maximum_filter
 from scipy.spatial import Delaunay, cKDTree
 import make as mk
-from hair import CORE, LINE, guide, hairline, polar, scalp, spline
-from heads import step
-from tress import DEEP, Fit, Style, Volume, combed, lock
+from hair import CORE, LINE, guide, hairline, polar, round_reach, scalp, spline
+from heads import net
+from tress import DEEP, Fit, Volume, combed
 from styles import FITS, ring
-from styles_long import Fine, clumps, sheet
+from styles_long import Fine, clumps
 from mathutils import Vector
 
 # ------------------------------------------------------------------ clipped hair
 
-STUBBLE = (.075, .12)  # studs across and along one repeat of the strand map, where hair is clipped
+SPECKS = .45  # studs of scalp the map of stubble covers. Its first quarter thins out to nothing: that is for the hairline
 
 
 def dirs(phi, el):
@@ -60,18 +60,24 @@ def plots(count=150, seed=3):
     return _plots
 
 
-def clipped_map(v, f, at):
-    """Splits a mesh along the plots. Returns the old vertex behind each new one, faces and coordinates."""
-    c = plots()
-    mid = at[f].mean(1) - CORE
-    own = c["tree"].query(mid / np.linalg.norm(mid, axis=1, keepdims=True))[1]
-    corner = np.stack([f.ravel(), np.repeat(own, 3)], 1)
-    ids, inv = np.unique(corner, axis=0, return_inverse=True)
-    k = ids[:, 1]
-    r, a = flow(at[ids[:, 0]])
-    a = (a - c["a"][k] + np.pi) % (2 * np.pi) - np.pi
-    uv = np.c_[a * c["wide"][k] / STUBBLE[0], np.interp(r, _r, _run) * .47 / STUBBLE[1]] + c["off"][k]
-    return ids[:, 0], inv.reshape(-1, 3), uv
+_skin = {}
+
+
+def bare(q):
+    """How light the skin of the faces is at these places, and which way it faces: the mean of all eight."""
+    if not _skin:
+        import heads as H
+        for face in H.FACES:
+            v, n, t = (np.concatenate([np.asarray(p.levels[0][k], float) for p in H.made(face) if p.role == "skin" and "name" not in p.opts]) for k in (0, 2, 3))
+            _skin[face] = (cKDTree(v), n, t @ [.3, .6, .1])
+    from hair import neared
+    light, way = 0, 0
+    for face, (tree, n, t) in _skin.items():
+        r, j = tree.query(neared(q, face), k=4)
+        w = 1 / (r + .004)
+        w /= w.sum(1, keepdims=True)
+        light, way = light + (t[j] * w).sum(1) / len(_skin), way + (n[j] * w[..., None]).sum(1)
+    return light, way / np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9)
 
 
 class Mist:
@@ -87,24 +93,6 @@ class Mist:
         r, j = self.tree.query(q, k=12)
         w = np.exp(-(r / self.size) ** 2)
         return (w * self.k[j]).sum(1) / np.maximum(np.sqrt((w ** 2).sum(1)), 1e-6)
-
-
-_round = {}
-
-
-def rounded(d):
-    """How far the scalp is from the middle of the skull in the directions d, without its flat facets."""
-    if not _round:
-        rng = np.random.default_rng(2)
-        q = rng.normal(size=(14000, 3))
-        q /= np.linalg.norm(q, axis=1, keepdims=True)
-        S = scalp()
-        far = [S.tree.ray_cast(Vector(CORE + w * 3), Vector(-w), 3)[3] for w in q]
-        ok = np.array([x is not None for x in far])
-        _round.update(far=np.array([3 - x for x in np.array(far)[ok]], float), tree=cKDTree(q[ok]))
-    r, j = _round["tree"].query(d, k=70)
-    w = np.exp(-(r / .075) ** 2)
-    return (w * _round["far"][j]).sum(1) / w.sum(1)
 
 
 _swell = {}
@@ -146,6 +134,9 @@ def seen(under, swollen=True, brow=False):
     more = (lambda p: (room(p) if callable(room) else room) + 1.6 * swell(*polar(p)[:2])) if swollen else room
     hole = lambda p: (np.abs(p[:, 0]) < .37) & (p[:, 2] < -.22) & (p[:, 1] < 6.13)
     look = (lambda p: hole(p) | bare(p) if bare else hole(p)) if brow else bare
+    if brow == "both":  # one cut for caps worn either way
+        front, back = look, FITS["cap"].bare
+        look = lambda p: front(p) | back(p)
     return Fit(under.rim, more, under.spring, under.wall, under.keep, look)
 
 
@@ -166,45 +157,48 @@ def fits(open_, hat=None, lid=None, near=1900, far=420, bare=(4400, 900)):
 
 
 class Nap:
-    """Hair clipped to a height(phi, el) all over, up to a line. tone(phi, el, into): its shade."""
+    """Hair clipped to a height(phi, el) over the skin, up to a line. It takes the shape of every head (hair.near), so it
+    needs no slack and has no edge to stand off. `thick(phi, el, into)`: how much of the skin it hides, from 0 to 1. The
+    game mixes skin and dye by that, point by point, so at its line the hair ends in skin of the same colour."""
+    brow = False
 
-    def __init__(self, height, line=LINE, tone=lambda phi, el, into: 1, seed=1, wave=.3, relief=.0035, patchy=.025):  # more, and a light dye shows blots
-        self.height, self.line, self.tone, self.seed, self.wave = height, line, tone, seed, wave
-        self.relief, self.patchy = relief, patchy
+    def __init__(self, height, line=LINE, thick=lambda phi, el, into: 1, seed=1, wave=.5, ragged=.012, shine=1.0, upto=None):
+        """line: rows of (phi, el), the same on both sides, or a function of phi. upto(phi, el): below nought where
+        longer hair lies over it and it can be left out."""
+        self.height, self.thick, self.ragged, self.shine, self.upto = height, thick, ragged, shine, upto
         th = np.linspace(-180, 180, 3601)
-        e = hairline(th, line, wave, seed)
+        e = line(th) if callable(line) else hairline(th, line)
+        e = e + wave * (np.sin(np.radians(th) * 9 + seed) + .7 * np.sin(np.radians(th) * 17 + 2 * seed))
         self.line_at = np.r_[gaussian_filter1d(e[:-1], 14, mode="wrap"), 0]
         self.line_at[-1] = self.line_at[0]
         self.rim = dirs(th, self.line_at)
         self.rim_at = cKDTree(self.rim)
-        self.soft, self.fine = Mist(.10, seed), Mist(.045, seed + 1)
-
-    def _edge(self, phi):
-        return np.interp(phi, np.linspace(-180, 180, 3601), self.line_at)
+        self.soft, self.fine = Mist(.10, seed), Mist(.03, seed + 1)
 
     def _into(self, d):
         """How far inside the hairline, in studs, below nought outside it."""
         phi, el = np.degrees(np.arctan2(d[:, 0], -d[:, 2])), np.degrees(np.arcsin(np.clip(d[:, 1], -1, 1)))
-        return self.rim_at.query(d)[0] * .47 * np.where(el > self._edge(phi), 1, -1), phi, el
+        return self.rim_at.query(d)[0] * .47 * np.where(el > np.interp(phi, np.linspace(-180, 180, 3601), self.line_at), 1, -1), phi, el
 
-    def _up(self, foot, d, under):
+    def _up(self, d, under, sag):
         into, phi, el = self._into(d)
-        top = self.height(phi, el) + self.relief * self.soft(foot) + self.relief * .5 * self.fine(foot)
+        top = self.height(phi, el)
         if under is not None:
-            lim = under.limit(foot)
-            top = np.minimum(top, lim * .9 + .1 * np.minimum(lim, .06))
-        top = top + swell(phi, el)
-        x = np.clip(into / .075, 0, 1)
-        low = .005 + swell(phi, el)
-        return np.where(into > 0, low + (top - low) * (1 - (1 - x) ** 2), DEEP * 1.15), into, phi, el
+            top = np.minimum(top, under.limit(CORE + d * round_reach(d)[:, None]) * .9)
+        low = .0035 + sag
+        x = np.clip(into / .09, 0, 1)
+        # At its line it goes under the skin at so flat an angle that no step is seen there
+        out = np.interp(into, [-.036, -.026, 0], [DEEP, -.004, low]) if sag < .005 else DEEP * 1.15
+        return np.where(into > 0, low + np.maximum(top - low, sag) * x * x * (3 - 2 * x), out), into, phi, el
 
     def _spots(self, many):
         """Places on the unit ball: rows along the hairline and an even scatter inside them."""
-        if many > 700:
-            gap, rows, inner = .034, (-.012, .003, .028), .039
+        if many > 500:
+            gap, rows, inner = .034, (-.040, -.026, .004, .030), .0405
         else:
-            gap, rows, inner = .085, (-.012, .003, .05), .15
-        gap, inner = gap / .47, inner / .47
+            gap, rows, inner = .085, (-.012, .004, .06), .15
+        wider = np.clip(((1800 if many > 500 else 300) / many) ** .5, 1, 1.25)
+        gap, inner = gap * wider / .47, inner * wider / .47
         run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(self.rim, axis=0), axis=1))]
         base = self.rim[np.searchsorted(run, np.linspace(0, run[-1], int(run[-1] / gap), endpoint=False))]
         t = np.roll(base, -1, 0) - np.roll(base, 1, 0)
@@ -217,7 +211,7 @@ class Nap:
             q = base + inward * r / .47
             q /= np.linalg.norm(q, axis=1, keepdims=True)
             if k:
-                q = q[self._into(q)[0] > r * .8]
+                q = q[(self._into(q)[0] - r * .8) * np.sign(r) > 0]
                 q = q[np.r_[True, np.linalg.norm(np.diff(q, axis=0), axis=1) > gap * .5]]
             out.append(q)
         have = np.concatenate(out)
@@ -231,7 +225,6 @@ class Nap:
         pts = list(have)
         free = cKDTree(have).query(d)[0] > apart * .8
         d, apart = d[free], apart[free]
-        near = np.full(len(d), 9.0)
         while len(d):
             q = d[0]
             pts.append(q)
@@ -244,104 +237,103 @@ class Nap:
         # Laid flat from below, where angles are kept, the even net on the ball is the even net on paper
         flat = np.c_[d[:, 0], d[:, 2]] / np.maximum(1 + d[:, 1:2], 1e-3)
         f = Delaunay(flat).simplices
-        f = f[(self._into(self._norm(d[f].mean(1)))[0] > -.011) & ~(f < edge).all(1)]
+        f = f[(self._into(self._norm(d[f].mean(1)))[0] > -.039) & ~(f < edge).all(1)]
         g = np.cross(d[f[:, 1]] - d[f[:, 0]], d[f[:, 2]] - d[f[:, 0]])
         f = np.where(((g * d[f[:, 0]]).sum(1) < 0)[:, None], f[:, ::-1], f)
         ids, inv = np.unique(f.ravel(), return_inverse=True)
         d, f = d[ids], inv.reshape(-1, 3)
-        S = scalp()
-        ang = np.c_[np.degrees(np.arctan2(d[:, 0], -d[:, 2])), np.degrees(np.arcsin(np.clip(d[:, 1], -1, 1)))]
-        foot = np.stack([S.at(*a) for a in ang])
-        soft = step(self._into(d)[0], .02, .10)[:, None]
-        foot = foot * (1 - soft) + (CORE + d * rounded(d)[:, None]) * soft
-        n = S.gap(foot)[1]
-        up, into, phi, el = self._up(foot, d, under)
-        up = self._clear(foot, n, up, f, edge)
-        v = foot + n * up[:, None]
-        # How it leans, from the height close by: finer than the net can carry
-        s = np.cross(n, [0, 1.0, .01])
-        s /= np.linalg.norm(s, axis=1, keepdims=True)
-        t = np.cross(n, s)
-        e, m = .012, n.copy()
-        for way in (s, t):
-            a, b = (foot + way * e * k for k in (1, -1))
-            ha, hb = (self._up(q, self._norm(q - CORE), under)[0] for q in (a, b))
-            slope = np.clip((ha - hb) / (2 * e), -1.2, 1.2) * np.clip((into - .002) / .01, .35, 1)
-            m -= way * slope[:, None]
-        m = self._norm(m)
+        foot = CORE + d * round_reach(d)[:, None]
+        up, into, phi, el = self._up(d, under, .001 if many > 500 else .010)  # a wide triangle cuts the corner of a round head
+        v = foot + d * up[:, None]
+        # It leans as the skin does: across so thin a layer light has no slope to show
+        e, n = .02, d.copy()
+        for way in (np.cross(d, [0, 1.0, .013]), np.cross(d, np.cross(d, [0, 1.0, .013]))):
+            way = self._norm(way)
+            a, b = (self._norm(d + way * e * k) for k in (1, -1))
+            n -= way * ((round_reach(a) - round_reach(b)) / (2 * e * .47))[:, None]
+        n = self._norm(n)
         if under is not None:
-            f = f[~under.hides(v[f].mean(1))]
+            f = f[~under.hides(v)[f].all(1)]
+        if self.upto:
+            f = f[(self.upto(phi, el)[f] > 0).any(1)]
+        if under is not None or self.upto:
             ids, inv = np.unique(f.ravel(), return_inverse=True)
-            v, m, foot, into, phi, el, f = v[ids], m[ids], foot[ids], into[ids], phi[ids], el[ids], inv.reshape(-1, 3)
-        sky = mk.shade(v, m, [(v, f), (S.v, S.f)], rays=26, reach=.42, deep=.5, lift=.008)
-        tone = sky * self.tone(phi, el, into) * (1 + self.patchy * (self.soft(foot) + .7 * self.fine(foot)))
-        old, f, uv = clipped_map(v, f, foot)
-        return v[old], f, m[old], tone[old], uv
+            v, n, d, foot, into, phi, el, f = v[ids], n[ids], d[ids], foot[ids], into[ids], phi[ids], el[ids], inv.reshape(-1, 3)
+        S = scalp()
+        sky = mk.shade(foot + d * .012, n, [(S.v, S.f), (net().q, S.ear[1])], rays=26, reach=.42, deep=.5, lift=.004)
+        ragged = into + self.ragged * (self.fine(foot) + .6 * self.soft(foot)) * np.clip(into / .02, 0, 1)
+        share = np.where(into > 0, np.clip(self.thick(phi, el, ragged), 0, 1), 0)
+        # Where it ends it is skin, and has the shade and the bend of the skin that goes on from there
+        light, lean = bare(foot)
+        n = self._norm(n * share[:, None] + lean * (1 - share[:, None]) * np.clip(1 - into / .06, 0, 1)[:, None] + n * .02)
+        tone = np.c_[sky * self.shine * share + light * (1 - share), share, np.zeros(len(v))]
+        old, f, uv = self._specks(f, d, into)
+        return v[old], f, n[old], tone[old], uv
 
-    def _clear(self, foot, n, up, f, edge):
-        """A flat triangle cuts through a round head: its corners are raised until the middle is clear."""
-        mix = np.array([[1, 1, 1], [2, 1, 1], [1, 2, 1], [1, 1, 2], [1, 1, 0], [0, 1, 1], [1, 0, 1]], float)
-        mix /= mix.sum(1, keepdims=True)
-        f = f[(f >= edge).all(1)]
-        up = up.copy()
-        for _ in range(12):
-            q = np.einsum("kc,fcx->kfx", mix, (foot + n * up[:, None])[f]).reshape(-1, 3)
-            phi, el, _r = polar(q)
-            miss = np.clip(.006 + swell(phi, el) - scalp().near_gap(q)[0], 0, .03)
-            if miss.max() < .001:
-                break
-            more = np.zeros(len(up))
-            for c in range(3):
-                np.maximum.at(more, np.tile(f[:, c], len(mix)), miss)
-            up += more * .7
-        return up
+    def _specks(self, f, d, into):
+        """Lays the map of stubble: in patches whose middle part of the map has no beginning and no end, and along the
+        hairline in a band that starts where the map is empty. Answers the old vertex behind each new one, faces and coordinates."""
+        c = plots()
+        own = c["tree"].query(self._norm(d[f].mean(1)))[1]
+        own[(into[f] < .085).all(1)] = -1
+        corner = np.stack([f.ravel(), np.repeat(own, 3)], 1)
+        ids, inv = np.unique(corner, axis=0, return_inverse=True)
+        inv = inv.reshape(-1, 3)
+        i, k = ids.T
+        r, a = flow(CORE + d[i])
+        a = (a - c["a"][k] + np.pi) % (2 * np.pi) - np.pi
+        uv = np.c_[a * c["wide"][k], (np.interp(r, _r, _run) - np.interp(c["r"][k], _r, _run)) * .47] / SPECKS
+        uv = np.clip(uv, -.3, .3) + np.c_[c["off"][k][:, 0], .56 + .14 * c["off"][k][:, 1]]
+        run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(self.rim, axis=0), axis=1))] * .47
+        turns = round(run[-1] / SPECKS)
+        band = k < 0
+        uv[band] = np.c_[run[self.rim_at.query(d[i[band]])[1]] / run[-1] * turns, .02 + np.maximum(into[i[band]], 0) / SPECKS]
+        # Where the band meets its own beginning the map goes on instead of running back
+        g = inv[own < 0]
+        wrap = g[np.ptp(uv[g, 0], axis=1) > turns / 2]
+        if len(wrap):
+            low = np.unique(wrap[uv[wrap, 0] < turns / 2])
+            new = np.full(len(i), -1)
+            new[low] = len(i) + np.arange(len(low))
+            hit = (own < 0) & (np.ptp(uv[inv, 0], axis=1) > turns / 2)
+            inv[hit] = np.where((new[inv[hit]] >= 0) & (uv[inv[hit], 0] < turns / 2), new[inv[hit]], inv[hit])
+            i, uv = np.r_[i, i[low]], np.r_[uv, uv[low] + [turns, 0]]
+        return i, inv, uv
 
     @staticmethod
     def _norm(x):
         return x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1e-9)
 
-    brow = False
-
     def mesh(self, near, far, under=None):
         return [self._level(many, seen(under, False, self.brow)) for many in (near, far)]
 
 
+def nap(hair, near, far):
+    """Clipped hair as styles.build takes it: with the map of stubble, and close to every head."""
+    return dict(hair=hair, budget=(near, far), opts=dict(map="over_stubble", near=True))
+
+
 def buzz():
-    """Clipped close all over, a little longer on top: velvet, with a sharp line at the brow."""
-    line = np.array([(0, 28), (12, 28.6), (22, 30), (30, 32), (37, 31.5), (44, 26), (52, 13), (59, -1), (64, -12), (68, -18), (73, -16), (78, -2), (86, 2), (98, 1), (105, -7), (111, -24), (125, -34), (150, -42), (180, -44)], float)
+    """Clipped close all over, a little longer on top. The scalp shimmers through it, more toward the neck and the
+    ears, and round the face it ends in single hairs."""
+    line = np.array([(0, 28), (12, 28.4), (22, 29), (32, 29.5), (40, 26.5), (47, 19), (53, 9), (58, 0), (62.5, -8), (66, -12.5), (70, -13.5), (74, -11.5), (78, -4), (83, .5), (90, 2.5), (98, 1.5), (105, -6), (112, -20), (122, -31), (140, -39), (160, -42.5), (180, -43)], float)
 
     def height(phi, el):
         side = np.interp(np.abs(phi), [0, 40, 75, 130, 180], [0, .25, 1, .9, .75])
-        return np.interp(el - 10 * (1 - side), [-45, -20, 10, 35, 62], [.010, .015, .021, .032, .042])
+        return np.interp(el - 10 * (1 - side), [-45, -34, -20, 10, 35, 62], [.007, .011, .013, .016, .024, .032])
 
-    def tone(phi, el, into):
-        fade = np.interp(height(phi, el), [.012, .022, .034], [1.3, 1.1, .96])  # skin shimmers through where it is shortest
-        return fade * np.interp(into, [0, .02, .08], [1.12, 1.06, 1])
-    return fits(Nap(height, line, tone), near=1100, far=200, bare=(1800, 300))
+    def thick(phi, el, into):
+        a = np.abs(phi)
+        full = np.interp(el, [-30, -5, 25, 50], [.66, .74, .86, .90])
+        slow = np.interp(a, [0, 35, 60, 78, 100, 125, 180], [.075, .085, .07, .075, .10, .20, .22])  # how soon it is that thick
+        return full * np.clip(into / slow, 0, 1) ** .75
+    short = Nap(height, line, thick)
+    low = copy.copy(short)
+    low.brow = "both"
+    return {"open": dict(hair=None, more=[nap(short, 1800, 300)]), "cap": False, "hat": dict(hair=None, more=[nap(low, 1100, 200)])}
 
 
 # ------------------------------------------------------------------ long on top, clipped at the sides
-
-class Mixed(Volume):
-    """A volume with a height of its own above a line round the head, and clipped below it. edge: (phi, el) of
-    that line; nap: height of what is clipped, a function of phi and el; over: degrees from one to the other, or
-    (phi, degrees) where it is a step in one place and a slope in another."""
-
-    def __init__(self, points, edge, nap, over=5, line=LINE, seed=0, **kw):
-        super().__init__(points, line=line, seed=seed, **kw)
-        ph, el = np.meshgrid(np.arange(-180, 181), np.arange(-90, 91), indexing="ij")
-
-        def round_(x):
-            a, b = np.array(sorted(((q + 180) % 360 - 180, y) for q, y in x), float).T
-            at = gaussian_filter1d(np.interp(np.arange(-180, 180), np.r_[a - 360, a, a + 360], np.r_[b, b, b]), 3, mode="wrap")
-            return np.r_[at, at[0]][:, None]
-        k = step((el - round_(edge)) / round_(over if np.ndim(over) else [(0, over)]), -.3, .7)
-        short = nap(ph, el) + swell(ph, el)
-        in_ = np.clip(self.into / .05, 0, 1)
-        short = np.where(self.into > 0, .006 + (short - .006) * (1 - (1 - in_) ** 2), self.grid)
-        self.grid = np.where(self.into > 0, np.maximum(short * (1 - k) + self.grid * k, np.minimum(short, .02)), self.grid)
-        self.high = short * (1 - k) + self.high * k
-
 
 def reaching(vol, locks):
     """A volume that knows how high its locks stand, so that a hat presses down all of them."""
@@ -357,29 +349,6 @@ def reaching(vol, locks):
     return vol
 
 
-class Shorn(Pressed):
-    """Locks over a volume that is clipped in places: there the strand map is laid as on a buzz cut."""
-
-    def _dress(self, v, f, n, under):
-        v, f, n, tone, uv = super()._dress(v, f, n, under)
-        at = v if under is None else under.open_up(self, v)[0]
-        mid = at[f].mean(1)
-        phi, el, _ = polar(mid)
-        bare = (self._locks(mid, 16)[0].min(1) > self.knit * .6) & (self.volume(phi, el) < .035)
-        # A face alone among the other kind follows its neighbours
-        pal = cKDTree(mid).query(mid, k=7)[1]
-        bare = bare[pal].mean(1) > .5
-        if not bare.any():
-            return v, f, n, tone, uv
-        old, g, uv2 = clipped_map(v, f[bare], v)
-        out = f.copy()
-        out[bare] = g + len(v)
-        short = .84
-        v, n, tone, uv = np.r_[v, v[old]], np.r_[n, n[old]], np.r_[tone, tone[old] * short], np.r_[uv, uv2]
-        ids, inv = np.unique(out.ravel(), return_inverse=True)
-        return v[ids], inv.reshape(-1, 3), n[ids], tone[ids], uv[ids]
-
-
 def rows(*made, m=6):
     """Guides of the same number of points, however many each was drawn with."""
     out = []
@@ -393,115 +362,140 @@ def rows(*made, m=6):
 SIZE = float(os.environ.get("VOXEL", .013))
 
 
+# Where the long top of the undercut ends: along the parting on the left, low over the right side, higher behind
+SHELF = [(-46, 27), (-54, 38), (-66, 46), (-85, 50), (-105, 50), (-125, 47), (-145, 42), (-165, 37), (180, 33), (160, 30), (140, 28), (120, 26), (100, 23), (82, 18), (70, 14), (60, 13), (52, 17), (42, 25), (30, 28.6), (0, 29), (-30, 29)]
+
+
+def around(rows, smooth=4):
+    """A line round the head through (phi, el), as a function of phi."""
+    a, b = np.array(sorted(((q + 180) % 360 - 180, y) for q, y in rows), float).T
+    at = gaussian_filter1d(np.interp(np.arange(-180, 180), np.r_[a - 360, a, a + 360], np.r_[b, b, b]), smooth, mode="wrap")
+    return lambda phi: np.interp((np.asarray(phi, float) + 180) % 360 - 180, np.arange(-180, 181), np.r_[at, at[0]])
+
+
 def undercut():
-    """Shaved at the sides and behind; the long top is parted on the left and thrown over to the right.
-    Under a hat the top lies flat and only the longest locks come out, down the right temple."""
-    edge = [(-46, 28), (-56, 41), (-75, 50), (-100, 53), (-122, 49), (-140, 45), (-160, 42), (180, 39), (150, 37), (125, 35), (105, 31), (90, 24), (76, 13), (66, 3), (58, 2), (50, 8), (0, 14), (-36, 14)]
-    nap = lambda phi, el: np.interp(el, [-45, -20, 10, 40], [.009, .015, .016, .017])
-    top = lambda: Mixed([(0, 90, .11), (-62, 68, .09), (0, 62, .125), (60, 66, .12), (-22, 42, .115), (20, 42, .12), (50, 34, .10), (64, 8, .056), (62, 18, .065), (80, 26, .078), (92, 45, .095), (180, 64, .08), (170, 48, .048), (145, 45, .066), (-150, 55, .034), (-125, 60, .046), (-100, 66, .07), (-54, 48, .06), (0, 30, .05), (30, 30, .045), (52, 14, .035)],
-                        edge, nap, over=[(-46, 14), (-110, 14), (-150, 11), (170, 8), (130, 5), (60, 5), (0, 5)], soft=.045, seed=6)
-    # One fan from the front of the parting to the crown: over to the right, then back, then down behind
-    fan = rows(((-44, 30, .018), (-26, 45, .155), (18, 53, .19), (57, 33, .15), (74, -8, .062)),
-               ((-52, 39, .018), (-30, 58, .16), (40, 62, .18), (72, 40, .14), (84, 3, .072)),
-               ((-61, 47, .018), (-44, 71, .145), (72, 66, .16), (87, 42, .13), (94, 10, .074)),
-               ((-72, 53, .018), (-72, 77, .13), (110, 69, .14), (110, 46, .115), (111, 19, .070)),
-               ((-84, 57, .018), (-118, 78, .105), (140, 71, .115), (132, 52, .10), (130, 25, .058)))
-    behind = rows(((-84, 57, .018), (-118, 78, .105), (140, 71, .115), (132, 52, .10), (130, 25, .058)),
-                  ((-97, 58, .018), (-133, 73, .078), (166, 66, .086), (155, 49, .072), (151, 27, .044)),
-                  ((-108, 57, .018), (-141, 66, .048), (-174, 58, .056), (178, 44, .046), (174, 28, .030)),
-                  ((-115, 54, .018), (-138, 57, .034), (-157, 50, .034), (-166, 41, .027), (-169, 31, .018)))
-    front = rows(((-44, 30, .02), (-27, 43, .155), (16, 51, .185), (54, 35, .15), (68, 1, .060)),
-                 ((-25, 29, .02), (-10, 40, .15), (22, 45, .18), (52, 28, .13), (65, -10, .046)),
-                 ((0, 29, .02), (10, 37, .12), (31, 38, .145), (52, 21, .105), (62, 0, .046)),
-                 ((20, 29, .015), (28, 34, .075), (39, 31, .09), (51, 16, .06), (58, 3, .03)))
-    fringe = rows(((-14, 42, .10), (12, 40, .11), (34, 30, .08), (50, 9, .044), (59, -12, .028)),
-                  ((-10, 40, .10), (20, 42, .12), (44, 31, .08), (58, 11, .046), (66, -10, .034)),
-                  ((10, 44, .10), (38, 42, .12), (58, 28, .08), (68, 9, .046), (74, -13, .036)),
-                  ((30, 50, .10), (58, 42, .12), (74, 25, .08), (80, 8, .05), (82, -2, .038)))
-    fat = dict(taper=(.45, .85, 1.05, 1.05, 1, .78, .28), bed=.34, m=9, rib=.16)
-    ends = np.array([1, 1, 1, 1, .95, .8, .55])  # a lock thins out before it stops, or it looks sawn off
-    p = combed(fan, 15, .185, .072, 42, jitter=.014, length=(.62, .72), roll=14, vary=.2, **dict(fat, taper=(.45, .85, 1.05, 1.05, 1, .9, .7)))
-    p += combed(front, 8, .18, .070 * ends, 43, jitter=.014, length=(.80, 1.05), roll=14, tone=1.02, vary=.22, **fat)
-    proud = [g + np.outer(np.array([0, .5, 1, 1, 1, .8]) * .024, [0, 0, 0, 1]) for g in fan[:4]]
-    p += combed(proud, 5, .10, .040 * ends, 44, jitter=.014, length=(.62, .80), roll=10, tone=1.06, vary=.08, **dict(fat, bed=.3))
-    # The long side: five heavy locks across the shaved side, the longest by the temple. Each sweeps back at
-    # its end, so that it lies on the next and the edge is one falling line
-    side = [([(-44, 32, .02), (-10, 50, .17), (30, 53, .19), (56, 37, .155), (69, 13, .078), (78, -10, .034)], .27, .0, 4),
-            ([(-50, 42, .02), (-14, 62, .165), (42, 61, .185), (68, 43, .15), (80, 23, .080), (92, 8, .040)], .24, .0, 4),
-            ([(-60, 50, .02), (-26, 74, .155), (62, 67, .17), (81, 47, .14), (92, 25, .074), (106, 7, .034)], .30, .0, 4),
-            ([(-72, 55, .02), (-66, 80, .135), (92, 71, .15), (99, 52, .125), (109, 34, .066), (122, 20, .034)], .25, .0, 4),
-            ([(-86, 58, .02), (-114, 78, .108), (130, 71, .12), (119, 54, .11), (124, 36, .058), (137, 21, .030)], .28, .0, 4)]
-    # Behind it thins out into the short hair, so that the back has no edge
-    away = [([(-96, 58, .018), (-132, 73, .080), (168, 67, .088), (143, 54, .076), (141, 40, .046), (152, 28, .024)], .27, .0),
-            ([(-104, 57, .018), (-140, 67, .058), (-176, 61, .066), (170, 49, .052), (168, 37, .030), (174, 28, .019)], .24, .0),
-            ([(-111, 56, .018), (-139, 61, .042), (-162, 56, .046), (-174, 46, .035), (-178, 36, .023), (-174, 28, .016)], .22, .0),
-            ([(-116, 53, .018), (-136, 56, .032), (-150, 51, .032), (-158, 43, .025), (-162, 36, .017)], .19, .0)]
-    heavy = (.6, .88, 1, 1.05, 1.05, 1.04, 1.02, .98, .92, .84, .74, .62, .49, .37, .26, .14)
-    p += sheet(side + away[:1], 22, .18, .045, 45, .93) + sheet(away, 10, .17, .026, 46, .90)
-    p += clumps(away, .030, 47, bed=.55) + clumps(side, .056, 48, tone=1.02, tight=.40, taper=heavy)
-    flat = [l for l in combed(fan, 14, .185, .06, 42, length=(.5, .6), **fat) + combed(behind, 10, .17, .05, 45, length=(.9, 1), **fat)]
-    out = combed(fringe, 8, .115, .038, 46, jitter=.010, length=(.84, 1.06), roll=8, vary=.2, tone=1.03, **dict(fat, taper=(.6, .9, 1.05, 1.05, 1, .8, .34)))
-    make = lambda locks: Shorn(reaching(top(), locks), locks, size=SIZE, fill=.02, knit=.010)
-    return fits(make(p), make(flat + out), make(flat))
+    """Shaved at the sides and behind; the long top is parted on the left, thrown over to the right and swept back there.
+    What shows as its lower edge is one long lock after another lying along it, never a row of ends."""
+    shelf = around(SHELF)
+    line = around([(q, e) for q, e in LINE if q < 105] + [(-q, e) for q, e in LINE if q < 105] + [(s * q, e) for s in (-1, 1) for q, e in ((112, -22), (122, -32), (140, -40), (160, -44), (180, -45))], 2)
+    sides = Nap(lambda phi, el: np.interp(el, [-45, -34, -20, 10, 40], [.007, .010, .011, .013, .015]), line,
+                lambda phi, el, into: np.interp(el, [-30, -5, 25, 50], [.72, .78, .83, .86]) * np.clip(into / np.interp(np.abs(phi), [0, 35, 60, 78, 100, 125, 180], [.075, .085, .07, .075, .10, .18, .20]), 0, 1) ** .75,
+                seed=6, upto=lambda phi, el: shelf(phi) + 9 + 9 * np.exp(-((phi + 44) / 16) ** 2) - el)
+    low = copy.copy(sides)
+    low.brow = "both"
+    top = Volume([(0, 90, .10), (0, 62, .12), (60, 66, .115), (20, 42, .10), (-10, 40, .095), (50, 34, .065), (62, 18, .03), (80, 26, .05), (92, 45, .085), (110, 32, .040), (180, 64, .08), (170, 48, .040), (170, 36, .014), (145, 42, .040), (145, 32, .016), (-150, 55, .036), (-125, 58, .045), (-100, 60, .05), (-70, 56, .055), (-54, 46, .05), (0, 31, .05), (30, 31, .04)],
+                 line=shelf, wave=0, soft=lambda a: np.interp(a, [40, 70], [.085, .10]), seed=6)
+    # One flow from the parting to the back of the head. The first row lies along the lower edge, the last beside the parting
+    fan = rows(((22, 29.5, .012), (37, 35, .085), (56, 28, .078), (80, 23, .062), (106, 22, .048), (132, 18, .046), (152, 11, .034)),
+               ((4, 29.8, .012), (24, 43, .125), (52, 39, .118), (80, 34, .096), (110, 32, .072), (142, 26, .054), (164, 14, .034)),
+               ((-14, 30, .012), (6, 47, .150), (44, 51, .150), (78, 45, .126), (112, 41, .092), (147, 33, .062), (173, 18, .034)),
+               ((-32, 30.5, .012), (-10, 52, .152), (36, 64, .160), (80, 56, .142), (118, 50, .110), (153, 39, .068), (-177, 22, .034)),
+               ((-46, 33, .014), (-26, 60, .145), (28, 77, .152), (90, 69, .142), (130, 59, .116), (160, 45, .072), (-171, 27, .034)),
+               ((-56, 43, .014), (-44, 67, .125), (-18, 82, .138), (128, 78, .132), (150, 64, .110), (172, 51, .068), (-164, 32, .032)),
+               ((-70, 51, .014), (-64, 72, .108), (-70, 85, .118), (172, 80, .116), (174, 66, .098), (-176, 53, .062), (-157, 36, .030)),
+               ((-86, 54, .014), (-92, 70, .088), (-116, 78, .100), (-160, 72, .092), (-166, 60, .070), (-160, 49, .046), (-149, 40, .028)),
+               ((-104, 54, .014), (-112, 64, .064), (-126, 67, .072), (-142, 63, .062), (-146, 55, .044), (-145, 48, .028), (-140, 42, .013)), m=8)
+    flow_ = dict(taper=(.45, .85, 1.02, 1.05, 1.05, 1, .92, .78, .56, .32, .1), bed=.40, m=14, rib=.16)
+    thin = np.array([1, 1, 1, 1, 1, .95, .8, .55])  # behind they run out flat over the clipped hair
+    p = combed(fan, 24, .15, .040 * thin, 41, jitter=.006, length=(.74, .92), vary=.08, tone=.94, **dict(flow_, taper=(.6, 1, 1, 1, 1, .98, .9, .75, .5, .25)))
+    p += combed(fan, 19, .155, .054 * thin, 42, jitter=.014, length=(.74, 1.0), roll=12, vary=.28, **flow_)
+    proud = [g + np.outer(np.interp(np.arange(8), [0, 1, 2, 5, 7], [0, .5, 1, .8, .3]) * .026, [0, 0, 0, 1]) for g in fan]
+    p += combed(proud, 11, .090, .040 * thin, 44, jitter=.018, length=(.60, 1.0), roll=12, tone=1.05, vary=.28, **flow_)
+    # One lock that did not stay up falls past the right temple
+    p += clumps([([(14, 36, .10), (36, 40, .125), (54, 32, .096), (66, 20, .058), (74, 8, .032), (79, -1, .016)], .11, .03, 3)], .036, 48, tone=1.03, bed=.45)
+    over = lambda phi, q: np.interp(np.asarray(phi) % 360, [34, 48, 95, 110, 212, 236], [0, .11, .11, .16, .16, 0])  # ends may lie on the short hair to the right and behind
+    made = Pressed(reaching(top, p), p, size=SIZE, fill=.022, knit=.010, trim=over)
+    back = copy.copy(made)
+    back.brow = True
+    return {"open": dict(hair=made, budget=(3300, 697), wisps=True, more=[nap(sides, 1100, 200)]), "cap": dict(hair=made, budget=(800, 210), more=[nap(low, 1000, 200)]),
+            "hat": dict(hair=back, budget=(800, 210), more=[nap(low, 1000, 200)])}
 
 
 # ------------------------------------------------------------------ combed
 
 class Parting:
-    """A line where hair falls to either side, down to the skin. line: (phi, el) from the brow back; wide: half its
-    width at the skin along it."""
+    """A line where hair falls to either side: at the line itself a hair's breadth of skin, and beside it hair that rises
+    from nothing in a soft curve, as it does when it is combed away. line: (phi, el) from the brow back. wide: half the
+    width of the skin along it; lift: how high hair may stand on the line, which closes it slowly toward its end."""
+    spare = False  # small triangles along it even where no skin shows. Needed where little hair is left round it
 
-    def __init__(self, line, wide=(.009, .009, .009, .009, .008, .003, -.012, -.03), slope=.14):
+    def __init__(self, line, wide=(0,), lift=(.012, .012, .013, .015, .019, .026, .04, .06, .09), high=.19, slow=.10):
         d = spline(dirs(*np.array(line, float).T), 160)
-        self.wide, self.slope, self.tree = np.interp(np.linspace(0, 1, 160), np.linspace(0, 1, len(wide)), wide), slope, cKDTree(d / np.linalg.norm(d, axis=1, keepdims=True))
+        along = lambda x: np.interp(np.linspace(0, 1, 160), np.linspace(0, 1, len(x)), x)
+        self.wide, self.lift, self.high, self.slow = along(wide), along(lift), high, slow
+        # A comb does not draw it with a ruler
+        self.wide = self.wide * (1 + .25 * np.sin(np.arange(160) * .31) + .2 * np.sin(np.arange(160) * .83 + 1))
+        self.tree = cKDTree(d / np.linalg.norm(d, axis=1, keepdims=True))
 
     def _near(self, q):
         d = q - CORE
-        return self.tree.query(d / np.maximum(np.linalg.norm(d, axis=1), 1e-6)[:, None])
+        a, j = self.tree.query(d / np.maximum(np.linalg.norm(d, axis=1), 1e-6)[:, None])
+        return a * .47, j
 
     def off(self, q):
         """How far q lies beside the line, in studs. Where the hair has closed over it, that is far."""
         a, j = self._near(q)
-        return a * .47 + (self.wide[j] < .002)
+        return a + (self.lift[j] > .03 if self.spare else self.wide[j] < .002)
 
     def __call__(self, q):
         a, j = self._near(q)
-        high = scalp().near_gap(q)[0]
-        return np.minimum(self.wide[j] + self.slope * np.maximum(high, 0) - a * .47, high + .03)
+        out = np.sqrt(a ** 2 + .016 ** 2) - .016 - self.wide[j]  # round at the bottom: a sharp one breaks up into beads
+        most = self.lift[j] + np.where(out > 0, self.high * (1 - np.exp(-np.maximum(out, 0) / self.slow)), out * 2)
+        return np.minimum(scalp().near_gap(q)[0] - most, .03)
+
+
+# Side part: cut a little shorter than it grows, and below that clipped to nothing
+TRIMMED = [(0, 29), (22, 28.5), (36, 27), (45, 22), (51, 13), (56, 3), (61, -5), (66, -9.5), (71, -10), (75, -6), (79, -.5), (84, 2), (90, 3), (98, 2.5), (105, -5), (112, -19), (125, -29), (150, -36), (180, -38)]
 
 
 def sidepart():
-    """Parted on the left and combed across: full where it leaves the parting, close at the ears and the neck."""
-    vol = Volume([(0, 90, .10), (-26, 32, .03), (-33, 55, .05), (-50, 70, .06), (0, 38, .085), (12, 50, .115), (30, 62, .115), (60, 60, .105), (60, 38, .075), (90, 45, .09), (90, 24, .045), (110, 30, .062), (72, 30, .065),
-                  (180, 74, .105), (118, 76, .125), (126, 62, .112), (142, 60, .10), (-145, 62, .098), (-148, 40, .088), (180, 48, .085), (180, 20, .05), (180, -8, .026), (180, -35, .014), (140, 40, .082), (-140, 42, .078), (135, 8, .035), (-135, 8, .035), (120, -15, .018), (-120, -15, .018),
-                  (-50, 40, .045), (-75, 38, .05), (-90, 58, .06), (-90, 18, .042), (-106, 22, .05), (62, 5, .018), (-62, 5, .018), (90, 7, .020), (-90, 7, .022), (-80, 15, .036), (-101, 13, .038), (100, 13, .034)], soft=.055, seed=7)
-    over = rows(((-25.5, 31, .014), (-12, 38, .09), (15, 43, .135), (45, 36, .10), (70, 17, .035)),
-                ((-26, 36, .014), (-7, 48, .13), (25, 51, .155), (59, 41, .105), (84, 19, .028)),
-                ((-29, 46, .014), (1, 60, .145), (43, 58, .145), (77, 41, .095), (99, 16, .028)),
-                ((-34, 58, .016), (16, 74, .135), (76, 64, .13), (101, 42, .088), (116, 12, .030)),
-                ((-50, 70, .018), (100, 84, .12), (121, 66, .115), (129, 40, .08), (135, 8, .036), (139, -18, .014)))
-    brow = rows(((-25, 29.2, .012), (-10, 36, .085), (16, 41, .13), (45, 34, .095), (68, 16, .035)),
-                ((-6, 29.5, .008), (5, 36, .095), (25, 40, .12), (49, 31, .08), (66, 14, .03)),
-                ((12, 29.3, .008), (21, 35, .075), (36, 36, .09), (53, 25, .055), (64, 8, .022)),
-                ((28, 28.5, .006), (36, 32, .05), (46, 27, .05), (56, 14, .032), (62, 0, .014)))
-    under = rows(((-28, 30, .012), (-39, 31, .036), (-50, 21, .030), (-58, 8, .021), (-65, -8, .010)),
-                 ((-31, 43, .012), (-51, 42, .055), (-69, 32, .058), (-81, 18, .038), (-89, 5, .014)),
-                 ((-42, 57, .012), (-71, 56, .065), (-93, 43, .065), (-105, 24, .045), (-111, 3, .02)),
-                 ((-62, 69, .014), (-105, 68, .072), (-122, 52, .07), (-129, 28, .05), (-133, 3, .026), (-136, -22, .012)),
-                 ((-95, 79, .018), (-140, 72, .09), (-147, 52, .082), (-150, 26, .058), (-152, -2, .030), (-154, -31, .012)))
-    back = rows(((126, 74, .05), (138, 59, .10), (142, 40, .085), (145, 18, .055), (148, -5, .030), (150, -32, .012)),
-                ((168, 76, .05), (170, 60, .095), (171, 42, .082), (171, 18, .055), (171, -7, .032), (171, -38, .012)),
-                ((-130, 79, .04), (-151, 64, .095), (-155, 43, .084), (-158, 18, .057), (-160, -5, .031), (-162, -35, .012)))
-    neat = dict(taper=(.6, .95, 1, 1, .92, .68, .12), bed=.5, vary=.16, m=8, rib=.18, roll=5)
-    soft = dict(neat, taper=(.6, .95, 1, 1, .95, .8, .55, .3, .12), m=11)  # ends that thin out on the way, some sooner than others
-    # What lies under them is closed and ends in one clean line, as a barber leaves it
-    p = ring(lambda q: hairline(q) + np.interp(abs(q), [40, 60, 110, 180], [12, 24, 30, 44]), lambda q: np.interp(abs(q), [92, 100, 112, 122], [1, 5, 5, 1]), lambda q: np.interp(abs(q), [40, 60, 110, 180], [.02, .02, .022, .03]), 50, .11, .020, 71, turn=10, length=(.97, 1.01), end=.008, taper=(.7, 1, 1.05, 1.0, .75), vary=.08, tone=.97, phis=np.linspace(60, 286, 15), jitter=.010, m=6, bed=.55, root=.98)  # they begin where the others thin out, so no dark roots
-    p += combed(back, 13, .125, .034, 72, jitter=.011, length=(.93, 1.03), **soft)  # shorter, and their ends make a ledge across the back
-    p += combed(under, 16, .115, .032, 73, jitter=.009, length=(.90, 1.03), **soft)
+    """Parted on the left and combed across: full where it leaves the parting, close at the ears and the neck, where it
+    runs out into clipped hair."""
+    line = np.array(TRIMMED, float)
+    vol = Volume([(0, 90, .10), (-26, 32, .02), (-33, 55, .04), (-50, 70, .055), (0, 38, .085), (12, 50, .115), (30, 62, .115), (60, 60, .105), (60, 38, .075), (90, 45, .09), (90, 24, .045), (110, 30, .062), (72, 30, .065),
+                  (180, 74, .105), (118, 76, .125), (126, 62, .112), (142, 60, .10), (-145, 62, .098), (-148, 40, .085), (180, 48, .088), (180, 20, .050), (180, -4, .020), (180, -20, .010), (180, -35, .008), (140, 40, .076), (-140, 42, .074), (135, 8, .030), (-135, 8, .030), (130, -12, .012), (-130, -12, .012), (120, -15, .010), (-120, -15, .010),
+                  (-50, 40, .045), (-75, 38, .05), (-90, 58, .06), (-90, 18, .042), (-106, 22, .05), (62, 5, .018), (-62, 5, .018), (90, 7, .020), (-90, 7, .022), (-80, 15, .036), (-101, 13, .038), (100, 13, .034)], line=line, soft=lambda a: np.interp(a, [30, 60, 110, 180], [.10, .055, .06, .16]), brink=(.09, .30), seed=7)
+    over = rows(((-24.5, 31, .012), (-10, 38, .10), (15, 43, .140), (45, 36, .10), (70, 17, .035)),
+                ((-25, 36, .012), (-6, 48, .135), (25, 51, .158), (59, 41, .105), (84, 19, .028)),
+                ((-28, 46, .012), (2, 60, .145), (43, 58, .148), (77, 41, .095), (99, 16, .028)),
+                ((-34, 58, .014), (17, 74, .135), (76, 64, .13), (101, 42, .088), (116, 12, .034)),
+                ((-52, 70, .018), (100, 84, .12), (121, 66, .115), (129, 40, .080), (135, 10, .034), (138, -12, .010)))
+    brow = rows(((-24, 27.6, .002), (-9, 36, .085), (16, 41, .13), (45, 34, .095), (68, 16, .035)),
+                ((-6, 27.8, .002), (5, 36, .085), (25, 40, .12), (49, 31, .08), (66, 14, .03)),
+                ((12, 27.6, .002), (21, 35, .070), (36, 36, .09), (53, 25, .055), (64, 8, .022)),
+                ((28, 26.8, .002), (36, 32, .045), (46, 27, .05), (56, 14, .032), (62, 0, .014)))
+    under = rows(((-29, 30, .010), (-39, 31, .036), (-50, 21, .030), (-58, 8, .021), (-65, -6, .010)),
+                 ((-32, 43, .010), (-51, 42, .052), (-69, 32, .056), (-81, 18, .038), (-88, 5, .016)),
+                 ((-43, 57, .010), (-71, 56, .060), (-93, 43, .064), (-105, 24, .046), (-111, 3, .024)),
+                 ((-64, 69, .014), (-105, 68, .070), (-122, 52, .070), (-129, 28, .048), (-133, 5, .026), (-136, -13, .010)),
+                 ((-97, 79, .018), (-140, 72, .09), (-147, 52, .082), (-150, 28, .054), (-152, 2, .026), (-153, -20, .009)))
+    back = rows(((126, 74, .05), (138, 59, .10), (142, 40, .084), (145, 20, .052), (147, 0, .024), (148, -21, .009)),
+                ((168, 76, .05), (170, 60, .095), (171, 42, .082), (171, 20, .052), (170, -3, .024), (169, -25, .009)),
+                ((-130, 79, .04), (-151, 64, .095), (-155, 43, .082), (-158, 20, .052), (-160, 0, .024), (-161, -23, .009)))
+    neat = dict(taper=(.6, .95, 1, 1, .92, .68, .12), bed=.5, vary=.16, m=8, rib=.18, roll=5, root=.92)
+    soft = dict(neat, taper=(.6, .95, 1, 1, .95, .8, .55, .3, .12), m=11, root=.95, tip=1.0)  # ends that thin out on the way, some sooner than others
+    # What lies under them is closed. It begins high up, where the hair over it is thick, so its roots never show
+    p = ring(lambda q: hairline(q, line) + np.interp(abs(q), [40, 60, 110, 180], [12, 26, 40, 66]), lambda q: np.interp(abs(q), [92, 100, 112, 122], [1, 4, 4, 1]), lambda q: np.interp(abs(q), [40, 60, 110, 180], [.02, .02, .020, .014]), 50, .11, .020, 71, turn=10, line=line, length=(.97, 1.01), end=.008, taper=(.7, 1, 1.05, 1.0, .75), vary=.08, tone=.98, phis=np.linspace(60, 286, 15), jitter=.010, m=8, bed=.55, root=1, tip=1)
+    p += combed(back, 16, .118, .030 * np.array([1, 1, 1, .8, .5, .25]), 72, jitter=.013, length=(.74, 1.03), **soft)
+    p += combed(under, 16, .115, .032 * np.array([1, 1, 1, .9, .7, .45]), 73, jitter=.009, length=(.84, 1.03), **soft)
     p += combed(over, 21, .135, .040, 74, jitter=.010, length=(.92, 1.06), **neat)
-    p += combed(brow, 9, .120, .038, 75, jitter=.010, length=(.84, 1.05), tone=1.02, **neat)
-    p += combed(over, 7, .045, .022, 76, jitter=.012, length=(.7, 1.0), tone=1.1, **dict(neat, roll=16, bed=.1))
-    # Out of place: one lock that fell on the brow with a thin one beside it, and one that will not lie down at the crown
-    for path, wide in [(((-6, 38, .105), (3, 37, .125), (9, 31, .095), (13, 24, .040), (15, 18, .016)), .05), (((5, 40, .125), (13, 37, .135), (17, 30, .085), (19, 25, .035)), .035), (((-140, 80, .085), (-170, 73, .100), (178, 64, .104), (172, 55, .100)), .045)]:
-        p.append(lock(spline(guide(*path)[:, :3], 9), wide, .026, taper=(.4, .9, 1, .9, .7, .32), bed=.2, rib=.1, tone=1.05))
-    return fits(Pressed(reaching(vol, p), p, size=SIZE, fill=.02, trim=lambda phi, q: .2 * np.clip((56 - np.abs(phi)) / 8, 0, 1), cut=Parting([(-26, 25), (-27, 33), (-30, 46), (-38, 60), (-58, 72), (-100, 79)])))
+    p += combed(brow, 13, .115, .034 * np.array([.4, .8, 1, 1, .9, .7]), 75, jitter=.007, length=(.84, 1.05), tone=1.02, **dict(neat, root=.98))
+    p += combed(over, 7, .045, .022, 76, jitter=.012, length=(.7, 1.0), tone=1.08, **dict(neat, roll=16, bed=.1))
+    part = Parting([(-25.5, 24), (-26.5, 33), (-30, 46), (-38, 59), (-56, 71), (-100, 79), (-150, 76)])
+    grown = Pressed(reaching(vol, p), p, size=SIZE, fill=.02, cut=part, trim=lambda phi, q: np.interp(np.abs(phi), [0, 60, 74, 92, 104, 180], [.06, .06, .010, .010, .06, .06]))  # no end hangs over the ear
+    # Below the cut line clipped hair runs on over the sideburns, round the ears and down the neck, and ends in skin
+    slack = lambda a: np.interp(a, [0, 36, 43, 50, 60, 72, 82, 95, 104, 114, 130, 180], [-3, -3, 0, 3, 10, 12, 4, 5, 9, 12, 12, 12])
+    edge = Nap(lambda phi, el: 0 * phi + .008, lambda phi: hairline(phi, line) - slack(np.abs(phi)),
+               lambda phi, el, into: .92 * np.clip(into / np.interp(np.abs(phi), [0, 50, 62, 74, 84, 95, 114, 180], [.02, .02, .035, .042, .020, .022, .045, .055]), 0, 1) ** .8,
+               seed=7, ragged=.010, upto=lambda phi, el: np.where(np.abs(phi) < 33, -1, hairline(phi, line) + np.interp(np.abs(phi), [90, 120, 150], [9, 22, 34]) - el))
+    worn = copy.copy(grown)
+    worn.window, worn.cut = .8, copy.copy(part)
+    worn.cut.spare = True
+    made = fits(grown, worn, near=1500, far=253, bare=(3700, 731))
+    for one in made.values():
+        one["wisps"] = True
+    low = copy.copy(edge)  # under a hat the hair over it lies closer, so it goes on up to where the hat hides it
+    low.upto = lambda phi, el: np.where(np.abs(phi) < 33, -1, 1)
+    for way, one in made.items():
+        one["more"] = [nap(edge, 440, 154) if way == "open" else nap(low, 400, 100)]
+    return made

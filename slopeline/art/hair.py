@@ -16,7 +16,7 @@ import heads as H
 from heads import step
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
-from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.ndimage import gaussian_filter, map_coordinates, maximum_filter
 from scipy.spatial import cKDTree
 
 CORE = np.array([0, 5.68, -0.19])  # the middle of the skull: hair is placed by angles seen from here
@@ -190,8 +190,84 @@ def slimmed(v, name, grid=None):
     grid = slim(name) if grid is None else grid
     phi, el, _ = polar(v)
     d = map_coordinates(grid, [(phi + 180) / 15, (el - UP[0]) / 10], order=1, mode="nearest")
+    d *= np.clip((v[:, 1] - CORE[1] + .95) / .35, 0, 1)  # what lies on the shoulders stays there
     way = (v - CORE) * [1, .25, 1]
     return v + way / np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-6) * d[:, None]
+
+
+# Clipped hair lies so close that it has to follow each head all over. How far the skin of a head is from the
+# middle of the skull, less how far it is on the one hair is cut on: every 10 degrees round and up, along the ray.
+NEAR_ROUND, NEAR_UP = np.arange(-180, 181, 10), np.arange(-60, 91, 10)
+
+
+def ways(phi, el):
+    a, e = np.radians(phi), np.radians(el)
+    return np.stack([np.sin(a) * np.cos(e), np.sin(e), -np.cos(a) * np.cos(e)], -1)
+
+
+def reach(tree, d):
+    """How far out the skin is in the directions d; not a number where an ear was cut away."""
+    out = np.full(len(d), np.nan)
+    for k, w in enumerate(d):
+        hit = tree.ray_cast(Vector(CORE + w * 1.4), Vector(-w), 1.15)
+        if hit[0] is not None:
+            out[k] = 1.4 - hit[3]
+    return out
+
+
+def bald(name):
+    """The skin of a face as the game shows it, without its ears; the largest head for None."""
+    if name is None:
+        return scalp().tree
+    N, S_ = H.net(), scalp()
+    ear = np.zeros(N.n, bool)
+    ear[S_.ear_ids] = True
+    return BVHTree.FromPolygons(H.skins(name)[0].tolist(), N.f[~ear[N.f].any(1)].tolist())
+
+
+def closed(grid, phi):
+    """Fills the gaps along each row from either side."""
+    for row in grid.T:
+        ok = ~np.isnan(row)
+        row[:] = np.interp(phi, phi[ok], row[ok]) if ok.any() else 0
+    return grid
+
+
+def near(name):
+    at = f"{os.environ['S']}/arttry/cache/near2-{name}.npy"
+    if not os.path.exists(at):
+        # Read four times as finely and averaged, so that a cell stands for all of it
+        P, E = np.arange(-180, 180, 2.5), np.arange(-60, 90.1, 2.5)
+        p, e = np.meshgrid(P, E, indexing="ij")
+        far = closed(reach(bald(name), ways(p.ravel(), e.ravel())).reshape(p.shape), P) - round_reach(ways(p.ravel(), e.ravel())).reshape(p.shape)
+        even = gaussian_filter(far, 1.0, mode=("wrap", "nearest"))
+        even = np.r_[even[::4, ::4], even[:1, ::4]]
+        # Between the cells the skin may bulge out; there the cells next to it rise by most of that
+        back = map_coordinates(even, [((p + 180) / 10).ravel(), ((e + 60) / 10).ravel()], order=1, mode="nearest").reshape(p.shape)
+        bulge = maximum_filter(np.maximum(far - back, 0), 5, mode=("wrap", "nearest"))[::4, ::4] * .7
+        np.save(at, even + np.r_[bulge, bulge[:1]])
+    return np.load(at)
+
+
+def round_reach(d):
+    """How far out the head is that clipped hair is cut on: the largest one, without its flat facets."""
+    if "round" not in _c:
+        q = np.random.default_rng(2).normal(size=(14000, 3))
+        q /= np.linalg.norm(q, axis=1, keepdims=True)
+        far = reach(bald(None), q)
+        ok = ~np.isnan(far)
+        _c["round"] = far[ok], cKDTree(q[ok])
+    far, tree = _c["round"]
+    r, j = tree.query(d, k=70)
+    w = np.exp(-(r / .075) ** 2)
+    return (w * far[j]).sum(1) / w.sum(1)
+
+
+def neared(v, name):
+    """Moves clipped hair in to the head it is worn on. client/Stock does the same."""
+    phi, el, r = polar(v)
+    d = map_coordinates(near(name), [(phi + 180) / 10, (el - NEAR_UP[0]) / 10], order=1, mode="nearest")
+    return v + (v - CORE) / np.maximum(r, 1e-6)[:, None] * d[:, None]
 
 
 # Hairline: elevation by angle from the face to the nape
@@ -200,7 +276,7 @@ LINE = np.array([(0, 29), (22, 28.5), (36, 27), (45, 22), (51, 13), (55.5, 3), (
 
 def hairline(phi, line=LINE, wave=0.0, seed=0):
     a = np.abs(phi)
-    e = np.interp(a, line[:, 0], line[:, 1])
+    e = line(phi) if callable(line) else np.interp(a, line[:, 0], line[:, 1])  # one that differs from side to side is a function
     if wave:
         e = e + wave * (np.sin(np.radians(phi) * 9 + seed) + .7 * np.sin(np.radians(phi) * 17 + 2 * seed))
     return e
@@ -574,10 +650,33 @@ def look(names, path, angles=(0, 45, 90, 180), size=(420, 500), samples=10, zoom
 def pack_slim():
     """The grids of slimmed() for client/Stock."""
     rows = [f"\t{n} = {{ {', '.join(str(int(round(x * 1000))) for x in slim(n).ravel())} }}," for n in H.FACES]
+    close = [f"\t\t{n} = {{ {', '.join(str(int(round(x * 1000))) for x in near(n).ravel())} }}," for n in H.FACES]
     text = "\n".join(["-- Written by art/hair.py. How far hair moves in to meet each head, in thousandths of a stud: for",
                       "-- every 15 degrees round the skull, a row for every 10 degrees up it from `low`.", "return {",
-                      f"\tcore = {{ {', '.join(str(x) for x in CORE)} }},", f"\tround = {len(ROUND)}, wide = {len(UP)}, low = {UP[0]},", *rows, "}", ""])
+                      f"\tcore = {{ {', '.join(str(x) for x in CORE)} }},", f"\tround = {len(ROUND)}, wide = {len(UP)}, low = {UP[0]},", *rows,
+                      "\t-- For clipped hair: straight out from `core`, every 10 degrees round and up", f"\tnear = {{ round = {len(NEAR_ROUND)}, wide = {len(NEAR_UP)}, low = {NEAR_UP[0]},", *close, "\t},", "}", ""])
     open(f"{H.STOCK}/Slim.luau", "w").write(text)
+
+
+EAR = (5.5, -.2)  # what the heights and depths below count from
+
+
+def pack_ears():
+    """Where each face has its ears, and the skin of the head under them, for client/Stock: it lays them flat under hair that covers them."""
+    N, S_ = H.net(), scalp()
+    ear, rows = np.zeros(N.n, bool), []
+    ear[S_.ear_ids] = True
+    for name in H.FACES:
+        q = H.skins(name)[0]
+        near = ~ear & (cKDTree(q[ear]).query(q)[0] < .10) & (np.abs(q[:, 0]) > .2)
+        y, z = q[:, 1] - EAR[0], q[:, 2] - EAR[1]
+        k = np.linalg.lstsq(np.stack([y * 0 + 1, y, z, y * y, y * z, z * z], 1)[near], np.abs(q[near, 0]), rcond=None)[0]
+        box = [f(q[ear, j]) for j in (1, 2) for f in (np.min, np.max)]
+        rows.append(f"\t{name} = {{ {', '.join(f'{x:.3f}' for x in box)}, {{ {', '.join(f'{x:.3f}' for x in k)} }} }},")
+    text = "\n".join(["-- Written by art/hair.py. The ears of each face: from which height to which, from which depth to which, and how far",
+                      "-- out the skin under them is: k1 + k2 y + k3 z + k4 yy + k5 yz + k6 zz, counted from `at`.", "return {",
+                      f"\tat = {{ {EAR[0]}, {EAR[1]} }},", *rows, "}", ""])
+    open(f"{H.STOCK}/Ears.luau", "w").write(text)
 
 
 def pack(name):
@@ -591,5 +690,6 @@ def pack(name):
 if __name__ == "__main__":
     st.clear()
     pack_slim()
+    pack_ears()
     for n in sys.argv[1:] or list(STYLES) + BEARDS:
         pack(n)
