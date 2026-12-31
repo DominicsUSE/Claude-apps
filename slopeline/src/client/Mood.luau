@@ -56,8 +56,8 @@ local SKIES: { [string]: Paint } = {
 	},
 	-- The key is warm and the fill stays cool; only the air toward the sun turns gold.
 	gold = {
-		bright = 3, shift = rgb(255, 158, 84), ambient = rgb(120, 121, 126), outdoor = rgb(174, 174, 180), diffuse = 0.42, specular = 0.6,
-		exposure = 0.02, soft = 0.2, density = 0.18, offset = 0.12, haze = 1.05, glare = 0.45, air = rgb(234, 212, 190), decay = rgb(146, 158, 188),
+		bright = 3, shift = rgb(255, 158, 84), ambient = rgb(126, 126, 129), outdoor = rgb(184, 183, 186), diffuse = 0.38, specular = 0.6,
+		exposure = 0.03, soft = 0.2, density = 0.18, offset = 0.12, haze = 1.05, glare = 0.45, air = rgb(234, 212, 190), decay = rgb(146, 158, 188),
 		cover = 0.46, thick = 0.35, puff = rgb(255, 230, 208), contrast = 0.02, saturation = -0.03, bloom = 0.2, rays = 0.06, water = rgb(72, 100, 112),
 	},
 	grey = {
@@ -132,6 +132,7 @@ local shone: Vector3? = nil -- where the sun was last put
 Mood.sky = Weather.at("Hub", 0)
 
 local here: Paint? = nil -- the place on the ride, on the mountain
+local clear = math.huge -- how far ahead of the rider it can snow: as far as the next roof
 
 -- The weather the player picked for this run, or for the village. Nil is the live one.
 local function picked(): string?
@@ -375,9 +376,10 @@ local function paint()
 	Mood.share = share
 	if here then
 		-- Mountain snow falls through a box that reaches as far ahead as the rider gets while it
-		-- falls, so a fast rider is in as much of it as one who stands still.
-		local reach = 60 + Mood.speed * 1.5
-		if math.abs(weather.Size.Z - reach) > 10 then
+		-- falls, so a fast rider is in as much of it as one who stands still. It ends at a tunnel's
+		-- mouth: no flake is born under the roof.
+		local reach = math.clamp(clear, 1, 60 + Mood.speed * 1.5)
+		if math.abs(weather.Size.Z - reach) > 5 then
 			weather.Size = Vector3.new(64, 28, reach)
 		end
 		flakes.Rate = sky.snow ^ 1.5 * share * reach * 13
@@ -387,7 +389,7 @@ local function paint()
 		flakes.Size = NumberSequence.new(0.2 + sky.snow * 0.12)
 		flakes.Acceleration = sky.wind * 0.8
 	end
-	drops.Rate = sky.rain * (if here then weather.Size.Z * 9 else 620) * share
+	drops.Rate = sky.rain * (if here then weather.Size.Z * 16 else 620) * share
 	drops.Acceleration = sky.wind * 2
 	-- Mist that takes the colour of the light around it, so lamps glow into it.
 	-- In hard snow it is the powder the wind lifts off the road.
@@ -416,9 +418,8 @@ function Mood.set(name: string)
 	paint()
 end
 
--- Under a gallery or in a tunnel?
-local function roofed(): boolean
-	local from = workspace.CurrentCamera.CFrame.Position
+-- Is this place under a gallery or in a tunnel?
+local function roofed(from: Vector3): boolean
 	local hit = workspace:Raycast(from, Vector3.yAxis * 40)
 	return hit ~= nil and hit.Instance:HasTag("Wall")
 end
@@ -528,7 +529,14 @@ function Mood.init()
 		local due = os.clock() > next
 		if due then
 			next = os.clock() + 0.1
-			Mood.covered = roofed()
+			Mood.covered = roofed(cf.Position)
+			clear = math.huge
+			for _, far in if Mood.high then { 40, 90, 150 } else {} do
+				if roofed(cf.Position + cf.LookVector * far) then
+					clear = far - 37 -- the box begins 12 studs ahead, and the wind and the ride carry flakes on
+					break
+				end
+			end
 			look()
 		end
 		-- Ten times a second is enough for the weather, but eyes that open or close would do it in steps.
