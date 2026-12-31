@@ -39,6 +39,12 @@ local folder: Folder = nil :: any
 local road: { Vector3 } = {}
 local lanes: { Vector3 } = {}
 local ground: any = nil -- the roadside's own land
+-- What stands near the road stands on the ground the server laid there.
+local laid: any = setmetatable({
+	height = function(x: number, z: number): number
+		return Realm.lie(x, z, ground)
+	end,
+}, { __index = Realm })
 local movers: { (number, number) -> () } = {}
 
 -- How far the drawing has come, for tests and for anyone looking in the Explorer.
@@ -380,7 +386,7 @@ local function woods(share: number)
 				local thick, seen = Realm.wood(x, z)
 				local roll, pick = rng:NextNumber(), rng:NextInteger(1, 3)
 				if seen > 0.12 and roll < thick * 1.25 and #s.f < 57000 then
-					local h = Realm.height(x, z)
+					local h = if d < 800 then laid.height(x, z) else Realm.height(x, z)
 					local lake = Realm.lake(x, z)
 					if not (lake and h < lake + 5) then
 						local size = rng:NextNumber(0.75, 1.3) * big
@@ -515,7 +521,7 @@ end
 
 local function places()
 	for _, site in Atlas.sites do
-		local made = Hamlets.build(site, Realm)
+		local made = Hamlets.build(site, laid)
 		show(made.solid, site.name, M.Plaster, true)
 		show(made.glow, site.name .. " lights", M.Neon, false)
 		for _, at in made.smoke do
@@ -569,7 +575,7 @@ local function life()
 	end
 	-- flocks and herds at pasture
 	for _, herd in { { -6860, 1395, 16, "sheep" }, { -6110, -2010, 14, "sheep" }, { -6650, 2350, 9, "deer" }, { -5090, -4700, 14, "sheep" } } do
-		show(Hamlets.herd(herd[1], herd[2], herd[3], herd[4], Realm), "Herd", M.SmoothPlastic, false)
+		show(Hamlets.herd(herd[1], herd[2], herd[3], herd[4], laid), "Herd", M.SmoothPlastic, false)
 	end
 end
 

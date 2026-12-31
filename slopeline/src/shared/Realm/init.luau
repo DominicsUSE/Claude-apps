@@ -121,6 +121,21 @@ end
 -- The roadside keeps its own ground up to EDGE studs from the road. Over the next JOIN studs one
 -- becomes the other.
 Realm.EDGE, Realm.JOIN = 230, 40
+
+-- The land as the server lays it. `ground` is the roadside's own, which says how far the road is.
+function Realm.lie(x: number, z: number, ground: (number, number) -> (number, number)): number
+	local g, e = ground(x, z)
+	if e < Realm.EDGE then
+		return g
+	end
+	local h = Realm.height(x, z)
+	if e < Realm.EDGE + Realm.JOIN then
+		local t = (e - Realm.EDGE) / Realm.JOIN
+		h = g + (h - g) * t * t * (3 - 2 * t)
+	end
+	return h
+end
+
 local SINK = 11 -- the far land lies this far under the near terrain it continues
 local NEAR = 900 -- that terrain reaches a little further than this
 
@@ -145,12 +160,7 @@ function Realm.far(x: number, z: number, step: number, lanes: { Vector3 }, groun
 		local beside = best < (Realm.EDGE + Realm.JOIN + 40 + step) ^ 2
 		for a = -half, half, half do
 			for b = -half, half, half do
-				local h = Realm.height(x + a, z + b)
-				if beside then
-					local g, e = ground(x + a, z + b)
-					h = if e < Realm.EDGE then g elseif e < Realm.EDGE + Realm.JOIN then math.min(g, h) else h
-				end
-				low = math.min(low, h - SINK)
+				low = math.min(low, (if beside then Realm.lie(x + a, z + b, ground) else Realm.height(x + a, z + b)) - SINK)
 			end
 		end
 	end
