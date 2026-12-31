@@ -17,8 +17,8 @@ local clearance, facing, inside, plumb, roofed = Common.clearance, Common.facing
 
 type Look = { [string]: any }
 
--- A line the client runs something along: gondolas on cables, or a train on rails.
-local function cableway(parent: Instance, points: { Vector3 }, apart: number, sag: number, kind: string, pieces: number?)
+-- A line the client runs gondolas along; see Life.
+local function cableway(parent: Instance, points: { Vector3 }, apart: number, sag: number, kind: string)
 	local line = Instance.new("Model")
 	line.Name = "Line"
 	line.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
@@ -32,7 +32,7 @@ local function cableway(parent: Instance, points: { Vector3 }, apart: number, sa
 		for k = 1, #points - 1 do
 			local out = (points[k + 1] - points[k]):Cross(Vector3.yAxis).Unit
 			for _, side in { -1, 1 } do
-				Kit.wire(line, points[k] + out * (side * apart), points[k + 1] + out * (side * apart), sag, pieces or 5, 0.4, rgb(48, 50, 56))
+				Kit.wire(line, points[k] + out * (side * apart), points[k + 1] + out * (side * apart), sag, 5, 0.4, rgb(48, 50, 56))
 			end
 		end
 	end

@@ -7,7 +7,6 @@ local Track = require(Shared.Track)
 local Kit = require(script.Parent.Parent.Kit)
 local Arena = require(script.Parent.Arena)
 local Common = require(script.Parent.Common)
-local Landmarks = require(script.Parent.Landmarks)
 
 local V = Vector3.new
 local M = Enum.Material
@@ -23,15 +22,77 @@ local SLATE = rgb(100, 106, 111)
 local STEEL = rgb(135, 144, 143)
 
 -- Masts of the cable car: distance down the road, how far to its side, height of the ropes. They
--- were worked out so that the line falls all the way and clears land, trees and road.
+-- were worked out so that the line falls all the way and clears land, roofs, rocks and road.
 local MASTS = {
-	{ 708, -82, 1507 }, { 1192, 82, 1495 }, { 1616, 96, 1468 }, { 2040, 96, 1413 }, { 2224, 96, 1342 }, { 2648, 96, 1286 }, { 3072, 96, 1238 },
-	{ 3556, 150, 1211 }, { 4160, 96, 1149 }, { 4344, -96, 1106 }, { 4768, -82, 1046 }, { 5252, -96, 1013 }, { 5736, 112, 972 }, { 6040, 130, 930 },
-	{ 6704, 96, 889 }, { 7008, 96, 842 }, { 7312, 112, 810 }, { 7916, 150, 773 }, { 8340, 82, 696 }, { 8824, -96, 636 },
+	{ 440, -110, 1509 }, { 708, -82, 1506 }, { 1192, 82, 1498 }, { 1616, 96, 1476 }, { 2040, 96, 1420 }, { 2224, 96, 1350 }, { 2648, 96, 1292 },
+	{ 3072, 96, 1258 }, { 3556, 150, 1240 }, { 4160, 96, 1158 }, { 4344, -96, 1112 }, { 4768, -82, 1066 }, { 5252, -96, 1034 }, { 5736, 112, 978 },
+	{ 6040, 130, 936 }, { 6704, 96, 893 }, { 7008, 96, 858 }, { 7312, 112, 838 }, { 7916, 150, 814 }, { 8340, 82, 706 }, { 8740, 80, 658 },
 }
 
 local function flat(v: Vector3): Vector3
 	return V(v.X, 0, v.Z)
+end
+
+-- Something the client runs vehicles along; see Life. `P1`, `P2`.. are places on the way down, `Q1`.. on the way back.
+local function line(parent: Instance, kind: string, down: { Vector3 }, up: { Vector3 }?): Model
+	local m = Instance.new("Model")
+	m.Name = "Line"
+	m.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	m:SetAttribute("Kind", kind)
+	for k, p in down do
+		m:SetAttribute("P" .. k, p)
+	end
+	for k, p in up or {} do
+		m:SetAttribute("Q" .. k, p)
+	end
+	m:AddTag("Line")
+	m.Parent = parent
+	return m
+end
+
+local GAUGE, HALL = 9.5, 25 -- from the middle of a mast to its ropes; from the mouth of a station to the axle of its wheel
+
+-- Two ropes from shoe to shoe. A long span hangs lower than a short one, as rope of one weight does.
+-- Nothing is built where a cabin would touch it, and no tree grows as high as a cabin: `ctx.lane` is
+-- the ground that trees have to leave free, claimed only once the village stands (see AlpineVillage).
+local function ropes(ctx: any, spots: { Vector3 })
+	ctx.lane = {}
+	local down, up, sags = {}, {}, {}
+	for k, p in spots do
+		local before, after = spots[math.max(k - 1, 1)], spots[math.min(k + 1, #spots)]
+		local way = (if k > 1 then flat(p - before).Unit else Vector3.zero) + (if k < #spots then flat(after - p).Unit else Vector3.zero)
+		local out = way.Unit:Cross(Vector3.yAxis) * GAUGE
+		down[k], up[#spots + 1 - k] = p + out, p - out
+		sags[k] = 11 * math.min(((after - p).Magnitude / 440) ^ 2, 1)
+	end
+	local m = line(Kit.model(ctx.folder, "CableCar", true), "KettleCabin", down, up)
+	m:SetAttribute("Hall", HALL)
+	for k = 1, #spots - 1 do
+		m:SetAttribute("Sag" .. k, sags[k])
+		for _, side in { down, up } do
+			local a = if side == down then k else #spots - k
+			Kit.wire(m, side[a], side[a + 1], sags[k], 9, 0.4, rgb(48, 50, 56))
+			local steps = math.ceil((side[a + 1] - side[a]).Magnitude / 9)
+			for n = 0, steps do
+				local t = n / steps
+				local p = side[a]:Lerp(side[a + 1], t)
+				local h = ctx.ground(p.X, p.Z)
+				local room = p.Y - sags[k] * 4 * t * (1 - t) - 14 - h
+				if room < 45 then
+					ctx.claim(V(p.X, h, p.Z), 5)
+				end
+				if room < 95 then
+					table.insert(ctx.lane, V(p.X, h, p.Z))
+				end
+			end
+		end
+	end
+	for _, side in { down, up } do -- level into the hall, as far as the wheel
+		for _, e in { { 1, 2 }, { #spots, #spots - 1 } } do
+			local p = side[e[1]]
+			Kit.wire(m, p, p + flat(p - side[e[2]]).Unit * HALL, 0, 1, 0.4, rgb(48, 50, 56))
+		end
+	end
 end
 
 local function cablecar(ctx: any)
@@ -55,7 +116,7 @@ local function cablecar(ctx: any)
 		part(m, V(32, 23, 1), cf * CFrame.new(0, 19.5, 19.5), rgb(207, 200, 184), M.Plaster)
 		part(m, V(32, 3.2, 2), cf * CFrame.new(0, 29.4, -19), rgb(134, 131, 125), M.Concrete)
 		ctx.claim(base, 30)
-		return (cf * CFrame.new(0, 23, 4)).Position
+		return (cf * CFrame.new(0, 23, 4 - HALL)).Position
 	end
 	table.insert(spots, 1, station(224, -94, spots[1], 1))
 	table.insert(spots, station(9128, -72, spots[#spots], 2))
@@ -66,8 +127,9 @@ local function cablecar(ctx: any)
 		local m = Kit.model_of(Kit.model(ctx.folder, "Mast", true), "KettlePylon", cf, 1, 0, if ctx.snowAt(top.Y - 60) > 0.4 then 1 else 2)
 		local h = ground(top.X, top.Z)
 		local tall = top.Y - h
-		part(m, V(3.4 + tall * 0.05, tall + 6, 3.4 + tall * 0.05), cf * CFrame.new(0, -3 - (tall + 6) / 2, 0), STEEL, M.Metal).Transparency = 0.5
-		part(m, V(23.2, 0.8, 3.4), cf * CFrame.new(0, -1.9, 0), STEEL, M.Metal)
+		local wide = math.min(3.4 + tall * 0.05, 10) -- the cabins pass 6.4 from the middle
+		part(m, V(wide, tall + 6, wide), cf * CFrame.new(0, -3 - (tall + 6) / 2, 0), STEEL, M.Metal).Transparency = 0.5
+		part(m, V(19.6, 0.8, 3.4), cf * CFrame.new(0, -1.9, 0), STEEL, M.Metal)
 		-- The legs spread on the way down, and each stands on a block of concrete.
 		local feet = Kit.model(ctx.folder, "Mast", true)
 		for _, x in { -1, 1 } do
@@ -79,7 +141,7 @@ local function cablecar(ctx: any)
 		end
 		ctx.claim(V(top.X, h, top.Z), 12)
 	end
-	Landmarks.cableway(Kit.model(ctx.folder, "CableCar", true), spots, 9.5, 11, "Cabin", 9)
+	ropes(ctx, spots)
 end
 
 -- The old line across the gorge below the bridge: round arches on tall piers, and a small train.
@@ -148,7 +210,7 @@ local function railway(ctx: any)
 		end
 		part(m, V(34, 7, 5), cf * CFrame.new(0, 16.5, -2.6), STONE, M.Rock)
 	end
-	Landmarks.cableway(model, { a + way * (first * BAY), a + way * (last * BAY) }, 0, 0, "Train")
+	line(model, "KettleTrain", { a + way * (first * BAY), a + way * (last * BAY) })
 end
 
 -- The paving and the parapet of a lay-by on the left of the road, which reaches `out` from its middle.

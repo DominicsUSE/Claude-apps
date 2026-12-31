@@ -440,7 +440,6 @@ return function(ctx: any)
 	house(140, L, 64, "Stable", 1, -14, "grey")
 	house(174, L, 64, "Walser", 1, 8, "brown")
 	house(218, L, 66, "Stadel", 1, -10, "grey")
-	house(256, L, 66, "Walser", 2, 14, "burnt")
 	house(288, L, 56, "Stable", 1, 14, "pale")
 	lane({ { 130, L, 13 }, { 128, L, 54 }, { 140, L, 60 }, { 174, L, 58 } }, 6)
 	for k, s in { 40, 92, 138, 176, 224, 268, 308, 350 } do
@@ -671,5 +670,8 @@ return function(ctx: any)
 		for _, p in w.spots do
 			ctx.claim(p, w.r)
 		end
+	end
+	for _, p in ctx.lane do -- the roofs are low enough to stand under the cable car, trees are not
+		ctx.claim(p, 12)
 	end
 end

@@ -597,12 +597,13 @@ end
 
 local function buildGates(course: any, look: Look, parent: Instance)
 	local quiet = course.def.theme == "Alpine"
-	local chalk, dark, slate, spruce = rgb(226, 223, 214), rgb(36, 38, 42), rgb(62, 98, 122), rgb(64, 94, 78)
+	local chalk, slate, spruce = rgb(226, 223, 214), rgb(62, 98, 122), rgb(64, 94, 78)
 	local start = arch(course, look, parent, course.startS + 14, course.def.name, if quiet then spruce else Kit.Hi, if quiet then chalk else Kit.Ink, 22)
 	checker(start, course, course.startS + 8)
 	for k, s in course.checkpoints do
 		if s == course.finishS then
-			local gate = arch(course, look, parent, s, "Finish", if quiet then chalk else Kit.Chalk, if quiet then dark else Kit.Ink, 24)
+			-- On the Kettle the arch that Arena sets carries the word, so there is no second banner under it.
+			local gate = if quiet then Kit.model(parent, "Gate") else arch(course, look, parent, s, "Finish", Kit.Chalk, Kit.Ink, 24)
 			checker(gate, course, s - 6)
 			checker(gate, course, s)
 		else
