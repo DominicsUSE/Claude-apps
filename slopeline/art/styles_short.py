@@ -168,7 +168,7 @@ def fits(open_, hat=None, lid=None, near=1900, far=420, bare=(4400, 900)):
 class Nap:
     """Hair clipped to a height(phi, el) all over, up to a line. tone(phi, el, into): its shade."""
 
-    def __init__(self, height, line=LINE, tone=lambda phi, el, into: 1, seed=1, wave=.3, relief=.0035, patchy=.08):
+    def __init__(self, height, line=LINE, tone=lambda phi, el, into: 1, seed=1, wave=.3, relief=.0035, patchy=.025):  # more, and a light dye shows blots
         self.height, self.line, self.tone, self.seed, self.wave = height, line, tone, seed, wave
         self.relief, self.patchy = relief, patchy
         th = np.linspace(-180, 180, 3601)
@@ -496,8 +496,8 @@ def sidepart():
     soft = dict(neat, taper=(.6, .95, 1, 1, .95, .8, .55, .3, .12), m=11)  # ends that thin out on the way, some sooner than others
     # What lies under them is closed and ends in one clean line, as a barber leaves it
     p = ring(lambda q: hairline(q) + np.interp(abs(q), [40, 60, 110, 180], [12, 24, 30, 44]), lambda q: np.interp(abs(q), [92, 100, 112, 122], [1, 5, 5, 1]), lambda q: np.interp(abs(q), [40, 60, 110, 180], [.02, .02, .022, .03]), 50, .11, .020, 71, turn=10, length=(.97, 1.01), end=.008, taper=(.7, 1, 1.05, 1.0, .75), vary=.08, tone=.97, phis=np.linspace(60, 286, 15), jitter=.010, m=6, bed=.55)
-    p += combed(back, 13, .125, .034, 72, jitter=.011, length=(.70, 1.02), **soft)
-    p += combed(under, 16, .115, .032, 73, jitter=.009, length=(.78, 1.03), **soft)
+    p += combed(back, 13, .125, .034, 72, jitter=.011, length=(.93, 1.03), **soft)  # shorter, and their ends make a ledge across the back
+    p += combed(under, 16, .115, .032, 73, jitter=.009, length=(.90, 1.03), **soft)
     p += combed(over, 21, .135, .040, 74, jitter=.010, length=(.92, 1.06), **neat)
     p += combed(brow, 9, .120, .038, 75, jitter=.010, length=(.84, 1.05), tone=1.02, **neat)
     p += combed(over, 7, .045, .022, 76, jitter=.012, length=(.7, 1.0), tone=1.1, **dict(neat, roll=16, bed=.1))
