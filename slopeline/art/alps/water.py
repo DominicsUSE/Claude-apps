@@ -279,6 +279,7 @@ def cascade(F, at, top, wide, seed, frozen=False):
         pipe = 1 - np.abs(g.noise(S / 1.25 + .5 * g.noise(H / 9, S / 9, seed + 7), H / 45, seed + 8)) * 2.6
         body = np.sqrt(np.clip(1 - u * u, 0, 1))
         ice = W - body * (.5 + 1.7 * np.maximum(pipe, 0) + 2.6 * g.smooth(-H, -9, -1)) + .5 * (body == 0)
+        ice = 3.2 + np.logaddexp(0, (ice - 3.2) / .5) * .5  # and never as far as the road
         ion = (u < 1 - .55 * np.maximum(-pipe, 0) * g.smooth(H, 4, 16)) & (H < top) & (H > -1)
         tone = .72 + .28 * g.smooth(pipe, -.3, .8) - .12 * g.smooth(g.noise(S / 5, H / 13, seed + 9), 0, .6)
         pale = np.array([.66, .74, .75])

@@ -15,10 +15,10 @@ local FOAM, ICE, STILL, WET = C(224, 233, 233), C(196, 214, 222), C(70, 86, 78),
 
 -- Down the cliffs: { along, side, how high, how far behind the road's edge from the foot up }.
 -- The water reaches a stone channel at the edge of the road and goes on below it.
-local FROZEN = { { 3500, 1, 46, 6.6, 25.9 }, { 3864, -1, 60, 5.8, 21.1 } }
-local RUNNING = { { 8092, -1, 112, 6.5, 19.3, 39.3 }, { 8236, -1, 92, 6.4, 20.6, 38.1 } }
+local FROZEN = { { 3500, 1, 46, 6.4, 26.1 }, { 3864, -1, 60, 5.8, 18.7 } }
+local RUNNING = { { 8092, -1, 112, 6.6, 21.6, 45.4 }, { 8236, -1, 92, 6.4, 23.5, 46.9 } }
 -- The fall across the gorge comes down in three steps: { along, out, foot, lip }
-local STEPS = { { 6130, 139.7, 94, 172 }, { 6126, 85.5, 12, 84 }, { 6130, 34.6, -56, 1 } }
+local STEPS = { { 6130, 138.5, 94, 172 }, { 6126, 84.9, 12, 84 }, { 6130, 33.0, -56, 1 } }
 -- The brook, as art/alps/water.py prints it: { along, side, out }
 local BROOK = { { 6848, -1, 114 }, { 6888, -1, 95 }, { 6928, -1, 82 }, { 6968, -1, 73 }, { 7000, -1, 52 }, { 7032, -1, 29 }, { 7064, -1, 13 }, { 7104, -1, 4 } }
 local BELOW = { { 7104, 1, 4 }, { 7136, 1, 15 }, { 7168, 1, 28 }, { 7196, 1, 46 }, { 7224, 1, 71 }, { 7244, 1, 98 }, { 7256, 1, 130 } }

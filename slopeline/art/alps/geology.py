@@ -162,7 +162,7 @@ def relief(S, y, B, seed, batter=.7, wide=52.0, thick=30.0, joint=17.0, bold=1.0
     own = lambda n: hashed(p, pair, seed=seed + n)
     x = slant - (pl + ph) / 2
     lot = own(17)
-    plate = np.where(lot < .20, .9 + 9 * lot, np.where(lot > .86, -.9 - 7 * (lot - .86), .5 * (own(18) - .5)))
+    plate = np.where(lot < .26, .9 + 7 * lot, np.where(lot > .80, -.9 - 5 * (lot - .80), .7 * (own(18) - .5)))
     turned = (own(19) - .5) * .26 * x + (own(20) - .5) * .10 * (B - bed.low - thick / 2)
     # In some the upper part has come away along a parting, and left a niche under the lip.
     at = bed.low + (bed.lip - bed.low) * (.35 + .5 * own(21))
@@ -172,12 +172,12 @@ def relief(S, y, B, seed, batter=.7, wide=52.0, thick=30.0, joint=17.0, bold=1.0
     crack = hashed(line, pair, seed=seed + 24)
     calm = np.where(side, .35, 1.0)
     out = out + np.where(over, .3, 1) * calm * bold * (plate + turned + gone * (1.0 + 2.2 * own(25)))
-    out = out + bold * (crack > .5) * (.5 + 2.4 * (crack - .5)) * np.exp(-(near / (.5 * G ** .5 + .25)) ** 2)
+    out = out + bold * (crack > .28) * (.5 + 1.8 * (crack - .28)) * np.exp(-(near / (.5 * G ** .5 + .25)) ** 2)
 
     # A massive band has its own courses: long seams that open and close again, and hardly a step at any of them.
     c, cl, ch = shares(B, bed.low, bed.lip, 8.5 * G, bed.k, seed=80, loose=.9)
-    run = smooth(noise(S / (15 * G) + 5.3 * c, bed.k * 3.1 + 1.7 * c, seed + 38), -.1, .3)
-    seam = run * (hashed(c, bed.k, seed=81) > .25) * G ** .5
+    run = smooth(noise(S / (15 * G) + 5.3 * c, bed.k * 3.1 + 1.7 * c, seed + 38), -.3, .15)
+    seam = 1.4 * run * (hashed(c, bed.k, seed=81) > .2) * G ** .5
     out = out + np.where(over, 0, seam * (.8 * np.exp(-((B - cl) / (.42 * G ** .5)) ** 2) + .9 * (hashed(c, bed.k, seed=82) - .5) * smooth(ch - B, 0, .4 * G)))
 
     # Corners broken off along lips and cracks, and nowhere else: each is one slanting cut.
@@ -191,6 +191,6 @@ def relief(S, y, B, seed, batter=.7, wide=52.0, thick=30.0, joint=17.0, bold=1.0
     out = out + np.where(over, 0, np.clip(cut, 0, 2.5 * G))
 
     # And the faces themselves are never quite even.
-    out = out + .75 * G ** .5 * bold * facets(t / (8.5 * G ** .5), y / (10.5 * G ** .5), seed + 35) + .30 * facets(t / 3.1 + .2 * y, y / 3.9, seed + 39) + .10 * noise(S / 2.3, y / 2.1, seed + 36)
+    out = out + .75 * G ** .5 * bold * facets(t / (8.5 * G ** .5), y / (10.5 * G ** .5), seed + 35) + .65 * facets(t / 3.6 + .2 * y, y / 4.4, seed + 39) + .10 * noise(S / 2.3, y / 2.1, seed + 36)
     light = .5 + .30 * (hashed(p, pair, seed=seed + 37) - .5) + .35 * (hashed(bed.k, over * 1, seed=78) - .5) + .5 * np.where(over, hashed(bed.k, i, seed=79) - .5, 0)
     return out, light, near

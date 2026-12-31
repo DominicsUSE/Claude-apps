@@ -209,10 +209,16 @@ class Face:
         near = close + 1.6 * g.facets(S / 9, y / 8, seed + 40)  # never nearer the road than this
         back = minimum_filter(D0, (int(6 / step), int(4 / step)), mode="nearest") - 1.4 - 1.6 * g.facets(S / 8, y / 7, seed + 41)
         back = np.maximum(back, near)  # and never behind the land
-        room = np.minimum(gaussian_filter(back - near, 3 / step, mode="nearest"), 10)  # where the two are close, it is flatter
-        D = np.clip(D, near + .45 * room, back - .4 * room) + R * (.25 + .75 * g.smooth(room, 0, 7))
-        D = near + .5 + np.logaddexp(0, (D - near - .5) / .5) * .5
-        D = back + .3 - np.logaddexp(0, (back + .3 - D) / .5) * .5
+        room = np.minimum(gaussian_filter(back - near, 3 / step, mode="nearest"), 14)  # where the two are close, it is flatter
+        fit = .25 + .75 * g.smooth(room, 0, 7)
+        large = gaussian_filter(R, 9 / step, mode="nearest")  # its large forms give way first
+        D = np.clip(D, near + .45 * room, back - .4 * room)
+        D = np.clip(D + large, near + .3 * room, back - .3 * room) + (R - large) * fit
+        # Where it comes to either limit it keeps its cracks and plates.
+        rough = np.clip(R - gaussian_filter(R, 6 / step, mode="nearest"), -1.2, 3.5) * fit
+        near, back = near + .5 + 1.2 * fit + rough, np.maximum(back + .3 - 1.4 * fit + .4 * rough, near + .3)
+        D = near + np.logaddexp(0, (D - near) / .5) * .5
+        D = back - np.logaddexp(0, (back - D) / .5) * .5
         # Its rim runs into the land, along the top and at both ends.
         top = np.where(there > .5, H, -99).max(1)  # the land ends below the top of some faces
         top = gaussian_filter1d(minimum_filter(top, int(5 / step)), 4 / step, mode="nearest")[:, None]
@@ -939,10 +945,10 @@ CORNICE = [
     (3292, 3600, 1, 3, dict(high=140, wall=crest(52, 16, 81, noses=((3470, 40, 5),)), seed=11, dip=-.15, out=7.5)),
     (3632, 4056, -1, 4, dict(high=150, wall=crest(48, 15, 71, noses=((3772, 36, 6), (3950, 46, 5))), seed=1, dip=.17, out=7.5)),
 ]
-CLOSE = dict(wide=46, thick=27, joint=15, bold=1.1)  # riders pass within a few studs, and see little more than the foot
+CLOSE = dict(wide=46, thick=28, joint=12.5, bold=1.1)  # riders pass within a few studs, and see little more than the foot
 BENDS = [
     (7604, 7944, 1, 3, dict(high=140, follow=True, wall=close_by(27), seed=34, dip=-.12, **CLOSE)),
-    (7988, 8404, -1, 4, dict(high=130, follow=True, wall=close_by(29), seed=35, dip=.15, **CLOSE)),
+    (7988, 8404, -1, 4, dict(high=130, follow=True, wall=close_by(29), seed=45, dip=.15, **CLOSE)),
 ]
 
 
