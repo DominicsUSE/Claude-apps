@@ -7,83 +7,15 @@ local Shared = game:GetService("ReplicatedStorage").Shared
 local Track = require(Shared.Track)
 local Kit = require(script.Parent.Parent.Kit)
 local Common = require(script.Parent.Common)
+local StandIns = require(script.Parent.StandIns)
 
 local V = Vector3.new
 local M = Enum.Material
 local part = Kit.part
 local hex = Color3.fromHex
 
-local LIME, RUBBLE, SLATE, SHINGLE, SNOW = hex("D3CDBF"), hex("9A958B"), hex("5B5F63"), hex("6F675E"), hex("EEF2F6")
-local WOOD, STONE, IRON, GLASS = hex("7D6E5C"), hex("8E8A82"), hex("4A4D4C"), hex("4A565F")
-
--- Timber and shutters. A house keeps its shape and takes its colours from here.
-local TIMBER = { burnt = hex("624838"), dark = hex("735443"), brown = hex("7C5840"), warm = hex("8A6446"), grey = hex("7D6E5E"), pale = hex("8A7762") }
-local PAINT = { green = hex("55684F"), moss = hex("5B6B58"), red = hex("7E3F38"), blue = hex("5F7480"), ochre = hex("8F7440"), brown = hex("6B5A48"), grey = hex("7A8184") }
-
--- The shape of each building, as houses.py draws it: half its width across the ridge, where its
--- walls start and end along the ridge, the heights of ground floor and eaves, and how the roof
--- lies. `along`: its ridge runs beside the road, not toward it. `plain`: rendered all the way up.
-local PLANS: { [string]: { any } } = {
-	Walser = {
-		{ w = 14, from = -16, to = 16, base = 8.6, eave = 24.4, pitch = 0.52, over = 4.2, below = RUBBLE },
-		{ w = 12, from = -14, to = 13, base = 8.6, eave = 16.4, pitch = 0.52, over = 4.2, below = RUBBLE },
-	},
-	Tyrol = { { w = 20, from = -20, to = 28, base = 9.6, eave = 18.4, pitch = 0.37, over = 5.4, balcony = 9.8 } },
-	Dwelling = { { w = 16.5, from = -15, to = 17, base = 9.6, eave = 18.4, pitch = 0.37, over = 5.4, balcony = 9.8, below = hex("D2C6AE") } },
-	Engadine = {
-		{ w = 16.5, from = -17, to = 19, base = 10.6, eave = 20.5, pitch = 0.44, over = 2, plain = hex("D6C7AA") },
-		{ w = 14.5, from = -15, to = 17, base = 10.6, eave = 20.5, pitch = 0.44, over = 2, plain = hex("C6B297") },
-	},
-	Inn = { { w = 22, from = -17, to = 19, base = 19.6, eave = 28.4, pitch = 0.42, over = 5.6, balcony = 10.8 } },
-	Shop = {
-		{ w = 11.5, from = -12, to = 13, base = 9.8, eave = 18.2, pitch = 0.62, over = 3.4, awning = hex("A3A694") },
-		{ w = 11, from = -14, to = 14, base = 9.8, eave = 18.2, pitch = 0.55, over = 3.4, along = true, plain = hex("CDBE9E"), awning = hex("A88B7E") },
-		{ w = 13, from = -11, to = 15, base = 9.8, eave = 18.2, pitch = 0.46, over = 3.4, below = hex("D0C5AF"), awning = hex("8F845F") },
-	},
-	Stable = { { w = 13, from = -14, to = 14, base = 8.2, eave = 18.2, pitch = 0.5, over = 3.8, below = RUBBLE, bare = true } },
-	Stadel = { { w = 8, from = -8.5, to = 8.5, base = 4.4, eave = 16.6, pitch = 0.5, over = 3, below = hex("5A4538"), bare = true } },
-	Church = { { w = 12, from = -15, to = 28, base = 8, eave = 17.5, pitch = 1.02, over = 1.3, plain = hex("DAD4C5"), bare = true, tower = { x = -15.4, z = -10.8, w = 11.2, eave = 47, spire = 48 } } },
-	Chapel = { { w = 6.2, from = -7.5, to = 8, base = 5, eave = 10.4, pitch = 0.95, over = 1.7, plain = LIME, bare = true } },
-	Depot = { { w = 15, from = -20, to = 20, base = 11.4, eave = 15.6, pitch = 0.3, over = 3.6, along = true, gates = { -13, -1.6, 9.8 } } },
-	Firehouse = { { w = 13, from = -12, to = 14, base = 11.8, eave = 15.4, pitch = 0.5, over = 3, plain = LIME, gates = { -6.1, 6.1 } } },
-	Liftstation = { { w = 12, from = -15, to = 15, base = 5, eave = 17, pitch = 0.42, over = 3, below = hex("A5A6A2"), gates = { 0 } } },
-	Clubhut = { { w = 12.5, from = -11, to = 12, base = 8.8, eave = 16.4, pitch = 0.78, over = 2.4, below = RUBBLE } },
-	Keeper = { { w = 12, from = -14, to = 14, base = 10, eave = 19, pitch = 0.55, over = 2.2, along = true, plain = hex("965A4C") } },
-	Forester = { { w = 9, from = -9, to = 9, base = 1.4, eave = 10.2, pitch = 0.62, over = 2.8, below = RUBBLE } },
-}
--- Window boxes: geraniums below, fir twigs up where it is winter.
-local GERANIUM, TWIGS = hex("9E3B3E"), hex("4B5746")
-local DEEP = 15 -- how far walls reach below the door
-
--- What stands in for everything smaller: boxes of size, centre, colour and material.
-local THINGS: { [string]: { { any } } } = {
-	Drystone = { { V(16.2, 7, 1.8), V(0, -0.5, 0), STONE, M.Cobblestone } },
-	Terracewall = { { V(16.2, 12, 1.8), V(0, 0, 0.9), STONE, M.Cobblestone } },
-	Stairs = { { V(6.4, 6, 5), V(0, 0, -8), STONE, M.Slate }, { V(8.4, 9, 5.4), V(0, 1.5, -2.7), STONE, M.Cobblestone } },
-	Farmfence = { { V(16, 0.4, 0.3), V(0, 3.2, 0), WOOD, M.Wood }, { V(16, 0.4, 0.3), V(0, 1.6, 0), WOOD, M.Wood } },
-	Villagewell = { { V(9.6, 4, 9.6), V(0, 1.4, 0), STONE, M.Slate }, { V(1.8, 9, 1.8), V(0, 6, 0), STONE, M.Slate }, { V(1.9, 0.6, 1.9), V(0, 9, 0), GERANIUM, M.Wood, "Petal" } },
-	Trough = { { V(9, 1.6, 2.4), V(0, 1.6, 0), WOOD, M.Wood } },
-	Streetlamp = { { V(0.4, 13, 0.4), V(0, 6, 0), IRON, M.Metal }, { V(0.3, 0.3, 3), V(0, 12.4, -1.5), IRON, M.Metal } },
-	Logbench = { { V(6.4, 0.4, 1.6), V(0, 1.6, 0), WOOD, M.Wood }, { V(6.4, 1.2, 0.2), V(0, 2.9, 1), WOOD, M.Wood } },
-	Busstop = { { V(15.4, 8, 0.6), V(0, 4, 3.2), WOOD, M.Wood, "Timber" }, { V(17, 0.6, 8), V(0, 9, 0), SHINGLE, M.Wood }, { V(0.6, 8, 0.6), V(-7.2, 4, -3.2), WOOD, M.Wood }, { V(0.6, 8, 0.6), V(7.2, 4, -3.2), WOOD, M.Wood } },
-	Noticeboard = { { V(6, 4, 0.4), V(0, 4.6, 0), WOOD, M.Wood, "Timber" }, { V(0.5, 6, 0.5), V(0, 2, 0.2), WOOD, M.Wood } },
-	Garden = { { V(15, 1, 10), V(0, 0, 0), hex("5C4C3B"), M.Ground }, { V(16, 2.4, 0.2), V(0, 1.6, -5.4), WOOD, M.Wood } },
-	Woodpile = { { V(11, 5, 2.8), V(0, 2.4, -0.3), WOOD, M.Wood } },
-	Trunks = { { V(6.4, 4.6, 18), V(0, 2, 0), WOOD, M.Wood } },
-	Haycart = { { V(5, 3.4, 11), V(0, 4.6, 0), hex("9A8A55"), M.Grass }, { V(4.6, 1, 11), V(0, 2, 0), WOOD, M.Wood } },
-	Churns = { { V(6.4, 0.5, 2.8), V(0, 3, 0), WOOD, M.Wood }, { V(5, 2, 1), V(0, 4.2, 0), hex("969CA0"), M.Metal } },
-	Sled = { { V(4, 2, 8), V(0, 1.6, 0), WOOD, M.Wood } },
-	Skirack = { { V(8.6, 5, 0.6), V(0, 2.8, 0), hex("6F6458"), M.Wood } },
-	Laundry = { { V(13, 0.2, 0.2), V(0, 7.2, 0), WOOD, M.Wood }, { V(8, 3.6, 0.2), V(-1, 5.2, -1), hex("CFCCC2"), M.Fabric } },
-	Appletree = { { V(1.2, 6, 1.2), V(0, 2, 0), hex("655A4E"), M.Wood }, { V(9.6, 6.6, 9.6), V(0, 7.6, 0), hex("6B7850"), M.Grass } },
-	Haystack = { { V(3.8, 6, 3.6), V(-4, 2.6, 0.6), hex("9A8A55"), M.Grass }, { V(3.8, 6, 3.6), V(4.2, 2.6, 1), hex("9A8A55"), M.Grass } },
-	Beehouse = { { V(16.4, 6, 4.6), V(0, 3.6, 0.5), WOOD, M.Wood, "Timber" }, { V(18.4, 0.6, 7), V(0, 6.8, 0.2), SHINGLE, M.Wood } },
-	Wayside = { { V(0.7, 10, 0.6), V(0, 5, 0), hex("6B5745"), M.Wood, "Timber" }, { V(4.4, 0.6, 0.5), V(0, 6.9, 0), hex("6B5745"), M.Wood } },
-	Innterrace = { { V(34, 7, 15), V(0, -1.9, 0), STONE, M.Cobblestone }, { V(33, 3, 0.4), V(0, 3.1, -7), hex("7D6853"), M.Wood, "Timber" }, { V(33, 0.6, 0.6), V(0, 4.4, -7), GERANIUM, M.Wood, "Petal" } },
-	Tractor = { { V(2, 2.4, 6), V(0, 3.2, -2.4), PAINT.red, M.SmoothPlastic, "Accent" }, { V(6, 4, 4.4), V(0, 2.2, 2.4), hex("3A3C3F"), M.SmoothPlastic } },
-	Liftmast = { { V(1.4, 32, 1.4), V(0, 10, 0), hex("7F8587"), M.Metal }, { V(11, 0.8, 0.8), V(0, 26, 0), hex("7F8587"), M.Metal } },
-	Liftchair = { { V(5, 2.6, 0.4), V(0, -8, 0.6), WOOD, M.Wood } },
-}
+local TIMBER, PAINT, PLANS, THINGS, DEEP = StandIns.TIMBER, StandIns.PAINT, StandIns.HOUSES, StandIns.THINGS, StandIns.DEEP
+local STONE, IRON, SNOW = hex("8E8A82"), hex("4A4D4C"), hex("EEF2F6")
 
 return function(ctx: any)
 	local course, ground = ctx.course, ctx.ground
@@ -126,69 +58,6 @@ return function(ctx: any)
 		return if snow > 0.42 then snow else 0
 	end
 
-	-- The parts of a building: ground floor, upper floor, gables, roof, and enough of a face.
-	local function standIn(m: Model, cf: CFrame, plan: any, timber: Color3, accent: Color3, snow: number)
-		local at = if plan.along then cf * CFrame.Angles(0, math.pi / 2, 0) else cf
-		local w, long, mid = plan.w, plan.to - plan.from, (plan.from + plan.to) / 2
-		local rise = w * plan.pitch
-		local below = plan.plain or plan.below or LIME
-		part(m, V(2 * w - 0.6, plan.base + DEEP, long - 0.6), at * CFrame.new(0, (plan.base - DEEP) / 2, mid), below, if below == RUBBLE then M.Cobblestone else M.Plaster, { collide = true, name = "Base" })
-		local color, material, name = timber, M.Wood, "Timber"
-		if plan.plain then
-			color, material, name = plan.plain, M.Plaster, "Upper"
-			-- Shows nothing: the model takes the colour of its beams and doors from it.
-			part(m, V(0.2, 0.2, 0.2), at * CFrame.new(0, plan.eave, mid), timber, M.Wood, { name = "Timber", shadow = false })
-		end
-		part(m, V(2 * w - 0.5, plan.eave - plan.base, long - 0.5), at * CFrame.new(0, (plan.eave + plan.base) / 2, mid), color, material, { name = name, collide = true })
-		local span = (w + plan.over) / math.cos(math.atan(plan.pitch))
-		for _, side in { -1, 1 } do
-			part(m, V(long - 0.5, rise, w), at * CFrame.new(side * w / 2, plan.eave + rise / 2, mid) * CFrame.Angles(0, -side * math.pi / 2, 0), color, material, { shape = "Wedge" })
-			local slab = at * CFrame.new(side * (w + plan.over) / 2, plan.eave + rise - plan.pitch * (w + plan.over) / 2 + 0.6, mid) * CFrame.Angles(0, 0, -side * math.atan(plan.pitch))
-			part(m, V(span, 0.8, long + 8), slab, SLATE, M.Slate)
-			if snow > 0 then
-				part(m, V(span + 0.4, 1.4, long + 8.4), slab * CFrame.new(0, 1, 0), SNOW, M.Snow, { shadow = false })
-			end
-		end
-		local front = if plan.along then -w else plan.from
-		local half = if plan.along then long / 2 else w
-		if plan.gates then
-			for _, x in plan.gates do
-				part(m, V(9, 9.4, 0.4), cf * CFrame.new(x, 4.8, front - 0.1), accent, M.Wood, { name = "Accent", shadow = false })
-			end
-			return
-		end
-		part(m, V(4, 6.8, 0.4), cf * CFrame.new(0, 3.4, front - 0.1), timber:Lerp(Kit.Ink, 0.3), M.Wood, { shadow = false })
-		if plan.balcony then
-			part(m, V(2 * half - 3, 3.4, 4), cf * CFrame.new(0, plan.balcony + 1.6, front - 2), timber:Lerp(Kit.Ink, 0.12), M.Wood)
-		end
-		if plan.awning then
-			part(m, V(2 * half - 3, 0.4, 4.6), cf * CFrame.new(0, 7.6, front - 2.2) * CFrame.Angles(math.rad(-20), 0, 0), plan.awning, M.Fabric)
-		end
-		if plan.tower then
-			local tower = plan.tower
-			local foot = cf * CFrame.new(tower.x, 0, tower.z)
-			part(m, V(tower.w, tower.eave + DEEP, tower.w), foot * CFrame.new(0, (tower.eave - DEEP) / 2, 0), plan.plain, M.Plaster, { collide = true })
-			Kit.pyramid(m, tower.w + 2, tower.spire, foot * CFrame.new(0, tower.eave, 0), SHINGLE, M.Wood)
-		end
-		if plan.bare then
-			return
-		end
-		part(m, V(0.2, 0.2, 0.2), at * CFrame.new(0, plan.eave, mid), if snow > 0 then TWIGS else GERANIUM, M.Wood, { name = "Petal", shadow = false })
-		local function pane(at: CFrame)
-			part(m, V(5.4, 4, 0.3), at, accent, M.Wood, { name = "Accent", shadow = false })
-			part(m, V(2.8, 4.1, 0.4), at, GLASS, M.Glass, { shadow = false })
-		end
-		for _, x in { -0.55, 0.55 } do
-			pane(cf * CFrame.new(x * half, plan.eave - 4, front - 0.1))
-		end
-		for _, side in { -1, 1 } do
-			if not (plan.along and side == 1) then -- there the long side is the front
-				pane(at * CFrame.new(side * (w - 0.1), plan.eave - 4, mid + long * 0.16) * CFrame.Angles(0, math.pi / 2, 0))
-			end
-		end
-		part(m, V(2.6, 6, 2.6), at * CFrame.new(-w * 0.35, plan.eave + rise * 0.65 + 2, mid + long * 0.14), below, M.Plaster)
-	end
-
 	-- A building at a frame whose height is still open: its door is a step above the ground before
 	-- it, or `lift` higher on a walled terrace. Where the land falls away under it the wall goes down.
 	local function raise(s: number, cf: CFrame, kind: string, variant: number, timber: string?, paint: string?, lift: number?, y: number?): CFrame
@@ -220,7 +89,7 @@ return function(ctx: any)
 				part(ctx.bucket("Village", s), size, wall, STONE, M.Cobblestone, { collide = true })
 				part(ctx.bucket("Village", s), V(size.X + 0.6, 0.5, size.Z + 0.6), wall * CFrame.new(0, size.Y / 2, 0), if snow > 0 then SNOW else hex("8F8B82"), if snow > 0 then M.Snow else M.Slate, { shadow = false })
 			end
-			standIn(Kit.model_of(ctx.bucket("Village", s), kind, cf, 1, snow, variant), cf, plan, wood, accent, snow)
+			StandIns.house(Kit.model_of(ctx.bucket("Village", s), kind, cf, 1, snow, variant), cf, plan, wood, accent, snow)
 		end)
 		return cf
 	end
@@ -247,15 +116,7 @@ return function(ctx: any)
 		end
 		want({ at.Position }, options.r or math.min(big, 8), function()
 			local m = Kit.model_of(ctx.bucket("Village", s), kind, at, 1, winter(at.Y), variant)
-			for _, b in boxes do
-				local color = b[3]
-				if b[5] == "Accent" and options.paint then
-					color = PAINT[options.paint]
-				elseif b[5] == "Petal" and winter(at.Y) > 0 then
-					color = TWIGS
-				end
-				part(m, b[1], at * CFrame.new(b[2]), color, b[4], { name = b[5], collide = b[1].Magnitude > 9 })
-			end
+			StandIns.thing(m, at, boxes, winter(at.Y), options.paint)
 		end)
 		return at
 	end
