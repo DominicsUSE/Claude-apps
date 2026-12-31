@@ -1879,7 +1879,7 @@ local function faces(mesh: any, corners: Corners, given: { [string]: Corners }, 
 				for q = 1, 3 do
 					assert(points[q] == corners[to][q] and normals[q] == given.SetFaceNormals[to][q], "a face came out otherwise")
 				end
-				proven = true
+				proven = given.SetFaceColors ~= nil -- only a mesh with shades has tried everything
 			end
 		else
 			for k = from, to do
@@ -1962,7 +1962,8 @@ end
 -- only a few fit at once. Whoever comes when they are taken waits here for a turn, and gives it
 -- back as soon as the mesh is closed again.
 local TURNS, PATIENCE = 3, 20
-local open = 0
+local open, held = 0, 0 -- being filled now, and kept open by whoever asked with `keep`
+Shapes.short = -math.huge -- when a mesh last had to wait for room
 local urgent, others = 0, 0 -- while any that go first are waiting, everyone else shares one turn
 
 -- The shape as something a part can be made of, and what goes with it. Nil if there is no room.
@@ -1970,6 +1971,9 @@ local function cast(s: Shape, offset: Vector3, keep: boolean?, first: boolean?):
 	local ok, mesh = pcall(AssetService.CreateEditableMesh, AssetService)
 	local deadline = os.clock() + PATIENCE
 	while ok and not mesh and os.clock() < deadline do -- the room of the last one is not free at once
+		if os.clock() > deadline - PATIENCE + 1 then
+			Shapes.short = os.clock()
+		end
 		task.wait(0.15)
 		ok, mesh = pcall(AssetService.CreateEditableMesh, AssetService)
 	end
@@ -1983,7 +1987,7 @@ local function cast(s: Shape, offset: Vector3, keep: boolean?, first: boolean?):
 	local filled, ts, skin = pcall(fill, mesh, s, offset, first)
 	if not filled then
 		mesh:Destroy()
-		if not together then
+		if not together or proven then -- bunches are known to work, so the shape itself is at fault
 			error(ts, 0)
 		end
 		if bunched then
@@ -1993,23 +1997,32 @@ local function cast(s: Shape, offset: Vector3, keep: boolean?, first: boolean?):
 		return cast(s, offset, keep, first)
 	end
 	local content = Content.fromObject(mesh)
-	if not keep then -- a fixed copy, bones and all, needs the mesh no longer
-		local fine, result, cheap = pcall(AssetService.CreateDataModelContentAsync, AssetService, content)
-		if fine and result == MADE then
-			mesh:Destroy()
-			return cheap, nil, nil, skin
-		end
+	if keep then
+		held += 1
+		return content, mesh, ts, skin
 	end
-	return content, mesh, ts, skin
+	-- A fixed copy, bones and all, needs the mesh no longer. Without one it would hold its place for good.
+	local fine, result, cheap = pcall(AssetService.CreateDataModelContentAsync, AssetService, content)
+	mesh:Destroy()
+	if fine and result == MADE then
+		return cheap, nil, nil, skin
+	end
+	return nil
+end
+
+-- Closes a mesh that was made with `keep`, which gives its place back.
+function Shapes.close(mesh: any)
+	held -= 1
+	mesh:Destroy()
 end
 
 -- Makes a MeshPart of a shape. Yields. `keep` leaves the mesh editable and returns it with
--- its UV ids, for surfaces that move. `first` goes before most that is not. Nil when
--- Roblox will not allow it.
+-- its UV ids, for surfaces that move; `Shapes.close` it when done. `first` goes before most that
+-- is not. Nil when Roblox will not allow it.
 function Shapes.bake(s: Shape, keep: boolean?, first: boolean?): (MeshPart?, Vector3, any?, { number }?)
 	local offset = Shapes.centre(s, breathe, first)
 	urgent += if first then 1 else 0
-	while open >= TURNS or urgent > 0 and others > 0 and not first do
+	while open >= math.max(TURNS - held, 1) or urgent > 0 and others > 0 and not first do
 		task.wait()
 	end
 	urgent -= if first then 1 else 0
@@ -2036,7 +2049,7 @@ function Shapes.bake(s: Shape, keep: boolean?, first: boolean?): (MeshPart?, Vec
 	end
 	if not made then
 		if mesh then
-			mesh:Destroy()
+			Shapes.close(mesh)
 		end
 		return nil, offset
 	end
@@ -2048,7 +2061,7 @@ function Shapes.bake(s: Shape, keep: boolean?, first: boolean?): (MeshPart?, Vec
 			Shapes.stiff = true
 			part:Destroy()
 			if mesh then
-				mesh:Destroy()
+				Shapes.close(mesh)
 			end
 			return nil, offset
 		end

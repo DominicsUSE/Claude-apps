@@ -178,7 +178,11 @@ local function original(tree: Tree, k: number, lod: number): any
 			end
 			originals[key] = { part = part, offset = offset, tint = tint, item = item }
 		else
-			asked[key] = nil
+			task.delay(10, function() -- no room for it now, nor in the next moment
+				if asked[key] == order then
+					asked[key] = nil
+				end
+			end)
 		end
 	end
 	asked[key] = order

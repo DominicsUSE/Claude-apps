@@ -129,7 +129,7 @@ local function mold(kind: string, item: any, variant: number, level: number): an
 		task.spawn(function()
 			local made = {}
 			for k, piece in item.variants[variant][level + 1] do
-				local part, offset = Shapes.bake(Alps.shape(item, piece))
+				local part, offset = Shapes.bake(Alps.shape(item, piece, Shapes.breathe))
 				if not part then
 					row[level] = nil
 					return

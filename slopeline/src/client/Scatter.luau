@@ -160,7 +160,8 @@ local function pullAll()
 end
 
 -- Starts again with the kinds the preset calls for. Meshes take a moment to make; until
--- all are ready the simple ones stand in. A later call takes over from one still at work.
+-- all are ready the simple ones stand in, and longer for a kind there is no room for just now.
+-- A later call takes over from one still at work.
 local restocked = 0
 local function restock()
 	restocked += 1
@@ -178,59 +179,77 @@ local function restock()
 		return
 	end
 	local wild = Alps.item("Undergrowth")
-	for kind, m in MESHES do
-		if turn ~= restocked then
-			return
-		end
-		if not meshes[kind] and (alpine or not m.wild) then
-			local piece = if m.wild then wild.variants[m.wild][1][1] else nil
-			local part, offset = Shapes.bake(if piece then Alps.shape(wild, piece, Shapes.breathe) else { p = table.clone(m.shape.p), n = m.shape.n, t = m.shape.t, f = m.shape.f })
-			if not part then
+	local shown = 0
+	while true do
+		local missing, ready = false, 0
+		for kind, m in MESHES do
+			if turn ~= restocked then
 				return
 			end
-			local size = m.size or 1
-			part.Name = kind
-			part.Size *= size
-			part.DoubleSided = true
-			part.Material, part.Color = KINDS[kind][4], KINDS[kind][3]
-			if piece then
-				part.Material, part.Color = M[piece.mat or "Grass"], Color3.fromHex(piece.color or "FFFFFF")
-				m.skin = piece.skin
+			if not meshes[kind] and (alpine or not m.wild) then
+				local piece = if m.wild then wild.variants[m.wild][1][1] else nil
+				local part, offset = Shapes.bake(if piece then Alps.shape(wild, piece, Shapes.breathe) else { p = table.clone(m.shape.p), n = m.shape.n, t = m.shape.t, f = m.shape.f })
+				if Shapes.failed then
+					return
+				elseif not part then
+					missing = true
+					continue
+				end
+				local size = m.size or 1
+				part.Name = kind
+				part.Size *= size
+				part.DoubleSided = true
+				part.Material, part.Color = KINDS[kind][4], KINDS[kind][3]
+				if piece then
+					part.Material, part.Color = M[piece.mat or "Grass"], Color3.fromHex(piece.color or "FFFFFF")
+					m.skin = piece.skin
+				end
+				part.CastShadow = false
+				part.CFrame = HIDDEN
+				meshes[kind] = { part = part, offset = CFrame.new(offset * size) }
 			end
-			part.CastShadow = false
-			part.CFrame = HIDDEN
-			meshes[kind] = { part = part, offset = CFrame.new(offset * size) }
 		end
+		-- Some need their leaves painted first.
+		local patience = os.clock() + 15
+		for kind, m in MESHES do
+			if not meshes[kind] then
+				continue
+			elseif m.skin then
+				local skin = Paint.skin(m.skin)
+				while not skin and not Paint.failed and os.clock() < patience do
+					task.wait(0.5)
+					skin = Paint.skin(m.skin)
+				end
+				m.bare = not skin
+				if skin and not meshes[kind].part:FindFirstChildWhichIsA("SurfaceAppearance") then
+					skin:Clone().Parent = meshes[kind].part
+				end
+			end
+			missing = missing or m.bare and not Paint.failed
+			ready += if m.bare then 0 else 1
+		end
+		if not Gfx.q.meshes or turn ~= restocked then
+			return
+		end
+		if ready > shown then
+			shown = ready
+			pullAll()
+			for kind, list in free do
+				for _, p in list do
+					p:Destroy()
+				end
+				table.clear(list)
+				if meshes[kind] and not MESHES[kind].bare then
+					originals[kind] = meshes[kind].part
+				end
+			end
+			detailed = true
+		end
+		if not missing then
+			return
+		end
+		task.wait(40)
 	end
-	-- Some need their leaves painted first.
-	for kind, m in MESHES do
-		if not m.skin or not meshes[kind] then
-			continue
-		end
-		local skin = Paint.skin(m.skin)
-		while not skin and not Paint.failed do
-			task.wait(0.5)
-			skin = Paint.skin(m.skin)
-		end
-		m.bare = not skin
-		if skin and not meshes[kind].part:FindFirstChildWhichIsA("SurfaceAppearance") then
-			skin:Clone().Parent = meshes[kind].part
-		end
-	end
-	if not Gfx.q.meshes or turn ~= restocked then
-		return
-	end
-	pullAll()
-	for kind, list in free do
-		for _, p in list do
-			p:Destroy()
-		end
-		table.clear(list)
-		if meshes[kind] and not MESHES[kind].bare then
-			originals[kind] = meshes[kind].part
-		end
-	end
-	detailed = true
 end
 Scatter.detailed = function()
 	return detailed
@@ -452,7 +471,7 @@ local function plant(n: number, parts: { BasePart }, places: { CFrame })
 						tilt = CFrame.fromMatrix(Vector3.zero, right, up) * tilt
 					end
 					grow(kind, Vector3.new(x, h + (if m.sunk then k[5] else 0) - deep(kind, slope), z), tilt)
-					if m.among then
+					if m.among and originals[m.among] ~= simple[m.among] then
 						grow(m.among, Vector3.new(x, h, z), tilt)
 					end
 					continue

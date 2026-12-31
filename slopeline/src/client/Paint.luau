@@ -597,6 +597,24 @@ local function allowed(): boolean
 	return ok
 end
 
+-- Whether this device has room for a set of maps of a size, and for `spare` more maps besides. Asked
+-- before they are painted, which is the slow part.
+local function fits(size: number, spare: number): boolean
+	local list = {}
+	for k = 1, 3 + spare do
+		local ok, image = pcall(AssetService.CreateEditableImage, AssetService, { Size = Vector2.new(size, size) })
+		list[k] = if ok then image else nil
+		if not list[k] then
+			break
+		end
+	end
+	for _, image in list do
+		image:Destroy()
+	end
+	return #list == 3 + spare
+end
+local SPARE = 8 -- a finer map must leave room for as many more: about what the plants of a course need
+
 local grumbled = false
 local function make(name: string, size: number, again: boolean): Set?
 	local began = os.clock()
@@ -652,7 +670,7 @@ local function work(queue: { string })
 			local name = queue[1]
 			local size, again = due(name), queue == finer
 			if Gfx.q.texture > 0 and size then
-				local set = make(name, size, again)
+				local set = if fits(size, if again then SPARE else 0) then make(name, size, again) else nil
 				if again then
 					sets[name].tried = size -- if there is no room for it now, the one there is will do
 				end

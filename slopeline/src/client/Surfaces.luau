@@ -39,6 +39,7 @@ export type Group = {
 	rest: number?, -- when to try again, after Roblox had no room for it
 	road: BasePart?,
 	film: BasePart?,
+	stained: boolean?, -- wears its stains and repairs
 	parts: { BasePart },
 	flow: { any }?,
 	drawn: { BasePart }?, -- boxes of white paint that this stretch has drawn itself
@@ -717,7 +718,7 @@ local function drop(group: Group)
 	if group.flow then
 		for _, layer in group.flow do
 			layer.part:Destroy()
-			layer.mesh:Destroy()
+			Shapes.close(layer.mesh)
 		end
 		group.flow = nil
 	end
@@ -729,12 +730,12 @@ local function drop(group: Group)
 	if group.road then
 		Surfaces.live -= 1
 	end
-	group.road, group.film = nil, nil
+	group.road, group.film, group.stained = nil, nil, nil
 end
 
 -- Whoever shows the part dresses it in its map then, in case that was painted again meanwhile.
 local function put(shape: any, skinName: string, keep: boolean?): (BasePart?, any?, { number }?)
-	local part, offset, mesh, uvs = Shapes.bake(shape, keep, true)
+	local part, offset, mesh, uvs = Shapes.bake(shape, keep, not keep)
 	if not part then
 		return nil
 	end
@@ -848,7 +849,8 @@ local function build(group: Group)
 	if paint then
 		table.insert(jobs, { shape = paint, name = "line", skin = "line", tint = chalk })
 	end
-	if Gfx.q.wear then
+	local stained = Gfx.q.wear and Paint.skin("wear") ~= nil
+	if stained then
 		table.insert(jobs, { shape = worn(group, rows, sink + 0.035), name = "wear", skin = "wear" })
 	end
 	table.move(banks(group), 1, 2, #jobs + 1, jobs)
@@ -869,13 +871,28 @@ local function build(group: Group)
 		end
 		p.Parent = folder
 	end
-	group.parts, group.road, group.film = made, made[1], made[2]
+	group.parts, group.road, group.film, group.stained = made, made[1], made[2], stained
 	Surfaces.live += 1
 	for _, key in group.keys do
 		hide(key, true)
 	end
 	for _, p in group.drawn or {} do
 		p.Transparency = 1
+	end
+end
+
+-- Lays stains and repairs over a stretch that was made without them.
+local function stain(group: Group)
+	local part = put(worn(group, whole(group), (if group.path ~= course.main then -0.1 else 0) + 0.035), "wear")
+	if not part then
+		group.rest = os.clock() + 4
+	elseif not group.road or not Gfx.q.wear then -- gone, or not wanted any more
+		part:Destroy()
+	else
+		Paint.dress(part, "wear")
+		part.Parent = folder
+		table.insert(group.parts, part)
+		group.stained = true
 	end
 end
 
@@ -905,11 +922,12 @@ local function startFlow(group: Group)
 				part:Destroy()
 			end
 			if mesh then
-				mesh:Destroy()
+				Shapes.close(mesh)
 			end
+			group.rest = os.clock() + 10
 			for _, layer in layers do
 				layer.part:Destroy()
-				layer.mesh:Destroy()
+				Shapes.close(layer.mesh)
 			end
 			return
 		end
@@ -1027,18 +1045,21 @@ end
 
 local LANES = 3 -- stretches made at the same time
 
--- Whether the maps of the road are painted. Asks for all of them at once.
+-- Whether the maps of the road are painted. Asks for all of them at once. Stains can come later.
 local function painted(): boolean
 	local all = true
-	for _, name in { "asphalt", "line", "puddle", if Gfx.q.wear then "wear" else nil } do
+	for _, name in { "asphalt", "line", "puddle" } do
 		all = Paint.skin(name) ~= nil and all
+	end
+	if Gfx.q.wear then
+		Paint.skin("wear")
 	end
 	return all
 end
 
 local function look(eye: Vector3, ahead: Vector3)
 	local q = Gfx.q
-	local best: Group? = nil
+	local best: Group?, bare: Group? = nil, nil
 	if course.def.theme == "Alpine" then
 		local told = (workspace:FindFirstChild("World") or workspace):FindFirstChild(course.id)
 		for k, path in course.paths do
@@ -1050,6 +1071,7 @@ local function look(eye: Vector3, ahead: Vector3)
 		end
 	end
 	local ready = q.road > 0 and tar ~= nil and chalk ~= nil and (course.def.theme ~= "Alpine" or runs[course.main] ~= nil) and painted()
+	local stains = ready and q.wear and Paint.skin("wear") ~= nil
 	for _, group in groups do
 		-- What lies behind the camera counts as twice as far, so the road ahead is always made first
 		local to = group.at - eye
@@ -1057,6 +1079,8 @@ local function look(eye: Vector3, ahead: Vector3)
 		if group.road then
 			if group.d > q.road + 70 then
 				drop(group)
+			elseif stains and not group.stained and not group.busy and os.clock() > (group.rest or 0) and (not bare or group.d < bare.d) then
+				bare = group
 			end
 		elseif ready and not group.busy and group.d < q.road and os.clock() > (group.rest or 0) and (not best or group.d < best.d) then
 			best = group
@@ -1064,7 +1088,8 @@ local function look(eye: Vector3, ahead: Vector3)
 	end
 	local wet = Mood.sky.wet
 	local flows = 0
-	local raining = wet > 0.25 and q.flow > 0 and Paint.skin("runoff") ~= nil
+	-- Running water holds places that the road needs more, so it stops for a while where there are too few.
+	local raining = wet > 0.25 and q.flow > 0 and Paint.skin("runoff") ~= nil and os.clock() - Shapes.short > 60
 	table.sort(groups, function(a, b)
 		return a.d < b.d
 	end)
@@ -1072,13 +1097,13 @@ local function look(eye: Vector3, ahead: Vector3)
 	for _, group in groups do
 		if raining and flows < q.flow and group.road and not group.roofed then
 			flows += 1
-			if not group.flow then
+			if not group.flow and os.clock() > (group.rest or 0) then
 				pour = pour or group
 			end
 		elseif group.flow then
 			for _, layer in group.flow do
 				layer.part:Destroy()
-				layer.mesh:Destroy()
+				Shapes.close(layer.mesh)
 			end
 			group.flow = nil
 		end
@@ -1088,13 +1113,13 @@ local function look(eye: Vector3, ahead: Vector3)
 		end
 	end
 	Surfaces.flowing = flows
-	local job = best or pour
+	local job = best or bare or pour
 	if making < LANES and not Shapes.failed and job and not job.busy then
 		making += 1
 		job.busy = true
 		local mine = trip
 		task.spawn(function()
-			local ok, why = pcall(if best then build else startFlow, job)
+			local ok, why = pcall(if best then build elseif bare then stain else startFlow, job)
 			making -= 1
 			job.busy = nil
 			if not ok and mine == trip then
@@ -1152,23 +1177,22 @@ local function redress(name: string)
 	end
 end
 
--- Another preset. How far the road is made ahead changes by itself; only stains and repairs that
--- are missing call for making it again.
-local stained = false
+-- Another preset. How far the road is made ahead changes by itself, and stains that are missing are
+-- laid over it one stretch at a time.
 local function regrade()
 	local q = Gfx.q
-	if q.road == 0 or q.wear and not stained then
+	if q.road == 0 then
 		reset()
-	elseif not q.wear and stained then
+	elseif not q.wear then
 		for _, group in groups do
 			for k = #group.parts, 1, -1 do
 				if group.parts[k].Name == "wear" then
 					table.remove(group.parts, k):Destroy()
 				end
 			end
+			group.stained = nil
 		end
 	end
-	stained = q.wear
 end
 
 function Surfaces.load(id: string)

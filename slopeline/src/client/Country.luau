@@ -258,8 +258,9 @@ local function land(fine: boolean): boolean
 	table.sort(list, function(a, b)
 		return a[4] < b[4]
 	end)
+	local missing = {}
 	-- A mesh may be 2048 studs tall at most, so the sheerest squares go in four.
-	local function lay(x: number, z: number, size: number, step: number): boolean
+	local function lay(x: number, z: number, size: number, step: number)
 		local which = if z + size / 2 < TOP + SPAN then 1 else 2
 		local shape = tile(x, z, size, step, TOP + (which - 1) * SPAN)
 		local low, high = math.huge, -math.huge
@@ -268,11 +269,15 @@ local function land(fine: boolean): boolean
 		end
 		if high - low > 2000 and size > 128 then
 			local half = size / 2
-			return lay(x, z, half, step) and lay(x + half, z, half, step) and lay(x, z + half, half, step) and lay(x + half, z + half, half, step)
+			for k = 0, 3 do
+				lay(x + k % 2 * half, z + k // 2 * half, half, step)
+			end
+			return
 		end
 		local part, offset = Shapes.bake(shape)
 		if not part then
-			return false
+			table.insert(missing, { x, z, size, step })
+			return
 		end
 		part.Name = "Land"
 		part.Material = M.SmoothPlastic
@@ -285,14 +290,23 @@ local function land(fine: boolean): boolean
 		part.CastShadow = false
 		part.CFrame = CFrame.new(offset)
 		part.Parent = folder
-		return true
 	end
 	for _, t in list do
-		if not lay(t[1], t[2], TILE, t[3]) then
-			return false
+		lay(t[1], t[2], TILE, t[3])
+	end
+	-- Whatever there was no room for is asked for again a little later.
+	for _ = 1, 4 do
+		if #missing == 0 or Shapes.failed then
+			break
+		end
+		task.wait(10)
+		local again = missing
+		missing = {}
+		for _, t in again do
+			lay(t[1], t[2], t[3], t[4])
 		end
 	end
-	return true
+	return not Shapes.failed
 end
 
 ---------------------------------------------------------------- the woods
@@ -410,8 +424,10 @@ local function woods(share: number)
 		end
 		if #s.f >= 30 then
 			local part, offset = Shapes.bake(s)
-			if not part then
+			if Shapes.failed then
 				return
+			elseif not part then
+				continue -- no room for these just now
 			end
 			part.Name = "Woods"
 			part.Material = M.Plaster
@@ -581,6 +597,19 @@ end
 
 ----------------------------------------------------------------
 
+-- Woods, boats and birds wait for a preset that has meshes, which on a phone may come after a ride.
+local standing, grown = false, false
+local function grow()
+	if standing and not grown and Gfx.q.meshes then
+		grown = true
+		stage("woods")
+		woods(if Gfx.q.far >= 400 then 1 else 0.5)
+		life()
+		stage("done")
+		folder:SetAttribute("Trees", Country.trees)
+	end
+end
+
 local function build()
 	stage("unpacking")
 	Realm.load()
@@ -597,11 +626,8 @@ local function build()
 	stage("places")
 	places()
 	falls()
-	if q.meshes then
-		stage("woods")
-		woods(if q.far >= 400 then 1 else 0.5)
-		life()
-	end
+	standing = true
+	grow()
 	stage("done")
 	folder:SetAttribute("Took", os.clock() - began)
 	folder:SetAttribute("Trees", Country.trees)
@@ -630,6 +656,7 @@ function Country.init()
 			warn("Slopeline country: " .. tostring(err))
 		end
 	end)
+	State.on("Graphics", grow)
 	local clock = 0
 	RunService.Heartbeat:Connect(function(dt)
 		clock += dt
