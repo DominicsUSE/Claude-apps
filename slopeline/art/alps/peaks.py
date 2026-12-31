@@ -13,6 +13,7 @@ import glob, os, subprocess, sys, time
 import numpy as np
 from numba import njit, prange
 from scipy import ndimage as nd, sparse
+from scipy.interpolate import LinearNDInterpolator
 from scipy.sparse.linalg import spsolve
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -584,7 +585,7 @@ def skin():
 
     # Spruce up to the tree line. It thins out over a couple of hundred studs, climbs highest on ribs
     # and sunny sides, and leaves out steep rock, fans of stones and the runs of the avalanches.
-    line = 1090 + 330 * smooth((z + 1500) / 3300) * smooth((x + 7150) / 350) + n0 * 190 + n1 * 90 + sunny * 70 - np.clip(big[3], -60, 60) * 1.1
+    line = 1020 + 330 * smooth((z + 1500) / 3300) * smooth((x + 7150) / 350) + n0 * 140 + n1 * 80 + sunny * 60 - np.clip(big[3], -60, 60) * 1.1
     snowy = np.log1p(e["snow"])
     runs = smooth((np.log1p(nd.gaussian_filter(e["snow"], 3)) - 1.1 - n1 * 1.3) / .8) * smooth((lean - .25) / .15)
     wood = smooth((line - h) / 260 + .5) * (1 - smooth((s - 1.18 - n3 * .5 - n2 * .3) / .4)) * (1 - runs) * (1 - scree * .85)
@@ -625,8 +626,8 @@ def skin():
     light = light * (1 + wood * np.clip(-big[2] * .012 - big[3] * .004, -.3, .35))
     light = light * (1 - finer(seen["shade"]) * smooth((edge - 230) / 300) * .36)
     # Far off, air takes most of the contrast away. Some of it is given back.
-    far = smooth((finer(np.minimum(nd.gaussian_filter(np.minimum(seen["seen"], 5000), 6), 5000)) - 1200) / 2200)
-    light = np.clip(light, .3, 1.4) ** (1 + far * .5) * (1 - far * .06)
+    far = smooth((finer(np.minimum(nd.gaussian_filter(np.minimum(seen["seen"], 5000), 6), 5000)) - 500) / 2000)
+    light = np.clip(light, .3, 1.4) ** (1 + far * .6) * (1 - far * (.06 + .3 * np.maximum(wood, rocky * .8) * (1 - snow)))
     save = dict(col=np.clip(col, 0, 1), leaf=np.clip(leaf, 0, 1), light=light, snow=snow, wood=wood)
     np.savez(os.path.join(WORK, "skin.npz"), **{k: v.astype("f4") for k, v in save.items()})
 
@@ -1022,7 +1023,7 @@ def sheets():
     from pack import pack
     tiles = np.load(os.path.join(WORK, "tiles.npy"), allow_pickle=True)[0]
     s = {k: v.astype(float) for k, v in np.load(os.path.join(WORK, "skin.npz")).items()}
-    s["tall"] = np.load(os.path.join(WORK, "detail.npz"))["h"].astype(float)
+    rise = np.load(os.path.join(WORK, "detail.npz"))["h"].astype(float)
     top, roof, edge = surface()
     seen = np.load(os.path.join(WORK, "sight.npz"))["seen"]
     # Whoever looks at a mountain sees its slopes, not its ground plan: steep country gets more points.
@@ -1036,6 +1037,8 @@ def sheets():
     for key, a in s.items():
         rough = nd.zoom(nd.gaussian_filter(a, (16, 16) + (0,) * (a.ndim - 2))[::8, ::8], [n / len(range(0, n, 8)) for n in a.shape[:2]] + [1] * (a.ndim - 2), order=1)
         s[key] = rough + (a - rough) * (shown if a.ndim == 2 else shown[..., None])
+    near = nd.gaussian_filter(np.where((seen < 1e8) & (edge > 196), np.clip(seen, 700, 4000), 8000), 2)
+    form = nd.gaussian_filter(np.where(edge > 196, top, roof), 1.5)
     books = []
     for tile in sorted(tiles, key=lambda q: (-q["across"], q["box"])):
         size, (i0, i1, j0, j1) = tile["across"] + 2 * PAD, tile["box"]
@@ -1045,23 +1048,29 @@ def sheets():
                 break
         else:
             points = SHEET // (2 if size == SHEET else 1)
-            book = dict(taken=np.zeros((SHEET // PAD,) * 2, bool), rows=[], planes={k: np.zeros((points, points) + v.shape[2:]) for k, v in s.items()})
+            book = dict(taken=np.zeros((SHEET // PAD,) * 2, bool), rows=[], planes={k: np.zeros((points, points) + v.shape[2:]) for k, v in dict(s, place=s["col"]).items()})
             spot, number = (0, 0), len(books) + 1
             books.append(book)
         u, v = spot
         book["taken"][u // PAD:(u + size) // PAD, v // PAD:(v + size) // PAD] = True
-        step = np.array([i1 - i0, j1 - j0]) * STEP / tile["across"]
         m = SHEET // len(book["planes"]["light"])
-        for key, plane in book["planes"].items():
-            plane[v // m:(v + size) // m, u // m:(u + size) // m] = part(s[key], i0 * 2, j0 * 2, step * m / HALF, tile["across"] // m, PAD // m)
-        tall = book["planes"]["tall"][v // m:(v + size) // m, u // m:(u + size) // m]
+        cell, across = (slice(i0, i1 + 1), slice(j0, j1 + 1)), tile["across"]
+        uv = unfold(form[cell], near[cell])
+        i, j = (np.array([[i0], [j0]]) + folded(uv, across // m, PAD // m).reshape(-1, 2).T).reshape(2, across // m + 2 * PAD // m, -1) * 2
+        wide, deep = (i1 - i0) * STEP, (j1 - j0) * STEP
+        step = (wide * deep) ** .5 / across
+        here = (slice(v // m, (v + size) // m), slice(u // m, (u + size) // m))
+        for key, a in s.items():
+            book["planes"][key][here] = part(a, i, j, step * m / HALF)
+        tall = part(rise, i, j, step * m / HALF)
         low, high = np.floor(tall.min()), np.ceil(tall.max()) + 1
-        tall[:] = (tall - low) / (high - low)
-        book["rows"].append([u, v, size, round(float(step.mean()), 3), round(X0 + i0 * STEP - PAD * step[0]), round(Z0 + j0 * STEP - PAD * step[1]), int(low), int(high - low)])
+        book["planes"]["place"][here] = np.stack([(i.T / 2 - i0) / (i1 - i0), (tall - low) / (high - low), (j.T / 2 - j0) / (j1 - j0)], -1)
+        book["rows"].append([u, v, size, round(step, 3), *(int(q) for q in (X0 + i0 * STEP, low, Z0 + j0 * STEP, wide, high - low, deep))])
         for p in [p for level in tile["levels"] for p in level]:
-            p["uv"] = (p["uv"] * tile["across"] + PAD + [u, v]) / SHEET
+            a, b = np.round(p["uv"] * [i1 - i0, j1 - j0]).astype(int).T
+            p["uv"] = (uv[a, b] * across + PAD + [u, v]) / SHEET
             p["meta"]["skin"] = f"over_country{number}"
-        tile["weight"] = sum(len(p["v"]) * 20.5 for level in tile["levels"] for p in level)
+        tile["weight"] = sum(len(p["v"]) * 23 for level in tile["levels"] for p in level)
     maps = {f"over_country{k}": dict(size=len(book["planes"]["light"]), parts=book["rows"], data=paint(book["planes"])) for k, book in enumerate(books, 1)}
     # Tiles first, leaving room for a sheet; then each sheet goes where the most room is.
     modules = []
@@ -1102,26 +1111,63 @@ def place(taken, size):
                 return a * PAD, b * PAD
 
 
-def part(a, i0, j0, step, across, pad):
-    """A tile's part of a map with a little of what lies beyond it, rows running along x."""
-    soft = np.maximum(step * .42 - .3, 0)
-    m = int(max(step) * (pad + 2)) + 4
-    lo, hi = np.maximum([i0 - m, j0 - m], 0), np.minimum([i0 + across * step[0] + m, j0 + across * step[1] + m], a.shape[:2]).astype(int)
-    near = a[lo[0]:hi[0], lo[1]:hi[1]]
-    p = np.arange(-pad, across + pad) + .5
-    i, j = np.meshgrid(i0 + p * step[0] - lo[0], j0 + p * step[1] - lo[1], indexing="ij")
-    read = lambda q: nd.map_coordinates(nd.gaussian_filter(q, soft), (i, j), order=1, mode="nearest").T
+def unfold(h, near):
+    """Where the points of a tile lie on its map, 0 to 1 both ways. A map laid straight down on the
+    country would be pulled long on every cliff. This one is spread over the surface itself, as evenly
+    as a square allows, with more room for cliffs and for what is seen from close by."""
+    n, m = h.shape
+    p = np.stack([np.arange(n)[:, None] * STEP + 0 * h, h, np.arange(m)[None] * STEP + 0 * h], -1).reshape(-1, 3)
+    at = np.arange(n * m).reshape(n, m)
+    a, b, c, d = at[:-1, :-1].ravel(), at[1:, :-1].ravel(), at[:-1, 1:].ravel(), at[1:, 1:].ravel()
+    f = np.r_[np.c_[a, b, c], np.c_[d, c, b]]
+    steep = np.linalg.norm(np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]]), axis=1) / STEP ** 2
+    pull = (near.ravel()[f].mean(1) / near.min()) ** .8 / steep ** .7
+    ends, hold = [], []
+    for k in range(3):
+        o, q, r = f[:, k], f[:, (k + 1) % 3], f[:, (k + 2) % 3]
+        x, y = p[q] - p[o], p[r] - p[o]
+        cot = (x * y).sum(1) / np.linalg.norm(np.cross(x, y), axis=1)
+        ends.append(np.c_[q, r])
+        hold.append(np.maximum(cot, .05) * pull)
+    (q, r), hold = np.concatenate(ends).T, np.concatenate(hold)
+    A = sparse.csr_matrix((np.r_[hold, hold], (np.r_[q, r], np.r_[r, q])), shape=(n * m,) * 2)
+    A = sparse.diags(np.asarray(A.sum(1)).ravel()) - A
+    uv, rim = np.zeros((n * m, 2)), np.zeros(n * m, bool)
+    for line, along, other in ((at[:, 0], 0, 0), (at[:, -1], 0, 1), (at[0], 1, 0), (at[-1], 1, 1)):
+        long = np.linalg.norm(np.diff(p[line], axis=0), axis=1) / (near.ravel()[line][1:] + near.ravel()[line][:-1]) ** .5
+        uv[line, along] = np.r_[0, np.cumsum(long)] / long.sum()
+        uv[line, 1 - along] = other
+        rim[line] = True
+    B = A[~rim]
+    uv[~rim] = spsolve(B[:, ~rim].tocsc(), -(B[:, rim] @ uv[rim]))
+    return uv.reshape(n, m, 2)
+
+
+def folded(uv, across, pad):
+    """The other way round: which place of the tile each point of its map shows."""
+    n, m = uv.shape[:2]
+    spots = np.stack(np.meshgrid(np.arange(n), np.arange(m), indexing="ij"), -1).reshape(-1, 2).astype(float)
+    p = np.clip((np.arange(-pad, across + pad) + .5) / across, 1e-4, 1 - 1e-4)
+    return LinearNDInterpolator(uv.reshape(-1, 2), spots)(np.stack(np.meshgrid(p, p, indexing="ij"), -1))
+
+
+def part(a, i, j, step):
+    """What a map shows at places i, j that are about `step` apart, rows running along x."""
+    lo = np.maximum([i.min() - 3 * step - 2, j.min() - 3 * step - 2], 0).astype(int)
+    hi = np.array([i.max() + 3 * step + 3, j.max() + 3 * step + 3]).astype(int)
+    near, soft = a[lo[0]:hi[0], lo[1]:hi[1]], max(step * .42 - .3, 0)
+    read = lambda q: nd.map_coordinates(nd.gaussian_filter(q, soft), (i - lo[0], j - lo[1]), order=1, mode="nearest").T
     return read(near) if a.ndim == 2 else np.stack([read(near[..., k]) for k in range(a.shape[2])], -1)
 
 
 def paint(planes):
     """Maps as text: how light it is, how much snow and wood, then the ground's colours half as fine,
-    the woods' and the height a quarter. Of each number only how far it is from what its neighbours suggest."""
+    the woods' and the places themselves a quarter. Of each number only how far it is from what its neighbours suggest."""
     import base64, zstandard
     coarse = lambda a, m: a.reshape(len(a) // m, m, len(a) // m, m, -1).mean((1, 3))
     rows = [(planes["light"] - DEEP[0]) / (DEEP[1] - DEEP[0]) * 40, planes["snow"] * 9, planes["wood"] * 9]
     rows += [coarse(planes[key], m)[..., k] * 31 for key, m in (("col", 2), ("leaf", 4)) for k in range(3)]
-    rows.append(coarse(planes["tall"], 4)[..., 0] * 255)
+    rows += [coarse(planes["place"], 4)[..., k] * 255 for k in range(3)]
     blob = b""
     for a in rows:
         q = np.pad(np.round(np.maximum(a, 0)).astype(int), ((1, 0), (1, 0)))

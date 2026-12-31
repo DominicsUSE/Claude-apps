@@ -126,10 +126,7 @@ function Peaks.sheet(map: any)
 		end
 		local lies = three(n, 1 / 40, 1 / 9, 1 / 9) -- light, snow, wood
 		local ground, leaf = three(n // 2, 1 / 31, 1 / 31, 1 / 31), three(n // 4, 1 / 31, 1 / 31, 1 / 31)
-		local tall = plane(n // 4, 1 / 255)
-		for k, v in tall do
-			tall[k] = V(v, 0, 0)
-		end
+		local places = three(n // 4, 1 / 255, 1 / 255, 1 / 255)
 		local function read(from: { vector }, m: number, x: number, y: number): vector
 			x, y = math.clamp(x * m - 0.5, 0, m - 1.001), math.clamp(y * m - 0.5, 0, m - 1.001)
 			local i, j = math.floor(x), math.floor(y)
@@ -140,7 +137,8 @@ function Peaks.sheet(map: any)
 		local color = buffer.create(size * size * 4)
 		local fine, noise = size / 256, math.noise
 		for _, part in map.parts do
-			local u0, v0, span, step, x0, z0, low, rise = part[1] * fine, part[2] * fine, part[3] * fine, part[4] / fine, part[5], part[6], part[7], part[8]
+			local u0, v0, span, step = part[1] * fine, part[2] * fine, part[3] * fine, part[4] / fine
+			local from, wide = V(part[5], part[6], part[7]), V(part[8], part[9], part[10])
 			local level = math.clamp(math.round(math.log(step / 3, 2)), 0, 2)
 			local crowns, m = trees[level + 1], 128 // 2 ^ level
 			local grid, sharp = 3 * 2 ^ level, 1 / (1 + level)
@@ -149,21 +147,20 @@ function Peaks.sheet(map: any)
 				for x = 0, span - 1 do
 					local u, v = (u0 + x + 0.5) / size, (v0 + y + 0.5) / size
 					local here = read(lies, n, u, v)
-					local X, Z = x0 + (x + 0.5) * step, z0 + (y + 0.5) * step
-					local tree = crowns[Z // grid % m * m + X // grid % m + 1]
+					local tree = crowns[y * step // grid % m * m + x * step // grid % m + 1]
 					local light, snow, wood = 0.25 + here.x * 1.2, here.y, here.z
 					local c = read(ground, n // 2, u, v)
 					-- Rock is grey, and soil is not.
 					local rock = (1 - wood) * math.clamp(1.4 - (c.y - c.z) * 10, 0, 1)
 					if rock > 0.05 and snow < 0.98 then
-						local h = low + read(tall, n // 4, u, v).x * rise
-						local broad = noise(X / 210, h / 62, Z / 210)
-						local ledge = math.clamp(noise(X / 120, h / bed, Z / 120) * 2.6, -1, 1) * math.clamp(0.6 + broad * 1.7, 0.1, 1)
-						local split = math.abs(noise(X / crack, h / crack / 3, Z / crack))
+						local p = from + read(places, n // 4, u, v) * wide
+						local broad = noise(p.x / 210, p.y / 62, p.z / 210)
+						local ledge = math.clamp(noise(p.x / 120, p.y / bed, p.z / 120) * 2.6, -1, 1) * math.clamp(0.6 + broad * 1.7, 0.1, 1)
+						local split = math.abs(noise(p.x / crack, p.y / crack / 3, p.z / crack))
 						c *= 1 + rock * (ledge * 0.14 + broad * 0.34 - math.max(0.12 - split, 0) * 2.4)
 						snow += (ledge * 0.32 + split * 0.5 - 0.1) * rock * math.min(snow * 4, 1)
 					end
-					snow = math.clamp(0.5 + (snow - 0.5 + (tree.x - 1) * 0.2 * sharp) * (1.3 + 1.7 * sharp), 0, 1)
+					snow = math.clamp(0.5 + (snow - 0.5 + (tree.x - 1) * 0.2 * sharp) * (1.9 + 1.1 * sharp), 0, 1)
 					c += (SNOW - c) * snow
 					if wood > 0.02 then
 						local w = math.clamp(wood + (0.5 - tree.y) * 5 * wood * (1 - wood) * sharp, 0, 1)
@@ -217,7 +214,7 @@ local function dress(parts: { BasePart }): string?
 			end
 			skin:Clone().Parent = p
 			worn[p] = skin
-		elseif name and not skin then
+		elseif name and not skin and Paint.Recipes[name] then
 			missing = name
 		end
 	end
