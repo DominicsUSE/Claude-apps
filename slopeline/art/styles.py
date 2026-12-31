@@ -124,7 +124,7 @@ def tail(path, radius, count=9, seed=1, twist=.25, flat=.9, loose=.25):
     return out
 
 
-def tucked(seed, at=(.004, -.056, -.026), way=(0, -.5, 1.0), wide=.084, high=.046, rope=.074):
+def tucked(seed, at=(.004, -.074, -.052), way=(0, -.5, 1.0), wide=.070, high=.040, rope=.064):
     """The length wound into a small knot that lies on the nape, to go under a helmet. A part of its own:
     in the head's, a thing so small would come out with corners."""
     from styles_tied import wound
