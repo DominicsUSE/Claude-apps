@@ -220,7 +220,8 @@ class Mop:
         ids, inv = np.unique(f.ravel(), return_inverse=True)
         v, n, tone, uv, f = v[ids], n[ids], tone[ids], uv[ids], inv.reshape(-1, 3)
         sky = mk.shade(v, n, solids, rays=30, reach=self.reach, deep=self.deep, lift=.010)
-        return [(v, f, n, tone * sky, uv), self.afar(far)]
+        low = ids < len(self.under[0])  # dark, but never a black hole
+        return [(v, f, n, tone * np.where(low, np.maximum(sky, .62), sky), uv), self.afar(far)]
 
     def grip(self, v):
         """What moves each point: at most four bones, and how much of each, summing to 255. Bone 0 is the head."""
@@ -401,7 +402,7 @@ def layer(vol, many, roof=None, gone=None):
     """The dark layer below the locks, with strands that run down it."""
     v, f, n, tone, _ = Thatch(vol, roof, swell=(), gone=gone).mesh(many)[0]
     phi, el, _ = polar(v)
-    return v, f, n, tone * np.interp(el, [30, 60], [.40, .30]), np.c_[phi / 24, el / 100]  # darker on top, where the light falls on it
+    return v, f, n, tone * np.interp(el, [20, 48], [.44, .27]), np.c_[phi / 24, el / 100]  # darker on top, where the light falls on it
 
 
 def fused(vol, drawn, under=None, gone=None):

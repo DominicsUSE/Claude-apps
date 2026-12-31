@@ -339,7 +339,7 @@ def messy():
     # Down the back and over the crown single locks in five rows, none straight below another
     rng = np.random.default_rng(41)
     over = []
-    for e0, count, first, last, long, wide, lift in ((73, 5, 80, 290, 34, .058, .036), (55, 7, 98, 262, 35, .064, .042), (36, 7, 104, 254, 34, .062, .042), (17, 7, 110, 250, 33, .056, .036), (-2, 6, 120, 240, 30, .050, .026)):
+    for e0, count, first, last, long, wide, lift in ((73, 5, 80, 258, 34, .058, .036), (55, 7, 98, 262, 35, .064, .042), (36, 7, 104, 254, 34, .062, .042), (17, 7, 110, 250, 33, .056, .036), (-2, 6, 120, 240, 30, .050, .026)):
         for k in range(count):
             a, e = first + (k + .5 + rng.uniform(-.28, .28)) / count * (last - first), e0 + rng.uniform(-6, 6)
             drift, l = np.interp(e, [-20, 10, 45, 75], [-5, 0, 9, 12]) + rng.uniform(-9, 9), long * rng.uniform(.8, 1.2)
