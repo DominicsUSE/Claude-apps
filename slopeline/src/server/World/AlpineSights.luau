@@ -59,6 +59,7 @@ local function cablecar(ctx: any)
 	end
 	table.insert(spots, 1, station(224, -94, spots[1], 1))
 	table.insert(spots, station(9128, -72, spots[#spots], 2))
+	ctx.ropeway = spots -- AlpineWoods keeps its lane clear
 	for k = 2, #spots - 1 do
 		local top = spots[k]
 		local way = flat(top - spots[k - 1]).Unit + flat(spots[k + 1] - top).Unit
