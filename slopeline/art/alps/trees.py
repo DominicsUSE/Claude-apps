@@ -274,8 +274,8 @@ def cards(b, t, put, planes=3, tone=1.0, shrink=1.0):
             b.add(put(v), [(0, 1, 2), (0, 2, 3)] if s > 0 else [(0, 2, 1), (0, 3, 2)], put(n, True), np.array([[.8] * 3, [.8] * 3, [1.0] * 3, [1.0] * 3]) * tone, uv)
 
 
-def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7):
-    """All four levels. core: how dark it is inside the crown. load: how thickly snow lies on the boughs. snowy: the map worn where it snows."""
+def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7, open=False):
+    """All four levels. core: how dark it is inside the crown. open: one sees through it, as through a bare tree. load: how thickly snow lies on the boughs. snowy: the map worn where it snows."""
     rng = t["rng"]
     sway = dict(flex=flex, rate=rate)
     tips = np.array([q.line(1)[0][-1] for q in t["boughs"]])
@@ -287,7 +287,7 @@ def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7):
     upto = min(t["crown"] / t["tall"] + .12, .9)  # further up a plain trunk would show through the crown
     for near in (True, False):
         b, w = Build(), Build()
-        for q in t["boughs"] if near else thinned(t["boughs"], .5 if load else .75, 1.2):
+        for q in t["boughs"] if near else thinned(t["boughs"], .85 if open else .5 if load else .75, 1.1 if open else 1.2):
             k = (3 if near else 2) if q.long > t["reach"] * .5 else (2 if near else 1)
             fringe(b, q, k, rng, hang=hang)
             if hang[0] < 0 and near:  # brushes that stand up need a second, flatter pair to fill the bough
@@ -297,18 +297,20 @@ def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7):
         if near:
             levels.append([trunk(t, 9, 8, load > 0, **sway), b.done(**leaf, **sway)] + ([w.done(color="EEF2F6", mat="Snow", **sway)] if load else []))
             continue
-        cards(b, t, put, tone=core, shrink=.68)
+        if not open:
+            cards(b, t, put, tone=core, shrink=.68)
         stick(b, t, 5, 3, 1.05, put, upto)
         b.join(w, SNOW_UV)
         levels.append([b.done(**leaf, **sway)])
     b = Build()
-    cards(b, t, put, tone=.6 + core * .32, shrink=.86)
+    planes = 2 if open else 3
+    cards(b, t, put, planes, .6 + core * .32, .8 if open else .86)
     for q in thinned(t["boughs"], .24, 1.35):
         fringe(b, q, 1, rng, hang=hang)
     stick(b, t, 4, 2, 1.05, put, upto)
     levels.append([b.done(**leaf, **sway)])
     b = Build()
-    cards(b, t, put, tone=.88)
+    cards(b, t, put, planes, .88)
     for q in thinned(t["boughs"], .06, 1.4, top=0):  # a few that stand out, so its outline stays rough
         fringe(b, Bough(q.root, q.azimuth, q.long * 1.1, q.low, q.high, q.wide, q.light, q.bend), 1, rng, hang=hang)
     stick(b, t, 3, 1, .9, put, upto)
@@ -438,6 +440,8 @@ def rounded(seed, tall, clear, radius, girth, puffs=95, size=3.2, limbs=6, tint=
     for k in np.flatnonzero(near > np.median(near) * 1.25):  # one that hangs alone in the air joins the others
         got[k] += (got[two[k]].mean(0) - got[k]) * .55
     ends, _ = spread(got, limbs, rng)
+    top = got[np.argmax(got[:, 1])]
+    ends[np.argmin(((ends - top) ** 2).sum(1))] = top  # a limb must carry the highest leaves
     forks = []
     for e in ends:
         h = clear * rng.uniform(.8, 1.0) + max(e[1] - clear, 0) * leader * rng.uniform(.6, 1.4)
@@ -523,8 +527,8 @@ def rounded_leaves(t, near, skin, load=0.0, snowy=None, trunk=None, **look):
         else:
             for k in range(2 if near == 0 else 1):
                 tone = t["tint"] * shade * rng.uniform(.88, 1.06)
-                if t["droop"] and (k or near and rng.random() < .5):
-                    strand(b, p + UP * r * .3, way, r * 1.25, r * rng.uniform(2, 3), rng, tone, heart)
+                if t["droop"] and up < .8 and (k or near and rng.random() < .5):
+                    strand(b, p + UP * r * .3, way, r * 1.25, r * rng.uniform(1.4, 2.2), rng, tone, heart)
                 else:
                     spray(b, p + rng.normal(0, .1 if near else .3, 3) * r, unit(way + rng.normal(0, .3 if near else .55, 3)), r, rng, tone, heart)
         if load and up > .1 and rng.random() < .8:
@@ -653,7 +657,7 @@ MODELS = {
     "SpruceLoaded": lambda: spruces(1.0),
     "Fir": lambda: [conifer(q, "spruce", "spruce_snow") for q in (fir(21, 68, 22, 9.8, 1.35), fir(22, 56, 8, 10.5, 1.2, light_side=.5), fir(23, 34, 2, 8, .7))],
     "Larch": lambda: larches("larch", "larch_bare", flex=.02, rate=1.0),
-    "LarchDusted": lambda: larches("larch_bare", None, bare=True, load=.4, core=.85, flex=.012, rate=.9),
+    "LarchDusted": lambda: larches("larch_bare", None, bare=True, load=.4, core=.85, flex=.012, rate=.9, open=True),
     "StonePine": lambda: pines(0),
     "StonePineLoaded": lambda: pines(1.0),
     "MountainPine": lambda: bushes(0),
@@ -666,8 +670,8 @@ MODELS = {
         rounded_tree(rounded(46, 50, 8, 12, 1.3, puffs=180, size=2.9, limbs=9, tint=BEECH, bark="85837C", lobes=.3, leader=.5, cells=(1,)), "leaves"),
         rounded_tree(rounded(47, 27, 4, 7, .55, puffs=90, size=2.2, limbs=7, tint=BEECH, bark="85837C", lobes=.3, leader=.5, cells=(1,)), "leaves")],
     "Birch": lambda: [
-        rounded_tree(rounded(43, 44, 13, 7.5, .7, puffs=120, size=2.0, limbs=7, tint=BIRCH, bark="DAD5C9", peel=True, lobes=.3, droop=.5, leader=.6, cells=(2,)), "leaves", flex=.022, rate=1.2),
-        rounded_tree(rounded(48, 34, 8, 6.5, .5, puffs=95, size=1.8, limbs=6, tint=BIRCH, bark="DAD5C9", peel=True, lobes=.3, droop=.5, stems=2, foot=1.6, leader=.6, cells=(2,)), "leaves", flex=.022, rate=1.2)],
+        rounded_tree(rounded(43, 44, 13, 7.5, .7, puffs=120, size=2.0, limbs=7, tint=BIRCH, bark="DAD5C9", peel=True, lobes=.3, droop=.35, leader=.6, cells=(2,)), "leaves", flex=.022, rate=1.2),
+        rounded_tree(rounded(48, 34, 8, 6.5, .5, puffs=95, size=1.8, limbs=6, tint=BIRCH, bark="DAD5C9", peel=True, lobes=.3, droop=.35, stems=2, foot=1.6, leader=.6, cells=(2,)), "leaves", flex=.022, rate=1.2)],
     "Rowan": lambda: [
         rounded_tree(rounded(44, 23, 6, 6.5, .42, puffs=80, size=1.7, limbs=6, tint=ROWAN, bark="7E776D", stems=3, foot=1.4, cells=(3,)), "leaves", flex=.02, rate=1.2),
         rounded_tree(rounded(49, 14, 1.5, 6, .25, puffs=62, size=1.6, limbs=7, tint=ROWAN, bark="7E776D", stems=5, foot=2, lobes=.35, cells=(3,)), "leaves", flex=.025, rate=1.4)],
