@@ -73,10 +73,97 @@ local function truss(model: Instance, a: Vector3, b: Vector3, up: Vector3, wide:
 	end
 end
 
+-- The alpine course ends on the meadow of a village: timber, cloth in the village's colours, and
+-- nothing that shines. The models are from art/alps/sights.py.
+local CLOTH = { rgb(76, 96, 114), rgb(140, 63, 55), rgb(201, 191, 168) }
+local LARCH = rgb(90, 64, 48)
+
+local function pennant(course: any, model: Instance, s: number, lat: number, variant: number)
+	local cf = plumb(course, s, lat) * CFrame.new(0, -0.4, 0) * CFrame.Angles(0, 0.4, 0)
+	local m = Kit.model_of(model, "KettleFlag", cf, 1, 0, variant)
+	part(m, V(0.4, 21, 0.4), cf * CFrame.new(0, 10.5, 0), Kit.Chalk, M.Metal, { shadow = false })
+	part(m, V(7.8, 5.4, 0.2), cf * CFrame.new(4.1, 17, 0), CLOTH[variant], M.Fabric)
+end
+
+local function meadow(course: any, parent: Instance, rng: Random)
+	local f = course.finishS
+	local half = function(s: number): number
+		return Track.halfAt(course.main, s)
+	end
+	local model = Kit.model(parent, "Finish")
+	local cf = plumb(course, f + 5)
+	local arch = Kit.model_of(model, "KettleFinishArch", cf, 1, 0)
+	local last
+	for k = 0, 8 do
+		local t = k / 4 - 1
+		local p = (cf * CFrame.new(42.5 * t * (1 - 0.06 * (1 - t * t)), 47 * (1 - math.abs(t) ^ 3.3), 0)).Position
+		if last then
+			local size = V(7, 2.2, (p - last).Magnitude + 1)
+			part(arch, size, between(last, p, cf.LookVector) * CFrame.Angles(0, 0, math.pi / 2), rgb(138, 106, 76), M.Wood)
+		end
+		last = p
+	end
+	for _, side in { -1, 1 } do
+		part(arch, V(6.4, 11, 11.5), cf * CFrame.new(side * 42.5, -2.2, 0), rgb(146, 138, 123), M.Cobblestone)
+	end
+	part(arch, V(50, 9.8, 0.8), cf * CFrame.new(0, 30.1, 3.4), rgb(51, 66, 74), M.WoodPlanks)
+	for _, side in { -1, 1 } do
+		terrace(course, model, f - 150, f + 110, side, 13)
+		for k, at in { -46, 20 } do
+			local s = f + at
+			local front = facing(course, s, side * (half(s) + 12.5))
+			Kit.stand(Kit.model_of(model, "KettleStand", front, 1, 0), front, 60, 5, if (k + side) % 2 == 0 then CLOTH[1] else CLOTH[2], rng)
+		end
+		for k, at in { -150, -118, 62, 94 } do
+			pennant(course, model, f + at, side * (half(f + at) + 9.4), if k % 2 == 0 then 1 else if side < 0 then 2 else 3)
+		end
+		Kit.floodlight(model, facing(course, f - 84, side * (half(f - 84) + 16)), 40, rgb(255, 246, 226))
+	end
+	for _, at in { -132, 78 } do
+		local wide = half(f + at) + 2
+		for _, side in { -1, 1 } do
+			part(model, V(0.6, 32, 0.6), plumb(course, f + at, side * wide) * CFrame.new(0, 10, 0), LARCH, M.Wood, { shadow = false })
+		end
+		bunting(model, (plumb(course, f + at, -wide) * CFrame.new(0, 25.4, 0)).Position, (plumb(course, f + at, wide) * CFrame.new(0, 25.4, 0)).Position, CLOTH)
+	end
+	local p = facing(course, f + 98, half(f + 98) + 8)
+	local podium = Kit.model_of(model, "KettlePodium", p, 1, 0)
+	for _, b in { { 0, 3.4 }, { -5.1, 2.4 }, { 5.1, 1.7 } } do
+		part(podium, V(4.8, b[2], 4.4), p * CFrame.new(b[1], b[2] / 2, 0), rgb(138, 106, 76), M.Wood)
+	end
+	part(podium, V(25, 11, 0.5), p * CFrame.new(0, 8, 4.8), rgb(95, 107, 112), M.WoodPlanks)
+end
+
+-- Two shelters at the top, a flag at each corner of the start, a string of cloth over the line.
+local function summit(course: any, parent: Instance, rng: Random)
+	local model = Kit.model(parent, "Start")
+	local s = course.startS
+	local wide = Track.halfAt(course.main, s + 40) + 2
+	bunting(model, (plumb(course, s + 40, -wide) * CFrame.new(0, 21, 0)).Position, (plumb(course, s + 40, wide) * CFrame.new(0, 21, 0)).Position, CLOTH)
+	for _, side in { -1, 1 } do
+		part(model, V(0.7, 30, 0.7), plumb(course, s + 40, side * wide) * CFrame.new(0, 7, 0), LARCH, M.Wood, { shadow = false })
+		local hut = facing(course, s - 2, side * (Track.halfAt(course.main, s) + 8))
+		local m = Kit.model_of(model, "KettleShelter", hut, 1, 0)
+		part(m, V(17.6, 1.6, 9), hut * CFrame.new(0, -0.2, 0.9), rgb(119, 115, 106), M.Cobblestone, { shadow = false })
+		part(m, V(17, 9.6, 0.5), hut * CFrame.new(0, 5.4, 5.2), rgb(107, 76, 57), M.WoodPlanks)
+		for _, x in { -8.5, 8.5 } do
+			part(m, V(0.5, 5, 8.6), hut * CFrame.new(x, 2.9, 0.9), rgb(107, 76, 57), M.WoodPlanks)
+			part(m, V(0.8, 11.6, 0.8), hut * CFrame.new(x, 6.3, -3.4), LARCH, M.Wood)
+		end
+		part(m, V(20, 1.7, 13), hut * CFrame.new(0, 12.7, 0.4) * CFrame.Angles(math.rad(13.7), 0, 0), Kit.Snow, M.Snow)
+		pennant(course, model, s - 20, side * (Track.halfAt(course.main, s - 20) + 9), if side < 0 then 1 else 2)
+		pennant(course, model, s + 66, side * (Track.halfAt(course.main, s + 66) + 9), if side < 0 then 3 else 1)
+		terrace(course, model, s - 40, s + 80, side, 13)
+	end
+	spectators(course, parent, s + 24, s + 100, 16, rng)
+end
+
 local function arena(course: any, look: Look, parent: Instance, rng: Random)
+	if course.def.theme == "Alpine" then
+		return meadow(course, parent, rng)
+	end
 	local theme = course.def.theme
 	local f = course.finishS
-	local snow = theme == "Alpine"
 	local model = Kit.model(parent, "Finish")
 	local colors = { Kit.Hi, look.accent, Kit.Chalk }
 	-- The big arch, over the plain gate.
@@ -113,7 +200,7 @@ local function arena(course: any, look: Look, parent: Instance, rng: Random)
 			local stand = Kit.model(parent, "Stand")
 			local s = f + at
 			local front = facing(course, s, side * (Track.halfAt(course.main, s) + 12.5))
-			Kit.stand(stand, front, 60, 5, if (k + side) % 2 == 0 then look.accent else rgb(48, 74, 122), rng, snow)
+			Kit.stand(stand, front, 60, 5, if (k + side) % 2 == 0 then look.accent else rgb(48, 74, 122), rng)
 			if theme == "Neon" then -- nothing under it but air
 				for _, x in { -22, 22 } do
 					part(stand, V(5, 200, 5), front * CFrame.new(x, -112, 10), look.stone, M.Concrete, { shadow = false })
@@ -165,6 +252,9 @@ end
 
 -- Where everybody waits: a timber shelter each side, flags, and a clock over the ramp.
 local function startArea(course: any, look: Look, parent: Instance, rng: Random)
+	if course.def.theme == "Alpine" then
+		return summit(course, parent, rng)
+	end
 	local model = Kit.model(parent, "Start")
 	local s = course.startS
 	for k = 0, 6 do
@@ -178,16 +268,13 @@ local function startArea(course: any, look: Look, parent: Instance, rng: Random)
 	for _, side in { -1, 1 } do
 		part(model, V(0.6, 30, 0.6), plumb(course, s + 40, side * half) * CFrame.new(0, 7, 0), Kit.Chalk, M.Metal, { shadow = false })
 		local hut = facing(course, s - 2, side * (Track.halfAt(course.main, s) + 7))
-		local wood = if course.def.theme == "Alpine" then rgb(142, 98, 62) elseif course.def.theme == "Neon" then rgb(58, 62, 80) else rgb(236, 226, 206)
+		local wood = if course.def.theme == "Neon" then rgb(58, 62, 80) else rgb(236, 226, 206)
 		part(model, V(16, 0.6, 9), hut * CFrame.new(0, 0.2, 1), wood, M.WoodPlanks, { shadow = false })
 		part(model, V(16, 9, 0.6), hut * CFrame.new(0, 4.6, 5), wood, M.WoodPlanks)
 		for _, x in { -7.4, 7.4 } do
 			part(model, V(0.8, 9.6, 0.8), hut * CFrame.new(x, 4.8, -2.8), wood:Lerp(Kit.Ink, 0.3), M.Wood)
 		end
 		part(model, V(18, 0.8, 11), hut * CFrame.new(0, 9.8, 0.8) * CFrame.Angles(math.rad(-8), 0, 0), wood:Lerp(Kit.Ink, 0.45), M.WoodPlanks)
-		if course.def.theme == "Alpine" then
-			part(model, V(17.6, 1.2, 10.6), hut * CFrame.new(0, 10.7, 0.8) * CFrame.Angles(math.rad(-8), 0, 0), Kit.Snow, M.Snow, { shadow = false })
-		end
 		part(model, V(12, 0.5, 1.2), hut * CFrame.new(0, 8.6, 1), look.light, M.Neon, { shadow = false, tag = "Lamp" })
 		Kit.bench(model, hut * CFrame.new(0, 0.5, 3), wood:Lerp(Kit.Ink, 0.2))
 		terrace(course, model, s - 40, s + 80, side, 13)
