@@ -353,7 +353,7 @@ def messy():
     free = lambda phi, q: .05 + .35 * np.clip((124 - np.abs(phi)) / 10, 0, 1)
     hair = Layered(vol, p, size=SIZE, fill=.017, knit=.007, trim=free, over=over)
     hatted = Fine(vol, under, size=SIZE, fill=.020, knit=.007, trim=free)
-    return {"open": dict(hair=hair, budget=(4950, 899)), "cap": dict(hair=Under(hatted, Fit(spring=.7, **BEHIND))), "hat": dict(hair=Under(hatted, Low(spring=.65, **BEFORE)))}
+    return {"open": dict(hair=hair, budget=(4650, 899), wisps=dict(at=.012, budget=600)), "cap": dict(hair=Under(hatted, Fit(spring=.7, **BEHIND)), budget=(1900, 418), wisps=dict(at=.012)), "hat": dict(hair=Under(hatted, Low(spring=.65, **BEFORE)), budget=(1900, 410), wisps=dict(at=.012))}
 
 # ------------------------------------------------------------------ Waves
 
@@ -506,7 +506,7 @@ def waves():
     hang = dict(loose=.6, thick=.07, ears=True)
     # Under a helmet it is gathered low, folded up and pinned, so that nothing hangs out
     flat = Volume([(0, 90, .03), (12, 50, .012), (0, 35, .018), (180, 60, .035), (180, 20, .035), (180, -35, .016), (90, 40, .03), (-90, 40, .03), (110, 0, .024), (-110, 0, .024)], soft=.09, seed=9)
-    return {"open": dict(hair=made(), opts=hang, budget=(5600, 1199)),
-            "cap": dict(hair=Under(low, Fit(spring=.7, soft=2.2, **opening(CAP_GAP, (.33, .19, .3), 57, .03))), opts=hang, budget=(4300, 899)),
-            "hat": dict(hair=Under(low, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, close=.4))), opts=hang, budget=(4300, 899)),
-            "lid": dict(hair=Style(flat, gathered(47), size=SIZE), budget=(1240, 240), tails=tucked(48, when="nape"))}
+    return {"open": dict(hair=made(), opts=hang, budget=(5600, 1199), wisps=dict(at=.02, budget=2400)),
+            "cap": dict(hair=Under(low, Fit(spring=.7, soft=2.2, **opening(CAP_GAP, (.33, .19, .3), 57, .03))), opts=hang, budget=(4300, 899), wisps=dict(at=.02, budget=2400)),
+            "hat": dict(hair=Under(low, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, close=.4))), opts=hang, budget=(4300, 899), wisps=dict(at=.02, budget=2400)),
+            "lid": dict(hair=Style(flat, gathered(47), size=SIZE), budget=(1240, 240), wisps=True, tails=tucked(48, when="nape"))}

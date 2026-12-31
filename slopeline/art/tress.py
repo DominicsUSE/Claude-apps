@@ -372,12 +372,13 @@ def meets(v, f, at=.004, least=.5):
 OUTER = ((0, .055), (40, .055), (60, .060), (72, .055), (80, .030), (104, .030), (116, .060), (180, .100))  # how far hairs run out over the skin, by angle
 
 
-def wisps(style, near, under=None, outer=OUTER, inner=.050, seed=1, budget=600, lines=None, lean=1.1, where=None):
+def wisps(style, near, under=None, outer=OUTER, inner=.050, seed=1, budget=600, lines=None, lean=1.1, where=None, at=.004):
     """Single hairs along the edge of a style, for the map "wisps": strips that start on the hair, lie down on the
     skin and run out there, in the direction the locks have at that place. Near level only.
     style: gives the locks; near: its mesh, as mesh() answers it; outer: how far they reach by angle round the head, inner:
     how far back in the hair they begin; lines: edges of its own instead of the hairline, as meets() answers them;
-    lean: how much they may slant; where(points): nought where there should be none."""
+    lean: how much they may slant; where(points): nought where there should be none; at: how high over the skin the edge is
+    looked for: hair that rises in a roll has its edge a little further out than it touches the head."""
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     rng, S = np.random.default_rng(seed), scalp()
@@ -395,7 +396,7 @@ def wisps(style, near, under=None, outer=OUTER, inner=.050, seed=1, budget=600, 
             hair.append(hit[0] is not None)
         way = np.array(way)
         return np.array(out) + unit(n + way * .5) * up, unit(n * 1.2 + way), np.array(hair)
-    every = lines if lines is not None else meets(v, f)
+    every = lines if lines is not None else meets(v, f, at)
     total = sum(np.linalg.norm(np.diff(p, axis=0), axis=1).sum() for p, _, _ in every)
     V, F, N, T, U, o = [], [], [], [], [], 0
     for sheet, (rows, share, first, last) in enumerate((((-1, -.5, 0, 1), .62, .01, .49), ((-.45, 0, 1), .38, .51, .99))):

@@ -204,6 +204,8 @@ class Mop:
         self.locks, self.under, self.afar, self.gone, self.others, self.reach, self.deep = locks, under, afar, gone, list(others), reach, deep
         if len(chains):
             self.chains = [np.array(c) for c in chains]
+        # Which way the hair lies at a place, for the single hairs along the edge
+        self.L, self.tree = dict(t=np.concatenate([unit(np.gradient(h["C"], axis=0)) for h in locks])), cKDTree(np.concatenate([h["C"] for h in locks]))
 
     def mesh(self, near=None, far=None, under=None):
         rng = np.random.default_rng(3)
@@ -461,7 +463,7 @@ def curls():
     drawn = combed(want, rng)
     drawn = filled(drawn, rng, 9, .082, [(a, e) for e in range(4, 72, 6) for a in range(-178, 180, 6) if e > np.interp(abs(a), [0, 40, 60, 80], [44, 38, 20, 4])], .13)
     hang = dict(ears=True, loose=.45, thick=.09)
-    out = {"open": dict(hair=Mop(drawn, layer(vol, 420), fused(vol, drawn), swings((5.62, 5.45, 5.28, 5.10))), opts=hang, budget=(None, 1520))}
+    out = {"open": dict(hair=Mop(drawn, layer(vol, 420), fused(vol, drawn), swings((5.62, 5.45, 5.28, 5.10))), opts=hang, budget=(None, 1520), wisps=dict(at=.012, budget=600, outer=((0, .035), (180, .045))))}
     for fit in ("hat", "cap", "lid"):
         out[fit] = beneath(fit, hang if fit != "lid" else {})
     return out

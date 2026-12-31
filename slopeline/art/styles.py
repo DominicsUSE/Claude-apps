@@ -289,7 +289,7 @@ def build(name, only=None):
             parts[-1].opts.update(chains=[[[round(float(x), 3) for x in p] for p in c] for c in one["hair"].chains])
             parts[-1].grip = one["hair"].grip(near[0])
         if one.get("wisps"):  # single hairs along its edge, for the near level
-            edge = wisps(one["hair"], near, under, **(one["wisps"] if isinstance(one["wisps"], dict) else {}))
+            edge = wisps(one["hair"], near, getattr(one["hair"], "fit", under), **(one["wisps"] if isinstance(one["wisps"], dict) else {}))
             if edge:
                 parts.append(H.lay(edge, None, "hair", "SmoothPlastic", when=fit, map="wisps"))
         for t in one.get("tails", []):
