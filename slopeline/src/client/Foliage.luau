@@ -386,7 +386,7 @@ local function clear()
 	end
 end
 
--- Lets go of every mesh made for the models in `Alps`.
+-- Lets go of every mesh made for the models in `Alps`, and of the models.
 local function forget()
 	clear()
 	for _, list in free do
@@ -405,6 +405,7 @@ local function forget()
 	table.clear(asked)
 	table.clear(prepared)
 	coming = nil
+	Alps.rest()
 end
 
 -- On to another course, which needs none of what was made for the last one.

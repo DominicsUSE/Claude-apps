@@ -95,6 +95,15 @@ local function bytes(data: buffer, at: number, count: number): { number }
 	return row
 end
 
+-- Lets go of all unpacked data; what is asked for again is unpacked again.
+function Alps.rest()
+	for _, item in open do
+		if item then
+			item.data = nil
+		end
+	end
+end
+
 -- The shape of a piece, ready for `Shapes.bake`. The largest take a whole frame to unpack, so `pause`
 -- is called now and then.
 function Alps.shape(item: Item, piece: Piece, pause: Pause?): any
