@@ -803,14 +803,16 @@ def boxbraids():
         p = p[:int(120 * g.uniform(*long))]
         if close:
             d, n = scalp().near_gap(p)
-            p = smooth(p + n * (np.minimum(d, np.interp(p[:, 1], [4.84, 5.0, 5.12, 5.22, 5.32], [.36, .20, .115, .072, .040])) - d)[:, None], 60)
+            p = smooth(p + n * (np.minimum(d, np.interp(p[:, 1], [4.84, 5.0, 5.12, 5.22, 5.32], [.42, .24, .128, .072, .040])) - d)[:, None], 60)
         w = r * g.uniform(.94, 1.07) * np.interp(np.linspace(0, 1, 120), np.linspace(0, 1, 9), SLIM)
         one = lambda a, b, m: dict(path=spline(p[a:b], m), r=w[np.linspace(a, min(b, len(p)) - 1, 9).astype(int)], tone=tone, seed=seed)
         tone = g.uniform(.94, 1.06)
         if not close:
             return one(0, len(p), 13)
         out = np.argmax(p[:, 1] < 5.12)
-        return dict(one(0, out + 6, 7), free=True), one(out - 3, len(p), 13)
+        rest = one(out - 5, len(p), 13)
+        rest["r"] = rest["r"] * np.interp(np.arange(9), [0, 1.5], [.72, 1])  # its beginning is inside the other part
+        return dict(one(0, out + 7, 7), free=True), rest
 
     def lower(kind, helmet=False):
         """The lower half: what lies on the head, and what hangs."""
@@ -836,7 +838,7 @@ def boxbraids():
                 hang = [h[1] for h in hang]
                 start = np.mean([h["path"][0] for h in hang], 0)
                 own = dict(pivot=start, bones=None, thick=.10)
-                line = [start, (s * .24, 5.0, .475), (s * .265, 4.90, .53), (s * .285, 4.82, .60)]
+                line = [start, (s * .245, 5.0, .495), (s * .275, 4.90, .595), (s * .295, 4.80, .655)]
             else:
                 own = dict(pivot=scalp().at(s * 150, -42), bones=None, thick=.10)
                 line = [(s * .235, 5.39, .11), (s * .30, 5.30, .40), (s * .305, 5.15, .465), (s * .305, 5.03, .50), (s * .298, 4.92, .55), (s * .29, 4.825, .605)]
