@@ -1087,19 +1087,24 @@ def FullFace(faces=(None,)):
     kit.add(*cat(*walls), "Head", "third", "SmoothPlastic", ALL_OF, 0, fixed="1C2126")
     v, f, n = lipped(around, m, e, [(-.016, .0275), (.004, .024), (.003, -.006)])  # down to the shell
     kit.add(v, f, "Head", "third", "SmoothPlastic", ALL_OF, 0, n=n, fixed="1C2126")
-    vs = []
+    vs, plain = [], []
     for s in (-1, 1):
         q = husk.across(s * 1.02, 5.652)
         n0 = husk.normal(q[None])[0]
         x = unit(np.cross(n0, [0, 1, 0.0]))
         y = np.cross(n0, x)
-        t = np.arange(10) / 10 * 2 * np.pi
-        disc = lambda r, o: q + n0 * o + r * (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y)
+        def disc(r, o, m=10):
+            t = np.arange(m) / m * 2 * np.pi
+            return q + n0 * o + r * (np.cos(t)[:, None] * x + np.sin(t)[:, None] * y)
         vs.append(loft([disc(.075, -.025), disc(.072, .040), disc(.060, .048), disc(.036, .040)], True, (False, True)))
+        plain.append(turned_to(*loft([disc(.075, -.02, 6), disc(.068, .045, 6)], True, (False, True)), n0))
         vs.append(_boxy(np.array([q - x * .036, q + x * .036]) + n0 * .044, n0, .016, .012))
     v, f = cat(*vs)
     v, f, m = flat(v, f, 40)
-    kit.add(v, f, "Head", "second", "SmoothPlastic", ALL_OF, 20, n=m)
+    knob = kit.add(v, f, "Head", "second", "SmoothPlastic", ALL_OF, 0, n=m)
+    v, f = cat(*plain)
+    v, f, m = flat(v, f, 40)
+    knob.light = (v, f, m, np.ones(len(v)))
     # From afar
     small, gate = husk.hem(edge, 20, -1.3), husk.across(*port(0, 2, 5))
     v, f, n = husk.skin([small, gate], .36)
