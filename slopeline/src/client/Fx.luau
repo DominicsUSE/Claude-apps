@@ -109,6 +109,9 @@ local function step()
 	if alpine ~= soft then
 		soft = alpine
 		dust.Transparency = if alpine then THIN else THICK
+		-- By daylight the boost's glow is a row of blue balls at full size.
+		jet.Size = line(if alpine then 0.6 else 1.3, 0)
+		jet.Transparency = if alpine then line(0.4, 1) else NumberSequence.new(0)
 	end
 	jet.Rate = if st.boost > 0 then 90 else 0
 	Mood.rush(speed / Config.Ride.MaxSpeed)
