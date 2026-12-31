@@ -495,7 +495,7 @@ return function(blocks: any, RECIPES: any)
 
 	local function spruce(v: number, m: number): (number, number, number)
 		local k = shade(v, m, 0.25)
-		return 0.195 + 0.24 * k, 0.26 + 0.275 * k, 0.21 + 0.18 * k
+		return 0.225 + 0.24 * k, 0.295 + 0.275 * k, 0.225 + 0.18 * k
 	end
 
 	local function rime(tone: Tone, least: number, most: number, by: number): Tone
@@ -521,8 +521,8 @@ return function(blocks: any, RECIPES: any)
 		crown(a, 2, rng, pause, { reach = function(u) -- an old one that lost its top
 			return min(0.34 + u * 0.85, 0.62 + (1 - u) * 2.2) * (0.84 + 0.16 * sin(u * 23 + 1))
 		end, storey = 0.066, each = 6, gaps = 0.34, hang = 0.4, droop = 0.6, lift = 0.4, from = 0.03, stem = 1.7 })
-		crown(a, 3, rng, pause, { reach = function(u) -- silver fir, level storeys and a flat top
-			return min(0.27 + u * 0.95, 0.62 + (1 - u) * 2.2)
+		crown(a, 3, rng, pause, { reach = function(u) -- silver fir, level storeys and a rounded top
+			return min(0.1 + u ^ 0.7 * 0.92, 0.62 + (1 - u) * 2.2)
 		end, storey = 0.074, each = 9, gaps = 0.12, hang = 0.24, droop = 0.12, lift = 0.1, from = 0.02 })
 		return a
 	end

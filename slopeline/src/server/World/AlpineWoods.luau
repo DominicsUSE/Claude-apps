@@ -320,7 +320,7 @@ return function(ctx: any)
 		{ 2540, 2690, 1, "Log", 40, 12, 60 },
 		{ 2240, 3170, 0, "Snag", 150, 14, 60 },
 		{ 2990, 3100, -1, "Windthrow", 50, 14, 60 },
-		{ 3200, 5500, 0, "Snag", 130, 12, 60 },
+		{ 3200, 5500, 0, "Snag", 460, 16, 60 },
 		{ 3200, 5500, 0, "Log", 260, 12, 60 },
 		{ 5520, 6480, 0, "Snag", 160, 12, 60 },
 		{ 5520, 6480, 0, "Log", 160, 10, 44 },
@@ -349,7 +349,7 @@ return function(ctx: any)
 						break
 					elseif kind == "Snag" and ctx.free(at, 4) and lane(at) > 14 and edge > 11 then
 						ctx.claim(at, 3)
-						local cf = CFrame.new(at - V(0, 0.2, 0)) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0) * CFrame.Angles(rng:NextNumber(-0.05, 0.05), 0, 0)
+						local cf = CFrame.new(at - V(0, 0.2, 0)) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0) * CFrame.Angles(rng:NextNumber(-0.025, 0.025), 0, 0)
 						local tall = ({ 44, 25, 13 })[variant]
 						local m = dead(s, kind, variant, cf, scale)
 						part(m, V(1.7, tall * 0.55 + 2, 1.7) * scale, cf * CFrame.new(0, (tall * 0.275 - 1) * scale, 0), GREY, M.Wood)
@@ -545,7 +545,8 @@ return function(ctx: any)
 				end
 				local fall = V(ground(at.X + 12, at.Z) - ground(at.X - 12, at.Z), 0, ground(at.X, at.Z + 12) - ground(at.X, at.Z - 12)) / 24
 				local steep = fall.Magnitude
-				if steep > 1.5 then
+				-- Under the pass the rock is too bare and too windy for whole stands on the steep.
+				if steep > (if s > 3180 and s < 5600 then 0.85 else 1.3) then
 					continue
 				end
 				local band = 1

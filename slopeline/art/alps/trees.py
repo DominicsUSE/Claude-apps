@@ -302,14 +302,14 @@ def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7, open=Fa
     return levels
 
 
-def fir(seed, tall, crown, wide, girth, **more):
-    """Silver fir: level storeys with air between them, and the top grown out flat like a stork's nest."""
+def fir(seed, tall, crown, wide, girth, blunt=.2, **more):
+    """Silver fir: level storeys with air between them. blunt: how wide its rounded top is, an old one's more than a young one's."""
     t = spruce(seed, tall, crown, wide, girth, whorl=2.6, each=7, gaps=.1, **more)
     rng = np.random.default_rng(seed + 50)
     for q in t["boughs"]:
         u = (q.root[1] - crown) / (tall - crown)
-        q.low, q.high = .04 + .3 * max(u - .75, 0) + rng.normal(0, .05), .1 + .25 * u
-        q.long = max(q.long, wide * .36 * rng.uniform(.8, 1.15)) if u > .8 else q.long * (1.06 - .12 * u)
+        q.low, q.high = .04 + .9 * max(u - .75, 0) + rng.normal(0, .05), .1 + .25 * u
+        q.long = max(q.long * (1.06 - .12 * u), wide * blunt * np.sqrt(np.clip((1 - u) / .16, 0, 1)) * rng.uniform(.8, 1.15))
         q.wide = max(q.long * .5, 1.6)
         q.root[1] = min(q.root[1], tall - 1.2)
     t["hang"], t["cells"] = (.85, .45), (3,)
@@ -844,7 +844,7 @@ def windswept():
 MODELS = {
     "Spruce": lambda: spruces(0),
     "SpruceLoaded": lambda: spruces(.8),
-    "Fir": lambda: [conifer(q, "spruce", "spruce_snow") for q in (fir(21, 68, 22, 9.8, 1.35), fir(22, 56, 8, 10.5, 1.2, light_side=.5), fir(23, 34, 2, 8, .7))],
+    "Fir": lambda: [conifer(q, "spruce", "spruce_snow") for q in (fir(21, 68, 22, 9.8, 1.35, blunt=.34), fir(22, 56, 8, 10.5, 1.2, light_side=.5), fir(23, 34, 2, 8, .7))],
     "Larch": lambda: larches("larch", "larch_bare", flex=.02, rate=1.0),
     "LarchDusted": lambda: larches("larch_bare", None, bare=True, load=.4, core=.85, flex=.012, rate=.9, open=True),
     "StonePine": lambda: pines(0),
