@@ -2683,8 +2683,8 @@ def KettleFinishArch():
         for y in (25.6, 34.6):
             b.add(box((50, .8, .9), (0, y, 3.4)), "Wood", tone=rgb("6B5039"))
         b.add(box((49.4, 8.4, .5), (0, 30.1, 3.4)), "Wood", tone=rgb("33424A"))
+        b.add(put(text("FINISH", 5.0, .3, 1.12, 1 if lod < 2 else 0), (0, 31.0, 3.75)), "Wood", tone=rgb("E9E2D0"), angle=20)
         if lod < 2:
-            b.add(put(text("FINISH", 5.0, .3, 1.12), (0, 31.0, 3.75)), "Wood", tone=rgb("E9E2D0"), angle=20)
             b.add(put(text("UNTERKETTEL", 1.35, .2, 1.1), (0, 26.9, 3.75)), "Wood", tone=rgb("C9BFA8"), angle=20)
         for x in (-25, 25):
             b.add(box((.8, 9.6, .9), (x, 30.1, 3.4)), "Wood", tone=rgb("6B5039"))

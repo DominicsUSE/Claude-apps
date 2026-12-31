@@ -156,7 +156,9 @@ local function meadow(course: any, parent: Instance, rng: Random)
 	for _, side in { -1, 1 } do
 		part(arch, V(6.4, 11, 11.5), cf * CFrame.new(side * 42.5, -2.2, 0), rgb(146, 138, 123), M.Cobblestone)
 	end
-	part(arch, V(50, 9.8, 0.8), cf * CFrame.new(0, 30.1, 3.4), rgb(51, 66, 74), M.WoodPlanks)
+	-- The word stays when the plain parts are hidden, so its face lies just behind the model's board.
+	local board = part(arch, V(50, 9.8, 0.2), cf * CFrame.new(0, 30.1, 3.4), rgb(51, 66, 74), M.WoodPlanks)
+	Kit.text(board, Enum.NormalId.Back, "FINISH", rgb(233, 226, 208), 0.6)
 	for _, side in { -1, 1 } do
 		terrace(course, model, f - 150, f + 110, side, 13)
 		for k, at in { -46, 20 } do
