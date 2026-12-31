@@ -18,6 +18,7 @@ local Foliage = {}
 
 local V = Vector3.new
 local FADE = 0.35 -- seconds for one level to appear over another
+local SEEN = 240 -- studs within which such a change would be noticed
 
 local function seated(make: any): any
 	return function(lod: number, variant: number)
@@ -60,17 +61,19 @@ local HIGH_NEAR, HIGH_FAR = 110, 420
 
 type Standing = { part: BasePart, key: string, clear: number? }
 -- `last`: the level that means the server's own parts.
-type Tree = { model: Model, kind: string, item: any?, last: number, cf: CFrame, scale: number, snow: number, variant: number, level: number, shown: { Standing }, d: number }
+type Tree = { model: Model, kind: string, item: any?, last: number, cf: CFrame, scale: number, snow: number, variant: number, level: number, want: number, shown: { Standing }, d: number }
 
 local folder: Folder = nil :: any
 local trees: { [Model]: Tree } = {}
 local originals: { [string]: { part: BasePart, offset: Vector3 } } = {}
-local asked: { [string]: boolean } = {}
+local asked: { [string]: any } = {}
 local free: { [string]: { BasePart } } = {}
 local fading: { any } = {}
-local baking: { () -> () } = {}
-local bakery = false
+local baking: { any } = {} -- { d: how near the closest tree waiting for it is, run }
+local bakery, cooking = false, 0
 local nextLook = 0
+local BEYOND = 4500 -- further than this is another course
+local prepared: { [string]: boolean } = {} -- kinds and variants whose every level has been asked for
 
 -- Things shown in full, in a lighter form, and as plain parts
 Foliage.counts = { [0] = 0, 0, 0 }
@@ -103,39 +106,65 @@ local function parts(tree: Tree, lod: number): { any }
 	return if tree.item then tree.item.variants[tree.variant][lod + 1] else KINDS[tree.kind].pieces
 end
 
+-- Makes what is waiting, nearest first: a few thousandths of a second of work in each frame,
+-- and several at a time, since most of a mesh's making is waiting for Roblox.
+local function bake()
+	while #baking > 0 do
+		local started = os.clock()
+		while #baking > 0 and cooking < 6 and os.clock() - started < 0.004 do
+			local best = 1
+			for k, order in baking do
+				if order.d < baking[best].d then
+					best = k
+				end
+			end
+			local order = baking[best]
+			baking[best] = baking[#baking]
+			baking[#baking] = nil
+			cooking += 1
+			task.spawn(function()
+				order.run()
+				cooking -= 1
+			end)
+		end
+		task.wait()
+	end
+	bakery = false
+end
+
 -- The mesh for a piece, made the first time anything asks. Nil until then.
 local function original(tree: Tree, k: number, lod: number): any
 	local kind, item, variant = tree.kind, tree.item, tree.variant
 	local key = `{kind}{k}{lod}{variant}`
-	if not originals[key] and not asked[key] and not Shapes.failed then
-		asked[key] = true
-		table.insert(baking, function()
-			local piece = parts(tree, lod)[k]
-			local part, offset = Shapes.bake(if item then Alps.shape(item, piece) else piece.make(lod, variant))
-			if part then
-				part.Name = kind
-				part.DoubleSided = item == nil or piece.skin ~= nil
-				if item then
-					part.Color, part.Material = Color3.fromHex(piece.color or "FFFFFF"), Enum.Material[piece.mat or "SmoothPlastic"]
-					part.Transparency = piece.alpha or 0
-				end
-				originals[key] = { part = part, offset = offset }
-			else
-				asked[key] = nil
+	if originals[key] or Shapes.failed then
+		return originals[key]
+	elseif asked[key] then
+		asked[key].d = math.min(asked[key].d, tree.d)
+		return nil
+	end
+	local order = { d = tree.d }
+	function order.run()
+		local piece = parts(tree, lod)[k]
+		local part, offset = Shapes.bake(if item then Alps.shape(item, piece) else piece.make(lod, variant))
+		if part then
+			part.Name = kind
+			part.DoubleSided = item == nil or piece.skin ~= nil
+			if item then
+				part.Color, part.Material = Color3.fromHex(piece.color or "FFFFFF"), Enum.Material[piece.mat or "SmoothPlastic"]
+				part.Transparency = piece.alpha or 0
 			end
-		end)
-		if not bakery then
-			bakery = true
-			task.spawn(function()
-				while #baking > 0 do
-					table.remove(baking, 1)()
-					task.wait()
-				end
-				bakery = false
-			end)
+			originals[key] = { part = part, offset = offset }
+		else
+			asked[key] = nil
 		end
 	end
-	return originals[key]
+	asked[key] = order
+	table.insert(baking, order)
+	if not bakery then
+		bakery = true
+		task.spawn(bake)
+	end
+	return nil
 end
 
 local function takeBack(list: { Standing })
@@ -158,14 +187,18 @@ end
 -- Everything a tree needs at a level, or nil while some of it is still being made.
 local function pieces(tree: Tree, lod: number): { Standing }?
 	local def, list = KINDS[tree.kind], parts(tree, lod)
+	local ready = true
 	for k, piece in list do
 		if piece.only == "snow" and tree.snow <= 0 then
 			continue
 		end
 		local skin = if piece.skin then (if tree.snow > 0.35 and piece.snowy then piece.snowy else piece.skin) else nil
 		if not original(tree, k, lod) or (skin and not Paint.skin(skin)) then
-			return nil
+			ready = false
 		end
+	end
+	if not ready then
+		return nil
 	end
 	local out = {}
 	local first = tree.model:FindFirstChildWhichIsA("BasePart") :: BasePart
@@ -213,12 +246,12 @@ local function settle(f: any)
 	takeBack(f.old)
 end
 
-local function show(tree: Tree, level: number)
+local function show(tree: Tree, level: number): boolean
 	local next: { Standing } = {}
 	if level < tree.last then
 		local made = pieces(tree, level)
 		if not made then
-			return
+			return false
 		end
 		next = made
 	else
@@ -231,11 +264,12 @@ local function show(tree: Tree, level: number)
 	local plain = tree.item and tree.level == tree.last
 	tree.level, tree.shown = level, next
 	counted(tree, 1)
-	if plain or tree.item and tree.d > 500 then
+	if plain or tree.item and tree.d > SEEN then
 		settle(f)
 	else
 		table.insert(fading, f)
 	end
+	return true
 end
 
 local function look()
@@ -244,19 +278,60 @@ local function look()
 	local eye = camera.CFrame.Position
 	-- What matters is how large a thing looks: a narrow view brings far things close.
 	local zoom = math.tan(math.rad(camera.FieldOfView) / 2) / math.tan(math.rad(35))
-	local busy, swaps = {}, 0
+	local busy, due = {}, {}
 	for _, f in fading do
 		busy[f.tree] = true
 	end
 	for _, tree in trees do
 		tree.d = (tree.cf.Position - eye).Magnitude * zoom / math.max(tree.scale, 0.4)
 		local want = tree.last
-		if q.meshes and not Shapes.failed then
+		if q.meshes and not Shapes.failed and not (tree.item and tree.d > BEYOND) then
 			want = if tree.item then Foliage.step(tree.d, tree.level, tree.item.reach, q.near, q.far) else Foliage.level(tree.d, tree.level, q.near, q.far)
 		end
-		if want ~= tree.level and not busy[tree] and #fading < 24 and swaps < 150 then
-			show(tree, want)
-			swaps += 1
+		if want ~= tree.level and not busy[tree] then
+			tree.want = want
+			table.insert(due, tree)
+		end
+	end
+	if #due > 40 then
+		table.sort(due, function(a, b)
+			return a.d < b.d
+		end)
+	end
+	local swaps = 0
+	for _, tree in due do
+		if swaps >= 150 then
+			break
+		elseif #fading >= 40 and (tree.d <= SEEN or not tree.item) then -- far changes do not fade and need not wait
+			continue
+		end
+		-- Until that level is made, a lighter one stands in for the plain parts.
+		local got = show(tree, tree.want)
+		for lighter = tree.want + 1, if tree.item and tree.level == tree.last then tree.last - 1 else 0 do
+			if got then
+				break
+			end
+			got = show(tree, lighter)
+		end
+		swaps += if got then 1 else 0
+	end
+end
+
+-- With nothing else to make, makes what the ride will need further down the road, a tree a time.
+local function prepare()
+	if #baking > 0 or not Gfx.q.meshes then
+		return
+	end
+	for _, tree in trees do
+		local shape = `{tree.kind}{tree.variant}`
+		if tree.item and not prepared[shape] and tree.d < BEYOND then
+			prepared[shape] = true
+			for lod = 0, tree.last - 1 do
+				for k in parts(tree, lod) do
+					original(tree, k, lod)
+				end
+			end
+			return
 		end
 	end
 end
@@ -300,7 +375,7 @@ function Foliage.init()
 		trees[model :: Model] = {
 			model = model :: Model, kind = model.Name, item = item, last = last, cf = cf, scale = model:GetAttribute("Scale") :: number, snow = model:GetAttribute("Snow") :: number,
 			variant = model:GetAttribute("Variant") or math.floor(math.abs(p.X * 7.3 + p.Z * 3.1)) % variants + 1,
-			level = last, shown = {}, d = 0,
+			level = last, want = last, shown = {}, d = 0,
 		}
 		Foliage.counts[2] += 1
 	end
@@ -329,6 +404,7 @@ function Foliage.init()
 		if now > nextLook then
 			nextLook = now + 0.2
 			look()
+			prepare()
 		end
 		for k = #fading, 1, -1 do
 			local f = fading[k]
