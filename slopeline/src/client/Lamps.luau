@@ -80,9 +80,10 @@ local function look()
 	for _, lamp in CollectionService:GetTagged("Lamp") do
 		local to = (lamp :: BasePart).Position - eye.Position
 		local d = to.Magnitude
-		if not wanted and d < SEEN and not roofed(lamp :: BasePart, d) then
-			switch(lamp :: BasePart, false)
-		elseif d < REACH then
+		if not wanted and d < SEEN then
+			switch(lamp :: BasePart, roofed(lamp :: BasePart, d))
+		end
+		if d < REACH and not out[lamp :: BasePart] then
 			-- One just ahead matters more than one just behind.
 			table.insert(found, { lamp, if to:Dot(eye.LookVector) < -20 then d * 2.5 else d })
 		end
