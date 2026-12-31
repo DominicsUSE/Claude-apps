@@ -65,8 +65,8 @@ for _, r in rigs do
 	local root, home = r.model.PrimaryPart, nil
 	home = root.CFrame
 	for k = 1, 60 do
-		if SET == "ride" then -- on the move, so that hair blows: ends where it stands
-			root.CFrame = home * CF.new(0, 0, (60 - k) * 60 / 30)
+		if SET == "ride" then -- on the move, so that hair blows: it ends where it stood
+			root.CFrame = home * CF.new((60 - k) * 60 / 30, 0, 0) -- they stand sideways and look along the board
 			Mock.solveJoints(r.model)
 		end
 		Poser.pose(r.rig, if e.hold then "roll" else r.stance, e.steer or 0, nil, 0, 60, 1 / 30, k / 30, 10)

@@ -17,6 +17,7 @@ local CALM = { 17, 9, 6.5, 5.5, 5, 5 } -- and how soon it stops swinging
 local JOLT = 520 -- the hardest shove of the head that is passed on
 
 local ROOM = 0.07 -- between the middle of a tail and what it slides over
+local BRIM = 0.75 -- how far out brims and peaks go: past them hair may rise again
 
 -- What hair slides over, each an ellipsoid in the space of a limb. Measured off the clothes: hair that
 -- is held further off than that stands behind the back like a board
@@ -108,7 +109,7 @@ end
 
 -- One frame. `limbs`: the rider's parts by name. `gust`: the wind, in studs a second.
 function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: number, gust: Vector3?)
-	local head = limbs.Head.CFrame
+	local head, trunk = limbs.Head.CFrame, limbs.UpperTorso.CFrame
 	local rest, p, v, long, n = s.rest, s.p, s.v, s.long, #s.long
 	local body, lies, above = s.body, s.lies, s.over
 	local at = head * rest[1]
@@ -142,6 +143,9 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 	if s.roof then
 		roofAt, roofUp = head * s.roof[1] - at, turn * s.roof[2]
 	end
+	-- How far hair may bend counts from the way it hangs off the head. In a tuck the chest lies nearly flat under
+	-- a level head: it may bend that much further there, or the limit would hold it inside the back
+	local bow = if s.bend then math.max(math.acos(math.clamp(head.UpVector:Dot(trunk.UpVector), -1, 1)) - 0.5, 0) else 0
 	local todo = math.clamp(math.ceil(dt / STEP), 1, 6)
 	local h = dt / todo
 	for _ = 1, todo do
@@ -149,6 +153,7 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 		for k = 1, n do
 			local own = turn * (rest[k + 1] - rest[1])
 			local free = k / n
+			local most = if s.bend then math.min(s.bend[k] + bow, math.pi) else math.pi
 			local beat = t * rate - k * 1.15 + seed
 			local a = (own - p[k]) * (FIRM[k] / s.loose) - v[k] * CALM[k] + jolt * (0.55 + 0.45 * free) + (lean * GRAVITY + (air - v[k]) * AIR + side * (math.sin(beat) + 0.5 * math.sin(beat * 2.3 + 1)) * flap + Vector3.yAxis * math.sin(beat * 1.37 + 2) * flap * 0.5) * free * s.loose
 			local was = p[k]
@@ -162,14 +167,16 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 				local world = to + at
 				for i, b in body do
 					local own_ = lies[i] -- the head: it moves with the hair
-					world = outside(world, limbs[b[1]].CFrame, b[2], b[3], if own_ then ROOM else s.thick, if own_ then own_[k] else 1, b[4])
+					world = outside(world, if own_ then head else trunk, b[2], b[3], if own_ then ROOM else s.thick, if own_ then own_[k] else 1, b[4])
 				end
 				if s.bag then
-					world = outside(world, limbs[BAG[1]].CFrame, BAG[2], BAG[3], s.thick, 1)
+					world = outside(world, trunk, BAG[2], BAG[3], s.thick, 1)
 				end
 				to = world - at
 				if roofUp then
-					to -= roofUp * math.max((to - roofAt):Dot(roofUp) + ROOM - above[k], 0)
+					local off = to - roofAt
+					local over = off:Dot(roofUp)
+					to -= roofUp * math.max(over + ROOM - above[k] - math.max((off - roofUp * over).Magnitude - BRIM, 0), 0)
 				end
 				way = to - last
 				if way.Magnitude > 1e-4 then
@@ -177,8 +184,8 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 					if s.bend then
 						local hang = (turn * (rest[k + 1] - rest[k])).Unit
 						local off = math.acos(math.clamp(way:Dot(hang), -1, 1))
-						if off > s.bend[k] then -- between the two, as far over as it may go
-							way = (hang * math.sin(off - s.bend[k]) + way * math.sin(s.bend[k])).Unit
+						if off > most then -- between the two, as far over as it may go
+							way = (hang * math.sin(off - most) + way * math.sin(most)).Unit
 						end
 					end
 					to = last + way * long[k]

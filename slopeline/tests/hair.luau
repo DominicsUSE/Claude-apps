@@ -1,6 +1,7 @@
--- Hair that hangs:  lune run tests/hair [style ...]
+-- Hair that hangs:  lune run tests/hair [style ...] [hat ...]
 -- Every style with every kind of headwear is put on a rider, then the rider is thrown about: standing,
--- pushing off, 120 studs a second, hard turns, a jump, a landing, a crash, a head that whips round.
+-- pushing off, 120 studs a second, hard turns, a jump, a landing, a crash, a head that whips round, and
+-- the stances of the game, where the chest is bowed or turned under a head that looks ahead.
 -- Hair has to keep its length, stay out of the head and the back, stay under a brim and come to rest.
 -- And where it covers the ears, no ear of any face may look out of it.
 local process = require("@lune/process")
@@ -11,14 +12,21 @@ G.waitFor("boot", function() return Mock.service("ReplicatedStorage"):GetAttribu
 local a = G.join("Ada", 101)
 Mock.run(1, 1 / 30)
 local Body, Catalog = a.C.require(G.shared.Body), a.C.require(G.shared.Catalog)
-local Wardrobe, Tailor, Stock = a.mod("Wardrobe"), a.mod("Tailor"), a.mod("Stock")
+local Wardrobe, Tailor, Stock, Poser = a.mod("Wardrobe"), a.mod("Tailor"), a.mod("Stock"), a.mod("Poser")
 local W = Mock.service("Workspace")
 local CF, V3 = Mock.CFrame, Mock.Vector3
-local styles, hats = {}, {}
-for _, item in Catalog.Items do
-	if item.slot == "Hair" and (#process.args == 0 or table.find(process.args, item.id)) then table.insert(styles, item.id) end
-	if item.slot == "Headwear" then table.insert(hats, item.id) end
+-- All of a slot, or those that were asked for
+local function chosen(slot)
+	local all, some = {}, {}
+	for _, item in Catalog.Items do
+		if item.slot == slot then
+			table.insert(all, item.id)
+			if table.find(process.args, item.id) then table.insert(some, item.id) end
+		end
+	end
+	return if #some > 0 then some else all
 end
+local styles, hats = chosen("Hair"), chosen("Headwear")
 local bad, tried, moved, spent, frames = 0, 0, 0, 0, 0
 local swung = {}
 local function fail(...) bad += 1 if bad < 30 then print("FAIL", ...) end end
@@ -31,6 +39,26 @@ local MOVES = {
 	spin = function(t) return CF.new(0, 0, -50 * t) * CF.Angles(0, t * 9, 0) end,
 	crash = function(t) return CF.new(0, 0, -(if t < 1 then 100 * t else 100)) * CF.Angles(if t > 1 then math.min((t - 1) * 8, 1.4) else 0, 0, 0) end,
 }
+-- Riders stand sideways on the board and look along -X
+local STANCES = {
+	tuck = { "tuck", 0, 110 }, ["tuck, turning"] = { "tuck", 1, 90 }, roll = { "roll", 0, 60 }, ["roll, left"] = { "roll", -1, 60 }, ["roll, right"] = { "roll", 1, 60 },
+	kick = { "push", 0, 30 }, brake = { "brake", 0, 50 }, air = { "air", 0, 70 },
+}
+local plain, posed = {}, {}
+for key, limb in Body.Limbs do plain[key] = CF.new(limb[1]) end
+for name, s in STANCES do
+	local m = Body.rig()
+	m.Parent = W
+	m.PrimaryPart.Anchored = true
+	m.PrimaryPart.CFrame = CF.new(0, 0, 0)
+	local rig = Poser.rig(m, nil)
+	for k = 1, 60 do Poser.pose(rig, s[1], s[2], nil, 0, 60, 1 / 30, k / 30, 10) end
+	Mock.solveJoints(m)
+	posed[name] = {}
+	for key in Body.Limbs do posed[name][key] = m[key].CFrame end
+	m:Destroy()
+	MOVES[name] = function(t) return CF.new(-s[3] * t, math.abs(math.sin(t * 11)) * 0.05, 0) end
+end
 local function look(style, hat)
 	local r = table.clone(Catalog.unpack(Catalog.Riders[1].wear))
 	r.Hair, r.Headwear = style, hat
@@ -68,16 +96,23 @@ for _, style in styles do
 			local far, rest = 0, 0
 			local free = 0
 			for _, h in d.hangs do h.strand.fresh = true free = math.max(free, h.strand.loose) end
-			if free < 0.5 then free = 0 end
-			-- Limbs by hand: the stand-in does not solve joints
-			local own = {}
-			for key, limb in d.limbs do own[key] = Body.Limbs[key][1] end
+			-- Limbs by hand: the stand-in does not solve joints. Into a stance one goes from rolling
+			local pose = posed[name]
+			local wrong = {} -- what, for how many points, the worst of them
+			local function note(what, k, x, way)
+				local w = wrong[what] or { 0, x, k }
+				wrong[what] = { w[1] + 1, if x * way > w[2] * way then x else w[2], if x * way > w[2] * way then k else w[3] }
+			end
 			local t = 0
-			for f = 1, 300 do
+			for f = 1, if pose then 150 else 300 do
 				local dt = if f % 37 == 0 then 0.09 else 1 / 60 -- and a late frame now and then
 				t += dt
 				local at = start * path(t)
-				for key, limb in d.limbs do limb.CFrame = at * CF.new(own[key]) end
+				for key, limb in d.limbs do
+					local own = plain[key]
+					if pose then own = own:Lerp(posed.roll[key], math.min(t / 0.3, 1)):Lerp(pose[key], math.clamp((t - 0.5) / 0.3, 0, 1)) end
+					limb.CFrame = at * own
+				end
 				local clock = os.clock()
 				Wardrobe.face(d, "set", dt, t)
 				spent += os.clock() - clock
@@ -87,21 +122,23 @@ for _, style in styles do
 					local last = V3.zero
 					for k, p in s.p do
 						if p ~= p or p.Magnitude > 9 then fail(style, hat, name, "lost", k) break end
-						if math.abs((p - last).Magnitude - s.long[k]) > 0.01 then fail(style, hat, name, "stretched", k, (p - last).Magnitude, s.long[k]) end
+						if math.abs((p - last).Magnitude - s.long[k]) > 0.01 then note("stretched", k, math.abs((p - last).Magnitude - s.long[k]), 1) end
 						last = p
 						local x = head.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - V3.new(0, 0.2, -0.17)
 						local e = V3.new(x.X / 0.52, x.Y / 0.58, x.Z / 0.58)
-						if e.Magnitude < 0.97 then fail(style, hat, name, "in the head", k, e.Magnitude) end
+						if e.Magnitude < 0.97 then note("in the head", k, e.Magnitude, -1) end
 						-- The trunk as it was measured in a shirt
 						local b = d.limbs.UpperTorso.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - V3.new(0, -0.15, -0.04)
 						e = V3.new(b.X / 0.78, b.Y / 1.05, b.Z / 0.48)
-						if e.Magnitude < 0.98 then fail(style, hat, name, "in the back", k, e.Magnitude) end
+						if e.Magnitude < 0.98 then note("in the back", k, e.Magnitude, -1) end
 						b -= V3.new(0, 0.57, 0.02)
 						e = V3.new(b.X / 1.03, b.Y / 0.34, b.Z / 0.37)
-						if e.Magnitude < 0.72 then fail(style, hat, name, "in the shoulder", k, e.Magnitude) end -- for a frame, where it slips over the ridge
+						if e.Magnitude < 0.72 then note("in the shoulder", k, e.Magnitude, -1) end -- for a frame, where it slips over the ridge
 						if s.roof then
-							local over = (head.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - s.roof[1]):Dot(s.roof[2])
-							if over > 0.03 then fail(style, hat, name, "through the brim", k, over) end
+							local off = head.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + p) - s.roof[1]
+							local over = off:Dot(s.roof[2])
+							over -= math.max((off - s.roof[2] * over).Magnitude - 0.75, 0) -- brims end there
+							if over > 0.03 then note("through the brim", k, over, 1) end
 						end
 					end
 					local tip = head.CFrame.Rotation:Inverse() * s.p[#s.p] - (s.rest[#s.rest] - s.rest[1])
@@ -112,8 +149,10 @@ for _, style in styles do
 					if name == "stand" and f == 300 and (s.p[#s.p] - h.was).Magnitude > 0.04 then fail(style, hat, "never lies still", (s.p[#s.p] - h.was).Magnitude) end
 				end
 			end
+			for what, w in wrong do fail(style, hat, name, what, `{w[1]} times, at worst {w[2] * 1000 // 1 / 1000} at link {w[3]}`) end
 			swung[name] = math.max(swung[name] or 0, far)
-			if name ~= "stand" and far < 0.08 * free then fail(style, hat, name, "does not move", far) end
+			-- Hair that is one with the head's gives way little, but it is not frozen
+			if name ~= "stand" and far < (if free < 0.5 then 0.02 else 0.08 * free) then fail(style, hat, name, "does not move", far) end
 		end
 		m:Destroy()
 	end
