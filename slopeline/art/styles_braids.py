@@ -487,7 +487,23 @@ class Squares(Parted):
     """Combed flat between the partings. Under a hat there is a braid on top of that to press down as well."""
 
     def full(self, phi, el):
-        return super().full(phi, el) + .05
+        return Volume.full(self, phi, el) + .05
+
+
+class Whole(Volume):
+    """The same without partings."""
+    full = Squares.full
+
+
+class FromAfar:
+    """Partings make a solid fall to crumbs when it is thinned out for a distance, so from there the
+    head is drawn whole."""
+
+    def __init__(self, hair, whole):
+        self.hair, self.whole = hair, whole
+
+    def mesh(self, near, far, under=None):
+        return [self.hair.mesh(near, far, under)[0], self.whole.mesh(near, far, under)[1]]
 
 
 SLIM = np.array([.45, .92, 1.0, 1.04, 1.02, .98, .93, .87, .80])  # a braid from its root to its end
@@ -556,7 +572,7 @@ def boxbraids():
     crown, the rest hangs to the shoulders. Under a cap the tied half comes out of the opening;
     under other hats all but the two at each temple are tied at the nape."""
     lines = partings()
-    vol = lambda: Squares([(0, 90, .026), (0, 40, .022), (90, 30, .024), (-90, 30, .024), (180, 40, .028), (180, 0, .028), (180, -35, .018), (62, 0, .012), (-62, 0, .012)], lines, near=.06, soft=.06, seed=31)
+    high = [(0, 90, .026), (0, 40, .022), (90, 30, .024), (-90, 30, .024), (180, 40, .028), (180, 0, .028), (180, -35, .018), (62, 0, .012), (-62, 0, .012)]
     up, low = cells()
     flat = [l for _, p, e, c in up + low for l in combed_flat(c, (p, e))]
     front = [l for _, p, e, c in up + low if abs(p) < 100 for l in combed_flat(c, (p, e))]
@@ -634,7 +650,9 @@ def boxbraids():
         p = at + d * far[:, None] + np.outer(.030 * (1 - (far / .106) ** 2) - .045 * np.clip((u - .86) / .14, 0, 1), [0, -.12, 1])
         return Plaits([dict(path=p, r=.036, up=d * (far / .10)[:, None] + [0, -.12, 1], seed=18)], link=2.5)
 
-    head = lambda more=(), pads=flat: Style(vol(), pads + list(more), cut=furrow(lines, wide=.0065, slope=.4, top=.016), size=.0115, fill=0)
+    head = lambda more=(), pads=flat: FromAfar(
+        Style(Squares(high, lines, near=.06, soft=.06, seed=31), pads + list(more), cut=furrow(lines, wide=.0065, slope=.4, top=.016), size=.0115, fill=0),
+        Style(Whole([(p, e, h + .006) for p, e, h in high], soft=.06, seed=31), pads + list(more), size=.015))
     unit = lambda *v: np.array(v) / np.linalg.norm(v)
     T, way = scalp().at(180, 30, .115), unit(0, .42, 1.0)
     crown = dict(name="TailCrown", hair=Plaits(drawn(T, way, [c for c in up if c[0] < 4], .040), link=3.2, lying=True), budget=(2500, 500), pivot=T)
