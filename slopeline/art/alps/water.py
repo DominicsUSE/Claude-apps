@@ -144,7 +144,7 @@ def gorge():
         # The notch the water has cut: shallow at each lip, and hollowed out below it, so that it falls clear of the rock.
         clear = sum(g.smooth(H, foot - 1, foot + 7) - g.smooth(H, lip - 9, lip - 3) for foot, lip in FALLS)
         return d + (3 + 5 * clear) * np.exp(-((u + 2) / 13) ** 4)
-    F = rock.Face(land, 6040, 6222, side, 252, wall, step=.75, low=-90, dip=.05, seed=52, close=26, far=rock.RIM, above=rock.ABOVE, jag=24, ragged=34, deep=240, **rock.TALL)
+    F = rock.Face(land, 5992, 6262, side, 252, wall, step=.75, low=-90, dip=.05, seed=52, close=26, far=rock.RIM, above=rock.ABOVE, jag=24, ragged=34, deep=240, **rock.TALL)
     F.paint(.55, warm=.1)
     near = np.exp(-((F.S - line(F.H)) / 15) ** 2)  # rock is black where the spray keeps it wet
     F.look *= 1 - .42 * near[..., None] * np.array([1, .97, .92])
@@ -166,7 +166,7 @@ def gorge():
     origin = land.point(float(mid), side * (land.half(float(mid)) + 110), 20)
     levels = []
     for (n, k, w, clear), lying, how in zip(((5400, 500, 1500, .5), (1600, 220, 560, 1.5), (560, 100, 260, 4)), F.laid(bare=bare, slope=2.8), rock.LEVELS):
-        out = rock.level(F, lying, None, 6040, 6222, n, k, origin, "Snow", how)
+        out = rock.level(F, lying, None, 5992, 6262, n, k, origin, "Snow", how)
         # Rock of fewer faces stands out further here and there, and must not cut the water into pieces.
         out.append(sheet_of(F, W - clear, on, color, 6090, 6170, w, origin, alpha=.06))
         if w > 300:

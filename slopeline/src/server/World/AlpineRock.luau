@@ -26,8 +26,12 @@ local FACES = {
 	ValleyD = { 7920, -1 }, RavineA = { 5828, 1 }, RavineB = { 5936, 1 }, RavineC = { 6044, 1 }, RavineD = { 6272, 1 },
 	CrownA = { 3628, -1 }, CrownB = { 3728, -1 }, CrownC = { 3828, -1 }, FlankA = { 3620, -1 }, FlankB = { 7624, 1 },
 }
--- How far out the land they cover lies, where it is not right beside the road.
-local OUT = { Across = 145, Quarry = 100, Valley = 150, Ravine = 150, Flank = 75, Crown = 110 }
+-- How far out the land they cover lies, where it is not right beside the road. Nothing else may stand there: it would
+-- be stuck in the rock.
+local OUT: { [string]: { number } } = {
+	Across = { 110, 145, 180 }, Quarry = { 100 }, Valley = { 130, 165, 200 }, Ravine = { 110, 150, 190, 230 }, Flank = { 75 },
+	Crown = { 110, 150, 190, 230 },
+}
 
 -- Found by art/alps/place.py, where the slope is right and riders see it:
 -- { along the road, x, z, turned, tilted, size, variant }
@@ -136,9 +140,10 @@ return function(ctx: any)
 		local s, side = spot[1], spot[2]
 		local at = Track.point(course.main, s, side * (Track.halfAt(course.main, s) + 14)).Position + V(0, 24, 0)
 		Kit.model_of(ctx.bucket("Cliff", s), name, CFrame.new(at), 1, ctx.snowAt(at.Y), 1)
-		local out = OUT[string.sub(name, 1, -2)] or 22
-		for along = -48, 48, 16 do
-			ctx.claim((ctx.beside(s + along, side, out)), if out > 22 then 26 else 18)
+		for _, out in OUT[string.sub(name, 1, -2)] or { 22 } do
+			for along = -48, 48, 16 do
+				ctx.claim((ctx.beside(s + along, side, out)), if out > 22 then 26 else 18)
+			end
 		end
 	end
 

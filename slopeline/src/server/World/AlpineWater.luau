@@ -18,7 +18,7 @@ local FOAM, ICE, STILL, WET = C(224, 233, 233), C(196, 214, 222), C(70, 86, 78),
 local FROZEN = { { 3500, 1, 46, 6.4, 26.1 }, { 3864, -1, 60, 5.8, 18.7 } }
 local RUNNING = { { 8092, -1, 112, 6.6, 21.6, 45.4 }, { 8236, -1, 92, 6.4, 23.5, 46.9 } }
 -- The fall across the gorge comes down in three steps: { along, out, foot, lip }
-local STEPS = { { 6130, 138.9, 94, 172 }, { 6126, 85.9, 12, 84 }, { 6130, 33.2, -56, 1 } }
+local STEPS = { { 6130, 138.5, 94, 172 }, { 6126, 84.9, 12, 84 }, { 6130, 33.0, -56, 1 } }
 -- The brook, as art/alps/water.py prints it: { along, side, out }
 local BROOK = { { 6848, -1, 114 }, { 6888, -1, 95 }, { 6928, -1, 82 }, { 6968, -1, 73 }, { 7000, -1, 52 }, { 7032, -1, 29 }, { 7064, -1, 13 }, { 7104, -1, 4 } }
 local BELOW = { { 7104, 1, 4 }, { 7136, 1, 15 }, { 7168, 1, 28 }, { 7196, 1, 46 }, { 7224, 1, 71 }, { 7244, 1, 98 }, { 7256, 1, 130 } }
@@ -76,6 +76,11 @@ return function(ctx: any)
 		sheet(fall, s, 1, Vector2.new(out, foot), Vector2.new(out + 3, lip), 20, FOAM)
 		spray(s, 1, out, foot, lip, 18)
 		ctx.claim(at(s, 1, out, 0), 40)
+	end
+	for _, out in { 150, 190, 230 } do -- the wall it falls down
+		for along = -120, 120, 20 do
+			ctx.claim((ctx.beside(6126 + along, 1, out)), 26)
+		end
 	end
 	local pool = put("GorgePool", 6130, 1, 34, -84, 1)
 	part(pool, V(0.6, 20, 20), CFrame.new(at(6130, 1, 32, -84)) * CFrame.Angles(0, 0, math.pi / 2), STILL, M.Glass, { shape = "Cylinder", shadow = false })

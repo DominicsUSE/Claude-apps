@@ -506,10 +506,9 @@ def rock_of(F, u0, u1, count, blur, every, limit, hidden, **o):
     return v, f, n, F.shade(v, n, to)
 
 
-def laid_over(F, thick, bare, soft=.8):
+def laid_over(F, thick, bare, soft):
     """Snow or turf on a low rib, laid from above: soft cushions that lean against whatever stands behind them, thickest
-    in the middle and gone towards each lip. bare: how much of the rock shows through. soft: how round their outline is, and with it how
-    large the smallest."""
+    in the middle and gone towards each lip. bare: how much of the rock shows through. soft: how round their outline is."""
     rock = F.f > 0
     hill = np.broadcast_to(F.d * F.rise, (len(F.s), len(F.d)))
     top = np.maximum(np.where(rock.any(1), F.h[len(F.h) - 1 - np.argmax(rock[:, ::-1], 1)], -99), hill)
@@ -518,10 +517,13 @@ def laid_over(F, thick, bare, soft=.8):
     banked = np.minimum(grey_dilation(top, structure=-.7 * away - .3), top + 1.6 * thick)
     banked = gaussian_filter(np.maximum(banked, top), .6 / F.du, mode="nearest")
     S, D = np.meshgrid(F.s, F.d, indexing="ij")
-    on = (np.hypot(*np.gradient(banked, F.du)) < 1.6) & (top > hill + .5) & (g.fbm(S / 9, D / 9, 2, 71) > bare)
+    step = np.hypot(*np.gradient(gaussian_filter(top, .8 / F.du, mode="nearest"), F.du)) > 1.7  # it does not hang down over one
+    on = (np.hypot(*np.gradient(banked, F.du)) < 1.1) & ~step & (top > hill + .5) & (g.fbm(S / 9, D / 9, 2, 71) > bare)
     on = gaussian_filter(binary_opening(on, iterations=2).astype(float), soft / F.du) > .5  # no corners, and no crumbs
+    on &= ~step
     parts, _ = label(on)
-    on &= np.bincount(parts.ravel())[parts] * F.du ** 2 > 32 * soft
+    size = np.bincount(parts.ravel())[1:] * F.du ** 2
+    on &= np.append(0, size)[parts] >= min(160, size.max())  # a small one is only a white square on the rock
     sheet = np.where(on, banked - .4 + .8 * thick * (1 - np.exp(-distance_transform_edt(on) * F.du / 1.4)), -99)
     H = F.h[None, :, None]
     return (np.clip(np.minimum(sheet[:, None] - H, H - top[:, None] + 1.5) / F.du, -1, 1) * .5).astype(np.float32)
