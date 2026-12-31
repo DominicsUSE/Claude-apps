@@ -118,7 +118,7 @@ local ALONG: { [string]: { any } } = {
 -- Mountain flakes start in the middle of the air, so they fade in and out, and are never quite solid.
 local SOFTLY = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.15, 0.25), NumberSequenceKeypoint.new(0.85, 0.25), NumberSequenceKeypoint.new(1, 1) })
 local MILD, MILD_FAR = rgb(230, 226, 214), rgb(172, 180, 184)
-local LAMPLIT = rgb(124, 112, 97) -- what the lamps throw back off the walls of a tunnel
+local LAMPLIT = rgb(121, 109, 94) -- what the lamps throw back off the walls of a tunnel
 
 local air: Atmosphere, grade: ColorCorrectionEffect, bloom: BloomEffect, blur: BlurEffect
 local rays: SunRaysEffect, focus: DepthOfFieldEffect
@@ -275,7 +275,7 @@ local function mountain(sky: any, here: Paint): Paint
 	local side = 1 - 0.12 * lid
 	local daylight = Color3.new(p.outdoor.R * side, p.outdoor.G * side * 1.01, math.min(p.outdoor.B * side * 1.03, 1))
 	p.ambient = p.ambient:Lerp(LAMPLIT, Mood.eye * (1 - here.open)):Lerp(daylight, here.open)
-	p.exposure += Mood.eye * (0.38 - 0.2 * here.open)
+	p.exposure += Mood.eye * (0.42 - 0.24 * here.open)
 	Mood.shine = (1 - lid) * open
 	Mood.gloom = math.max(ramp(0.7, 1, sky.cloud), fall, fog, if late then 1 else 0)
 	Mood.deep = math.max(1 - 0.75 * here.open, Mood.gloom)
