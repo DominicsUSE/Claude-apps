@@ -702,15 +702,16 @@ local function woods(share: number)
 end
 
 -- Seen from the summit: only the trees that anyone up there can see, so a few squares do for all of them.
-local function slopes()
+local function slopes(dense: boolean)
 	local WIDE = 1536
+	local wider = if dense then 1 else 1.25
 	for a = -3, 2 do
 		for b = -3, 2 do
 			local x0, z0 = math.floor(EYE.X) + a * WIDE, math.floor(EYE.Z) + b * WIDE
 			local out, behind = seen(x0, z0, WIDE)
 			if not behind then
 				local near = out < 1200
-				if not plant(summit, grow(x0, z0, WIDE, if near then 25 else 34, if near then 1.1 else 1.4, if near then 3 else 2, function(x, z)
+				if not plant(summit, grow(x0, z0, WIDE, (if near then 25 else 34) * wider, if near then 1.1 else 1.4, if near and dense then 3 else 2, function(x, z)
 					if x < X0 + RIM or z < Z0 + RIM or x > X0 + NX * G - RIM or z > Z0 + NZ * G - RIM or (x - EYE.X) ^ 2 + (z - EYE.Z) ^ 2 < (Realm.CROWN + 30) ^ 2 then
 						return nil
 					end
@@ -825,14 +826,14 @@ end
 local function places()
 	for _, site in Atlas.sites do
 		local made = Hamlets.build(site, laid)
-		local solid, glow = show(made.solid, site.name, M.Plaster, true), show(made.glow, site.name .. " lights", M.Neon, false)
-		if open(site.x, site.y + 40, site.z) then -- the same again for the view from the summit
-			for _, part in { solid, glow } do
-				local twin = part:Clone()
-				twin.CastShadow = false
-				twin.CFrame = summit.at * part.CFrame
-				twin.Parent = summit.folder
-			end
+		local solid = show(made.solid, site.name, M.Plaster, true)
+		show(made.glow, site.name .. " lights", M.Neon, false)
+		local out = math.sqrt((site.x - EYE.X) ^ 2 + (site.z - EYE.Z) ^ 2)
+		if solid and out < 5500 and open(site.x, site.y + 40, site.z) then -- the same again for the view from the summit
+			local twin = solid:Clone()
+			twin.CastShadow = false
+			twin.CFrame = summit.at * solid.CFrame
+			twin.Parent = summit.folder
 		end
 		for _, at in made.smoke do
 			smoke(at, {
@@ -919,10 +920,12 @@ local function build()
 	while not Gfx.ready or State.scene == "loading" do
 		task.wait(0.2)
 	end
-	local sharp = if Gfx.q.far >= 400 then 900 else 200
+	-- Built once and for good. Auto may start on High and fall in the first ride, so only High picked by hand gets it dense.
+	local dense = Gfx.q.far >= 400 and (State.setting("graphics") or 0) > 0
+	local sharp, plain = if dense then 900 else 200, if dense then 4200 else 2800
 	divide(summit, function(x, z)
 		local out, behind = seen(x, z, TILE)
-		return if behind then (if out < 3000 then 64 else 128) elseif out < sharp then 16 elseif out < 4200 then 32 elseif out < 7000 then 64 else 128
+		return if behind then (if out < 3000 then 64 else 128) elseif out < sharp then 16 elseif out < plain then 32 elseif out < 7000 then 64 else 128
 	end)
 	local course = Courses.get("Alpine")
 	ground = Land.forCourse(course, Land.Styles.Alpine)
@@ -937,8 +940,6 @@ local function build()
 			return Realm.far(x, z, step, close, ground)
 		end
 	end
-	-- Built once and for good. Auto may start on High and fall in the first ride, so only High picked by hand gets it dense.
-	local dense = Gfx.q.far >= 400 and (State.setting("graphics") or 0) > 0
 	local function away(x: number, z: number, half: number): number
 		return math.max(apart(x, z) - half * 1.2, 0)
 	end
@@ -999,7 +1000,7 @@ local function build()
 		task.wait(1)
 	end
 	stage("woods")
-	slopes()
+	slopes(dense)
 	summit.folder:SetAttribute("Stage", "done")
 	woods(if dense then 1 else 0.5)
 	life()

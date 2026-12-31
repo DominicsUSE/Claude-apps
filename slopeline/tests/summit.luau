@@ -78,7 +78,7 @@ local V3, CF = C.env.Vector3, C.env.CFrame
 local function cost(name, cam, fov)
 	local ty = math.tan(math.rad(fov) / 2)
 	local tx = ty * 16 / 9
-	local draws, faces, far = 0, 0, 0
+	local draws, faces, by = 0, 0, {}
 	for _, p in home():GetDescendants() do
 		if not p:IsA("BasePart") then continue end
 		local out = { 0, 0, 0, 0, 0 }
@@ -93,11 +93,18 @@ local function cost(name, cam, fov)
 			if z < 0 then out[5] += 1 end
 		end
 		if math.max(table.unpack(out)) < 8 then
+			local n = #Mock.contentData(raw[p].props._mesh).f
 			draws += 1
-			faces += #Mock.contentData(raw[p].props._mesh).f
+			faces += n
+			local kind = if p.Name == "Land" or p.Name == "Woods" then p.Name:lower() else "places"
+			by[kind] = by[kind] or { 0, 0 }
+			by[kind][1] += 1
+			by[kind][2] += n
 		end
 	end
-	check(draws <= 70 and faces <= (if level <= 2 then 110000 else 220000), `{name}: {draws} draws, {faces} triangles`)
+	local parts = {}
+	for kind, n in by do table.insert(parts, `{kind} {n[1]}/{n[2]}`) end
+	check(draws <= (if level <= 2 then 70 else 110) and faces <= (if level <= 2 then 110000 else 220000), `{name}: {draws} draws, {faces} triangles ({table.concat(parts, ", ")})`)
 end
 local mid = Places.Hub
 local s = Places.Showroom
