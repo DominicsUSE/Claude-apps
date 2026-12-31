@@ -65,6 +65,8 @@ type Tree = { model: Model, kind: string, item: any?, last: number, cf: CFrame, 
 
 local folder: Folder = nil :: any
 local trees: { [Model]: Tree } = {}
+local ROUND = 5 -- they are gone through in so many parts, each looked at five times a second
+local rounds: { { [Model]: Tree } } = {}
 local originals: { [string]: { part: BasePart, offset: Vector3, tint: Color3? } } = {}
 local asked: { [string]: any } = {}
 local free: { [string]: { BasePart } } = {}
@@ -75,6 +77,7 @@ local bakery, cooking = false, 0
 local nextLook = 0
 local BEYOND = 4500 -- further than this is another course
 local prepared: { [string]: boolean } = {} -- kinds and variants whose every level has been asked for
+local coming: { [string]: Tree } = {} -- one tree of each kind and variant that is still to be
 
 -- Things shown in full, in a lighter form, and as plain parts
 Foliage.counts = { [0] = 0, 0, 0 }
@@ -285,7 +288,7 @@ local function show(tree: Tree, level: number): boolean
 	return true
 end
 
-local function look()
+local function look(part: { [Model]: Tree })
 	local q = Gfx.q
 	local camera = workspace.CurrentCamera
 	local eye = camera.CFrame.Position
@@ -295,7 +298,7 @@ local function look()
 	for _, f in fading do
 		busy[f.tree] = true
 	end
-	for _, tree in trees do
+	for _, tree in part do
 		local far = (tree.cf.Position - eye).Magnitude
 		tree.d, tree.here = far * zoom / math.max(tree.scale, 0.4), far < BEYOND
 		local want = tree.last
@@ -314,7 +317,7 @@ local function look()
 	end
 	local swaps = 0
 	for _, tree in due do
-		if swaps >= 150 then
+		if swaps >= 30 then
 			break
 		elseif #fading >= 40 and (tree.d <= SEEN or not tree.item) then -- far changes do not fade and need not wait
 			continue
@@ -336,16 +339,19 @@ local function prepare()
 	if #baking > 0 or not Gfx.q.meshes then
 		return
 	end
-	for _, tree in trees do
-		local shape = `{tree.kind}{tree.variant}`
-		if tree.item and not prepared[shape] and tree.here then
-			prepared[shape] = true
-			for lod = 0, tree.last - 1 do
-				for k in parts(tree, lod) do
-					original(tree, k, lod)
-				end
+	local best: string? = nil
+	for shape, tree in coming do
+		if tree.here and (not best or tree.d < coming[best].d) then
+			best = shape
+		end
+	end
+	if best then
+		local tree = coming[best]
+		prepared[best], coming[best] = true, nil
+		for lod = 0, tree.last - 1 do
+			for k in parts(tree, lod) do
+				original(tree, k, lod)
 			end
-			return
 		end
 	end
 end
@@ -396,6 +402,10 @@ function Foliage.init()
 	folder = Instance.new("Folder")
 	folder.Name = "SlopelineFoliage"
 	folder.Parent = workspace
+	for k = 1, ROUND do
+		rounds[k] = {}
+	end
+	local count, turn = 0, 0
 	local function arrived(model: Instance)
 		local cf = model:GetAttribute("At")
 		local item = if KINDS[model.Name] then nil else Alps.item(model.Name)
@@ -404,11 +414,18 @@ function Foliage.init()
 		end
 		local p = cf.Position
 		local last, variants = if item then #item.reach else 2, if item then #item.variants else KINDS[model.Name].variants
-		trees[model :: Model] = {
+		local tree: Tree = {
 			model = model :: Model, kind = model.Name, item = item, last = last, cf = cf, scale = model:GetAttribute("Scale") :: number, snow = model:GetAttribute("Snow") :: number,
 			variant = model:GetAttribute("Variant") or math.floor(math.abs(p.X * 7.3 + p.Z * 3.1)) % variants + 1,
 			level = last, want = last, shown = {}, d = 0, here = false,
 		}
+		trees[tree.model] = tree
+		count = count % ROUND + 1
+		rounds[count][tree.model] = tree
+		local shape = `{tree.kind}{tree.variant}`
+		if item and not prepared[shape] and not coming[shape] then
+			coming[shape] = tree
+		end
 		Foliage.counts[2] += 1
 	end
 	for _, model in CollectionService:GetTagged("Grown") do
@@ -419,6 +436,9 @@ function Foliage.init()
 		local tree = trees[model :: Model]
 		if tree then
 			trees[model :: Model] = nil
+			for _, part in rounds do
+				part[model :: Model] = nil
+			end
 			for k = #fading, 1, -1 do
 				if fading[k].tree == tree then
 					takeBack(fading[k].old)
@@ -438,8 +458,9 @@ function Foliage.init()
 	RunService.PreRender:Connect(function(dt)
 		local now = os.clock()
 		if now > nextLook then
-			nextLook = now + 0.2
-			look()
+			nextLook = now + 0.2 / ROUND
+			turn = turn % ROUND + 1
+			look(rounds[turn])
 			prepare()
 		end
 		for k = #fading, 1, -1 do
