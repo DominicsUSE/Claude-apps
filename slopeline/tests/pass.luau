@@ -1,16 +1,18 @@
 -- The country round the pass road as it is really made: how long it takes, and whether its trees stand
 -- on something once the server's terrain, which reaches 1,536 studs, is out of sight.   lune run tests/pass [preset 2-5]
 -- With `ride 15` somebody joins at the summit and is on the road 15 seconds later: they need land to look at by then.
+-- With `bare` the owner has not allowed meshes: there are plain mountains all the same, and none come up through the ground.
 local process = require("@lune/process")
 local Mock = require("./mock")
 local raw = Mock.raw
 local level = tonumber(process.args[1]) or 2
-Mock.meshApi = true
+Mock.meshApi = process.args[2] ~= "bare"
 local shared = Mock.mount(Mock.service("ReplicatedStorage"), Mock.ROOT .. "/src/shared", "Shared")
 local player = Mock.addPlayer("Ada", 101)
 local client = Mock.mount(player.PlayerScripts, Mock.ROOT .. "/src/client", "Client")
 local C = Mock.environment("client", player)
 C.cache[shared.Net] = { Event = {}, Request = {} } -- nobody to talk to
+local bare = process.args[2] == "bare"
 local early = if process.args[2] == "ride" then tonumber(process.args[3]) or 15 else nil
 local fails = 0
 local function check(ok, what) print((if ok then "  ok    " else "  FAIL  ") .. what) if not ok then fails += 1 end end
@@ -19,7 +21,7 @@ local function check(ok, what) print((if ok then "  ok    " else "  FAIL  ") .. 
 local now, wall = os.clock(), 0
 C.env.os.clock = function() return Mock.clock + os.clock() - now end
 local W = Mock.service("Workspace")
-local points = {}
+local points, lie = {}, nil
 Mock.spawn(function()
 	local State, Gfx, Country = C.require(client.State), C.require(client.Gfx), C.require(client.Country)
 	State.scene = "menu"
@@ -35,9 +37,53 @@ Mock.spawn(function()
 	end
 	Country.show("Alpine")
 	local course = C.require(shared.Courses).get("Alpine")
+	if bare then
+		local Land, Realm = C.require(shared.Land), C.require(shared.Realm)
+		Realm.load()
+		local ground = Land.forCourse(course, Land.Styles.Alpine)
+		lie = function(x, z) return Realm.lie(x, z, ground) end
+	end
 	for i = 1, course.n, 4 do table.insert(points, course.main.P[i]) end
 end)
 local function home() return W:FindFirstChild("SlopelineCountry") end
+if bare then
+	while wall < 120 and #Mock.errors == 0 and not (home() and home():GetAttribute("Stage") == "not allowed") do
+		now = os.clock()
+		Mock.step(1 / 60)
+		wall += math.max(os.clock() - now, 1 / 60)
+	end
+	local n, seen, over, least, far = 0, 0, 0, math.huge, {}
+	for _, p in home():GetChildren() do
+		if p.Name ~= "Land" then continue end
+		n += 1
+		local h, V3 = p.Size / 2, C.env.Vector3
+		local a, b, c = p.CFrame * V3.new(h.X, -h.Y, -h.Z), p.CFrame * V3.new(h.X, -h.Y, h.Z), p.CFrame * V3.new(h.X, h.Y, h.Z)
+		local a2, b2, c2 = p.CFrame * V3.new(-h.X, -h.Y, -h.Z), p.CFrame * V3.new(-h.X, -h.Y, h.Z), p.CFrame * V3.new(-h.X, h.Y, h.Z)
+		for u = 0, 8 do
+			for v = 0, 8 - u do
+				local at, under = (a * u + b * v + c * (8 - u - v)) / 8, (a2 * u + b2 * v + c2 * (8 - u - v)) / 8
+				if under.Y > at.Y then at = under end
+				local out = math.huge
+				for k = 1, #points, 4 do out = math.min(out, (points[k].X - at.X) ^ 2 + (points[k].Z - at.Z) ^ 2) end
+				if out < 980 ^ 2 then
+					local room = lie(at.X, at.Z) - at.Y
+					seen += 1
+					least = math.min(least, room)
+					if room < 1 then over += 1 end
+				elseif out > 1100 ^ 2 then
+					far[at.X // 512 * 64 + at.Z // 512] = true
+				end
+			end
+		end
+	end
+	local all = 0
+	for _ in far do all += 1 end
+	check(n > 300 and n < 2500, `{n} wedges stand in for the land when meshes are not allowed, {wall // 1} s after joining`)
+	check(all > 400, all .. " squares of 512 studs have some beyond the server's ground")
+	check(seen > 500 and over == 0, string.format("they stay under the server's ground (%d of %d places too high, nearest %.1f studs)", over, seen, least))
+	for _, e in Mock.errors do check(false, e) end
+	process.exit(if fails == 0 then 0 else 1)
+end
 if early then
 	local Atlas = C.require(shared.Realm).atlas
 	local want = math.ceil(Atlas.nx * Atlas.grid / 2048) * math.ceil(Atlas.nz * Atlas.grid / 2048)

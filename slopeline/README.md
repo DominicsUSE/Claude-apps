@@ -138,7 +138,7 @@ play the scripts inside the built place instead of those in `src/`; do that befo
 - `lune run tests/highland.luau`: that ground has no slits or steps, stays off the road and carries its posts.
 - `lune run tests/pass.luau 2`: the far land round the pass road: how long it takes to build, and that no tree
   hangs over it where the terrain is not streamed. With `2 ride 15`: that there is land for who rides 15 seconds
-  after joining.
+  after joining. With `2 bare`: the plain mountains there are without meshes.
 - `lune run tests/alps.luau`: every packed model opens, closes and keeps to its size. `1/3` runs a third.
 - `lune run tests/hair.luau Bun`: hair that hangs, with every hat, thrown about by a ride: it keeps its
   length, stays out of head and back, bends in a curve and comes to rest.

@@ -735,11 +735,22 @@ local function open(x: number, y: number, z: number): boolean
 end
 
 -- Low land made of wedges, for where Roblox does not allow meshes made in the game.
-local function facets()
+local function facets(set: Set)
 	local STEP = 512
 	local function corner(i: number, j: number): Vector3
 		local x, z = X0 + i * STEP, Z0 + j * STEP
 		local cx, cz = inside(x, z)
+		if set == pass then
+			local low = math.max(Realm.height(cx, cz), Realm.lake(cx, cz) or 0)
+			if apart(x, z) < 1000 + STEP * 1.5 then -- it runs on under the server's ground, so nothing round it may be lower
+				for a = -STEP, STEP, 64 do
+					for b = -STEP, STEP, 64 do
+						low = math.min(low, laid.height(inside(x + a, z + b)))
+					end
+				end
+			end
+			return V(x, low - 11, z)
+		end
 		local out = (V(x, 0, z) - V(EYE.X, 0, EYE.Z)).Magnitude
 		local lake = Realm.lake(cx, cz)
 		return V(x, math.max(Realm.height(cx, cz), lake or 0) - math.clamp(900 - out, 0, 400) * 0.4, z)
@@ -774,16 +785,20 @@ local function facets()
 				w.Size = V(3, (b - foot).Magnitude, long)
 				-- Its flat side lies on the face of the land, its body below.
 				local z = (foot - tip).Unit
-				w.CFrame = Places.Land * CFrame.fromMatrix((tip + b) / 2 - up * 1.5, back:Cross(z), back, z)
+				w.CFrame = set.at * CFrame.fromMatrix((tip + b) / 2 - up * 1.5, back:Cross(z), back, z)
 				w.Color, w.Material = rgb(r // 1, g // 1, bl // 1), material
-				w.Parent = summit.folder
+				w.Parent = set.folder
 			end
 		end
 	end
 	for i = 0, math.ceil(NX * G / STEP) - 1 do
-		for j = -8, math.ceil(NZ * G / STEP) - 1 do
+		for j = if set == pass then 0 else -8, math.ceil(NZ * G / STEP) - 1 do
 			local out, behind = seen(X0 + i * STEP, Z0 + j * STEP, STEP)
-			if not behind or out < 2500 then
+			local shown = not behind or out < 2500
+			if set == pass then
+				shown = apart(X0 + (i + 0.5) * STEP, Z0 + (j + 0.5) * STEP) > 1000 - STEP * 0.75
+			end
+			if shown then
 				local a, b, c, d = corner(i, j), corner(i + 1, j), corner(i + 1, j + 1), corner(i, j + 1)
 				-- Split along the ridge, not across it.
 				if math.abs(a.Y - c.Y) < math.abs(b.Y - d.Y) then
@@ -1296,7 +1311,9 @@ local function build()
 	end
 	plan(summit, Z0 - BLOCK * 4, first)
 	if not outline(summit) then
-		facets()
+		facets(summit)
+		ground = Land.forCourse(Courses.get("Alpine"), Land.Styles.Alpine)
+		facets(pass)
 		stage("not allowed")
 		summit.folder:SetAttribute("Stage", "wedges")
 		return
