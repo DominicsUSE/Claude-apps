@@ -293,7 +293,7 @@ return function(blocks: any, RECIPES: any)
 			return p.z < q.z
 		end)
 		if o.stem ~= 0 then
-			brush(a, left, right, mid, head + (o.from or 0) * tall, mid, head + tall * 0.9, s * 0.0012, s * 0.0045 * (o.stem or 1), 0.2, 0.2, 0, 0)
+			brush(a, left, right, mid, head + (o.from or 0) * tall, mid, head + tall * 0.97, s * 0.0012, s * 0.0045 * (o.stem or 1), 0.2, 0.2, 0, 0)
 		end
 		local fine = s * 0.0021 * (o.thin or 1)
 		for n, b in boughs do
@@ -467,10 +467,10 @@ return function(blocks: any, RECIPES: any)
 				local on = smooth(0.1, 0.34, abs(v))
 				if load and y > s * ROW then
 					local down = y - s * (ROW + 0.004)
-					local deep = load[max(floor(x - down * 0.3), 0) + 1] + (m - 0.5) * s * 0.07 -- how far below the edge of the snow
+					local deep = load[max(floor(x - down * 0.3), 0) + 1] + (m - 0.5) * s * 0.07 + (min(abs(v), 0.7) - 0.4) * s * 0.07 -- how far below the edge of the snow, which breaks up over the twigs
 					local snow = smooth(-1, 1, deep - down)
 					if snow > 0 then
-						local thick = 0.8 + 0.2 * smooth(0, s * 0.03, deep - down) + (m - 0.5) * 0.12 -- its rim is in shade
+						local thick = 0.86 + 0.14 * smooth(0, s * 0.02, deep - down) + (m - 0.5) * 0.08 -- its rim is in shade
 						r, g, b, on = r + (0.86 * thick - r) * snow, g + (0.895 * thick - g) * snow, b + (0.95 * thick - b) * snow, max(on, snow)
 					end
 				end
@@ -556,7 +556,7 @@ return function(blocks: any, RECIPES: any)
 	-- The same with snow: a little along every bough, thinning toward the ends of the twigs, and
 	-- thick over the twigs of those that are laden.
 	function RECIPES.spruce_snow(size, rng, pause)
-		return finish(spruces(size, rng, pause), noise(size, 11, 11, 4, rng, pause), pause, rime(spruce, 0.72, 1.25, 0.6), nil, laden(size, rng, 0.6))
+		return finish(spruces(size, rng, pause), noise(size, 11, 11, 4, rng, pause), pause, rime(spruce, 0.94, 1.08, 0.6), nil, laden(size, rng, 0.6))
 	end
 
 	-- Larches green in spring: #7E8F55 in the light.
@@ -709,7 +709,7 @@ return function(blocks: any, RECIPES: any)
 		end, 0.18, 3), storey = 0.066, each = 8, gaps = 0.14, hang = 0.36, droop = 0.6, lift = 0.4, thin = 0.95 })
 		for k = 0, 1 do -- larches in leaf, and bare
 			local o = { reach = rough(function(v)
-				return min(v ^ 0.8 * 1.15, 0.72 + (1 - v) * 1.6)
+				return min(v ^ 0.8 * 1.15, 0.95)
 			end, 0.3, 5 + k * 2), storey = 0.07, each = 6, gaps = 0.26, hang = 0.36, droop = 0.4, lift = 0.5, thin = 0.75 }
 			crown(a, cell(k * 64, 128, 64, 128, 19 - k * 2), rng, pause, o)
 			o.thin, o.gaps, o.each = 0.42, 0.3, 7
