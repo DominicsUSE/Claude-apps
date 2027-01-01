@@ -26,12 +26,17 @@ def ring(el0, el1, up, count, wide, thick, seed, turn=0.0, line=LINE, phis=None,
 
 
 def crop():
-    """A textured crop: tight tapered sides, choppy pieces pushed forward over the top, a broken fringe."""
-    vol = Volume([(0, 90, .105), (0, 62, .125), (0, 38, .10), (180, 70, .09), (180, 40, .05), (180, 0, .03), (180, -35, .014),
-                  (55, 58, .10), (-55, 58, .105), (62, 30, .045), (-62, 30, .048), (110, 40, .045), (-110, 40, .045), (120, 0, .022), (-120, 0, .022), (90, 8, .016), (-90, 8, .016)], soft=lambda a: np.interp(a, [30, 60, 110, 180], [.12, .06, .06, .14]), seed=4, brink=(.11, .22))
+    """A textured crop: tight tapered sides, choppy pieces pushed forward over the top, a broken fringe. Behind, the hair gets
+    shorter from the crown down and lies out in clipped hair, which ends in skin."""
+    from styles_short import FADED, Nap, behind, nap, neck
+    # No lock reaches this line at the neck: they end well above it
+    line = np.array([(q, e) for q, e in LINE if q < 100] + [(105, -7), (112, -15), (125, -24), (150, -29), (180, -31)], float)
+    vol = Volume([(0, 90, .105), (0, 62, .125), (0, 38, .10), (180, 70, .09), (180, 40, .055), (180, 18, .036), (180, 2, .012), (180, -10, -.04), (180, -28, -.09),
+                  (138, 14, .026), (-138, 14, .026), (134, -2, -.02), (-134, -2, -.02), (128, -20, -.09), (-128, -20, -.09), (152, -24, -.09), (-152, -24, -.09),
+                  (55, 58, .10), (-55, 58, .105), (62, 30, .045), (-62, 30, .048), (110, 40, .045), (-110, 40, .045), (114, 12, .024), (-114, 12, .024), (90, 8, .016), (-90, 8, .016)], line=line, soft=lambda a: np.interp(a, [30, 60, 110, 180], [.12, .06, .06, .14]), seed=4, brink=(.11, .22))
     short = dict(jitter=.012, m=6, bed=.55)
-    p = ring(lambda q: hairline(q) + np.interp(abs(q), [0, 60, 110, 180], [16, 32, 44, 60]), 1, lambda q: np.interp(abs(q), [0, 60, 110, 180], [.05, .022, .022, .03]), 46, .085, .018, 11, turn=8, length=(.86, 1.02), end=.006, taper=(.7, 1, 1.05, .95, .5), tone=.98, root=1, tip=1, **short)
-    p += ring(lambda q: np.interp(abs(q), [0, 60, 110, 180], [64, 60, 56, 52]), lambda q: np.interp(abs(q), [0, 60, 110, 180], [12, 13, 15, 16]), lambda q: np.interp(abs(q), [0, 60, 110, 180], [.10, .055, .040, .044]), 40, .11, .028 * np.array([1, 1, 1, .9, .7, .45]), 12, tip=1.02, turn=14, length=(.60, 1.05), end=.010, phis=np.arange(40, 321, 20), taper=(.7, 1, 1.05, 1, .85, .6, .3, .1), **short)
+    p = ring(lambda q: hairline(q, line) + np.interp(abs(q), [0, 60, 110, 180], [16, 32, 44, 60]), lambda q: np.interp(abs(q), [98, 112, 122, 140, 180], [1, 6, 12, 19, 21]), lambda q: np.interp(abs(q), [0, 60, 110, 180], [.05, .022, .022, .026]), 46, .085, .018, 11, turn=8, line=line, length=(.80, 1.06), end=lambda q: np.interp(abs(q), [100, 116], [.006, .018]), taper=(.7, 1, 1.05, .95, .5), tone=.98, root=1, tip=1, **short)
+    p += ring(lambda q: np.interp(abs(q), [0, 60, 110, 180], [64, 60, 56, 52]), lambda q: np.interp(abs(q), [0, 60, 98, 112, 125, 150, 180], [12, 13, 13, 9, 14, 18, 18]), lambda q: np.interp(abs(q), [0, 60, 110, 180], [.10, .055, .036, .042]), 40, .11, .028 * np.array([1, 1, 1, .9, .7, .45]), 12, tip=1.02, turn=14, line=line, length=(.60, 1.05), end=.010, phis=np.arange(40, 321, 20), taper=(.7, 1, 1.05, 1, .85, .6, .3, .1), **short)
     # Over the top everything leans forward and a little to the left
     rows = lambda els, highs, bend: [guide(*[(c * (1.5 - .5 * k / (len(els) - 1)) + bend * k, e, u * (1 - abs(c) / 260)) for k, (e, u) in enumerate(zip(els, highs))]) for c in (-62, -40, -20, 0, 20, 40, 62)]
     choppy = dict(roll=10, vary=.22, taper=(.5, .9, 1.05, 1, .8, .25), m=7, bed=.45)
@@ -39,7 +44,10 @@ def crop():
     p += combed(rows((74, 64, 53, 43), (.10, .125, .125, .085), 2), 16, .12, .040, 17, length=(.8, 1.08), jitter=.016, tone=1.02, **choppy)
     p += combed(rows((62, 51, 40, 31), (.11, .125, .092, .030), 2), 17, .115, .036 * np.array([1, 1, 1, .8, .5]), 19, length=(.84, 1.08), jitter=.014, tone=1.03, **choppy)
     made = dict(hair=Style(vol, p, trim=lambda phi, q: .035 * np.clip((40 - np.abs(phi)) / 10, 0, 1)), wisps=True)
-    return {"open": made, "cap": dict(made, budget=(1900, 418)), "hat": dict(made, budget=(1900, 418))}
+    fade = lambda top: Nap(neck, lambda phi: np.interp(np.abs(phi), *np.array([(92, 16), (98, 3)] + FADED[1:], float).T),  # over the ears it ends under the longer hair
+                           lambda phi, el, into: np.clip(into / np.interp(np.abs(phi), [95, 114, 180], [.022, .20, .24]), 0, 1) ** .8 * (.92 + .05 * behind(phi) * np.clip((el + 20) / 20, 0, 1)),
+                           seed=9, ragged=.010, clear=True, upto=lambda phi, el: np.where(np.abs(phi) < 88, -1, top - el))
+    return {"open": dict(made, budget=(4010, 790), more=[nap(fade(16), 760, 150)]), "cap": dict(made, budget=(1620, 320), more=[nap(fade(90), 560, 120)]), "hat": dict(made, budget=(1620, 320), more=[nap(fade(90), 560, 120)])}
 
 
 # ------------------------------------------------------------------ tied back

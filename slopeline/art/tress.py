@@ -448,13 +448,14 @@ def meets(v, f, at=.004, least=.5):
 OUTER = ((0, .055), (40, .055), (60, .060), (72, .055), (80, .030), (104, .030), (116, .060), (180, .100))  # how far hairs run out over the skin, by angle
 
 
-def wisps(style, near, under=None, outer=OUTER, inner=.050, seed=1, budget=600, lines=None, lean=1.1, where=None, at=.004):
+def wisps(style, near, under=None, outer=OUTER, inner=.050, seed=1, budget=600, lines=None, lean=1.1, where=None, at=.004, fade=False):
     """Single hairs along the edge of a style, for the map "wisps": strips that start on the hair, lie down on the
     skin and run out there, in the direction the locks have at that place. Near level only.
     style: gives the locks; near: its mesh, as mesh() answers it; outer: how far they reach by angle round the head, inner:
     how far back in the hair they begin; lines: edges of its own instead of the hairline, as meets() answers them;
     lean: how much they may slant; where(points): nought where there should be none; at: how high over the skin the edge is
-    looked for: hair that rises in a roll has its edge a little further out than it touches the head."""
+    looked for: hair that rises in a roll has its edge a little further out than it touches the head; fade: where a strip
+    stops on its way it runs out to nothing, or its end stands there as an upright line."""
     from mathutils import Vector
     from mathutils.bvhtree import BVHTree
     rng, S = np.random.default_rng(seed), scalp()
@@ -529,7 +530,11 @@ def wisps(style, near, under=None, outer=OUTER, inner=.050, seed=1, budget=600, 
             R = len(rows)
             V.append(q.reshape(-1, 3)), N.append(m.reshape(-1, 3))
             T.append(np.c_[np.repeat(c, R), z.reshape(-1), z.reshape(-1) * 0])
-            U.append(np.c_[np.repeat(u, R), np.tile(first + (last - first) * down, len(e))])
+            deep = np.tile(first + (last - first) * down, (len(e), 1))
+            if fade:  # the map is empty at its end
+                near_ = np.roll(ok, 1) & np.roll(ok, -1) if closed else np.r_[True, ok[:-1]] & np.r_[ok[1:], True]
+                deep[~(ok & near_)] = last
+            U.append(np.c_[np.repeat(u, R), deep.reshape(-1)])
             for i in range(len(e) - 1):
                 if ok[i] and ok[i + 1]:
                     for r in range(R - 1):
