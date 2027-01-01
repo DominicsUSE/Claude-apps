@@ -37,6 +37,7 @@ local MOVES = {
 	fast = function(t) return CF.new(math.sin(t * 3) * 0.4, math.abs(math.sin(t * 11)) * 0.1, -120 * t) * CF.Angles(-0.5, 0, 0) end,
 	carve = function(t) return CF.new(math.sin(t * 2) * 30, 0, -70 * t) * CF.Angles(0, math.cos(t * 2) * -0.7, math.sin(t * 2) * 0.6) end,
 	jump = function(t) local x = t % 1.6 return CF.new(0, if x < 1 then 16 * x * (1 - x) * 2 else 0, -60 * t) * CF.Angles(math.sin(t * 4) * 0.3, 0, 0) end,
+	cruise = function(t) return CF.new(0, 0, 10 * math.cos(t * 2) - 80 * t) end, -- a little faster and a little slower
 	spin = function(t) return CF.new(0, 0, -50 * t) * CF.Angles(0, t * 9, 0) end,
 	crash = function(t) return CF.new(0, 0, -(if t < 1 then 100 * t else 100)) * CF.Angles(if t > 1 then math.min((t - 1) * 8, 1.4) else 0, 0, 0) end,
 }
@@ -115,7 +116,7 @@ for _, style in styles do
 					limb.CFrame = at * own
 				end
 				local clock = os.clock()
-				Wardrobe.face(d, "set", dt, t)
+				Wardrobe.face(d, "set", dt, t + 20000) -- nobody starts to ride when their computer does
 				spent += os.clock() - clock
 				frames += 1
 				for _, h in d.hangs do
@@ -160,6 +161,8 @@ for _, style in styles do
 					end
 					local tip = head.CFrame.Rotation:Inverse() * s.p[#s.p] - (s.rest[#s.rest] - s.rest[1])
 					far = math.max(far, tip.Magnitude)
+					if name == "cruise" and f > 60 then h.low, h.high = math.min(h.low or 9, tip.X), math.max(h.high or -9, tip.X) end
+					if name == "cruise" and f == 300 and s.loose >= 1 and h.high - h.low < 0.7 then fail(style, hat, "trembles where it should stream", h.high - h.low) end
 					-- A tail comes to rest as it was drawn, a sheet of hair on the shoulders
 					if name == "stand" and f == 300 and tip.Magnitude > (if sheet then 0.45 else 0.12) then fail(style, hat, "does not come to rest", tip.Magnitude) end
 					if name == "stand" and f == 240 then h.was = s.p[#s.p] end

@@ -209,6 +209,11 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 	local skull, chest, above = s.skull, s.chest, s.over
 	local at = head * rest[1]
 	local turn = head.Rotation
+	-- How far the flutter has come. It beats faster the faster the head goes, which is the same for all chains of a sheet.
+	-- It has to be counted up: the clock times a rate that changes leaps about, the more the later it is
+	local went = (gust or Vector3.zero) * dt - (head.Position - (s.mid or head.Position))
+	s.beat = (s.beat or 0) + 5 * dt + math.min(went.Magnitude, 120 * dt) * 0.09
+	s.mid = head.Position
 	-- The way it hangs. Where the chest is bowed under the head, hair at the back lies down along that, more so with
 	-- every link: laid like that it only touches the shirt, and need not be pushed out of it to wherever that is near
 	local own, way, lay, d = s.own, s.now, s.lay, s.d
@@ -259,7 +264,7 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 	-- Rough air: hair flutters across the wind, more the faster one goes
 	local flap = math.min(rush, 130) * 0.42
 	local side = head.RightVector
-	local seed, rate = s.seed, 5 + math.min(rush, 120) * 0.09
+	local count = s.beat + s.seed
 	local lean = V(0, -1, 0) - turn * V(0, -1, 0) -- what gravity does beyond the hair's own hang
 	local roofAt, roofUp = nil, nil
 	if s.roof then
@@ -298,7 +303,7 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 	for _ = 1, todo do
 		for k = 1, n do
 			local free = k / n
-			local beat = t * rate - k * 1.15 + seed
+			local beat = count - k * 1.15
 			local a = (own[k] - p[k]) * (FIRM[k] / s.loose) - v[k] * CALM[k] + jolt * (0.55 + 0.45 * free) + (lean * GRAVITY * (1 - math.max(lay[k], 0) * low) + (air - v[k]) * AIR + side * (math.sin(beat) + 0.5 * math.sin(beat * 2.3 + 1)) * flap + Vector3.yAxis * math.sin(beat * 1.37 + 2) * flap * 0.5) * free * s.loose
 			to[k] = p[k] + (v[k] + a * h) * h
 		end
