@@ -42,6 +42,7 @@ local BODY: { { any } } = {
 	{ "UpperTorso", V(0, 0.62, -0.02), V(0.62, 0.34, 0.37) }, -- and where they meet the neck
 }
 local TRUNK = 3
+local RIDGE, AHEAD = 0.8, 0.08 -- how high the shoulders are, and how far back a braid may get that was laid in front of them; more above them
 -- How far back the trunk of a build lies, and how deep it is, against the average
 local BUILDS: { [string]: { number } } = { Slight = { -0.07, 0.9 }, Lean = { -0.04, 0.95 }, Curvy = { -0.11, 1 }, Solid = { 0.03, 1.3 }, Strong = { 0, 1.1 } }
 local HOOD = { "UpperTorso", V(0, 0.12, 0.1), V(0.85, 0.85, 0.5) } -- pushed back: it stands round the neck and hangs behind
@@ -107,8 +108,19 @@ function Strand.new(chain: { Vector3 }, opts: { loose: number?, roof: { Vector3 
 		local give = bend + (if most == WIDE then 0.35 else 0.2)
 		s.hard[k], s.hold[k] = math.cos(give), math.sin(give)
 	end
-	if o.curtain then -- neighbours stay in step
-		s.seed = chain[1].X * 1.6 + chain[1].Z
+	if o.curtain then
+		s.seed = chain[1].X * 1.6 + chain[1].Z -- neighbours stay in step
+		-- Each has a lane of its own down the back, as far from the spine as it was cut
+		s.lane, s.bend = {}, {}
+		-- How much more it bends on the back, how much more it gives way there, and how much it may be pushed beyond that.
+		-- Below a hat it bends far as it is, and is not to fold over a shoulder
+		s.more, s.give, s.spare = 0.35, 0.35, 0.2
+		if o.roof then
+			s.more, s.give, s.spare = -0.2, 0.13, 0.14
+		end
+		for k = 1, n do
+			s.lane[k], s.bend[k] = chain[k + 1].X, most[math.min(k, #most)]
+		end
 	end
 	return s
 end
@@ -222,11 +234,27 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 	local low = math.clamp((bow - 0.2) / 0.5, 0, 1) * math.clamp(over:Dot(head.LookVector) * 4, 0, 1)
 	local down = bow * low
 	local axis = if down > 0.01 then up:Cross(over).Unit else nil
+	local lane, across, off = s.lane, trunk.RightVector, -trunk.LookVector
+	if lane and low ~= s.low then
+		-- On the back it has to bend to the side as well as down, and where a shoulder comes up under it, at the root
+		s.low = low
+		for k = 1, n do
+			local lies = math.max(lay[k], 0) * low
+			local bend, most = s.bend[k] + lies * s.more, s.bend[k] + lies * (if k == 1 then 0.4 else s.give) + s.spare
+			s.cos[k], s.sin[k], s.hard[k], s.hold[k] = math.cos(bend), math.sin(bend), math.cos(most), math.sin(most)
+		end
+	end
 	local sum = Vector3.zero
 	for k = 1, n do
 		local w = turn * s.way[k]
 		if axis and lay[k] > 0.01 then
 			w = CFrame.fromAxisAngle(axis, down * lay[k]) * w
+			if lane then
+				-- The head looks to one side over a bowed chest, and hangs over there. The sheet comes back to the
+				-- spine all the same, half of it on either side
+				local x = math.clamp((lane[k] - trunk:PointToObjectSpace(at + sum).X) / long[k] * 0.7, -0.6, 0.6)
+				w = w:Lerp(across * x - over * math.sqrt(1 - x * x), lay[k] * low * 0.85).Unit
+			end
 		end
 		way[k] = w
 		if lay[k] > 0.01 then -- on it, and straight out of it, not to one side
@@ -279,8 +307,12 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 		end
 		was = trunk:PointToObjectSpace(q + at)
 		now = was
+		if lay[k] < 0 and not lane then -- blown over the shoulder a braid would hang on that and stick out behind
+			now -= V(0, 0, math.max(now.Z - AHEAD - math.max(now.Y - RIDGE, 0) * 1.6, 0))
+		end
+		local single = s.tail or lane and lay[k] * low > 0.25 -- a sheet that lies on the back keeps its lanes over a hood as well
 		for _, b in chest do
-			now = outside(now, b[1], b[2], b[3], b[4], 1, lay[k], s.tail)
+			now = outside(now, b[1], b[2], b[3], b[4], 1, lay[k], single)
 		end
 		if now ~= was then
 			q = trunk * now - at
@@ -299,7 +331,14 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 		for k = 1, n do
 			local free = k / n
 			local beat = t * rate - k * 1.15 + seed
-			local a = (own[k] - p[k]) * (FIRM[k] / s.loose) - v[k] * CALM[k] + jolt * (0.55 + 0.45 * free) + (lean * GRAVITY * (1 - math.max(lay[k], 0) * low) + (air - v[k]) * AIR + side * (math.sin(beat) + 0.5 * math.sin(beat * 2.3 + 1)) * flap + Vector3.yAxis * math.sin(beat * 1.37 + 2) * flap * 0.5) * free * s.loose
+			local wind = (air - v[k]) * AIR + side * (math.sin(beat) + 0.5 * math.sin(beat * 2.3 + 1)) * flap + Vector3.yAxis * math.sin(beat * 1.37 + 2) * flap * 0.5
+			local lies = math.max(lay[k], 0) * low
+			if lane and lies > 0 and not s.roof then
+				-- In the lee of the head less air reaches it. That runs along the back, hardly across it, and lifts nothing
+				-- off. Below a hat it starts out further down, and the air straightens what folds over a shoulder
+				wind = wind * (1 - 0.6 * lies) - (across * (wind:Dot(across) * 0.3) + off * (math.max(wind:Dot(off), 0) * 0.4)) * lies
+			end
+			local a = (own[k] - p[k]) * (FIRM[k] / s.loose) - v[k] * CALM[k] + jolt * (0.55 + 0.45 * free) + (lean * GRAVITY * (1 - lies) + wind) * free * s.loose
 			to[k] = p[k] + (v[k] + a * h) * h
 		end
 		for _, o in s.beside or {} do
@@ -307,11 +346,11 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 				continue
 			end
 			local tie = turn * (o.s.rest[1] - s.rest[1])
-			for k, off in o.off do
-				-- The way between them turns with the hair
-				local want = o.s.p[k] + tie + carried(turn * off, turn * s.way[k], way[k])
+			for k, apart in o.off do
+				-- The way between them turns with the hair. On the back they lie side by side whichever way the head is turned
+				local want = o.s.p[k] + (tie + carried(turn * apart, turn * s.way[k], way[k])):Lerp(own[k] - o.s.own[k], math.max(lay[k], 0) * low)
 				local gap = want - to[k]
-				local m, room = gap.Magnitude, off.Magnitude * SLACK
+				local m, room = gap.Magnitude, apart.Magnitude * SLACK
 				if m > room then
 					to[k] += gap * ((1 - room / m) * 0.45)
 				end

@@ -3,7 +3,8 @@
 -- pushing off, 120 studs a second, hard turns, a jump, a landing, a crash, a head that whips round, and
 -- the stances of the game, where the chest is bowed or turned under a head that looks ahead.
 -- Hair has to keep its length, stay out of the head and the back, stay under a brim and come to rest. It bends
--- in a curve, never at one place, and the chains of one sheet stay beside each other.
+-- in a curve, never at one place, and the chains of one sheet stay beside each other. In the tuck, where the camera
+-- looks at the back, the sheet lies along the spine, a share of it on either side, and a braid never ends up in the air.
 -- And where it covers the ears, no ear of any face may look out of it.
 local process = require("@lune/process")
 local G = require("./session")
@@ -29,7 +30,7 @@ local function chosen(slot)
 end
 local styles, hats = chosen("Hair"), chosen("Headwear")
 local bad, tried, moved, spent, frames = 0, 0, 0, 0, 0
-local swung, bent, near = {}, {}, {}
+local swung, bent, near, strays, hangs = {}, {}, {}, {}, {}
 local function fail(...) bad += 1 if bad < 30 then print("FAIL", ...) end end
 local MOVES = {
 	stand = function(t) return CF.new(0, 0, 0) end,
@@ -43,8 +44,9 @@ local MOVES = {
 -- Riders stand sideways on the board and look along -X
 local STANCES = {
 	tuck = { "tuck", 0, 110 }, ["tuck, turning"] = { "tuck", 1, 90 }, roll = { "roll", 0, 60 }, ["roll, left"] = { "roll", -1, 60 }, ["roll, right"] = { "roll", 1, 60 },
-	kick = { "push", 0, 30 }, brake = { "brake", 0, 50 }, air = { "air", 0, 70 },
+	["roll, thrown over"] = { "roll", 0, 60 }, kick = { "push", 0, 30 }, brake = { "brake", 0, 50 }, air = { "air", 0, 70 },
 }
+local OVER = { V3.new(0.35, 1.19, -0.14), V3.new(0.47, 0.98, -0.27), V3.new(0.63, 0.77, -0.31), V3.new(0.86, 0.62, -0.27), V3.new(1.01, 0.65, -0.1), V3.new(1.06, 0.65, 0.2) }
 local plain, posed = {}, {}
 for key, limb in Body.Limbs do plain[key] = CF.new(limb[1]) end
 for name, s in STANCES do
@@ -53,6 +55,7 @@ for name, s in STANCES do
 	m.PrimaryPart.Anchored = true
 	m.PrimaryPart.CFrame = CF.new(0, 0, 0)
 	local rig = Poser.rig(m, nil)
+	rig.seed = 9.7 -- else every run sways in its own way. Of six that were tried this one is the hardest on the hair
 	for k = 1, 60 do Poser.pose(rig, s[1], s[2], nil, 0, 60, 1 / 30, k / 30, 10) end
 	Mock.solveJoints(m)
 	posed[name] = {}
@@ -100,11 +103,18 @@ for _, style in styles do
 			-- Limbs by hand: the stand-in does not solve joints. Into a stance one goes from rolling
 			local pose = posed[name]
 			local wrong = {} -- what, for how many points, the worst of them
+			-- The chest changes stance in 0.3 seconds here, with a late frame in the middle of it, and comes up under the hair. So
+			-- much as this may slip into the rider while it does, and nothing before or after
+			local slips, t = {}, 0
 			local function note(what, k, x, way)
+				if pose and t > 0.5 and t < 0.9 and what:sub(1, 7) == "in the " then
+					slips[what] = (slips[what] or 0) + 1
+					if slips[what] <= 4 then return end
+				end
 				local w = wrong[what] or { 0, x, k }
 				wrong[what] = { w[1] + 1, if x * way > w[2] * way then x else w[2], if x * way > w[2] * way then k else w[3] }
 			end
-			local t = 0
+			local aside, left, right, counted = 0, 0, 0, 0
 			for f = 1, if pose then 150 else 300 do
 				local dt = if f % 37 == 0 then 0.09 else 1 / 60 -- and a late frame now and then
 				t += dt
@@ -114,13 +124,40 @@ for _, style in styles do
 					if pose then own = own:Lerp(posed.roll[key], math.min(t / 0.3, 1)):Lerp(pose[key], math.clamp((t - 0.5) / 0.3, 0, 1)) end
 					limb.CFrame = at * own
 				end
+				if name == "roll, thrown over" and f == 30 then -- as a gust lays a braid out over the arm: it may not catch there
+					local trunk = d.limbs.UpperTorso.CFrame
+					for _, h in d.hangs do
+						local s = h.strand
+						if sheet or s.lay[#s.lay] >= 0 then continue end
+						local tie, last = head.CFrame * s.rest[1], V3.zero
+						for k in s.p do
+							local q = OVER[math.min(k, #OVER)]
+							last += (trunk * V3.new(q.X * math.sign(s.rest[1].X), q.Y, q.Z) - tie - last).Unit * s.long[k]
+							s.p[k], s.v[k] = last, V3.zero
+						end
+					end
+				end
 				local clock = os.clock()
 				Wardrobe.face(d, "set", dt, t)
 				spent += os.clock() - clock
 				frames += 1
+				local sum, back, least, most = 0, 0, 9, -9
 				for _, h in d.hangs do
 					local s = h.strand
 					local last = V3.zero
+					if pose and t > 1.3 then
+						local tip, n = s.p[#s.p], #s.p
+						local x = d.limbs.UpperTorso.CFrame:PointToObjectSpace(head.CFrame * s.rest[1] + tip).X
+						if sheet and s.lay[n] > 0.5 then -- how far from the spine this part of the sheet lies
+							sum, back, least, most = sum + x, back + 1, math.min(least, x), math.max(most, x)
+						elseif not sheet and s.lay[n] < 0 and math.abs(x) > 0.6 then
+							-- A braid from the front that got out over the arm: how much of its height it still hangs down. By the
+							-- neck a short one may lie on the shoulder
+							local down = tip.Y / (s.rest[n + 1].Y - s.rest[1].Y)
+							hangs[name] = math.min(hangs[name] or 9, down)
+							if down < 0.6 then note("ends up in the air", n, down, -1) end
+						end
+					end
 					for k, p in s.p do
 						if p ~= p or p.Magnitude > 9 then fail(style, hat, name, "lost", k) break end
 						if math.abs((p - last).Magnitude - s.long[k]) > 0.01 then note("stretched", k, math.abs((p - last).Magnitude - s.long[k]), 1) end
@@ -165,10 +202,19 @@ for _, style in styles do
 					if name == "stand" and f == 240 then h.was = s.p[#s.p] end
 					if name == "stand" and f == 300 and (s.p[#s.p] - h.was).Magnitude > 0.04 then fail(style, hat, "never lies still", (s.p[#s.p] - h.was).Magnitude) end
 				end
+				if back > 0 then aside, left, right, counted = aside + sum / back, left + least, right + most, counted + 1 end
+			end
+			if counted > 0 then
+				aside, left, right = aside / counted, left / counted, right / counted
+				strays[name] = math.max(strays[name] or 0, math.abs(aside))
+				if name:find("tuck") and (math.abs(aside) > (if name == "tuck" then 0.28 else 0.45) or name == "tuck" and (left > -0.1 or right < 0.1)) then
+					fail(style, hat, name, string.format("lies to one side of the back: %.2f studs off the spine, from %.2f to %.2f", aside, left, right))
+				end
 			end
 			for what, w in wrong do
-				if what == "loses its width" and w[1] <= 12 then continue end -- it swings round for a few frames
-				if what == "in the back" and w[1] <= 2 and w[2] > 0.9 then continue end -- the chest changes stance from one frame to the next here
+				-- The sheet may touch the back for three frames in a turn, no deeper than this: it gives in to the shirt rather than fold
+				if what == "in the back" and w[1] <= 3 and w[2] > 0.95 then continue end
+				if what == "loses its width" and w[1] <= 12 or what == "ends up in the air" and w[1] <= 6 then continue end -- it swings round for a few frames
 				fail(style, hat, name, what, `{w[1]} times, at worst {w[2] * 1000 // 1 / 1000} at link {w[3]}`)
 			end
 			swung[name] = math.max(swung[name] or 0, far)
@@ -225,6 +271,6 @@ end
 for _, e in Mock.errors or {} do fail(e) end
 print(`{tried} looks, {moved} of them with hair that swings, {seen} with the ears under it, {spent / math.max(frames, 1) * 1e6 // 1} us a frame here, {bad} failures`)
 for name, far in swung do
-	print(`   {name}: the tip moves up to {far * 100 // 1 / 100} studs, no link turns more than {math.deg(bent[name] or 0) // 1} degrees from the one before` .. (if near[name] then `, a sheet keeps {near[name] * 100 // 1} % of its width` else ""))
+	print(`   {name}: the tip moves up to {far * 100 // 1 / 100} studs, no link turns more than {math.deg(bent[name] or 0) // 1} degrees from the one before` .. (if near[name] then `, a sheet keeps {near[name] * 100 // 1} % of its width` else "") .. (if strays[name] then `, its middle {strays[name] * 100 // 1 / 100} studs off the spine` else "") .. (if hangs[name] then `, a braid hangs down at least {hangs[name] * 100 // 1} % of its height` else ""))
 end
 process.exit(if bad > 0 then 1 else 0)

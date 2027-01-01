@@ -378,7 +378,7 @@ FALL = (.6, .95, 1, 1.03, 1.05, 1.04, 1, .92, .78, .60, .42, .26, .12)
 def flowing(rows, count, wide, thick, seed, size=.075, ends=(.88, 1.06), m=30, vary=.18, jitter=.012, tone=1.0, turn=12, taper=FALL, start=6.0, bed=.4, groups=(), tight=.72, apart=.5, **kw):
     """`count` waving locks between rows of guide points, side by side. groups: where, from the first row (0)
     to the last (1), the hair comes apart towards its ends; what lies between two such places draws together,
-    from `apart` of the way down."""
+    from `apart` of the way down, as firmly as `tight` says, for all or for each group."""
     rng = np.random.default_rng(seed)
     g = np.array(rows)
     s = np.linspace(0, 1, 80)
@@ -399,7 +399,7 @@ def flowing(rows, count, wide, thick, seed, size=.075, ends=(.88, 1.06), m=30, v
         u = np.linspace(0, 1, m) * min(rng.uniform(*ends) * (reach[n] ** (1 - apart) if len(groups) else 1), 1.12)
         p, up = way(f * (len(g) - 1), u)
         if len(groups):
-            k_ = tight * np.clip((u - apart) / (1 - apart), 0, 1)[:, None] ** 1.4
+            k_ = np.broadcast_to(tight, len(edges) - 1)[n] * np.clip((u - apart) / (1 - apart), 0, 1)[:, None] ** 1.4
             p = p * (1 - k_) + way((edges[n] + edges[n + 1]) / 2 * (len(g) - 1), u)[0] * k_
         drift = np.cumsum(rng.normal(size=(5, 3)) * jitter * .7, axis=0)
         p = p + np.stack([np.interp(u, np.linspace(0, 1, 5), drift[:, j] - drift[0, j]) for j in range(3)], 1)
@@ -436,13 +436,13 @@ def mane(x, tall=lambda el: 1.0):
     # long, and all between that is graded. So no lock has to cross the ridge of a shoulder. A rider stands sideways
     # and looks ahead: the right shoulder is always the one that goes back under the hair, the left one comes forward
     def front(s):
-        ends = (4.33, 4.46, 4.99) if s > 0 else (4.55, 4.84, 5.0)
+        ends = (4.33, 4.46, 4.90) if s > 0 else (4.55, 4.80, 4.93)
         return [[(x + s * 1, 31, .005), (s * 17, 43, .05), (s * 38, 49, .095), (s * 56, 33, .11), (s * 65, 5, .105), *cut(ends[0], (s * .425, 5.38, -.42), (s * .41, 5.12, -.47), (s * .39, 4.86, -.53), (s * .365, 4.60, -.585), (s * .36, 4.25, -.625))],
                 [(x + s * 1, 42, .010), (s * 25, 54, .09), (s * 53, 53, .125), (s * 71, 32, .125), (s * 78, 5, .125), *cut(ends[1], (s * .485, 5.36, -.30), (s * .48, 5.10, -.36), (s * .47, 4.86, -.44), (s * .445, 4.60, -.53), (s * .42, 4.25, -.60))],
                 [(x + s * 1, 54, .015), (s * 38, 63, .12), (s * 73, 56, .135), (s * 90, 33, .13), (s * 95, 5, .135), *cut(ends[2], (s * .515, 5.36, -.15), (s * .51, 5.18, -.15), (s * .505, 5.02, -.16), (s * .50, 4.88, -.17))]]
 
     def back(s):
-        ends = (5.0, 4.95, 4.62, 4.30) if s > 0 else (5.0, 4.62, 4.36, 4.24)
+        ends = (4.93, 4.86, 4.60, 4.30) if s > 0 else (4.91, 4.66, 4.36, 4.24)
         return [[(x + s * 1, 62, .02), (s * 54, 69, .125), (s * 90, 58, .135), (s * 104, 34, .125), (s * 106, 4, .135), *cut(ends[0], (s * .51, 5.34, -.02), (s * .505, 5.17, .0), (s * .50, 5.02, .02), (s * .495, 4.88, .04))],
                 [(x + s * 3, 73, .03), (s * 96, 73, .13), (s * 119, 57, .135), (s * 125, 33, .125), (s * 126, 3, .135), *cut(ends[1], (s * .455, 5.32, .20), (s * .46, 5.06, .27), (s * .45, 4.84, .33), (s * .415, 4.58, .40), (s * .36, 4.20, .45))],
                 [(x + s * 20, 80, .04), (s * 123, 72, .135), (s * 136, 55, .138), (s * 140, 32, .13), (s * 141, 3, .137), *cut(ends[2], (s * .375, 5.31, .32), (s * .38, 5.04, .355), (s * .365, 4.80, .385), (s * .325, 4.54, .43), (s * .28, 4.15, .47))],
@@ -465,11 +465,11 @@ def mane(x, tall=lambda el: 1.0):
         add(flowing(fit(brow(s)), 7, .15, np.array([.02, .045, .06, .06, .06, .07]), seed, ends=(.80, 1.0), taper=LONG, m=40, tip=.98), s)
         add(flowing(F[s], 8, .19, full, seed + 10, ends=(.94, 1.04), groups=(.45, .80), **lay), s)
         # Over the ear and down to the shoulder the front and the back lie on each other: whichever way either swings,
-        # there is hair between them
-        over = [F[s][1] * .5 + F[s][2] * .5, F[s][2], (F[s][2] + B[s][0]) / 2, B[s][0], B[s][0] * .5 + B[s][1] * .5]
+        # there is hair between them. Its tips are of uneven length: level ones run together into one square block
+        over = [F[s][1] * .4 + F[s][2] * .6, F[s][2], (F[s][2] + B[s][0]) / 2, B[s][0], B[s][0] * .4 + B[s][1] * .6]
         add(flowing(inner(over), 6, .20, .055, seed + 30, ends=(.86, .92), tone=.90, taper=(.8, 1, 1, 1, 1, 1, 1, .95, .7, .3)), 0)
-        add(flowing(over, 7, .19, full, seed + 40, ends=(.98, 1.05), groups=(.36, .68), **{**lay, "tight": .8, "apart": .62}), 0)
-    add(flowing(round_, 25, .20, full, 55, ends=(.94, 1.04), groups=(.10, .24, .40, .54, .68, .82, .92), **lay), 0)
+        add(flowing(over, 10, .165, full, seed + 40, ends=(.93, 1.05), groups=(.30, .58), **{**lay, "tight": .55, "apart": .64}), 0)
+    add(flowing(round_, 25, .20, full, 55, ends=(.94, 1.04), groups=(.10, .24, .40, .54, .68, .82, .92), **{**lay, "tight": (.25, .55, .66, .66, .66, .66, .55, .25)}), 0)
 
     def chain(row, n):
         """Down the middle of a length, as many links as it is long."""
@@ -515,7 +515,7 @@ def waves():
     hang = dict(loose=.6, thick=.07, ears=True)
     # Under a helmet it is gathered low, folded up and pinned, so that nothing hangs out
     flat = Volume([(0, 90, .03), (12, 50, .012), (0, 35, .018), (180, 60, .035), (180, 20, .035), (180, -35, .016), (90, 40, .03), (-90, 40, .03), (110, 0, .024), (-110, 0, .024)], soft=.09, seed=9)
-    return {"open": dict(hair=made(), opts=hang, budget=(5600, 1199), wisps=dict(at=.02, budget=2400, where=lambda p: np.abs(polar(p)[0]) < 47)),
+    return {"open": dict(hair=made(), opts=hang, budget=(5560, 1198), wisps=dict(at=.02, budget=2400, where=lambda p: (np.abs(polar(p)[0]) < 47) & (polar(p)[1] > 10))),
             "cap": dict(hair=Under(low, Fit(spring=.7, soft=2.2, **opening(CAP_GAP, (.33, .19, .3), 57, .03))), opts=hang, budget=(4300, 899)),
-            "hat": dict(hair=Under(low, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, close=.4))), opts=hang, budget=(4300, 899)),
+            "hat": dict(hair=Under(low, Low(spring=.8, soft=2.2, **opening((0, 5.98, -.62), (.33, .15, .3), 124, wide=16, close=.4))), opts=hang, budget=(4298, 898)),
             "lid": dict(hair=Style(flat, gathered(47), size=SIZE), budget=(1240, 240), wisps=True, tails=tucked(48, when="nape"))}
