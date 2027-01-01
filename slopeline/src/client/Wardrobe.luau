@@ -164,7 +164,7 @@ end
 -- Single hairs are nothing but their map: without it they do not show, and it has to bring the colour.
 local SHEER = "wisps"
 local function cover(g: any, p: BasePart)
-	Paint.dress(p, g.map, if g.map == SHEER then g.color else nil)
+	Paint.dress(p, g.map, if g.map == SHEER then g.color elseif g.map == "stubble" then g.dye else nil)
 	if g.map == SHEER and p:FindFirstChildWhichIsA("SurfaceAppearance") then
 		p.Transparency = 0
 	end

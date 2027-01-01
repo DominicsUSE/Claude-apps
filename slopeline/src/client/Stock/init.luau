@@ -270,7 +270,10 @@ end
 -- says how much of the skin the hair hides there.
 local function thin(s: any, skin: Color3, hair: Color3)
 	for k, c in s.c do
-		local mix, light = skin:Lerp(hair, math.min(c // 256 % 256 / 200, 1)), c // 65536
+		local full = math.min(c // 256 % 256 / 200, 1)
+		local mix, light = skin:Lerp(hair, full), c // 65536
+		-- PaintHair's `stubble` is thin in its first third and even below that
+		s.t[k] = Vector2.new(s.t[k].X, if full < 0.72 then 0.01 + 0.33 * full / 0.72 else 0.37 + 0.61 * math.clamp(s.t[k].Y, 0, 1))
 		s.c[k] = math.min(math.round(mix.R * light), 200) * 65536 + math.min(math.round(mix.G * light), 200) * 256 + math.min(math.round(mix.B * light), 200)
 	end
 end
@@ -543,7 +546,7 @@ function Stock.take(name: string, take: Take, list: { any })
 				color = if part.near then Color3.new(1, 1, 1) elseif part.color then Color3.fromHex(part.color) else take.dyes[part.role] or take.dyes.main or Color3.new(1, 1, 1),
 				-- Roblox's Fabric is a chunky knit at a fixed size, far too big for clothes. Plaster is matte
 				-- and plain, so the painted checks and folds show.
-				material = if part.mat == "Fabric" then Enum.Material.Plaster else (Enum.Material :: any)[part.mat],
+				material = if part.mat == "Fabric" or part.near then Enum.Material.Plaster else (Enum.Material :: any)[part.mat],
 				name = part.name,
 				pivot = if part.pivot then V(part.pivot[1], part.pivot[2], part.pivot[3]) - (home :: Vector3) + slide else nil,
 				chain = chain,
@@ -555,7 +558,7 @@ function Stock.take(name: string, take: Take, list: { any })
 				bag = (part.chain or part.chains) ~= nil and take.bag,
 				hood = (part.chain or part.chains) ~= nil and take.hood,
 				build = if part.chain or part.chains then take.trunk else nil,
-				map = if part.near then nil else part.map, -- a map would hide the skin and hair its mesh is coloured with, and leave it white
+				map = if part.near then "stubble" else part.map, -- its mesh has the colours of skin and hair too, for where there are no maps
 				shut = part.shut,
 				alpha = part.alpha,
 				shine = part.shine,

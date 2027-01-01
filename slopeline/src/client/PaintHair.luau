@@ -213,28 +213,30 @@ return function(blocks: any, RECIPES: any)
 		end) }
 	end
 
-	-- Clipped hair is seen end on: specks, short along the way it grows, with the scalp light between them.
-	-- Down the map its first quarter goes from bare skin to full: that lies along the hairline.
-	function RECIPES.over_stubble(size, rng, pause)
+	-- Clipped hair, seen nearly end on: specks with the scalp between them, and nothing else, so that what is under
+	-- them is the skin of the head itself. Down its first third the map goes from bare skin to full, and the rest of
+	-- it is full: Stock lays each point of the hair as far down as the hair hides the skin there. What wears it gives
+	-- it the colour. It must not be an overlay, which would show the one colour of its part and not a cut that fades.
+	function RECIPES.stubble(size, rng, pause)
 		-- As fine as the map can show: noise finer than two pixels is left out, and then only the patches remain
 		local most = size // 2
-		local hair = blocks.noise(size, math.min(200, most), math.min(110, most * 6 // 10), 1, rng, pause)
-		local fine = blocks.noise(size, math.min(320, most), math.min(230, most), 1, rng, pause)
-		local patch = blocks.noise(size, 9, 7, 2, rng, pause)
-		local height = blocks.each(size, pause, function()
-			return 0
-		end)
-		local readf, writef, smooth = buffer.readf32, buffer.writef32, blocks.smooth
+		local hair = blocks.noise(size, math.min(190, most), math.min(150, most * 7 // 10), 1, rng, pause)
+		local fine = blocks.noise(size, math.min(320, most), math.min(300, most), 1, rng, pause)
+		local patch = blocks.noise(size, 9, 11, 2, rng, pause)
+		local readf, writef = buffer.readf32, buffer.writef32
+		local height = buffer.create(size * size * 4)
+		for at = 0, size * size * 4 - 4, 4 do
+			writef(height, at, readf(hair, at) + readf(fine, at) * 0.7)
+		end
+		-- Where it is full little skin shows, or the rim of the head, with no skin behind it, would stand out dark
 		local color = blocks.each(size, pause, function(at, _, y)
-			local v = y / size
-			local bare = 1 - smooth(0.01, 0.2, v) * smooth(1, 0.97, v)
-			local h = readf(hair, at) + readf(fine, at) * 0.6 + readf(patch, at) * 0.08 - bare * 0.55
-			writef(height, at, h * (1 - bare))
-			return blocks.pack(0.1, 0.06, 0.045, smooth(-0.3, 0.5, h) * 0.28)
+			local full = math.clamp((y / size - 0.01) / 0.33, 0, 1)
+			local n = readf(height, at)
+			local light = math.clamp(0.8 + n * 0.5 + readf(patch, at) * 0.06, 0, 1)
+			return blocks.pack(light, light, light, math.clamp(full + n * math.min(full * 2.4, 0.95 - full * 0.76), 0, 1))
 		end)
-		local rough = blocks.each(size, pause, function()
-			return blocks.grey(0.96)
-		end)
-		return { ColorMap = color, NormalMap = blocks.normals(height, size, 0.7, pause), RoughnessMap = rough }
+		return { ColorMap = color, NormalMap = blocks.normals(height, size, 0.6, pause), RoughnessMap = blocks.each(4, pause, function()
+			return blocks.grey(0.94)
+		end) }
 	end
 end

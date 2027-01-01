@@ -111,7 +111,7 @@ for _, p in folder:GetDescendants() do
 			local sa = p:FindFirstChildWhichIsA("SurfaceAppearance")
 			if sa then
 				e.maps, e.tint, e.over = {}, if sa.Color then sa.Color:ToHex() else "ffffff", sa.AlphaMode.Name == "Overlay"
-				e.blend = sa.Name == "wisps"
+				e.blend = sa.Name == "wisps" or sa.Name == "stubble"
 				for k, c in raw[sa].props._maps do e.maps[k] = map(c) end
 			end
 		else

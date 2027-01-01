@@ -52,7 +52,8 @@ What real Roblox Studio taught, and what the code keeps to:
   refused that call and the world takes longer to appear.
 - A running game may not set `LightingStyle`, `PrioritizeLightingQuality` or `Terrain.Decoration`.
   `build.luau` writes the first two into the place file.
-- A surface map hides the colours of its mesh, so `Foliage` tints the map instead, and clipped hair wears none.
+- A surface map hides the colours of its mesh, so `Foliage` tints the map instead. Clipped hair
+  wears a map of specks with the scalp between them, in the colour of the dye.
 - Players download about 16 MB of models when they join, and the server about 1 MB of land.
 
 Roblox has no way for a game to do these, so they are not here: custom shaders, planar or
