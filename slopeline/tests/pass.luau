@@ -1,5 +1,6 @@
 -- The country round the pass road as it is really made: how long it takes, and whether its trees stand
 -- on something once the server's terrain, which reaches 1,536 studs, is out of sight.   lune run tests/pass [preset 2-5]
+-- With `ride 15` somebody joins at the summit and is on the road 15 seconds later: they need land to look at by then.
 local process = require("@lune/process")
 local Mock = require("./mock")
 local raw = Mock.raw
@@ -10,6 +11,7 @@ local player = Mock.addPlayer("Ada", 101)
 local client = Mock.mount(player.PlayerScripts, Mock.ROOT .. "/src/client", "Client")
 local C = Mock.environment("client", player)
 C.cache[shared.Net] = { Event = {}, Request = {} } -- nobody to talk to
+local early = if process.args[2] == "ride" then tonumber(process.args[3]) or 15 else nil
 local fails = 0
 local function check(ok, what) print((if ok then "  ok    " else "  FAIL  ") .. what) if not ok then fails += 1 end end
 
@@ -25,11 +27,42 @@ Mock.spawn(function()
 	local real = State.setting -- the preset is one picked by hand
 	State.setting = function(key) return if key == "graphics" then level else real(key) end
 	Country.init()
+	if early then
+		C.env.task.wait(early)
+		Country.show("Alpine")
+		State.scene = "ride"
+		return
+	end
 	Country.show("Alpine")
 	local course = C.require(shared.Courses).get("Alpine")
 	for i = 1, course.n, 4 do table.insert(points, course.main.P[i]) end
 end)
 local function home() return W:FindFirstChild("SlopelineCountry") end
+if early then
+	local Atlas = C.require(shared.Realm).atlas
+	local want = math.ceil(Atlas.nx * Atlas.grid / 2048) * math.ceil(Atlas.nz * Atlas.grid / 2048)
+	local from, full, next, worst = nil, nil, 0, 0
+	while wall < 400 and #Mock.errors + #Mock.warnings == 0 and not (from and (full or wall - from > 150)) do
+		now = os.clock()
+		Mock.step(1 / 45)
+		local took = os.clock() - now
+		wall += math.max(took, 1 / 45)
+		if not home() then continue end
+		from = from or wall
+		worst = math.max(worst, took)
+		local there, n = {}, 0
+		for _, p in home():GetDescendants() do
+			if p.Name ~= "Land" then continue end
+			local key = p.Position.X // 2048 * 64 + p.Position.Z // 2048
+			if not there[key] then there[key] = true n += 1 end
+		end
+		if n >= want then full = wall - from end
+		if wall - from >= next then print(string.format("  %3d s into the ride: %d of %d blocks", next, n, want)) next += 5 end
+	end
+	check(full and full < 20, string.format("there is land all round %s s into a ride that began %d s after joining; longest frame %.0f ms", if full then tostring(full * 10 // 1 / 10) else "not even 150", early, worst * 1000))
+	for _, list in { Mock.errors, Mock.warnings } do for _, e in list do check(false, e) end end
+	process.exit(if fails == 0 then 0 else 1)
+end
 while wall < 400 and #Mock.errors + #Mock.warnings == 0 and not (home() and home():GetAttribute("Stage") == "done") do
 	now = os.clock()
 	Mock.step(1 / 60)

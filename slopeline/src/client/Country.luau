@@ -433,7 +433,7 @@ local function tile(set: Set, s: any, ox: number, oz: number, size: number, n: n
 	local function h(i: number, j: number): number
 		return buffer.readf32(sheet, ((j + 1) * w + i + 1) * 4)
 	end
-	if even then
+	if even and not inked then
 		for a = ox, ox + size - 1, 512 do
 			for b = oz, oz + size - 1, 512 do
 				under[(a - X0) // 512 * 64 + (b - Z0) // 512] = { ox, oz, size, n, sheet }
@@ -799,20 +799,21 @@ local function facets()
 	end
 end
 
--- The whole of it at once, in the colours of its corners: enough to look at while the skins are
+-- The whole of a view at once, in the colours of its corners: enough to look at while the skins are
 -- painted and the finer squares are made. False if there can be no meshes.
-local function outline(): boolean
+local function outline(set: Set): boolean
 	local next, busy = 0, 3
 	local function sketch()
-		while next < #summit.blocks and not Shapes.failed do
+		while next < #set.blocks and not Shapes.failed do
 			next += 1
-			local block = summit.blocks[next]
+			local block = set.blocks[next]
 			local out, behind = seen(block.x, block.z, BLOCK)
 			-- Cells of some 14 pixels: smaller ones where the menu looks, for its lens is longer
 			local n = 2 ^ math.round(math.log(BLOCK / 14 * lens(block.x + TILE - EYE.X, block.z + TILE - EYE.Z) / (out + 1), 2))
-			n = if block.z < Z0 then 8 elseif behind then 16 else math.clamp(n, 16, 128)
-			lay(summit, { { block.x, block.z, BLOCK, n, false } }, true, function(part)
-				part.Parent = block.stand or summit.folder -- one that is too tall comes in several
+			n = if set == pass then 32 elseif block.z < Z0 then 8 elseif behind then 16 else math.clamp(n, 16, 128)
+			-- Near the road it is as even as the finer land will be: that is how it stays under the server's ground
+			lay(set, { { block.x, block.z, BLOCK, n, set == pass and block.first < 1010 } }, true, function(part)
+				part.Parent = block.stand or set.folder -- one that is too tall comes in several
 				block.stand = block.stand or part
 			end, {}) -- the finer squares close what is missed here
 		end
@@ -1294,7 +1295,7 @@ local function build()
 		return way.Magnitude * (1.6 - (if way.Magnitude > 1 then way.Unit:Dot(GAZE) else 1))
 	end
 	plan(summit, Z0 - BLOCK * 4, first)
-	if not outline() then
+	if not outline(summit) then
 		facets()
 		stage("not allowed")
 		summit.folder:SetAttribute("Stage", "wedges")
@@ -1375,6 +1376,7 @@ local function build()
 		end
 		return if d < 2400 and dense then 64 else 32, false
 	end)
+	outline(pass) -- who joins may be on the road long before its skins are painted
 	stage("land")
 	Paint.skin("woods")
 	local began = os.clock()
