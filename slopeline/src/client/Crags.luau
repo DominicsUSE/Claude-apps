@@ -159,11 +159,11 @@ do
 	local at = 0
 	while at < BEDS do
 		local kind = rng:NextNumber()
-		local plain, great = kind < 0.4, kind > 0.86 -- a change of stone and no more
-		local thick = if plain then rng:NextInteger(6, 34) elseif great then rng:NextInteger(60, 120) else 14 + (rng:NextNumber() ^ 2 * 60) // 1
+		local plain, great = kind < 0.5, kind > 0.88 -- a change of stone and no more
+		local thick = if plain then rng:NextInteger(6, 34) elseif great then rng:NextInteger(60, 120) else rng:NextInteger(16, 80)
 		thick = if BEDS - at - thick < 10 then BEDS - at else thick
 		local ledge = if plain then 0.02 else math.min((if great then rng:NextNumber(12, 20) else rng:NextNumber(3, 9)) / thick, 0.4)
-		local fall = if great or rng:NextNumber() < 0.55 then 0.16 else 0.75 -- of the ledge, outward
+		local fall = if great or rng:NextNumber() < 0.5 then 0.16 else 0.8 -- of the ledge, outward
 		local shade, side = rng:NextNumber(0.72, 1.24), if great then 0.5 else rng:NextInteger(0, 1)
 		for k = 0, thick - 1 do
 			local t = (k + 0.5) / thick
@@ -181,7 +181,7 @@ end
 -- small, along z and along x, as waves with an edge wherever they pass 0. For the skins these are worked out once a cell.
 local function sway(x: number, z: number, h: number): (number, number, number, number, number, number)
 	local lean = noise(h / 170, (x + z) / 420, 5.1) * 0.9
-	local might = 0.42 + noise(x / 260, h / 170, z / 260) * 3
+	local might = 0.34 + noise(x / 340, h / 210, z / 340) * 3
 	-- the last of these draws the beds together in one place and apart in another
 	local dip = x * 0.11 - z * 0.07 + noise(x / 230, z / 230, 3.7) * 40 + noise(x / 1300, z / 1300, 8.8) * 420 + noise(x / 640, h / 250, z / 640) * 80
 	return dip, if might < 0 then 0 elseif might > 1.1 then 1.1 else might, noise(z / 142 + lean, h / 640, 1.3) * 2.6, noise(z / 47 - lean, h / 230, 7.9) * 2.6, noise(x / 142 + lean, h / 640, 2.6) * 2.6, noise(x / 47 - lean, h / 230, 9.4) * 2.6
@@ -208,7 +208,7 @@ local function carve(x: number, z: number, h: number, gx: number, gz: number, mu
 	local grain = 0
 	if fine > 0 then
 		grain = noise(x / 9, h / 6, z / 9) * fine
-		up += noise(x / 34, h / 11, z / 34) * 6 * fine + grain * 1.5
+		up += noise(x / 27, h / 23, z / 27) * 5 * fine + grain * 1.5
 	end
 	return up * much, rib * 0.68 + small * 0.32, bed, grain
 end
@@ -219,7 +219,8 @@ end
 -- white), how much water runs down it, and how rusty it is.
 local function stain(x: number, z: number, h: number): (number, number, number)
 	local rust = noise(x / 150, h / 60, z / 150 + 3.1) * 1.6 + 0.1
-	return 1.13 + noise(x / 520, h / 400, z / 520) * 0.5, noise(x / 38, h / 260, z / 38), if rust < 0 then 0 elseif rust > 0.5 then 0.5 else rust
+	-- The wind piles it up here and blows it off there, whatever the ledges are like
+	return 1.02 + noise(x / 520, h / 400, z / 520) * 0.7 + noise(x / 105, h / 75, z / 105) * 1.1, noise(x / 38, h / 260, z / 38), if rust < 0 then 0 elseif rust > 0.5 then 0.5 else rust
 end
 
 -- Bare stone: dark, in beds, darker still in cracks and where water runs down it, here and there rusty.

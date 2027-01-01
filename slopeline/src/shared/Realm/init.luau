@@ -173,7 +173,7 @@ function Realm.far(x: number, z: number, step: number, lanes: { Vector3 }, groun
 		return h
 	end
 	local y, deep = lie(x, z), 0
-	local n = if step > 32 then 4 else 2
+	local n = if step > 32 and beside then 4 else 2
 	for _, way in SIDES do
 		local dx, dz = way[1] * step / n, way[2] * step / n
 		local over = lie(x + dx * n, z + dz * n) - y
