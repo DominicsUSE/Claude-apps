@@ -608,8 +608,10 @@ function Crags.sheet(x0: number, z0: number, n: number, size: number, lift: (num
 					local hold, wet, rust = stain(x, z, h)
 					local dry, young = lush(x, z, h)
 					local r, g, b_ = dress(h, slope, sqrt(gx * gx + gz * gz), hold, much, rib, bed, 0, (Realm.wood(x, z)), Realm.lake(x, z) or -1e9, Realm.snowline(x, z), dry, young, wet, rust)
-					-- for client/Shapes 200 is plain, and it likes few colours better than many
-					tints[j * (n + 1) + i - 1] = r // 5 * 4 * 65536 + g // 5 * 4 * 256 + b_ // 5 * 4
+					-- For client/Shapes 200 is plain, and it likes few colours better than many. Without its cracks bare rock
+					-- would come out too light.
+					local deep = if r < 140 then 2.8 else 4
+					tints[j * (n + 1) + i - 1] = r // 5 * deep // 1 * 65536 + g // 5 * deep // 1 * 256 + b_ // 5 * deep // 1
 				end
 				beside, before[i] = top, top
 			end

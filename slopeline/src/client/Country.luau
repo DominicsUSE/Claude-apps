@@ -272,6 +272,7 @@ local function share(hub: any, ride: any, room: number, first: (number, number) 
 			return false
 		end
 		for _, list in wants do
+			breathe()
 			local found = false
 			for page = 1, room do
 				local were = table.clone(taken)
