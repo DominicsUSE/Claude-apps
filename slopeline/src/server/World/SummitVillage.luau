@@ -200,11 +200,13 @@ return function(site: Site)
 	thing(up, on(120, 15) * CFrame.new(0, 0.4, 0) * CFrame.Angles(0, -math.pi / 2, 0), "Logbench")
 
 	-- Nobody walks further than this (the unseen wall in Hub.luau stands right behind): a farm gate,
-	-- shut across the foot of the street, says so and why, and snow is heaped up on both sides of it.
+	-- shut across the foot of the street, says so and why. A rail goes on from it to the corner of the
+	-- house on either side, with snow heaped up along it.
 	do
 		local gate = Kit.model(site.folder, "Streetgate", true)
 		local foot = O * CFrame.new(site.street(3.7), -0.15, RADIUS + 3.7)
 		local frame, rails = hex("463A31"), hex("7D6E5E")
+		local corners = { [-1] = round(-19.5, 103, 5) * CFrame.new(11.5, 0, 0), [1] = round(20.5, 103, -4) * CFrame.new(-16.5, 0, 0) }
 		for _, x in { -1, 1 } do
 			part(gate, V(1, 5.4, 1), foot * CFrame.new(x * 9.2, 2.2, 0), frame, M.Wood, { collide = true })
 			part(gate, V(1.4, 0.4, 1.4), foot * CFrame.new(x * 9.2, 5.05, 0), Kit.Snow, M.Snow, { shadow = false })
@@ -216,8 +218,20 @@ return function(site: Site)
 				part(gate, V(0.5, 3.6, 0.5), foot * CFrame.new(x * at, 2.05, -0.02), frame, M.Wood)
 			end
 			part(gate, V(8.1, 0.45, 0.3), foot * CFrame.new(x * 4.45, 2.1, 0.3) * CFrame.Angles(0, 0, x * 0.31), rails, M.Wood, { shadow = false })
-			-- The plough's heaps close the rest, as far as the corners of the houses
+			local from = (foot * CFrame.new(x * 9.2, 0, 0)).Position
+			local to = V(corners[x].X, from.Y, corners[x].Z)
+			local long = (to - from).Magnitude
+			local bays = math.ceil(long / 6)
+			for k = 1, bays do
+				local cf = CFrame.lookAt(from:Lerp(to, (k - 0.5) / bays), to)
+				part(gate, V(0.7, 4.3, 0.7), cf * CFrame.new(0, 1.7, -long / bays / 2 + 0.35), frame, M.Wood, { collide = true })
+				for j, y in { 1.5, 3.2 } do -- rough poles, no two of them level
+					part(gate, V(0.35, 0.5, long / bays + 0.5), cf * CFrame.new(0.3, y, 0) * CFrame.Angles((k + j) % 3 * 0.02 - 0.02, 0, 0), rails, M.Wood, { collide = j == 2 })
+				end
+				part(gate, V(0.55, 0.25, long / bays - 0.7), cf * CFrame.new(0.3, 3.55, 0), Kit.Snow, M.Snow, { shadow = false })
+			end
 			Kit.model_of(drifts, "Drift", round(x * 8.2, 97.5), 0.9, 1, 2 + x)
+			Kit.model_of(drifts, "Drift", CFrame.new(from:Lerp(to, 0.8)) * CFrame.Angles(0, x, 0), 0.6, 1, 2)
 		end
 		part(gate, V(6.9, 2.5, 0.2), foot * CFrame.new(0, 2.5, -0.36), hex("9A4238"), M.Wood, { shadow = false })
 		for _, line in { { 1.3, 2.95, "Street closed" }, { 0.8, 1.9, "Snow is sliding off the roofs" } } do
@@ -369,14 +383,13 @@ return function(site: Site)
 
 	local woods = Kit.model(site.folder, "Trees")
 	local function tree(kind: string, variant: number, at: Vector3, scale: number, solid: boolean?)
-		local plain = string.gsub(string.gsub(kind, "Loaded", ""), "Dusted", "")
 		local cf = CFrame.new(at) * CFrame.Angles(rng:NextNumber(-0.03, 0.03), rng:NextNumber(0, 6.28), rng:NextNumber(-0.03, 0.03))
 		local m = Kit.model_of(woods, kind, cf, scale, WINTER, variant)
-		StandIns.tree(m, cf, plain, variant, scale, WINTER, false, true)
+		StandIns.tree(m, cf, kind, variant, scale, WINTER, false, true)
 		if solid then
 			(m:FindFirstChildWhichIsA("BasePart") :: BasePart).CanCollide = true
 		end
-		claim(at, StandIns.TREES[plain][variant][3] * scale * 0.8)
+		claim(at, StandIns.TREES[kind][variant][3] * scale * 0.8)
 	end
 	-- A few old ones among the houses.
 	tree("SpruceLoaded", 4, laid(-7.5, 126), 1)

@@ -155,7 +155,7 @@ return function(ctx: any)
 
 	-- How well trees do at a place: tall on deep soil, stunted where it is thin.
 	local function vigour(at: Vector3): number
-		return math.clamp((1 + Noise.fbm(at.X / 95, at.Z / 95, 27.9, 2) * 0.55) * rng:NextNumber(0.74, 1.16), 0.6, 1.25)
+		return math.clamp((1 + Noise.fbm(at.X / 95, at.Z / 95, 27.9, 2) * 0.55) * rng:NextNumber(0.6, 1.24), 0.5, 1.3)
 	end
 
 	-- Which of a species: old and tall inside, full to the ground at the edge, young where it is closing up.
