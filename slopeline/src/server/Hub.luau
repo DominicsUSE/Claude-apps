@@ -58,9 +58,10 @@ local function road(k: number, out: number): (number, number)
 end
 
 -- The snow a plough has thrown up beside a way: how high it is at a place `off` studs from the
--- way's edge, and never the same for long.
-local function bank(x: number, z: number, off: number): number
-	return math.exp(-((off - 3.6) / 2.6) ^ 2) * (1 + Noise.fbm(x / 15, z / 15, 7.3, 2) * 0.9)
+-- way's edge, and never the same for long. `big` times as wide as in the street: the ground out
+-- there has wider cells, and would make a row of points of a narrow one.
+local function bank(x: number, z: number, off: number, big: number): number
+	return math.exp(-((off / big - 3.6) / 2.6) ^ 2) * (1 + Noise.fbm(x / 15 / big, z / 15 / big, 7.3, 2) * 0.9)
 end
 
 -- The summit as it lies in the country round it (Shared/Realm), with a level top for the village.
@@ -99,7 +100,7 @@ function Hub.ground(x: number, z: number): (number, number)
 				for _, door in DOORS do
 					kept *= Track.smooth((math.abs(along - door) - 5) / 5)
 				end
-				h += bank(x, z, math.abs(dx - bend) - 7) * 2 * kept
+				h += bank(x, z, math.abs(dx - bend) - 7, 1) * 2 * kept
 			end
 		end
 	elseif out > 0 and out < 110 then
@@ -111,7 +112,7 @@ function Hub.ground(x: number, z: number): (number, number)
 			if off < 34 and u > 88 then
 				local near = (1 - Track.smooth(off / 34)) * Track.smooth((u - 90) / 8) * (1 - Track.smooth((u - 158) / 40))
 				local lies = c.Y + y - 1.4 + Track.smooth((u - CLEARED + 10) / 10) * 2.6
-				h += (lies + bank(x, z, off) * 3 - h) * near
+				h += (lies + bank(x, z, off, 2.2) * 2.6 - h) * near
 			end
 		end
 	end
@@ -361,7 +362,7 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 	for _, p in { { -64, 47, 2, 0.42 }, { 65, 45, 4, 0.9 } } do
 		local cf = O * CFrame.new(p[1], 0, p[2]) * CFrame.Angles(0, p[1], 0)
 		local m = Kit.model_of(market, "SpruceLoaded", cf, p[4], WINTER, p[3])
-		StandIns.tree(m, cf, "Spruce", p[3], p[4], WINTER);
+		StandIns.tree(m, cf, "SpruceLoaded", p[3], p[4], WINTER);
 		(m:FindFirstChildWhichIsA("BasePart") :: BasePart).CanCollide = true
 	end
 	-- Where the plough has pushed it all

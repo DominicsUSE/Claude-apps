@@ -92,6 +92,7 @@ StandIns.THINGS = {
 -- { height, foot of its crown, reach of its boughs, thickness of its trunk }
 local TREES: { [string]: any } = {
 	Spruce = { look = "tiers", color = rgb(58, 80, 60), { 72, 27, 9, 1.15 }, { 62, 7, 10, 1.2 }, { 55, 4, 7.7, 0.95 }, { 27, 1.5, 6, 0.5 }, { 69, 21, 11, 1.75 } },
+	SpruceLoaded = { look = "tiers", color = rgb(58, 80, 60), { 72, 9.5, 12, 1.15 }, { 62, 2.5, 13.5, 1.2 }, { 55, 1.4, 10.3, 0.95 }, { 27, 1.5, 8, 0.5 }, { 69, 7.4, 14.7, 1.75 } }, -- free-standing, among the houses
 	Fir = { look = "tiers", color = rgb(52, 74, 60), { 68, 22, 10, 1.35 }, { 56, 8, 10, 1.2 }, { 34, 2, 8, 0.7 } },
 	Larch = { look = "tiers", color = rgb(116, 133, 80), bare = rgb(128, 117, 106), { 64, 20, 10, 1.25 }, { 52, 8, 10, 1.1 }, { 28, 3, 6.5, 0.5 }, { 50, 14, 12, 1.9 } },
 	StonePine = { look = "tiers", color = rgb(56, 78, 62), { 41, 5, 9, 1.35 }, { 31, 1.5, 7, 0.95 }, { 48, 23, 9.5, 1, look = "balls" }, { 36, 13, 9.5, 1, look = "balls" } },
@@ -102,7 +103,7 @@ local TREES: { [string]: any } = {
 	Birch = { look = "balls", color = rgb(116, 136, 78), { 46, 12, 9.5, 0.56 }, { 35, 7, 8, 0.42 } },
 	Rowan = { look = "balls", color = rgb(90, 112, 66), { 22, 6, 7.5, 0.34 }, { 14, 1.5, 7, 0.22 } },
 }
-TREES.SpruceLoaded, TREES.LarchDusted, TREES.StonePineLoaded, TREES.MountainPineLoaded = TREES.Spruce, TREES.Larch, TREES.StonePine, TREES.MountainPine
+TREES.LarchDusted, TREES.StonePineLoaded, TREES.MountainPineLoaded = TREES.Larch, TREES.StonePine, TREES.MountainPine
 
 StandIns.TREES = TREES
 

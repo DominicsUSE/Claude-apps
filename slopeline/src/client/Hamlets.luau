@@ -203,7 +203,18 @@ function KINDS.village(s, glow, puffs, site, ground, rng, realm)
 	for k = 1, 30 do
 		local a, d = k * 2.39996, site.r * math.sqrt(k / 30) * 0.98 + 18
 		local x, z = site.x + math.cos(a) * d, site.z + math.sin(a) * d
-		local top = house(s, glow, V(x, ground(x, z), z), a + rng:NextNumber(-0.3, 0.3) + (if k % 2 == 0 then pi / 2 else 0), rng, snowy, if site.y > 700 then SLATES else TILES, 1)
+		-- Neither dug in to its roof on the uphill side nor clear of the land as it is drawn on the other
+		local y = (realm.drawn(x, z))
+		local low, high = y, y
+		for c = 0, 3 do
+			local h = (realm.drawn(x + (c % 2 * 2 - 1) * 7, z + (c // 2 * 2 - 1) * 7))
+			low, high = math.min(low, h), math.max(high, h)
+		end
+		if high - low > 11 then -- too steep to build on
+			continue
+		end
+		y = math.min(math.max(y, high - 2.5), low + 6.5)
+		local top = house(s, glow, V(x, y, z), a + rng:NextNumber(-0.3, 0.3) + (if k % 2 == 0 then pi / 2 else 0), rng, snowy, if site.y > 700 then SLATES else TILES, 1)
 		if k % 9 == 2 then
 			table.insert(puffs, top)
 		end
@@ -393,7 +404,7 @@ function KINDS.light(s, glow, _, site, _, _)
 end
 
 -- Everything for one place: its walls, its lit windows, and where smoke rises. `realm.height` is the lie of the land, into
--- which houses are built deep; what only stands on it goes by `realm.drawn`, the land as one sees it.
+-- which large things are built deep; what only stands on it goes by `realm.drawn`, the land as one sees it.
 function Hamlets.build(site: any, realm: any): any
 	local solid, glow, puffs = new(), new(), {}
 	KINDS[site.kind](solid, glow, puffs, site, realm.height, Random.new(#site.name * 91 + site.r), realm)
