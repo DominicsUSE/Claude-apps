@@ -104,11 +104,15 @@ Mock.spawn(function()
 				if d.Transparency == 1 and was[1] == 0 and (d.Position - eye).Magnitude > Gfx.q.road + 140 then holes += 1 end
 			elseif d:IsA("Model") and d:HasTag("Grown") then
 				local n, seen = 0, 0
-				for _, p in d:GetDescendants() do if p:IsA("BasePart") then n += 1 if p.Transparency < 1 then seen += 1 end end end
+				local own = {} -- a house by the road stands well beside its place, so look where its parts are
+				for _, p in d:GetDescendants() do if p:IsA("BasePart") then n += 1 table.insert(own, p.Position) if p.Transparency < 1 then seen += 1 end end end
 				plants += 1
 				if n > 0 and seen == 0 then
-					local at, covered = d:GetAttribute("At").Position, false
-					for _, x in meshes do if Vector3.new(x.X - at.X, 0, x.Z - at.Z).Magnitude < 14 then covered = true break end end
+					local covered = false
+					for _, at in own do
+						for _, x in meshes do if Vector3.new(x.X - at.X, 0, x.Z - at.Z).Magnitude < 14 then covered = true break end end
+						if covered then break end
+					end
 					if not covered then bare += 1 end
 				end
 			end
