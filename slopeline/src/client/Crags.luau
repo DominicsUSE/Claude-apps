@@ -150,21 +150,24 @@ end
 ---------------------------------------------------------------- what frost makes of it
 
 -- The beds of the rock, one over the other: how far a face is pushed out or drawn in at each stud of
--- height, and how light its stone is. Hard beds stand as steps, with a ledge on top.
+-- height, and how light its stone is. Hard beds stand as steps, with a ledge on top: many slope outward and hold
+-- no snow, and a few are great ones that run on through gully and rib.
 local BEDS = 1024
 local step, stone, turn = table.create(BEDS + 2, 0), table.create(BEDS + 2, 1), table.create(BEDS + 2, 0)
 do
 	local rng = Random.new(41)
 	local at = 0
 	while at < BEDS do
-		local plain = rng:NextNumber() < 0.45 -- a change of stone and no more
-		local thick = if plain then rng:NextInteger(8, 20) else rng:NextInteger(18, 44) + (if rng:NextNumber() < 0.35 then rng:NextInteger(20, 60) else 0)
+		local kind = rng:NextNumber()
+		local plain, great = kind < 0.4, kind > 0.86 -- a change of stone and no more
+		local thick = if plain then rng:NextInteger(6, 34) elseif great then rng:NextInteger(60, 120) else 14 + (rng:NextNumber() ^ 2 * 60) // 1
 		thick = if BEDS - at - thick < 10 then BEDS - at else thick
-		local ledge = if plain then 0.02 else math.min(rng:NextNumber(4, 9) / thick, 0.4)
-		local shade, side = rng:NextNumber(0.72, 1.24), rng:NextNumber()
+		local ledge = if plain then 0.02 else math.min((if great then rng:NextNumber(12, 20) else rng:NextNumber(3, 9)) / thick, 0.4)
+		local fall = if great or rng:NextNumber() < 0.55 then 0.16 else 0.75 -- of the ledge, outward
+		local shade, side = rng:NextNumber(0.72, 1.24), if great then 0.5 else rng:NextInteger(0, 1)
 		for k = 0, thick - 1 do
 			local t = (k + 0.5) / thick
-			local up = if t < 1 - ledge then t / (1 - ledge) * (1 - ledge * 0.16) else 1 - (1 - t) * 0.16
+			local up = if t < 1 - ledge then t / (1 - ledge) * (1 - ledge * fall) else 1 - (1 - t) * fall
 			step[at + k + 1] = (up - t) * thick
 			turn[at + k + 1] = side
 			stone[at + k + 1] = shade * (if t > 1 - ledge then 1.05 elseif t < 0.1 then 0.84 else 1)
@@ -179,7 +182,9 @@ end
 local function sway(x: number, z: number, h: number): (number, number, number, number, number, number)
 	local lean = noise(h / 170, (x + z) / 420, 5.1) * 0.9
 	local might = 0.42 + noise(x / 260, h / 170, z / 260) * 3
-	return x * 0.11 - z * 0.07 + noise(x / 230, z / 230, 3.7) * 40, if might < 0 then 0 elseif might > 1.1 then 1.1 else might, noise(z / 142 + lean, h / 640, 1.3) * 2.6, noise(z / 47 - lean, h / 230, 7.9) * 2.6, noise(x / 142 + lean, h / 640, 2.6) * 2.6, noise(x / 47 - lean, h / 230, 9.4) * 2.6
+	-- the last of these draws the beds together in one place and apart in another
+	local dip = x * 0.11 - z * 0.07 + noise(x / 230, z / 230, 3.7) * 40 + noise(x / 1300, z / 1300, 8.8) * 420 + noise(x / 640, h / 250, z / 640) * 80
+	return dip, if might < 0 then 0 elseif might > 1.1 then 1.1 else might, noise(z / 142 + lean, h / 640, 1.3) * 2.6, noise(z / 47 - lean, h / 230, 7.9) * 2.6, noise(x / 142 + lean, h / 640, 2.6) * 2.6, noise(x / 47 - lean, h / 230, 9.4) * 2.6
 end
 
 -- How far a spot is raised over the plain lie of the land, how far out on a rib it is (0 in the gully to 1 on
@@ -300,7 +305,10 @@ export type Patch = {
 	along: { { number } }, -- and on each such line, how far along the patch every cell starts
 }
 
-Crags.PAGE = 1024
+-- Small pages: the first is done soon, and the menu has something to show.
+Crags.PAGE = 512
+
+local INSET = 1.75 -- the outermost pixels of a patch only repeat the ones before them
 
 -- Where on its page a place lies, 0 to 1.
 local function spot(p: Patch, x: number, z: number): (number, number)
@@ -313,8 +321,8 @@ local function spot(p: Patch, x: number, z: number): (number, number)
 	local i = b // 1
 	b -= i
 	local e, f = one[i + 1] + (one[i + 2] - one[i + 1]) * b, two[i + 1] + (two[i + 2] - two[i + 1]) * b
-	-- half a pixel in from the edge, so that no neighbour shines through
-	return (p.u + 0.75 + (e + (f - e) * a) * (p.n - 1.5)) / Crags.PAGE, (p.v + 0.75 + v * (p.n - 1.5)) / Crags.PAGE
+	-- in from the edge, so that no neighbour shines through, from afar either
+	return (p.u + INSET + (e + (f - e) * a) * (p.n - INSET * 2)) / Crags.PAGE, (p.v + INSET + v * (p.n - INSET * 2)) / Crags.PAGE
 end
 Crags.spot = spot
 
@@ -379,7 +387,7 @@ Crags.spread = spread
 -- Paints one patch into the pixels of its page. The land along a row is a curve in each cell of the grid; what it
 -- takes to know is worked out once a cell.
 function Crags.paint(p: Patch, pixels: buffer)
-	local n, page = p.n, Crags.PAGE
+	local n, page = p.n - 2, Crags.PAGE
 	local write, byte = buffer.writeu32, buffer.readu8
 	local levels = Atlas.levels
 	local line = fresh()
@@ -403,7 +411,7 @@ function Crags.paint(p: Patch, pixels: buffer)
 		local one, two = p.along[j + 1], p.along[j + 2]
 		local cells = #one - 1
 		local dz = if z - before < 0.01 then 0.01 else z - before
-		local at = ((p.v + y) * page + p.u) * 4
+		local at = ((p.v + 1 + y) * page + p.u + 1) * 4
 		local jj = math.clamp((z - Z0) // G, 0, NZ - 1) * NX
 		local i0 = (p.x - X0) // G
 		local rows = math.clamp((z - Z0) // G - (if (z - Z0) % G < G / 2 then 1 else 0), 0, NZ - 2)
@@ -548,15 +556,23 @@ function Crags.paint(p: Patch, pixels: buffer)
 				write(pixels, at + (x - 1) * 4, 0xFF000000 + r // 1 + g // 1 * 256 + b // 1 * 65536)
 			end
 		end
+		if y >= 0 then
+			buffer.copy(pixels, at - 4, pixels, at, 4)
+			buffer.copy(pixels, at + n * 4, pixels, at + (n - 1) * 4, 4)
+		end
 		before = z
 		breathe()
 	end
+	local top = (p.v * page + p.u) * 4
+	buffer.copy(pixels, top, pixels, top + page * 4, p.n * 4)
+	buffer.copy(pixels, top + (p.n - 1) * page * 4, pixels, top + (p.n - 2) * page * 4, p.n * 4)
 end
 
 ---------------------------------------------------------------- the mesh
 
 -- The heights of a square, as they are drawn, with one more all round for its slopes. `lift` changes a height last of all.
-function Crags.sheet(x0: number, z0: number, n: number, size: number, lift: (number, number, number, number) -> number, place: (number, number) -> (number, number)): buffer
+-- `tints` takes the colour of every corner, as a packed number, for land that has no skin yet.
+function Crags.sheet(x0: number, z0: number, n: number, size: number, lift: (number, number, number, number) -> number, place: (number, number) -> (number, number), tints: { number }?): buffer
 	local cell = size / n
 	local w = n + 3
 	local out = buffer.create(w * w * 4)
@@ -567,17 +583,31 @@ function Crags.sheet(x0: number, z0: number, n: number, size: number, lift: (num
 		xs[i + 2] = x
 		a, b = math.min(a, x), math.max(b, x)
 	end
+	local before = table.create(w, 0)
 	for j = -1, n + 1 do
 		local _, z = place(x0, z0 + j * cell)
 		row(z, a, b, line, broken)
+		local beside = 0
 		for i = 1, w do
 			local x = xs[i]
 			local h, gx, gz, much = read(line, x)
-			local up = 0
+			local up, rib, bed = 0, 0.42, h
 			if much > 0.02 then
-				up = carve(x, z, h, gx, gz, much, 0, sway(x, z, h))
+				up, rib, bed = carve(x, z, h, gx, gz, much, 0, sway(x, z, h))
 			end
 			buffer.writef32(out, ((j + 1) * w + i - 1) * 4, lift(x, z, h, up))
+			if tints then
+				local top = h + up
+				if j >= 0 and j <= n and i > 1 and i < w then
+					local slope = sqrt((top - beside) ^ 2 + (top - before[i]) ^ 2) / cell
+					local hold, wet, rust = stain(x, z, h)
+					local dry, young = lush(x, z, h)
+					local r, g, b_ = dress(h, slope, sqrt(gx * gx + gz * gz), hold, much, rib, bed, 0, (Realm.wood(x, z)), Realm.lake(x, z) or -1e9, Realm.snowline(x, z), dry, young, wet, rust)
+					-- for client/Shapes 200 is plain, and it likes few colours better than many
+					tints[j * (n + 1) + i - 1] = r // 5 * 4 * 65536 + g // 5 * 4 * 256 + b_ // 5 * 4
+				end
+				beside, before[i] = top, top
+			end
 		end
 		breathe()
 	end
@@ -744,23 +774,7 @@ function Crags.up(x: number, z: number): number
 	return (pick(x, z))
 end
 
--- Its colour, for what is not painted.
-function Crags.lone(x: number, z: number): (number, number, number)
-	local lake = Realm.lake(x, z)
-	local up, h, rise, much, rib, bed = pick(x, z)
-	local slope = rise
-	if much > 0.02 then
-		local REACH = 8
-		local up1, h1 = pick(x + REACH, z)
-		local up2, h2 = pick(x, z + REACH)
-		slope = math.sqrt((up1 + h1 - up - h) ^ 2 + (up2 + h2 - up - h) ^ 2) / REACH
-	end
-	local hold, wet, rust = stain(x, z, h)
-	local dry, young = lush(x, z, h)
-	return dress(h, slope, rise, hold, much, rib, bed, 0, (Realm.wood(x, z)), lake or -1e9, Realm.snowline(x, z), dry, young, wet, rust)
-end
-
--- The same for a large flat piece, which knows nothing of ribs and beds.
+-- The colour of a large flat piece, which knows nothing of ribs and beds.
 function Crags.plain(x: number, z: number, h: number, slope: number): (number, number, number)
 	local dry, young = lush(x, z, h)
 	return dress(h, slope, slope, 1.13, 0, 0.5, h, 0, (Realm.wood(x, z)), Realm.lake(x, z) or -1e9, Realm.snowline(x, z), dry, young, 0, 0)
