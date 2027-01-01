@@ -210,6 +210,9 @@ function KINDS.village(s, glow, puffs, site, ground, rng, realm)
 			local h = (realm.drawn(x + (c % 2 * 2 - 1) * 7, z + (c // 2 * 2 - 1) * 7))
 			low, high = math.min(low, h), math.max(high, h)
 		end
+		if high - low > 11 then -- too steep to build on
+			continue
+		end
 		y = math.min(math.max(y, high - 2.5), low + 6.5)
 		local top = house(s, glow, V(x, y, z), a + rng:NextNumber(-0.3, 0.3) + (if k % 2 == 0 then pi / 2 else 0), rng, snowy, if site.y > 700 then SLATES else TILES, 1)
 		if k % 9 == 2 then
