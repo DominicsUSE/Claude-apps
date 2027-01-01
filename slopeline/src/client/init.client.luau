@@ -140,8 +140,17 @@ function nav.walk()
 end
 
 function nav.play(course: string, mode: string)
+	-- Whoever is out on the hill lines up at the summit. "Hub" lifts the curtain again once that is there
+	local up = mode == "Race" and me.Character ~= nil and me.Character:GetAttribute("Riding") == true
+	if up then
+		Overlay.curtain(true)
+		task.wait(0.32)
+	end
 	local ok, err = State.ask("Join", { course = course, mode = mode, weather = State.setting("weather") })
 	if not ok then
+		if up then
+			Overlay.curtain(false)
+		end
 		Overlay.toast(err or "Could not join. Try again.", "bad")
 	end
 end
