@@ -23,6 +23,13 @@ local function check(pieces, what)
 					local m = s.n[k]
 					if m ~= m or math.abs(m.Magnitude - 1) > 0.01 then why = "has a broken normal " .. tostring(m) break end
 				end
+				-- A surface map hides the colours a mesh has in itself. Shades of grey are only its shading, and may go.
+				if p.map then
+					for _, c in s.c or {} do
+						local r, g, b = c // 65536, c // 256 % 256, c % 256
+						if math.max(r, g, b) - math.min(r, g, b) > 24 then why = "wears the map " .. p.map .. " over its own colours" break end
+					end
+				end
 			end
 			if why then fails += 1 print("  FAIL  " .. key .. " " .. why) end
 		end

@@ -555,7 +555,7 @@ function Stock.take(name: string, take: Take, list: { any })
 				bag = (part.chain or part.chains) ~= nil and take.bag,
 				hood = (part.chain or part.chains) ~= nil and take.hood,
 				build = if part.chain or part.chains then take.trunk else nil,
-				map = part.map,
+				map = if part.near then nil else part.map, -- a map would hide the skin and hair its mesh is coloured with, and leave it white
 				shut = part.shut,
 				alpha = part.alpha,
 				shine = part.shine,
