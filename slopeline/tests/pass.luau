@@ -102,6 +102,7 @@ for _, foot in feet do
 end
 for k, b in bands do
 	print(string.format("  %s: %d trees, mean %.1f, over 12: %d, 20: %d, 40: %d, 60: %d, most %.0f, none %d", ({ "to 270", "to 400", "to 1000", "beyond" })[k], b.n, b.sum / b.n, b[12], b[20], b[40], b[60], b.most, b.none))
+	check(b[20] <= b.n * 0.01 and b[40] == 0, "their feet are on the drawn land, or a little over it")
 end
 print(if fails == 0 then "ALL PASS" else fails .. " FAILED")
 process.exit(if fails == 0 then 0 else 1)

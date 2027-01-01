@@ -1314,7 +1314,7 @@ local function build()
 			return 540 -- in passing nobody looks as closely
 		end)
 	end
-	share(sight, ride, if dense then 20 elseif Gfx.level > 1 then 16 else 8, first, lanes[1])
+	share(sight, ride, if dense then 20 elseif Gfx.level > 1 then 14 else 8, first, lanes[1])
 	divide(summit, function(x, z)
 		if z < Z0 then -- its mirror image, behind the haze
 			return 0, false

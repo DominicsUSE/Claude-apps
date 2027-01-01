@@ -136,6 +136,8 @@ play the scripts inside the built place instead of those in `src/`; do that befo
 - `lune run tests/summit.luau`: the view from the summit: how soon it stands, what it costs to draw,
   that its trees stand on it and that the village's ground runs into it. Add `3` for High, `bare` for no meshes.
 - `lune run tests/highland.luau`: that ground has no slits or steps, stays off the road and carries its posts.
+- `lune run tests/pass.luau 2`: the far land round the pass road: how long it takes to build, and that no tree
+  hangs over it where the terrain is not streamed.
 - `lune run tests/alps.luau`: every packed model opens, closes and keeps to its size. `1/3` runs a third.
 - `lune run tests/hair.luau Bun`: hair that hangs, with every hat, thrown about by a ride: it keeps its
   length, stays out of head and back and comes to rest.

@@ -515,6 +515,10 @@ function Crags.paint(p: Patch, pixels: buffer)
 				local hold = hold0 + (hold1 - hold0) * o
 				local up, rib, bed, grain = carve(px, z, h, gx, gz, much, if fine > 1 then 1 else fine, dip0 + (dip1 - dip0) * o, might0 + (might1 - might0) * o, za0 + (za1 - za0) * o, zb0 + (zb1 - zb0) * o, xa0 + (xa1 - xa0) * o, xb0 + (xb1 - xb0) * o)
 				local wet, rust = wet0 + (wet1 - wet0) * o, rust0 + (rust1 - rust0) * o
+				if wide < 2.6 then -- cracks and chips, on the rock one could nearly touch
+					local chip = noise(px / 3.1, h / 2.3, z / 3.1)
+					grain += (chip + noise(px / 7, h / 19, z / 7)) * (2.6 - wide) * 0.55
+				end
 				up += h
 				local sx = if x > 1 then (up - high) / dx else gx
 				local sz = (up - last[x] - sx * (px - where[x])) / dz
