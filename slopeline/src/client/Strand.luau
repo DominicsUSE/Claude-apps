@@ -315,7 +315,9 @@ function Strand.step(s: any, limbs: { [string]: BasePart }, dt: number, t: numbe
 		if lay[k] < 0 and not lane then -- blown over the shoulder a braid would hang on that and stick out behind
 			now -= V(0, 0, math.max(now.Z - AHEAD - math.max(now.Y - RIDGE, 0) * 1.6, 0))
 		end
-		local single = s.tail or lane and lay[k] * low > 0.25 -- a sheet that lies on the back keeps its lanes over a hood as well
+		-- A sheet that lies on the back keeps its lanes over a hood as well. Hair too short to get there may give way to
+		-- the side: up and back is where its own head is
+		local single = s.tail or lane and lay[n] > 0.5 and lay[k] * low > 0.25
 		for _, b in chest do
 			now = outside(now, b[1], b[2], b[3], b[4], 1, lay[k], single)
 		end

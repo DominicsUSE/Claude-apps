@@ -365,10 +365,8 @@ def strands(v, f, way, cut=None, turn=.35, firm=1.5):
         s = t * 1.0
         np.add.at(s, B, ab * like), np.add.at(s, A, ba * like)
         t = flat(s)
-    kept = (over(t, A, sideA, sideB) * t[B]).sum(1) > turn
     mid = v[f].mean(1)
-    if callable(cut):
-        kept &= ~cut(mid[A], mid[B])
+    free = ~cut(mid[A], mid[B]) if callable(cut) else np.ones(len(A), bool)
     m = n * 1.0
     for _ in range(4):  # in the large, so that the line between the two sides runs smoothly
         s = m * 1.0
@@ -379,7 +377,15 @@ def strands(v, f, way, cut=None, turn=.35, firm=1.5):
         same = inner[A] == inner[B]
         part = connected_components(coo_matrix((np.ones(same.sum()), (A[same], B[same])), (F, F)), directed=False)[1]
         inner = inner ^ (np.bincount(part)[part] < 40)
-    kept &= inner[A] == inner[B]
+    free &= inner[A] == inner[B]
+    kept = free & ((over(t, A, sideA, sideB) * t[B]).sum(1) > turn)
+    for _ in range(4):  # nor a scrap of the picture on a few faces by themselves: they go the way of those they lie by
+        part = connected_components(coo_matrix((np.ones(kept.sum()), (A[kept], B[kept])), (F, F)), directed=False)[1]
+        few = np.bincount(part)[part] < 12
+        for i, j, its, his in ((A, B, sideA, sideB), (B, A, sideB, sideA)):
+            k = np.flatnonzero(free & few[i] & ~few[j])
+            t[i[k]] = over(t, j, his, its)[k]
+        kept = free & ((over(t, A, sideA, sideB) * t[B]).sum(1) > turn)
     corner = lambda i, p: i + F * (f[i] == p[:, None]).argmax(1)
     i, j = np.r_[corner(A, a[x]), corner(A, b[x])][np.r_[kept, kept]], np.r_[corner(B, a[x]), corner(B, b[x])][np.r_[kept, kept]]
     N, at = connected_components(coo_matrix((np.ones(len(i)), (i, j)), (3 * F, 3 * F)), directed=False)
