@@ -127,6 +127,9 @@ local function mesh(g: any, level: number): any
 					Strand.rig(shape, g.chain)
 				end
 				part, offset = Shapes.bake(shape, false, true)
+				if not part then
+					shape = join(g, level) -- the first try has moved it to its middle
+				end
 			end
 			if hangs then
 				shape.j = nil
@@ -443,12 +446,14 @@ local function build(d: any, level: number)
 			return -- streamed out while we worked
 		end
 	end
-	local without = {} -- groups that got no mesh
+	local without, short = {}, false -- groups that got no mesh
 	for k, g in d.groups do
 		local c = made[k]
 		if c == nil or (c and c.empty) then
 			continue
-		elseif c and c.cuts then
+		end
+		short = short or not c
+		if c and c.cuts then
 			for _, cut in c.cuts do
 				table.insert(list, part(g, d.limbs[cut.limb], cut.part:Clone(), CFrame.new(cut.offset), d.model, d.tint))
 			end
@@ -469,6 +474,8 @@ local function build(d: any, level: number)
 	plain(d, without, d.model, list)
 	tidy(d.shown)
 	d.shown, d.level = list, level
+	d.tries = if short then (d.tries or 0) + 1 else 0
+	d.again = if short and d.tries < 5 and not Shapes.failed then clock + 10 else nil -- there may be room for them then
 	d.named, d.hangs = {}, {}
 	d.wheels, d.deck = {}, {}
 	for _, w in list do
@@ -512,13 +519,14 @@ local function work()
 				end
 			end
 			local job = table.remove(queue, best)
-			job.d.queued = nil
+			job.d.queued, job.d.making = nil, job.level
 			if alive(job.d) then
 				local ok, err = pcall(build, job.d, job.level)
 				if not ok then
 					warn("Slopeline: could not dress a rider:", err)
 				end
 			end
+			job.d.making = nil
 		end
 		if cached > CACHE then
 			prune()
@@ -748,7 +756,8 @@ local function look(dt: number)
 		local far = (d.centre.Position - eye).Magnitude * zoom
 		d.rank = if d.first then 0 else far
 		local level = d.fixed or (if far < near * (if d.level == 0 then 1.12 else 1) then 0 else 1)
-		if level ~= d.level and level ~= d.queued then
+		if d.again and clock > d.again or level ~= d.level and level ~= d.queued and level ~= d.making then
+			d.again = nil
 			ask(d, level)
 		end
 	end

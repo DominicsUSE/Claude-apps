@@ -52,7 +52,7 @@ What real Roblox Studio taught, and what the code keeps to:
   refused that call and the world takes longer to appear.
 - A running game may not set `LightingStyle`, `PrioritizeLightingQuality` or `Terrain.Decoration`.
   `build.luau` writes the first two into the place file.
-- A surface map hides the colours of its mesh, so `Foliage` tints the map instead.
+- A surface map hides the colours of its mesh, so `Foliage` tints the map instead, and clipped hair wears none.
 - Players download about 16 MB of models when they join, and the server about 1 MB of land.
 
 Roblox has no way for a game to do these, so they are not here: custom shaders, planar or
@@ -141,7 +141,8 @@ play the scripts inside the built place instead of those in `src/`; do that befo
   after joining. With `2 bare`: the plain mountains there are without meshes.
 - `lune run tests/alps.luau`: every packed model opens, closes and keeps to its size. `1/3` runs a third.
 - `lune run tests/hair.luau Bun`: hair that hangs, with every hat, thrown about by a ride: it keeps its
-  length, stays out of head and back, bends in a curve and comes to rest.
+  length, stays out of head and back, bends in a curve and comes to rest. And that riders are dressed once, and
+  again when there was no room for a mesh.
 - `lune run tests/scatter.luau Coastal`: roadside plants stay on the ground, off the road and get reused.
 - `lune run tests/gfx.luau Neon`: every graphics preset, rain, levels of detail and clean-up. Add
   `off` to run it with Roblox's mesh and image setting turned off.

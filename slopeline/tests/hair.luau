@@ -89,7 +89,8 @@ for _, style in styles do
 		root.Anchored = true
 		local pack = Catalog.pack(equipped, {})
 		m:SetAttribute("Wear", pack)
-		Wardrobe.wear(m, pack, { fixed = 0, keep = true })
+		local dressings = 0
+		Wardrobe.wear(m, pack, { fixed = 0, keep = true, ready = function() dressings += 1 end })
 		G.waitFor("dressed", function() return Wardrobe.of(m).shown ~= nil end, 60)
 		local d = Wardrobe.of(m)
 		local head = m.Head
@@ -97,7 +98,7 @@ for _, style in styles do
 			local start = CF.new(0, 9000, 0)
 			local far, rest = 0, 0
 			local free = 0
-			for _, h in d.hangs do h.strand.fresh = true free = math.max(free, h.strand.loose) end
+			for _, h in d.hangs do h.strand.fresh, h.strand.beat = true, 0 free = math.max(free, h.strand.loose) end
 			-- Limbs by hand: the stand-in does not solve joints. Into a stance one goes from rolling
 			local pose = posed[name]
 			local wrong = {} -- what, for how many points, the worst of them
@@ -178,6 +179,8 @@ for _, style in styles do
 			-- Hair that is one with the head's gives way little, but it is not frozen
 			if name ~= "stand" and far < (if free < 0.5 then 0.02 else 0.08 * free) then fail(style, hat, name, "does not move", far) end
 		end
+		Mock.run(0.5, 1 / 30)
+		if dressings ~= 1 then fail(style, hat, "was dressed", dressings, "times") end
 		m:Destroy()
 	end
 end
@@ -224,6 +227,43 @@ for _, item in Catalog.Items do
 			if out > 0 then fail(style, hat, item.id, out, "points of the ears look out of the hair", where) end
 		end
 	end
+end
+-- Where Roblox will not bend meshes, hair that hangs still has to be in its own place. Another face, for hair nobody wears yet
+for _, style in styles do
+	local equipped = look(style, "BareHead")
+	equipped.Face = "Face3"
+	a.mod("Shapes").stiff, Mock.stiff = false, true
+	local m = Body.rig()
+	m.Parent = W
+	m.PrimaryPart.Anchored = true
+	Wardrobe.wear(m, Catalog.pack(equipped, {}), { fixed = 0, keep = true })
+	G.waitFor("stiff", function() return Wardrobe.of(m).shown ~= nil end, 60)
+	for _, w in Wardrobe.of(m).shown do
+		if not (w.g.chain or w.g.chains) or #w.g.pieces > 1 then continue end
+		local s = w.g.pieces[1].make(0)
+		local low, high = s.p[1], s.p[1]
+		for _, p in s.p do low, high = low:Min(p), high:Max(p) end
+		if (w.at.Position - (low + high) / 2).Magnitude > 0.01 then fail(style, "lies", (w.at.Position - (low + high) / 2).Magnitude, "studs off where meshes do not bend") end
+	end
+	m:Destroy()
+end
+-- Whoever is dressed while there is no room for meshes gets them when there is
+do
+	local equipped = look(styles[1], "BareHead")
+	equipped.Face = "Face4"
+	a.mod("Shapes").stiff, Mock.stiff, Mock.room = false, false, 0
+	local m = Body.rig()
+	m.Parent = W
+	m.PrimaryPart.Anchored = true
+	Wardrobe.wear(m, Catalog.pack(equipped, {}), { fixed = 0, keep = true })
+	Mock.run(70, 1 / 4)
+	Mock.room = 8
+	local function boxes() local n = 0 for _, w in Wardrobe.of(m).shown or {} do if not w.part:IsA("MeshPart") then n += 1 end end return n end
+	G.waitFor("first", function() return Wardrobe.of(m).shown ~= nil end, 60)
+	local first = boxes()
+	G.waitFor("all", function() return boxes() == 0 end, 60)
+	if first == 0 or boxes() > 0 then fail("short of room", first, "stand-ins at first and", boxes(), "in the end") end
+	m:Destroy()
 end
 for _, e in Mock.errors or {} do fail(e) end
 print(`{tried} looks, {moved} of them with hair that swings, {seen} with the ears under it, {spent / math.max(frames, 1) * 1e6 // 1} us a frame here, {bad} failures`)
