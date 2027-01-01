@@ -451,7 +451,7 @@ function Methods.GetPlayerByUserId(self, id) for _, p in Methods.GetPlayers(self
 function Methods.GetPlayerFromCharacter(self, ch) for _, p in Methods.GetPlayers(self) do if p.Character == ch then return p end end return nil end
 function Methods.GetUserThumbnailAsync() return "rbxasset://textures/ui/GuiImagePlaceholder.png", true end
 function Methods.Kick(self, m) table.insert(Mock.warnings, "KICK " .. tostring(m)) end
-function Methods.RequestStreamAroundAsync() mtask.wait(0.1) end
+function Methods.RequestStreamAroundAsync() mtask.wait(Mock.streamTime or 0.1) end
 -- Whom a model is always loaded for. Roblox refuses it for any other way of streaming.
 function Methods.AddPersistentPlayer(self, p)
 	assert(self.ModelStreamingMode == roblox.Enum.ModelStreamingMode.PersistentPerPlayer, "AddPersistentPlayer: not PersistentPerPlayer")
