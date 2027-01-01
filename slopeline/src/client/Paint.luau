@@ -424,53 +424,6 @@ local function cutout(size: number, ink: Field, mottle: Field, pause: Pause, ton
 	}
 end
 
--- A spruce bough seen from above: stem along U, twigs off it, needles off them.
-local function bough(size: number, rng: Random, pause: Pause): Field
-	local ink = buffer.create(size * size * 4)
-	local s = size
-	local function needles(x0, y0, x1, y1, long)
-		local dx, dy = x1 - x0, y1 - y0
-		local len = sqrt(dx * dx + dy * dy)
-		local a = math.atan2(dy, dx)
-		for k = 0, floor(len / (s * 0.0085)) do
-			local t = k * s * 0.0085 / len
-			for side = -1, 1, 2 do
-				local b = a + side * rng:NextNumber(0.55, 0.95)
-				local l = long * rng:NextNumber(0.75, 1.1) * (1 - t * 0.35)
-				local px, py = x0 + dx * t, y0 + dy * t
-				stroke(ink, s, px, py, px + math.cos(b) * l, py + math.sin(b) * l, s / 480, s / 1100, rng:NextNumber(0.55, 1))
-			end
-		end
-		pause()
-	end
-	needles(s * 0.02, s * 0.5, s * 0.9, s * 0.5, s * 0.06)
-	for k = 0, 12 do
-		local t = k / 13
-		for side = -1, 1, 2 do
-			local l = s * 0.5 * (1 - t) ^ 0.6 * rng:NextNumber(0.88, 1.04)
-			local a = side * rng:NextNumber(0.75, 0.95)
-			local x = s * (0.04 + t * 0.82)
-			needles(x, s * 0.5, x + math.cos(a) * l * 0.62, s * 0.5 + math.sin(a) * l, s * 0.052)
-		end
-	end
-	return ink
-end
-
-function RECIPES.needles(size, rng, pause)
-	return cutout(size, bough(size, rng, pause), noise(size, 9, 9, 3, rng, pause), pause, function(v, m, x)
-		local k = 0.45 + v * 0.55 + m * 0.3
-		return 0.27 * k + x * 0.07, 0.46 * k + x * 0.12, 0.25 * k + x * 0.03 -- new growth is lighter at the tip
-	end)
-end
-
-function RECIPES.snowy(size, rng, pause)
-	return cutout(size, bough(size, rng, pause), noise(size, 7, 7, 4, rng, pause), pause, function(v, m)
-		local snow = smooth(-0.16, 0.12, m + v * 0.1)
-		local k = 0.45 + v * 0.55
-		return 0.25 * k + (0.9 - 0.25 * k) * snow, 0.42 * k + (0.94 - 0.42 * k) * snow, 0.26 * k + (0.98 - 0.26 * k) * snow
-	end)
-end
-
 -- A palm frond: a rib along U with long leaflets swept toward the tip.
 function RECIPES.frond(size, rng, pause)
 	local ink = buffer.create(size * size * 4)
@@ -565,8 +518,14 @@ local SOON = 256 -- a map to be larger than this is painted at this size first
 type Set = { size: number, tried: number?, maps: { [string]: any }, skin: SurfaceAppearance, images: { any }? }
 local sets: { [string]: Set } = {}
 
+-- The far woods are laid out pixel by pixel, for how far off they stand, whatever the preset.
+local FIXED = { woods = 512 }
+-- Spruces and larches stand everywhere, and a whole crown is a sixteenth of their map: that needs more pixels.
+local FINE = { spruce = 256, spruce_snow = 256, larch = 256, larch_bare = 256 }
+
 local function sizeOf(name: string): number
-	return if FULL[name] then Gfx.q.texture else math.max(Gfx.q.texture // 2, 128)
+	local whole = Gfx.q.texture
+	return FIXED[name] or if FULL[name] then whole else math.max(whole // 2, math.min(FINE[name] or 0, whole), 128)
 end
 
 -- The size a map is to be painted at next, or nil if there is nothing to do. In a ride a map that
@@ -576,7 +535,7 @@ local function due(name: string): number?
 	if set and (set.size == size or set.tried == size or set.size > size and State.scene == "ride") then
 		return nil
 	end
-	return if set then size else math.min(size, SOON)
+	return if set or FIXED[name] then size else math.min(size, SOON)
 end
 
 local first: { string } = {} -- maps there are none of yet

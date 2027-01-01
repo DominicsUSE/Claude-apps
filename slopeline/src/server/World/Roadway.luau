@@ -799,10 +799,10 @@ local function buildSigns(course: any, look: Look, parent: Instance)
 	end
 	local model: Model = nil :: any
 	local steel = rgb(120, 126, 134)
-	-- The city has no ground for a sign to stand on, so there a plate holds it to the edge of the deck.
+	-- The city has no ground for a sign to stand on, nor has a viaduct, so there a plate holds it to the edge of the deck.
 	-- It is long enough for the near leg of a wide sign, which is turned to the rider.
 	local function hold(s: number, side: number, out: number)
-		if course.def.theme == "Neon" then
+		if course.def.theme == "Neon" or inside(course, s, "bridge") then
 			part(model, V(out + 1.4, 0.5, 4), Track.point(course.main, s, side * (Track.halfAt(course.main, s) + out / 2 - 0.4), -1.2), steel, M.Metal, { shadow = false })
 		end
 	end

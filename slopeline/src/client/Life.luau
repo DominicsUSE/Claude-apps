@@ -27,21 +27,11 @@ local SIGHT = 1100 -- studs at which a cabin or a train is worth moving
 local CLOSE = 170 -- and at which a spectator is worth dressing
 local WET = 620 -- and at which water is worth seeing fall
 local HIDDEN = CFrame.new(0, 21000, 0)
-local INK, GLASS, SNOW = rgb(40, 44, 50), rgb(54, 76, 96), rgb(232, 238, 245)
+local INK, SNOW = rgb(40, 44, 50), rgb(232, 238, 245)
 local CREAM, OXIDE, PANE = rgb(200, 190, 166), rgb(107, 44, 39), rgb(92, 105, 112)
-local PAINT = { rgb(206, 226, 60), rgb(196, 52, 46), rgb(236, 232, 222), rgb(52, 110, 160) }
 
 -- { size, place, colour (nil takes the body's), material, shape }
 local BUILD: { [string]: { any } } = {
-	Cabin = {
-		{ V(6.4, 3.2, 8.6), CFrame.new(0, -12.6, 0), nil, M.SmoothPlastic },
-		{ V(6.1, 3.6, 8.3), CFrame.new(0, -9.4, 0), GLASS, M.Glass },
-		{ V(6.8, 0.8, 9), CFrame.new(0, -7.3, 0), nil, M.SmoothPlastic },
-		{ V(6.4, 0.5, 8.6), CFrame.new(0, -6.7, 0), SNOW, M.Snow },
-		{ V(0.5, 7, 0.5), CFrame.new(0, -3.4, 0), INK, M.Metal },
-		{ V(0.9, 0.9, 4), CFrame.new(0, 0, 0), INK, M.Metal },
-		{ V(6.6, 0.5, 8.8), CFrame.new(0, -11.4, 0), INK, M.SmoothPlastic },
-	},
 	-- On the Kettle each has a model of the same name in `Alps`; these are what Low graphics show.
 	KettleCabin = {
 		{ V(6.2, 2.4, 8), CFrame.new(0, -12.3, 0), nil, M.SmoothPlastic },
@@ -79,7 +69,7 @@ local TRAIN = { { "KettleLoco", 0, 12 }, { "KettleCar", 28.4, 17 }, { "KettleCar
 local PACE, REST = 24, 9 -- studs a second, and seconds it stays out of sight
 local BORE = 16 -- how far one can see into the tunnel at either end
 
-type Line = { points: { Vector3 }, long: { number }, total: number, apart: number, sag: number, kind: string, cars: { any }, mid: Vector3, reach: number, awake: boolean, round: any?, used: number? }
+type Line = { points: { Vector3 }, total: number, kind: string, cars: { any }, mid: Vector3, reach: number, awake: boolean, round: any? }
 
 local folder: Folder = nil :: any
 local lines: { [Instance]: Line } = {}
@@ -220,18 +210,6 @@ end
 
 ---------------------------------------------------------------- lines
 
--- Where a line is `at` studs along, hanging as its cable does, and the way it runs there.
-function Life.along(line: any, at: number): (Vector3, Vector3)
-	at = math.clamp(at, 0, line.total)
-	local k = 1
-	while k < #line.points - 1 and at > line.long[k + 1] do
-		k += 1
-	end
-	local a, b = line.points[k], line.points[k + 1]
-	local t = (at - line.long[k]) / math.max(line.long[k + 1] - line.long[k], 1)
-	return a:Lerp(b, t) - V(0, line.sag * 4 * t * (1 - t), 0), (b - a).Unit
-end
-
 local function listed(model: Instance, name: string): { any }
 	local out = {}
 	while model:GetAttribute(name .. #out + 1) do
@@ -269,9 +247,9 @@ local function arrived(model: Instance)
 	if #points < 2 then
 		return
 	end
-	local long, total = measured(points)
+	local _, total = measured(points)
 	local line: Line = {
-		points = points, long = long, total = total, apart = model:GetAttribute("Apart") :: number, sag = (model:GetAttribute("Sag") or 0) :: number, kind = kind,
+		points = points, total = total, kind = kind,
 		cars = {}, mid = points[1]:Lerp(points[#points], 0.5), reach = total / 2, awake = false,
 	}
 	if kind == "KettleCabin" then
@@ -454,33 +432,10 @@ end
 
 local function run(line: Line, now: number, eye: Vector3)
 	if line.kind == "KettleCabin" then
-		return cablecar(line, now, eye)
+		cablecar(line, now, eye)
 	elseif line.kind == "KettleTrain" then
-		return train(line, now, eye)
+		train(line, now, eye)
 	end
-	local count = math.clamp(math.floor(line.total * 2 / 230), 2, 40)
-	local loop = line.total * 2
-	local used = 0
-	for k = 1, count do
-		local s = (k / count * loop + now * 15) % loop
-		local down = s > line.total
-		local p, way = Life.along(line, if down then loop - s else s)
-		p += way:Cross(Vector3.yAxis).Unit * (if down then -line.apart else line.apart)
-		if (p - eye).Magnitude < SIGHT then
-			used += 1
-			if not line.cars[used] then
-				line.cars[used] = car("Cabin", PAINT[used % #PAINT + 1])
-			end
-			local flat = V(way.X, 0, way.Z).Unit
-			-- They swing a little, each in its own time.
-			set(line.cars[used], CFrame.lookAt(p, p + flat) * CFrame.Angles(math.sin(now * 0.9 + k * 2.1) * 0.02, 0, math.sin(now * 1.1 + k) * 0.035))
-			Life.moving += 1
-		end
-	end
-	for k = used + 1, line.used or 0 do
-		set(line.cars[k], HIDDEN)
-	end
-	line.used = used
 end
 
 ---------------------------------------------------------------- people at the finish
@@ -601,7 +556,12 @@ function Life.init()
 	end
 	CollectionService:GetInstanceAddedSignal("Falls"):Connect(wet)
 	CollectionService:GetInstanceRemovedSignal("Falls"):Connect(function(place)
-		waters[place] = nil
+		local made = waters[place]
+		if made then
+			made[1]:Destroy()
+			made[2].Parent:Destroy() -- the attachment at the foot, and the mist in it
+			waters[place] = nil
+		end
 	end)
 	State.on("Graphics", dismiss)
 	RunService.PreRender:Connect(step)

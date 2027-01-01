@@ -135,8 +135,8 @@ def fringe(b, bough, steps, rng, hang=(1.15, 0.55), row=None):
         b.add(v, grid(steps + 1, 2, flip=s < 0), np.repeat(n, 2, 0), np.repeat(tone, 3, 1), uv)
 
 
-def spruce(seed, tall, crown, wide, girth, whorl=1.65, each=5, lean=0.0, light_side=0.0, gaps=0.12, top=1.0, droop=.0, dead=24, cells=(0, 1)):
-    """crown: height at which green boughs begin. wide: reach of the longest bough.
+def spruce(seed, tall, crown, wide, girth, whorl=1.65, each=5, lean=0.0, light_side=0.0, gaps=0.12, top=1.0, droop=.0, dead=24, cells=(0, 1), foot=.62, tip=1.1):
+    """crown: height at which green boughs begin. wide: reach of the longest bough, foot: the share of it that the lowest keep. tip: the least reach of any at the very top.
     light_side: 0 even, 1 almost bare away from the front. top: share of the height that is left."""
     rng = np.random.default_rng(seed)
     sway = rng.normal(0, .011, 2) * tall
@@ -157,13 +157,13 @@ def spruce(seed, tall, crown, wide, girth, whorl=1.65, each=5, lean=0.0, light_s
             if rng.random() < gaps * (1.5 if u < .3 else .7):
                 continue
             # Widest a third of the way up its crown, drawn in where the lowest boughs starve
-            long = wide * min((1 - u) ** .82 * 1.12, .62 + u * 2.2) * rng.uniform(.72, 1.12)
+            long = wide * min((1 - u) ** .82 * 1.12, foot + u * 2.2) * rng.uniform(.72, 1.12)
             side = np.cos(a - np.pi)
             long *= 1 - light_side * .62 * (.5 - .5 * side) * (1 - u) ** .5
             low = -.12 - .42 * (1 - u) + .95 * max(u - .55, 0) - droop + rng.normal(0, .06)
             high = low + .55 + .25 * (1 - u) - droop * .5
             at = stem(y + rng.uniform(-.35, .35) * whorl)
-            boughs.append(Bough(at, a, max(long, 1.1), low, high, max(long * .46, .95) * (1.12 - .15 * u), light=rng.uniform(.82, 1.05) * (.78 + .22 * u), bend=rng.normal(0, .14)))
+            boughs.append(Bough(at, a, max(long, 1.1 + (tip - 1.1) * max(u - .8, 0) * 5), low, high, max(long * .46, .95 * (1 + (tip / 1.1 - 1) * max(u - .8, 0) * 5)) * (1.12 - .15 * u), light=rng.uniform(.82, 1.05) * (.78 + .22 * u), bend=rng.normal(0, .14)))
         y += whorl * (1 - .45 * u) * rng.uniform(.85, 1.15)
     for _ in range(dead):
         h = rng.uniform(.1, 1.05) * crown
@@ -288,8 +288,8 @@ def conifer(t, skin, snowy=None, load=0.0, core=.62, flex=.012, rate=.7, open=Fa
         levels.append([b.done(**leaf, **sway)])
     b = Build()
     planes = 2 if open else 3
-    cards(b, t, put, planes, .6 + core * .32, .8 if open else .86)
-    for q in thinned(t["boughs"], .24, 1.35):
+    cards(b, t, put, planes, .6 + core * .32, .8 if open else .94)
+    for q in thinned(t["boughs"], .3, 1.3):
         fringe(b, q, 1, rng, hang=hang)
     stick(b, t, 4, 2, 1.05, put, upto)
     levels.append([b.done(**leaf, **sway)])
@@ -786,16 +786,19 @@ def krummholz(seed, wide, tall, load=False):
 REACH = (55, 150, 330, 900)
 
 
-def spruces(load):
-    """One from inside a stand, one from its edge, a high narrow one, a young one, and an old one that lost its top."""
+def spruces(load, free=False):
+    """One from inside a stand, one from its edge, a high narrow one, a young one, and an old one that lost its top.
+    free: as they grow in the open among the houses, wide and green almost to the ground."""
     f = .006 if load else .011
     look = dict(skin="spruce", snowy="spruce_snow", load=load)
+    low, wide = (.35, 1.34) if free else (1, 1)
+    grown = dict(foot=.95, droop=.1, tip=.35) if free else {}
     return [
-        conifer(spruce(3, 72, 27, 9.2, 1.15, whorl=1.9), flex=f, **look),
-        conifer(spruce(5, 62, 7, 10.8, 1.2, light_side=.75, whorl=2.1), flex=f, **look),
-        conifer(spruce(8, 55, 4, 6.4, .95, whorl=1.9), flex=f, **look),
-        conifer(spruce(14, 27, 1.5, 6.2, .5, whorl=1.5, dead=6), flex=f * 1.4, **look),
-        conifer(spruce(17, 84, 21, 11.5, 1.75, whorl=2.4, gaps=.17, top=.82, dead=34, cells=(2,)), flex=f * .8, **look),
+        conifer(spruce(3, 72, 27 * low, 9.2 * wide, 1.15, whorl=1.9 * wide, **grown), flex=f, **look),
+        conifer(spruce(5, 62, 7 * low, 10.8 * wide, 1.2, light_side=.3 if free else .75, whorl=2.1 * wide, **grown), flex=f, **look),
+        conifer(spruce(8, 55, 4 * low, 7.6 * wide, .95, whorl=1.9 * wide, **grown), flex=f, **look),
+        conifer(spruce(14, 27, 1.5, 6.2 * wide, .5, whorl=1.5 * wide, dead=6, **grown), flex=f * 1.4, **look),
+        conifer(spruce(17, 84, 21 * low, 11.5 * wide, 1.75, whorl=2.4 * wide, gaps=.17, top=.82, dead=34, cells=(2,), **grown), flex=f * .8, **look),
     ]
 
 
@@ -841,7 +844,7 @@ def windswept():
 
 MODELS = {
     "Spruce": lambda: spruces(0),
-    "SpruceLoaded": lambda: spruces(.8),
+    "SpruceLoaded": lambda: spruces(.8, free=True),
     "Fir": lambda: [conifer(q, "spruce", "spruce_snow") for q in (fir(21, 68, 22, 9.8, 1.35, blunt=.34), fir(22, 56, 8, 10.5, 1.2, light_side=.5), fir(23, 34, 2, 8, .7))],
     "Larch": lambda: larches("larch", "larch_bare", flex=.02, rate=1.0),
     "LarchDusted": lambda: larches("larch_bare", None, bare=True, load=.4, core=.85, flex=.012, rate=.9, open=True),
@@ -910,6 +913,9 @@ def group(name):
     if name == "SpruceStand":
         s = spruces(0)
         return stands((pick(s, (0, 4, 0, 1, 2, 0, 3)), pick(s, (1, 0, 0, 3, 0, 2, 0))))
+    if name == "SpruceStandLoaded":  # over the summit village, seen from nearer and against the sky
+        s = spruces(1)
+        return stands((pick(s, (0, 1, 2, 0, 2, 0, 3)), pick(s, (1, 0, 2, 3, 0, 2, 0))))
     if name == "LarchStand":
         a, b = MODELS["Larch"](), spruces(0)
         return stands(([a[0], a[1], b[0], a[0], a[2], a[1], b[2]], [a[1], b[0], a[0], a[3], a[1], b[3], a[0]]))
@@ -917,13 +923,13 @@ def group(name):
     return stands(([a[0], b[0], a[1], c[0], a[2], b[1], a[1]], [b[0], a[1], c[0], a[0], b[2], a[0], c[1]]))
 
 
-STANDS = ("SpruceStand", "LarchStand", "MixedStand")
+STANDS = {"SpruceStand": STEP, "SpruceStandLoaded": 340, "LarchStand": STEP, "MixedStand": STEP}  # how far the finer level reaches
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or [*MODELS, *STANDS]:
         if name == "layouts":  # for the table in src/server/World/AlpineWoods.luau
             print(*("{ " + ", ".join(f"{{ {x:.1f}, {z:.1f}, {s:.2f} }}" for x, z, s, _ in spots) + " }" for spots in LAYOUTS), sep="\n")
         elif name in STANDS:
-            pack(name, group(name), reach=(STEP, 900))
+            pack(name, group(name), reach=(STANDS[name], 900))
         else:
             pack(name, MODELS[name](), reach=REACH)

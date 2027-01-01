@@ -99,6 +99,7 @@ function Riders.mount(player: Player, equipped: { [string]: string })
 	board.Parent = character
 	group(character, "Riders")
 	character:SetAttribute("Riding", true)
+	player:SetAttribute("Riding", true)
 	character:SetAttribute("Pose", 0)
 end
 
@@ -110,6 +111,7 @@ function Riders.carry(player: Player, equipped: { [string]: string })
 	end
 	clear(character)
 	character:SetAttribute("Riding", nil)
+	player:SetAttribute("Riding", nil)
 	character:SetAttribute("Pose", nil)
 	local torso = (character:FindFirstChild("UpperTorso") or character:FindFirstChild("HumanoidRootPart")) :: BasePart?
 	if torso then

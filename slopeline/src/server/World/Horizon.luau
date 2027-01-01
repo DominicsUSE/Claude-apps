@@ -15,9 +15,12 @@ local clearance = Common.clearance
 type Look = { [string]: any }
 
 local function backdrop(course: any, look: Look, parent: Instance, rng: Random)
-	-- Big, far, cheap: always loaded so the horizon is never empty. The Alpine land is client/Country's.
-	local model = Kit.model(parent, "Backdrop", true)
 	local theme = course.def.theme
+	if theme == "Alpine" then
+		return -- its far land is client/Country's
+	end
+	-- Big, far, cheap: always loaded so the horizon is never empty.
+	local model = Kit.model(parent, "Backdrop", true)
 	local mid = course.main.P[math.floor(course.n / 2)]
 	if theme == "Coastal" then
 		-- Real water is poured near the course (Terrain.flood). This carries on to the horizon,
@@ -39,7 +42,7 @@ local function backdrop(course: any, look: Look, parent: Instance, rng: Random)
 				Kit.massif(model, CFrame.new(at) * CFrame.Angles(0, rng:NextNumber(0, 6.28), 0), size, seed, rgb(150, 148, 112))
 			end
 		end
-	elseif theme ~= "Alpine" then
+	else
 		part(model, V(2040, 4, 2040), CFrame.new(mid.X, course.bottom - 320, mid.Z), rgb(20, 20, 32), M.Concrete, { shadow = false })
 		for k = 1, 60 do
 			local p = course.main.P[math.clamp(math.floor(k / 60 * course.n), 1, course.n)]

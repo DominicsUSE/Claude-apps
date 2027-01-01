@@ -91,7 +91,8 @@ StandIns.THINGS = {
 -- What each variant of a model measures, for its stand-in and the room it needs:
 -- { height, foot of its crown, reach of its boughs, thickness of its trunk }
 local TREES: { [string]: any } = {
-	Spruce = { look = "tiers", color = rgb(58, 80, 60), { 72, 27, 9, 1.15 }, { 62, 7, 10, 1.2 }, { 55, 4, 6.5, 0.95 }, { 27, 1.5, 6, 0.5 }, { 69, 21, 11, 1.75 } },
+	Spruce = { look = "tiers", color = rgb(58, 80, 60), { 72, 27, 9, 1.15 }, { 62, 7, 10, 1.2 }, { 55, 4, 7.7, 0.95 }, { 27, 1.5, 6, 0.5 }, { 69, 21, 11, 1.75 } },
+	SpruceLoaded = { look = "tiers", color = rgb(58, 80, 60), { 72, 9.5, 12, 1.15 }, { 62, 2.5, 13.5, 1.2 }, { 55, 1.4, 10.3, 0.95 }, { 27, 1.5, 8, 0.5 }, { 69, 7.4, 14.7, 1.75 } }, -- free-standing, among the houses
 	Fir = { look = "tiers", color = rgb(52, 74, 60), { 68, 22, 10, 1.35 }, { 56, 8, 10, 1.2 }, { 34, 2, 8, 0.7 } },
 	Larch = { look = "tiers", color = rgb(116, 133, 80), bare = rgb(128, 117, 106), { 64, 20, 10, 1.25 }, { 52, 8, 10, 1.1 }, { 28, 3, 6.5, 0.5 }, { 50, 14, 12, 1.9 } },
 	StonePine = { look = "tiers", color = rgb(56, 78, 62), { 41, 5, 9, 1.35 }, { 31, 1.5, 7, 0.95 }, { 48, 23, 9.5, 1, look = "balls" }, { 36, 13, 9.5, 1, look = "balls" } },
@@ -102,7 +103,7 @@ local TREES: { [string]: any } = {
 	Birch = { look = "balls", color = rgb(116, 136, 78), { 46, 12, 9.5, 0.56 }, { 35, 7, 8, 0.42 } },
 	Rowan = { look = "balls", color = rgb(90, 112, 66), { 22, 6, 7.5, 0.34 }, { 14, 1.5, 7, 0.22 } },
 }
-TREES.SpruceLoaded, TREES.LarchDusted, TREES.StonePineLoaded, TREES.MountainPineLoaded = TREES.Spruce, TREES.Larch, TREES.StonePine, TREES.MountainPine
+TREES.LarchDusted, TREES.StonePineLoaded, TREES.MountainPineLoaded = TREES.Larch, TREES.StonePine, TREES.MountainPine
 
 StandIns.TREES = TREES
 
@@ -190,20 +191,22 @@ function StandIns.thing(m: Model, at: CFrame, boxes: { any }, snow: number, pain
 	end
 end
 
--- One of the things above, model and stand-in together.
-function StandIns.put(parent: Instance, kind: string, cf: CFrame, snow: number, variant: number?, scale: number?): Model
+-- One of the things above, model and stand-in together. `like` names other boxes for a variant that
+-- is built differently.
+function StandIns.put(parent: Instance, kind: string, cf: CFrame, snow: number, variant: number?, scale: number?, like: string?): Model
 	local size = scale or 1
 	local m = Kit.model_of(parent, kind, cf, size, snow, variant)
 	local boxes = {}
-	for _, b in StandIns.THINGS[kind] do
+	for _, b in StandIns.THINGS[like or kind] do
 		table.insert(boxes, { b[1] * size, b[2] * size, b[3], b[4], b[5] })
 	end
 	StandIns.thing(m, cf, boxes, snow)
 	return m
 end
 
--- A simple version of a tree from a few parts: a spire, or clouds of leaves on a trunk.
-function StandIns.tree(m: Model, cf: CFrame, kind: string, variant: number, scale: number, snow: number, far: boolean?)
+-- A simple version of a tree from a few parts: a spire, or clouds of leaves on a trunk. A `fine`
+-- spire wears three skirts, for the few that people walk past.
+function StandIns.tree(m: Model, cf: CFrame, kind: string, variant: number, scale: number, snow: number, far: boolean?, fine: boolean?)
 	local tree = StandIns.TREES[kind]
 	local tall, crown, wide, girth = tree[variant][1] * scale, tree[variant][2] * scale, tree[variant][3] * scale, tree[variant][4] * scale
 	local leaf = if tree.bare and snow > 0.35 then tree.bare else tree.color
@@ -220,7 +223,14 @@ function StandIns.tree(m: Model, cf: CFrame, kind: string, variant: number, scal
 		part(m, V(girth * 1.7, stem, girth * 1.7), cf * CFrame.new(0, stem / 2 - 5, 0), if kind == "Birch" then PALE else BARK, M.Wood)
 	end
 	local high = tall - crown
-	if spire then
+	if spire and fine then
+		for k = 0, 5 do
+			local tier = k // 2
+			local w, h = wide * (1.25 - 0.32 * tier), high * (0.5 - 0.03 * tier)
+			local cone = cf * CFrame.new(0, crown + high * (0.27 * tier - 0.02) + h / 2, 0) * CFrame.Angles(0, tier * 0.7 + k % 2 * math.pi, 0)
+			part(m, V(w, h, w), cone * CFrame.new(-w / 2, 0, w / 2), leaf:Lerp(white, 0.35 + 0.25 * tier), M.LeafyGrass, { shape = "Corner" })
+		end
+	elseif spire then
 		-- Quarters of a pyramid with their points at the trunk. Two that face apart make a ragged
 		-- spire from every side.
 		for k = 0, 1 do

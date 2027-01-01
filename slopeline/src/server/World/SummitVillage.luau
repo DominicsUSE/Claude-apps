@@ -5,6 +5,7 @@
 
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Noise = require(Shared.Noise)
+local Places = require(Shared.Places)
 local Kit = require(script.Parent.Parent.Kit)
 local Arena = require(script.Parent.Arena)
 local StandIns = require(script.Parent.StandIns)
@@ -43,6 +44,13 @@ return function(site: Site)
 		end
 		return true
 	end
+	-- The menu looks past its rider at the mountains to the west: no tree may stand in that picture.
+	local stage = Places.Showroom.Position
+	local gaze = O:VectorToWorldSpace(V(-0.9, 0, -0.435))
+	local function inPicture(p: Vector3): boolean
+		local away = V(p.X - stage.X, 0, p.Z - stage.Z)
+		return away.Magnitude < 260 and away.Unit:Dot(gaze) > 0.76
+	end
 
 	-- A place round the plaza that looks at its middle: `deg` from the foot of the street, `r` out.
 	local function round(deg: number, r: number, turn: number?): CFrame
@@ -67,8 +75,8 @@ return function(site: Site)
 		end
 		return cf
 	end
-	local function thing(parent: Instance, cf: CFrame, kind: string, variant: number?)
-		StandIns.put(parent, kind, cf, WINTER, variant)
+	local function thing(parent: Instance, cf: CFrame, kind: string, variant: number?, like: string?)
+		StandIns.put(parent, kind, cf, WINTER, variant, nil, like)
 	end
 	-- Lights stand apart from the models, which hide their stand-ins.
 	local lights = Kit.model(site.folder, "Lights")
@@ -96,7 +104,7 @@ return function(site: Site)
 	---------------------------------------------------------------- round the plaza
 	local ring = Kit.model(site.folder, "Village")
 	for deg = -100, 100, 10 do -- a swept way along the fronts
-		part(ring, V(20, 3, 13), round(deg, 98) * CFrame.new(0, -1.65, 0), SETTS, M.Cobblestone, { shadow = false })
+		part(ring, V(20, 3, 13), round(deg, 98) * CFrame.new(0, -1.65, 0), SETTS, M.Cobblestone, { collide = true, shadow = false })
 	end
 	local home = house(ring, round(-19.5, 103, 5), "Shop", 1, "brown", "green")
 	sign(home, 8.86, -12.55, 9, 1.1, "Post")
@@ -121,8 +129,11 @@ return function(site: Site)
 	sign(home, 8.86, -11.55, 11, 1.1, "Cheese Cellar")
 	porch(home, -9.6, 7.8, -11.3)
 	thing(ring, round(54.5, 98), "Noticeboard", 1)
-	thing(ring, round(57, 107, -20), "Woodpile", 2)
+	thing(ring, round(57, 107, -20), "Woodpile", 2, "Trunks")
 	-- The road-keepers: their engine house, and the plough that has cleared the square this morning.
+	for deg = 80, 98, 6 do
+		part(ring, V(13, 3, 28), round(deg, 117) * CFrame.new(0, -1.65, 0), hex("4F5052"), M.Asphalt, { shadow = false })
+	end
 	home = house(ring, round(100, 104, 4), "Firehouse", 1, "brown", "red")
 	porch(home, 0, 9.6, -12.2)
 	local truck = round(87.5, 112, 5) * CFrame.new(0, -0.15, 0)
@@ -134,10 +145,8 @@ return function(site: Site)
 	part(plough, V(14, 5.6, 1), truck * CFrame.new(0, 2.9, -14.4) * CFrame.Angles(0, 0.24, 0), hex("98542C"), M.Metal)
 	claim(truck.Position, 15)
 
-	for deg = -92, 92, 23 do
-		if deg ~= 0 then
-			lamp(ring, round(deg, 86))
-		end
+	for _, deg in { -82, -58, -32, -9.5, 9.5, 31, 62, 88 } do -- between the fronts, so none stands before a sign
+		lamp(ring, round(deg, 86))
 	end
 
 	---------------------------------------------------------------- the street
@@ -145,12 +154,6 @@ return function(site: Site)
 	for along = 6, site.long - 2, 14 do
 		local slope = on(along, 0) * CFrame.Angles(math.atan(0.13), 0, 0)
 		part(up, V(17, 2, 15), slope * CFrame.new(0, -0.6, 0), SETTS, M.Cobblestone, { shadow = false })
-		for _, side in { -1, 1 } do -- what the plough has pushed aside
-			for z = -3.5, 3.5, 7 do
-				local thick = rng:NextNumber(3.6, 4.6)
-				part(up, V(rng:NextNumber(9, 11), thick, thick), slope * CFrame.new(side * rng:NextNumber(9.8, 10.4), -0.7, z) * CFrame.Angles(0, math.pi / 2 + rng:NextNumber(-0.05, 0.05), rng:NextNumber(-0.05, 0.05)), Kit.Snow, M.Snow, { shape = "Cylinder", shadow = false })
-			end
-		end
 		claim(slope.Position, 14)
 	end
 	-- Each house: how far up, on which side, and what it is. Their doors are level with the middle of their fronts.
@@ -181,22 +184,61 @@ return function(site: Site)
 	part(up, V(48, 26, 50), yard * CFrame.new(-1, -14, 7), hex("8E8A82"), M.Cobblestone) -- its yard is walled up where the hill falls away
 	part(up, V(47, 0.8, 49), yard * CFrame.new(-1, -1, 7), Kit.Snow, M.Snow, { shadow = false })
 	house(up, yard, "Church", 1, "grey")
-	for k = 0, 2, 2 do
-		for _, side in { -1, 1 } do
-			lamp(up, on(80 + k * 33 + (if side > 0 then 34 else 0), side * 10.8) * CFrame.new(0, 0.3, 0) * CFrame.Angles(0, -side * math.pi / 2, 0))
-		end
+	for _, l in { { 80, -1 }, { 114, 1 }, { 146, -1 }, { 191, 1 } } do -- in the gaps between the fronts, clear of the balconies
+		lamp(up, on(l[1], l[2] * 10.8) * CFrame.new(0, 0.3, 0) * CFrame.Angles(0, -l[2] * math.pi / 2, 0))
 	end
 	for k = 0, 3 do -- a string of bulbs from house to house
 		local a, b = on(58 + k * 38, 11.6).Position + V(0, 15, 0), on(62 + k * 38, -11.6).Position + V(0, 15, 0)
-		Kit.wire(up, a, b, 1.6, 4, 0.12, Kit.Ink)
+		Kit.wire(up, a, b, 1.6, 5, 0.12, Kit.Ink)
 		for j = 1, 4 do
 			local t = j / 5
-			part(up, V(0.55, 0.7, 0.55), CFrame.new(a:Lerp(b, t) - V(0, 6.4 * t * (1 - t) + 0.5, 0)), LIGHT, M.Neon, { shape = "Ball", shadow = false })
+			part(up, V(0.55, 0.7, 0.55), CFrame.new(a:Lerp(b, t) - V(0, 6.4 * t * (1 - t) + 0.3, 0)), LIGHT, M.Neon, { shape = "Ball", shadow = false })
 		end
 	end
 	thing(up, on(38, 13.4) * CFrame.new(0, 0.4, 0) * CFrame.Angles(0, -math.pi / 2, 0), "Sled", 1)
 	thing(up, on(38, -14) * CFrame.new(0, 0.4, 0) * CFrame.Angles(0, math.pi / 2, 0), "Skirack", 1)
 	thing(up, on(120, 15) * CFrame.new(0, 0.4, 0) * CFrame.Angles(0, -math.pi / 2, 0), "Logbench")
+
+	-- Nobody walks further than this (the unseen wall in Hub.luau stands right behind): a farm gate,
+	-- shut across the foot of the street, says so and why. A rail goes on from it to the corner of the
+	-- house on either side, with snow heaped up along it.
+	do
+		local gate = Kit.model(site.folder, "Streetgate", true)
+		local foot = O * CFrame.new(site.street(3.7), -0.15, RADIUS + 3.7)
+		local frame, rails = hex("463A31"), hex("7D6E5E")
+		local corners = { [-1] = round(-19.5, 103, 5) * CFrame.new(11.5, 0, 0), [1] = round(20.5, 103, -4) * CFrame.new(-16.5, 0, 0) }
+		for _, x in { -1, 1 } do
+			part(gate, V(1, 5.4, 1), foot * CFrame.new(x * 9.2, 2.2, 0), frame, M.Wood, { collide = true })
+			part(gate, V(1.4, 0.4, 1.4), foot * CFrame.new(x * 9.2, 5.05, 0), Kit.Snow, M.Snow, { shadow = false })
+			for _, y in { 0.8, 2.1, 3.4 } do
+				part(gate, V(8.5, 0.5, 0.35), foot * CFrame.new(x * 4.45, y, 0), rails, M.Wood, { collide = y > 3 })
+			end
+			part(gate, V(8.5, 0.28, 0.6), foot * CFrame.new(x * 4.45, 3.78, 0), Kit.Snow, M.Snow, { shadow = false })
+			for _, at in { 0.45, 8.4 } do
+				part(gate, V(0.5, 3.6, 0.5), foot * CFrame.new(x * at, 2.05, -0.02), frame, M.Wood)
+			end
+			part(gate, V(8.1, 0.45, 0.3), foot * CFrame.new(x * 4.45, 2.1, 0.3) * CFrame.Angles(0, 0, x * 0.31), rails, M.Wood, { shadow = false })
+			local from = (foot * CFrame.new(x * 9.2, 0, 0)).Position
+			local to = V(corners[x].X, from.Y, corners[x].Z)
+			local long = (to - from).Magnitude
+			local bays = math.ceil(long / 6)
+			for k = 1, bays do
+				local cf = CFrame.lookAt(from:Lerp(to, (k - 0.5) / bays), to)
+				part(gate, V(0.7, 4.3, 0.7), cf * CFrame.new(0, 1.7, -long / bays / 2 + 0.35), frame, M.Wood, { collide = true })
+				for j, y in { 1.5, 3.2 } do -- rough poles, no two of them level
+					part(gate, V(0.35, 0.5, long / bays + 0.5), cf * CFrame.new(0.3, y, 0) * CFrame.Angles((k + j) % 3 * 0.02 - 0.02, 0, 0), rails, M.Wood, { collide = j == 2 })
+				end
+				part(gate, V(0.55, 0.25, long / bays - 0.7), cf * CFrame.new(0.3, 3.55, 0), Kit.Snow, M.Snow, { shadow = false })
+			end
+			Kit.model_of(drifts, "Drift", round(x * 8.2, 97.5), 0.9, 1, 2 + x)
+			Kit.model_of(drifts, "Drift", CFrame.new(from:Lerp(to, 0.8)) * CFrame.Angles(0, x, 0), 0.6, 1, 2)
+		end
+		part(gate, V(6.9, 2.5, 0.2), foot * CFrame.new(0, 2.5, -0.36), hex("9A4238"), M.Wood, { shadow = false })
+		for _, line in { { 1.3, 2.95, "Street closed" }, { 0.8, 1.9, "Snow is sliding off the roofs" } } do
+			local board = part(gate, V(6.5, line[1], 0.2), foot * CFrame.new(0, line[2], -0.42), hex("E4DFD3"), M.Wood, { shadow = false })
+			Kit.text(board, Enum.NormalId.Front, line[3], hex("3A302A"), 0.86)
+		end
+	end
 
 	---------------------------------------------------------------- the cable car up from the valley
 	do
@@ -225,8 +267,8 @@ return function(site: Site)
 		end
 		part(lift, V(12.6, 0.4, 4.4), door * CFrame.new(0, 7.7, -1.8) * CFrame.Angles(math.rad(-14), 0, 0), hex("463A31"), M.WoodPlanks)
 		part(lift, V(12.8, 0.9, 4.3), door * CFrame.new(0, 8.3, -1.8) * CFrame.Angles(math.rad(-14), 0, 0), Kit.Snow, M.Snow, { shadow = false })
-		local board = part(lift, V(22, 2.8, 0.3), door * CFrame.new(0, 10.6, -0.2), hex("4E3D30"), M.Wood, { shadow = false })
-		Kit.text(board, Enum.NormalId.Front, "Summit Gondola", hex("D9CDB2"), 0.72, Enum.Font.Antique)
+		local board = part(lift, V(20, 2.8, 0.3), door * CFrame.new(0, 10.6, -0.2), hex("4E3D30"), M.Wood, { shadow = false })
+		Kit.text(board, Enum.NormalId.Front, "Summit Station", hex("D9CDB2"), 0.72, Enum.Font.Antique)
 		for z = -16, 16, 16 do
 			claim((cf * CFrame.new(0, 0, z)).Position, 20)
 		end
@@ -341,18 +383,17 @@ return function(site: Site)
 
 	local woods = Kit.model(site.folder, "Trees")
 	local function tree(kind: string, variant: number, at: Vector3, scale: number, solid: boolean?)
-		local plain = string.gsub(string.gsub(kind, "Loaded", ""), "Dusted", "")
 		local cf = CFrame.new(at) * CFrame.Angles(rng:NextNumber(-0.03, 0.03), rng:NextNumber(0, 6.28), rng:NextNumber(-0.03, 0.03))
 		local m = Kit.model_of(woods, kind, cf, scale, WINTER, variant)
-		StandIns.tree(m, cf, plain, variant, scale, WINTER)
+		StandIns.tree(m, cf, kind, variant, scale, WINTER, false, true)
 		if solid then
 			(m:FindFirstChildWhichIsA("BasePart") :: BasePart).CanCollide = true
 		end
-		claim(at, StandIns.TREES[plain][variant][3] * scale * 0.8)
+		claim(at, StandIns.TREES[kind][variant][3] * scale * 0.8)
 	end
 	-- A few old ones among the houses.
 	tree("SpruceLoaded", 4, laid(-7.5, 126), 1)
-	tree("SpruceLoaded", 2, laid(56.5, 116), 0.6)
+	tree("SpruceLoaded", 2, laid(52.5, 120), 0.6)
 	tree("SpruceLoaded", 2, laid(-82, 113), 0.55)
 	tree("SpruceLoaded", 2, laid(-60, 128), 0.72)
 	tree("SpruceLoaded", 2, laid(31.5, 130), 0.66)
@@ -364,7 +405,7 @@ return function(site: Site)
 			local fall = V(ground(at.X + 12, at.Z) - ground(at.X - 12, at.Z), 0, ground(at.X, at.Z + 12) - ground(at.X, at.Z - 12)) / 24
 			local steep = fall.Magnitude
 			-- Nobody sees what grows down the far side of the ridge.
-			if steep > 1.75 or at.Y < O.Y - 12 or not free(at, 17) or Noise.fbm(at.X / 90, at.Z / 90, 44.4, 2) < -0.12 then
+			if steep > 1.75 or at.Y < O.Y - 12 or inPicture(at) or not free(at, 17) or Noise.fbm(at.X / 90, at.Z / 90, 44.4, 2) < -0.12 then
 				continue
 			end
 			local band = 1
@@ -386,7 +427,7 @@ return function(site: Site)
 			end
 			cf += V(0, low * 0.75 + high * 0.25, 0)
 			claim(at, 17)
-			local m = Kit.model_of(woods, "SpruceStand", cf, 1, WINTER, (band - 1) * 2 + way)
+			local m = Kit.model_of(woods, "SpruceStandLoaded", cf, 1, WINTER, (band - 1) * 2 + way)
 			for k, spot in StandIns.LAYOUTS[way] do
 				if k == 1 or k == 4 or k == 6 then
 					StandIns.tree(m, cf * CFrame.new(spot[1], StandIns.SLOPES[band] * spot[2], spot[2]) * CFrame.Angles(0, k, 0), "Spruce", 1, spot[3], WINTER, true)
@@ -400,7 +441,7 @@ return function(site: Site)
 	for _ = 1, 420 do
 		local d = rng:NextNumber(122, 250)
 		local at = laid(rng:NextNumber(-106, 106), d)
-		if normal(at).Y < 0.5 or at.Y < O.Y - 25 or not free(at, 6) then
+		if normal(at).Y < 0.5 or at.Y < O.Y - 25 or inPicture(at) or not free(at, 6) then
 			continue
 		end
 		local r = rng:NextNumber()

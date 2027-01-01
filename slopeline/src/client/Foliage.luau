@@ -28,10 +28,6 @@ end
 
 -- What stands in for each kind, at two levels. `skin` is a painted map, `flex` how far it bends.
 local KINDS: { [string]: any } = {
-	Pine = { variants = 3, pieces = {
-		{ make = Shapes.pineTrunk, material = Enum.Material.Wood, flex = 0.035, rate = 1.1 },
-		{ make = Shapes.pineCrown, skin = "needles", snowy = "snowy", flex = 0.05, rate = 1.1 },
-	} },
 	Palm = { variants = 2, pieces = {
 		{ make = Shapes.palmTrunk, material = Enum.Material.Wood, flex = 0.05, rate = 0.8 },
 		{ make = Shapes.palmCrown, skin = "frond", flex = 0.075, rate = 1.3 },
@@ -490,6 +486,9 @@ function Foliage.init()
 					takeBack(fading[k].old)
 					table.remove(fading, k)
 				end
+			end
+			if tree.level < tree.last then
+				boxes(tree, true) -- the same model may come back, still as we left it
 			end
 			takeBack(tree.shown)
 			counted(tree, -1)
