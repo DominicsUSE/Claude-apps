@@ -46,10 +46,12 @@ local function toHub(player: Player)
 	-- Held until the ground has streamed in, or they would fall through it.
 	Riders.move(player, Hub.Spawn * jitter, true)
 	Net.Event:FireClient(player, "Hub")
+	CourseWorld.visit(player)
 	task.spawn(function()
 		pcall(function()
 			player:RequestStreamAroundAsync(Hub.Spawn.Position, 5)
 		end)
+		Net.Event:FireClient(player, "Streamed") -- or as much of it as there was time for
 		local rider = Sessions.of(player)
 		if player.Character == character and (not rider or rider.session.state == "lobby") then
 			Riders.letGo(player)

@@ -1,10 +1,11 @@
 --!nonstrict
 --!native
 --!optimize 2
--- The Alpine country as riders see it from afar. The server lays real terrain near the road;
--- this draws everything past it: the ranges and the great lake as one worn landscape with a
--- painted skin, the woods, the towns and ruins, the falls, and what moves among them.
--- Heights and names come from Shared/Realm. Built once, while the player is in the menu.
+-- The Alpine country as one sees it from afar. The server lays real terrain near the road and
+-- under the summit village; this draws everything past it: the ranges and the great lake as one
+-- worn landscape with a painted skin, the woods, the towns and ruins, the falls, and what moves
+-- among them. Heights and names come from Shared/Realm. Built once, while the player is in the
+-- menu, and twice over: for the pass road, and for the view from the summit, which comes first.
 
 local AssetService = game:GetService("AssetService")
 local RunService = game:GetService("RunService")
@@ -13,9 +14,12 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local Courses = require(Shared.Courses)
 local Land = require(Shared.Land)
 local Noise = require(Shared.Noise)
+local Places = require(Shared.Places)
 local Realm = require(Shared.Realm)
+local Crags = require(script.Parent.Crags)
 local Gfx = require(script.Parent.Gfx)
 local Hamlets = require(script.Parent.Hamlets)
+local Paint = require(script.Parent.Paint)
 local Shapes = require(script.Parent.Shapes)
 local State = require(script.Parent.State)
 
@@ -27,26 +31,42 @@ local M = Enum.Material
 local Atlas = Realm.atlas
 local X0, Z0, G, NX, NZ = Atlas.x0, Atlas.z0, Atlas.grid, Atlas.nx, Atlas.nz
 
-local SKIN, PIXEL = 1024, 8 -- pixels across a painted skin, studs across a pixel
-local SPAN = SKIN * PIXEL
-local TOP = Z0 + 128 -- where the first skin starts; two of them reach the far end
 local TILE = 1024
+local BLOCK = TILE * 2
+local HEM = 46
 local RIM = 90 -- the grid's own edge, where the water ran off it, is left out
 
 Country.trees = 0
 
+-- One view of the country. The land lies in blocks of 2048 studs, which come one by one, the first
+-- in `blocks` first.
+type Set = {
+	folder: Folder,
+	growth: Folder, -- its woods and what lives there: away while the preset has no meshes
+	at: CFrame, -- where its map lies in the world
+	blocks: { Block },
+	left: number, -- how many of them are still to come in full
+	rise: (number, number, number, number) -> (number, number, number, number) -> number, -- for a square: how high its corners go
+	weigh: (number, number) -> number, -- how much it matters there when the drawn land is a stud off
+}
+type Block = {
+	set: Set, x: number, z: number,
+	squares: { { any } }, -- x, z, size, cells across, whether all of one size
+	first: number, -- its place in the queue
+	left: number, -- squares still to come
+	parts: { BasePart }, wears: { number }, -- and which skin each one wears
+	stand: BasePart?, -- what stands there until all of them have come
+	kept: boolean?, -- and stays
+	done: boolean?,
+}
+
 local folder: Folder = nil :: any
-local growth: Folder = nil :: any -- the woods and what lives there: away while the preset has no meshes
+local summit: Set, pass: Set = nil :: any, nil :: any
+local place = "Hub"
 local vapours: { [ParticleEmitter]: number } = {} -- smoke and spray, and how much of it there is in full
 local road: { Vector3 } = {}
 local lanes: { Vector3 } = {}
 local ground: any = nil -- the roadside's own land
--- What stands near the road stands on the ground the server laid there.
-local laid: any = setmetatable({
-	height = function(x: number, z: number): number
-		return Realm.lie(x, z, ground)
-	end,
-}, { __index = Realm })
 local movers: { (number, number) -> () } = {}
 local moved: { BasePart }, ways: { CFrame } = {}, {}
 local function put(part: BasePart, cf: CFrame)
@@ -59,11 +79,20 @@ local function stage(name: string)
 	folder:SetAttribute("Stage", name)
 end
 
-local since = 0
+-- Several threads draw side by side; together they get one slice of each frame.
+local frame, opened, since = 0, -1, 0
+RunService.Heartbeat:Connect(function()
+	frame += 1
+end)
 local function breathe()
-	if os.clock() - since > (if State.scene == "ride" then 0.002 else 0.006) then
+	while true do
+		if opened ~= frame then
+			opened, since = frame, os.clock()
+		end
+		if os.clock() - since < (if State.scene == "ride" then 0.002 else 0.006) then
+			return
+		end
 		task.wait()
-		since = os.clock()
 	end
 end
 
@@ -78,112 +107,285 @@ local function apart(x: number, z: number): number
 	return math.sqrt(best)
 end
 
----------------------------------------------------------------- the skin
+local distances: { [number]: number } = {}
+local function remote(x: number, z: number): number -- the same to 90 studs, for whoever asks often
+	local i, j = x // 128, z // 128
+	local key = i * 4096 + j
+	local d = distances[key]
+	if not d then
+		d = apart(i * 128 + 64, j * 128 + 64)
+		distances[key] = d
+	end
+	return d
+end
 
--- One square of the painted map: rock in its layers, snow where it can lie, woods, meadows,
--- beaches and water, darker in every gully.
-local function paint(z0: number): any?
-	local grid, waters, woods = Realm.grids()
-	local pixels = buffer.create(SKIN * SKIN * 4)
-	local function h(i: number, j: number): number
-		return buffer.readf32(grid, (math.clamp(j, 0, NZ - 1) * NX + math.clamp(i, 0, NX - 1)) * 4)
-	end
-	local steep, hollow = table.create(NX, 0), table.create(NX, 0)
-	for y = 0, SKIN - 1 do
-		local z = z0 + (y + 0.5) * PIXEL
-		local w = (z - Z0) / G - 0.5
-		local j = math.floor(w)
-		local b = w - j
-		for i = 0, NX - 1 do -- slope and hollows along this row
-			local function mid(k: number, m: number): number -- between two rows of the grid
-				return h(k, m) * (1 - b) + h(k, m + 1) * b
-			end
-			local n, south = mid(i, j - 1), mid(i, j + 1)
-			local l, r = mid(i - 1, j), mid(i + 1, j)
-			steep[i + 1] = math.sqrt((r - l) ^ 2 + (south - n) ^ 2) / (2 * G)
-			hollow[i + 1] = math.clamp((mid(i, j) * 4 - n - south - mid(i - 2, j) - mid(i + 2, j)) / 90, -0.42, 0.24)
+-- The server lays ground as far as 1000 studs from the road. There this land takes over, a little lower, and within
+-- 150 studs more its walls are as broken as Crags makes them. `d` is how far off the road is, `up` what Crags adds.
+local function sunk(h: number, up: number, d: number): number
+	return h - 11 + up * math.clamp((d - 1010) / 150, 0, 1)
+end
+
+-- What is drawn under the server's ground round the road, by squares of 512 studs: x, z, size, cells across, heights.
+local under: { [number]: { any } } = {}
+
+-- What stands near the road stands on the ground the server laid there.
+local laid: any = setmetatable({
+	height = function(x: number, z: number): number
+		return Realm.lie(x, z, ground)
+	end,
+	-- The same, and further off the land as this draws it. Then how deep under that ground this one lies: whoever is
+	-- too far off for the server's sees what stands there over the drop.
+	drawn = function(x: number, z: number): (number, number)
+		local d = remote(x, z)
+		d = if d < 1350 then apart(x, z) else d
+		if d > 1000 then
+			return sunk(Realm.height(x, z), Crags.up(x, z), d), 0
 		end
-		for x = 0, SKIN - 1 do
-			local px = X0 + (x + 0.5) * PIXEL
-			local u = (px - X0) / G - 0.5
-			local i = math.floor(u)
-			local a = u - i
-			local i1, i2 = math.clamp(i, 0, NX - 1) + 1, math.clamp(i + 1, 0, NX - 1) + 1
-			local high = (h(i, j) * (1 - a) + h(i + 1, j) * a) * (1 - b) + (h(i, j + 1) * (1 - a) + h(i + 1, j + 1) * a) * b
-			local slope = steep[i1] * (1 - a) + steep[i2] * a
-			local shade = 1 + hollow[i1] * (1 - a) + hollow[i2] * a
-			local grain = math.noise(px / 23, z / 23, 4.7)
-			local broad = math.noise(px / 210, z / 210, 1.9)
-			local at = math.clamp(math.floor(w + 0.5), 0, NZ - 1) * NX + math.clamp(math.floor(u + 0.5), 0, NX - 1)
-			local r, g, bl
-			local lake = buffer.readu8(waters, at)
-			local level = if lake > 0 then Atlas.levels[lake] else -1e9
-			if high < level + 0.5 then
-				local deep = math.clamp((level - high) / 26, 0, 1)
-				r, g, bl = 74 - deep * 44, 136 - deep * 58, 142 - deep * 44
-				shade = 1
+		local h = if d < 400 then Realm.lie(x, z, ground) else Realm.height(x, z)
+		local q = under[(x - X0) // 512 * 64 + (z - Z0) // 512]
+		if not q then
+			return h, 0
+		end
+		local n, sheet = q[4], q[5]
+		local a, b = (x - q[1]) / q[3] * n, (z - q[2]) / q[3] * n
+		local i, j = math.min(a // 1, n - 1), math.min(b // 1, n - 1)
+		a -= i
+		b -= j
+		local function at(k: number, l: number): number
+			return buffer.readf32(sheet, ((j + l + 1) * (n + 3) + i + k + 1) * 4)
+		end
+		local low = at(0, 0) * (1 - math.max(a, b)) + at(1, 1) * math.min(a, b) + (if a > b then at(1, 0) else at(0, 1)) * math.abs(a - b)
+		return h, math.max(h - low, 0)
+	end,
+}, { __index = Realm })
+
+---------------------------------------------------------------- the skins
+
+-- The painted skins are pages of patches: what players look at from near by gets a large patch, the
+-- back of a far range a small one. The pass and the summit look at the same land and share them.
+type Patch = Crags.Patch
+local PAGE = Crags.PAGE
+local HALF = TILE // 2
+local ACROSS, ALONG = NX * G // TILE * 2 + 2, NZ * G // TILE * 2
+local patches: { [number]: Patch } = {} -- by square of 512 studs
+local pages: { { Patch } } = {}
+
+local function numbered(x: number, z: number): number
+	return math.clamp((x - X0) // HALF, 0, ACROSS - 1) * 64 + math.clamp((z - Z0) // HALF, 0, ALONG - 1)
+end
+
+-- Shares the pages out by what is seen from the summit and from the road. What the summit looks at comes first, in
+-- the order of `first`: the lower, the sooner it is painted. Then what is large to a rider, near the `start` above all.
+local function share(hub: any, ride: any, room: number, first: (number, number) -> number, start: Vector3)
+	local CELL = 64 -- patches are cut to a multiple of this
+	local side = PAGE // CELL
+	-- How much of the pictures from there a square fills, how much of those from the summit, and how large a stud
+	-- in it looks from there.
+	local function want(x: number, z: number, size: number): (number, number, number)
+		local sum, own, near = 0, 0, 0
+		for a = 32, size - 32, 64 do
+			for b = 32, size - 32, 64 do
+				local stud, e = Crags.seen(hub, x + a, z + b)
+				local _, f = Crags.seen(ride, x + a, z + b)
+				own += e
+				sum += math.max(e, f * 0.7) -- past the road one rides
+				near = math.max(near, if e > 0 then stud else 0)
+			end
+		end
+		return sum, own, near
+	end
+	local blocks = {}
+	for x = X0, X0 + NX * G - 1, BLOCK do
+		for z = Z0, Z0 + NZ * G // BLOCK * BLOCK - 1, BLOCK do
+			local block: any = { x = x, z = z, all = 0, own = false, parts = {}, first = first(x + TILE, z + TILE), far = math.sqrt((x + TILE - start.X) ^ 2 + (z + TILE - start.Z) ^ 2) }
+			for k = 0, 3 do
+				local tx, tz = x + k % 2 * TILE, z + k // 2 * TILE
+				local sum, own, near = want(tx, tz, TILE)
+				block.all += sum
+				block.own = block.own or own > 400
+				if near > 0.8 and own > 15000 then -- so near by, its parts are looked at quite differently
+					for q = 0, 3 do
+						local hx, hz = tx + q % 2 * HALF, tz + q // 2 * HALF
+						table.insert(block.parts, { hx, hz, HALF, (want(hx, hz, HALF)) })
+					end
+				else
+					table.insert(block.parts, { tx, tz, TILE, sum })
+				end
+			end
+			table.insert(blocks, block)
+			breathe()
+		end
+	end
+	local wants = {}
+	local function cut(keen: number): number -- answers how many cells it takes
+		table.clear(wants)
+		local sum = 0
+		for _, block in blocks do
+			local list: any = { own = block.own, due = block.all / (block.far + 1000), first = block.first }
+			if block.all * keen < (2 * CELL) ^ 2 then
+				list[1] = { block.x, block.z, BLOCK, math.max(math.ceil(math.sqrt(block.all * keen) / CELL), 1) }
 			else
-				-- meadow, drier and browner as it climbs
-				local t = math.clamp((high - 420) / 700 + broad * 0.35, 0, 1)
-				r, g, bl = 98 + t * 36 + grain * 14, 120 - t * 8 + grain * 12, 52 + t * 22 + grain * 6
-				local wood = buffer.readu8(woods, at) % 16 / 15
-				if wood > 0.12 then
-					local k = math.clamp((wood + grain * 0.5) * 1.5, 0, 1)
-					local young = math.clamp((broad + math.noise(px / 95, z / 95, 7.7)) * 1.6 - 0.25, 0, 1) * (if high < 960 then 1 else 0)
-					r += (44 + young * 34 - r) * k
-					g += (62 + young * 28 - g) * k
-					bl += (48 + young * 8 - bl) * k
+				for k, w in block.parts do
+					list[k] = { w[1], w[2], w[3], math.clamp(math.round(math.sqrt(w[4] * keen) / CELL), 1, side) }
 				end
-				local snowy = math.clamp((high - Realm.snowline(px, z)) / 90 + 0.5, 0, 1) * math.clamp((1.28 + grain * 0.35 - slope) * 3, 0, 1)
-				if wood > 0.3 then
-					snowy *= 0.62
-				end
-				local rock = math.clamp((slope - 0.92 - grain * 0.25) * 3.4, 0, 1)
-				local layer = math.sin((high + broad * 90) / 34) * 0.6 + math.noise(px / 90, high / 95, z / 90) * 1.4
-				r += (112 + layer * 15 + grain * 14 - r) * rock
-				g += (111 + layer * 13 + grain * 13 - g) * rock
-				bl += (116 + layer * 10 + grain * 13 - bl) * rock
-				r += (234 - r) * snowy
-				g += (240 - g) * snowy
-				bl += (248 - bl) * snowy
-				if high < level + 7 then
-					r, g, bl = 178, 164, 128
+				table.sort(list, function(a, b)
+					return a[4] > b[4]
+				end)
+			end
+			for _, w in ipairs(list) do
+				sum += w[4] ^ 2
+			end
+			table.insert(wants, list)
+		end
+		return sum
+	end
+	-- Finds every patch its place. Those of a block go on one page if they can, so that its land can be one part.
+	local function deal(): boolean
+		table.sort(wants, function(a, b)
+			if a.own ~= b.own then
+				return a.own
+			end
+			return if a.own then a.first < b.first else a.due > b.due
+		end)
+		local taken = table.create(room * side * side, false)
+		local function fit(w: any, page: number): boolean
+			local n = w[4]
+			local from = (page - 1) * side * side
+			for v = 0, side - n do
+				for u = 0, side - n do
+					local free = true
+					for q = 0, n * n - 1 do
+						if taken[from + (v + q // n) * side + u + q % n + 1] then
+							free = false
+							break
+						end
+					end
+					if free then
+						for q = 0, n * n - 1 do
+							taken[from + (v + q // n) * side + u + q % n + 1] = true
+						end
+						w[5], w[6], w[7] = page, u * CELL, v * CELL
+						return true
+					end
 				end
 			end
-			r, g, bl = math.clamp(r * shade, 0, 255), math.clamp(g * shade, 0, 255), math.clamp(bl * shade, 0, 255)
-			buffer.writeu32(pixels, (y * SKIN + x) * 4, 0xFF000000 + r // 1 + g // 1 * 256 + bl // 1 * 65536)
-			if x % 128 == 127 then
-				breathe()
+			return false
+		end
+		for _, list in wants do
+			breathe()
+			local found = false
+			for page = 1, room do
+				local were = table.clone(taken)
+				found = true
+				for _, w in ipairs(list) do
+					found = found and fit(w, page)
+				end
+				if found then
+					break
+				end
+				taken = were
+			end
+			for _, w in ipairs(if found then {} else list) do
+				found = false
+				for page = 1, room do
+					found = found or fit(w, page)
+				end
+				if not found then
+					return false
+				end
 			end
 		end
+		return true
 	end
-	-- the rivers, white where they fall
+	local keen = 4
+	while cut(keen) > room * side * side do
+		keen *= 0.95
+		breathe()
+	end
+	while not deal() do
+		keen *= 0.97
+		cut(keen)
+		breathe()
+	end
+	for _, list in wants do
+		for _, w in ipairs(list) do
+			local x, z, size = w[1], w[2], w[3]
+			-- The grid's last cells, too few for a square of their own, go with the squares before them.
+			local deep = if z + size == Z0 + NZ * G // TILE * TILE then Z0 + NZ * G - z else size
+			local patch: Patch = { x = x, z = z, sx = size, sz = deep, n = w[4] * CELL, page = w[5], u = w[6], v = w[7], down = {}, along = {} }
+			local function look(px: number, pz: number): number
+				return math.max((Crags.seen(hub, px, pz)), (Crags.seen(ride, px, pz)))
+			end
+			local peak = 0
+			for a = 32, size - 32, 64 do
+				for b = 32, size - 32, 64 do
+					peak = math.max(peak, look(x + a, z + b))
+				end
+			end
+			Crags.spread(patch, function(px, pz)
+				return if peak > 0 then math.min(look(px, pz) / peak * 1.5, 1) else 1
+			end)
+			for a = 0, size - 1, HALF do
+				for b = 0, size - 1, HALF do
+					patches[numbered(x + a, z + b)] = patch
+				end
+			end
+			pages[patch.page] = pages[patch.page] or {}
+			table.insert(pages[patch.page], patch)
+			breathe()
+		end
+	end
+end
+
+-- The rivers of a patch. High up they are frozen, and only a dull band of ice shows where they fall.
+local function stream(p: Patch, pixels: buffer)
 	for _, run in Atlas.rivers do
 		for k = 1, #run - 7, 4 do
 			local x1, z1, y1, w1, x2, z2, y2 = run[k], run[k + 1], run[k + 2], run[k + 3], run[k + 4], run[k + 5], run[k + 6]
-			if z1 > z0 and z1 < z0 + SPAN then
+			if x1 > p.x and z1 > p.z and x1 < p.x + p.sx and z1 < p.z + p.sz then
 				local long = math.max(math.sqrt((x2 - x1) ^ 2 + (z2 - z1) ^ 2), 0.1)
 				local white = math.clamp((y1 - y2) / long * 1.5 - 0.15, 0, 1)
-				local out = math.max(w1 / PIXEL, 0.55)
-				for t = 0, 1, PIXEL * 0.5 / long do
-					local cx, cz = (x1 + (x2 - x1) * t - X0) / PIXEL, (z1 + (z2 - z1) * t - z0) / PIXEL
-					for yy = math.floor(cz - out), math.floor(cz + out) do
-						for xx = math.floor(cx - out), math.floor(cx + out) do
-							if xx >= 0 and yy >= 0 and xx < SKIN and yy < SKIN and (xx + 0.5 - cx) ^ 2 + (yy + 0.5 - cz) ^ 2 <= out * out + 0.3 then
-								buffer.writeu32(pixels, (yy * SKIN + xx) * 4, 0xFF000000 + (64 + white * 160) // 1 + (126 + white * 112) // 1 * 256 + (142 + white * 104) // 1 * 65536)
+				local ice = math.clamp((y1 - 900) / 160, 0, 1)
+				local u1, v1 = Crags.spot(p, x1, z1)
+				local u2, v2 = Crags.spot(p, math.clamp(x2, p.x, p.x + p.sx), math.clamp(z2, p.z, p.z + p.sz))
+				local uw = Crags.spot(p, math.min(x1 + 16, p.x + p.sx), z1)
+				local out = math.clamp(w1 * (uw - u1) * PAGE / 16, 0.55, 6)
+				local steps = math.max(math.ceil(math.max(math.abs(u2 - u1), math.abs(v2 - v1)) * PAGE * 2), 1)
+				local r, g, b = 64 + white * (150 - ice * 40), 126 + white * (104 - ice * 24), 142 + white * (98 - ice * 14)
+				local much = 1 - ice * (0.45 + white * 0.25)
+				for t = 0, steps do
+					local cx, cz = (u1 + (u2 - u1) * t / steps) * PAGE, (v1 + (v2 - v1) * t / steps) * PAGE
+					for yy = math.max(math.floor(cz - out), p.v), math.min(math.floor(cz + out), p.v + p.n - 1) do
+						for xx = math.max(math.floor(cx - out), p.u), math.min(math.floor(cx + out), p.u + p.n - 1) do
+							if (xx + 0.5 - cx) ^ 2 + (yy + 0.5 - cz) ^ 2 <= out * out + 0.3 and (ice < 0.5 or (xx * 7 + yy * 13) % 5 > 1) then
+								local at = (yy * PAGE + xx) * 4
+								local a = if ice > 0 then math.min(much / steps * 2, 1) else 1
+								local o = buffer.readu32(pixels, at)
+								local r0, g0, b0 = o % 256, o // 256 % 256, o // 65536 % 256
+								buffer.writeu32(pixels, at, 0xFF000000 + (r0 + (r - r0) * a) // 1 + (g0 + (g - g0) * a) // 1 * 256 + (b0 + (b - b0) * a) // 1 * 65536)
 							end
 						end
 					end
 				end
+				breathe()
 			end
 		end
 		breathe()
 	end
-	local image = AssetService:CreateEditableImage({ Size = V2(SKIN, SKIN) })
+end
+
+local function paint(page: number): any?
+	local pixels = buffer.create(PAGE * PAGE * 4)
+	buffer.fill(pixels, 0, 220)
+	for _, patch in pages[page] do
+		Crags.paint(patch, pixels)
+		stream(patch, pixels)
+	end
+	local image = AssetService:CreateEditableImage({ Size = V2(PAGE, PAGE) })
 	if not image then
 		return nil
 	end
-	image:WritePixelsBuffer(Vector2.zero, V2(SKIN, SKIN), pixels)
+	image:WritePixelsBuffer(Vector2.zero, V2(PAGE, PAGE), pixels)
 	local live = Content.fromObject(image)
 	local ok, result, fixed = pcall(AssetService.CreateDataModelContentAsync, AssetService, live)
 	if ok and result == Enum.CreateContentResult.Success then
@@ -195,139 +397,453 @@ end
 
 ---------------------------------------------------------------- the land
 
-local function tile(ox: number, oz: number, size: number, step: number, z0: number): any
-	local s = { p = {}, n = {}, t = {}, f = {} }
-	local n = size // step
-	local ids = {}
-	local close = {} -- the road, as far as it matters here
-	for _, p in lanes do
-		if math.abs(p.X - ox - size / 2) < size / 2 + 1000 and math.abs(p.Z - oz - size / 2) < size / 2 + 1000 then
-			table.insert(close, p)
-		end
+-- Past the rim of the grid the country goes on as its own mirror image, so that nobody looks over
+-- a cut edge. Answers where in the grid a place is looked up, and whether it runs backwards there.
+local function fold(v: number, low: number, high: number): (number, number)
+	if v < low then
+		return low * 2 - v, -1
+	elseif v > high then
+		return high * 2 - v, -1
 	end
-	local function put(x: number, z: number, sunk: number): number
-		local cx, cz = math.clamp(x, X0 + RIM, X0 + NX * G - RIM), math.clamp(z, Z0 + RIM, Z0 + NZ * G - RIM)
-		local e = math.max(step * 0.5, 16)
-		local normal = V(Realm.height(cx - e, cz) - Realm.height(cx + e, cz), e * 2, Realm.height(cx, cz - e) - Realm.height(cx, cz + e)).Unit
-		local lake = Realm.lake(cx, cz)
-		if lake and Realm.height(cx, cz) < lake + 0.5 then
-			normal = Vector3.yAxis
-		end
-		local k = #s.p + 1
-		s.p[k], s.n[k] = V(cx, Realm.far(cx, cz, step, close, ground) - sunk, cz), normal
-		s.t[k] = V2((cx - X0) / SPAN, math.clamp((cz - z0) / SPAN, 0.0005, 0.9995))
-		return k
-	end
-	for b = 0, n do
-		for a = 0, n do
-			local rim = a == 0 or b == 0 or a == n or b == n
-			ids[b * (n + 1) + a] = put(ox + a * step, oz + b * step, 0)
-			if rim then -- a hem below the edge closes the gap to a coarser neighbour
-				ids[-(b * (n + 1) + a) - 1] = put(ox + a * step, oz + b * step, 46)
-			end
-		end
-		breathe()
-	end
-	local function quad(a: number, b: number, c: number, d: number)
-		local f = s.f
-		local m = #f
-		f[m + 1], f[m + 2], f[m + 3], f[m + 4], f[m + 5], f[m + 6] = a, b, c, a, c, d
-	end
-	for b = 0, n - 1 do
-		for a = 0, n - 1 do
-			local k = b * (n + 1) + a
-			quad(ids[k], ids[k + n + 1], ids[k + n + 2], ids[k + 1])
-		end
-	end
-	local function hem(p: number, q: number)
-		quad(ids[p], ids[q], ids[-q - 1], ids[-p - 1])
-	end
-	for a = 0, n - 1 do
-		hem(a, a + 1)
-		hem(n * (n + 1) + a + 1, n * (n + 1) + a)
-		hem((a + 1) * (n + 1), a * (n + 1))
-		hem(a * (n + 1) + n, (a + 1) * (n + 1) + n)
-	end
-	return s
+	return v, 1
 end
 
-local function land(fine: boolean): boolean
-	local skins = {}
-	for k = 0, 1 do
-		stage("skin " .. k + 1)
-		skins[k + 1] = paint(TOP + k * SPAN)
+local function inside(x: number, z: number): (number, number, number, number)
+	local cx, sx = fold(x, X0 + RIM, X0 + NX * G - RIM)
+	local cz, sz = fold(z, Z0 + RIM, Z0 + NZ * G - RIM)
+	return cx, cz, sx, sz
+end
+
+-- The patch a square wears.
+local function skinned(x: number, z: number, size: number): Patch
+	local cx, cz = inside(x + size / 2, z + size / 2)
+	return patches[numbered(cx, cz)]
+end
+
+local PALE = 125 * 65536 -- a colour as light as this is snow
+
+-- Adds one square of land to a shape, `n` cells wide at its finest. `inked` gives every triangle a colour instead of a
+-- place on a skin: that of its corners where they agree, else that of the two that do, so that rock ends where snow begins.
+local function tile(set: Set, s: any, ox: number, oz: number, size: number, n: number, even: boolean, inked: boolean)
+	local step = size / n
+	local patch = if inked then nil :: any else skinned(ox, oz, size)
+	local tints: { number }? = if inked then table.create((n + 1) ^ 2, 0) else nil
+	local sheet = Crags.sheet(ox, oz, n, size, set.rise(ox, oz, size, step), inside, tints)
+	local w = n + 3
+	local function h(i: number, j: number): number
+		return buffer.readf32(sheet, ((j + 1) * w + i + 1) * 4)
 	end
-	local list = {}
-	local function away(x: number, z: number): number
-		return math.max(apart(x + TILE / 2, z + TILE / 2) - TILE * 0.6, 0)
-	end
-	for X = X0, X0 + NX * G - 1, TILE * 2 do
-		for Z = Z0, Z0 + NZ * G - 1, TILE * 2 do
-			local four, least = {}, math.huge
-			for k = 0, 3 do
-				local x, z = X + k % 2 * TILE, Z + k // 2 * TILE
-				local d = away(x, z)
-				least = math.min(least, d)
-				four[k + 1] = { x, z, if d < 900 then (if fine then 32 else 64) elseif d < 2400 then 64 else 128, d, TILE }
-			end
-			if least < 2400 then
-				table.move(four, 1, 4, #list + 1, list)
-			else -- far off, four squares are one thing to draw
-				table.insert(list, { X, Z, 128, least, TILE * 2 })
+	if even and not inked then
+		for a = ox, ox + size - 1, 512 do
+			for b = oz, oz + size - 1, 512 do
+				under[(a - X0) // 512 * 64 + (b - Z0) // 512] = { ox, oz, size, n, sheet }
 			end
 		end
 	end
-	table.sort(list, function(a, b)
-		return a[4] < b[4]
-	end)
-	local missing = {}
-	-- A mesh may be 2048 studs tall at most, so the sheerest squares go in four.
-	local function lay(x: number, z: number, size: number, step: number)
-		local which = if z + size / 2 < TOP + SPAN then 1 else 2
-		local shape = tile(x, z, size, step, TOP + (which - 1) * SPAN)
+	local ids, hems = {}, {}
+	local function corner(i: number, j: number, tint: number?): number
+		local key = (j * (n + 1) + i) * 2 ^ 24 + (tint or 0)
+		if ids[key] then
+			return ids[key]
+		end
+		local x, z = ox + i * step, oz + j * step
+		local cx, cz = inside(x, z)
+		local k = #s.p + 1
+		ids[key] = k
+		s.p[k] = V(x, h(i, j), z)
+		s.n[k] = V(h(i - 1, j) - h(i + 1, j), step * 2, h(i, j - 1) - h(i, j + 1)).Unit
+		if tint then
+			s.c[k] = tint
+		else
+			s.t[k] = V2(Crags.spot(patch, cx, cz))
+		end
+		return k
+	end
+	local f = s.f
+	local function add(a: number, b: number, c: number)
+		local m = #f
+		f[m + 1], f[m + 2], f[m + 3] = a, b, c
+	end
+	local function under(k: number): number -- a hem below the edge closes the gap to a coarser neighbour
+		local q = hems[k]
+		if not q then
+			q = #s.p + 1
+			hems[k] = q
+			s.p[q], s.n[q] = s.p[k] - V(0, HEM, 0), s.n[k]
+			if inked then
+				s.c[q] = s.c[k]
+			else
+				s.t[q] = s.t[k]
+			end
+		end
+		return q
+	end
+	local function take(ax: number, ay: number, bx: number, by: number, cx: number, cy: number)
+		local a, b, c
+		if tints then
+			local t1, t2, t3 = tints[ay * (n + 1) + ax + 1], tints[by * (n + 1) + bx + 1], tints[cy * (n + 1) + cx + 1]
+			local w1, w2, w3 = t1 > PALE, t2 > PALE, t3 > PALE
+			if w1 ~= w2 or w2 ~= w3 then
+				t1, t2, t3 = if w1 ~= w2 and w1 ~= w3 then t2 else t1, if w2 ~= w1 and w2 ~= w3 then t3 else t2, if w3 ~= w1 and w3 ~= w2 then t1 else t3
+			end
+			a, b, c = corner(ax, ay, t1), corner(bx, by, t2), corner(cx, cy, t3)
+		else
+			a, b, c = corner(ax, ay), corner(bx, by), corner(cx, cy)
+		end
+		add(a, b, c)
+		for q = 1, 3 do
+			local x1, y1, x2, y2, k1, k2 = ax, ay, bx, by, a, b
+			if q == 2 then
+				x1, y1, x2, y2, k1, k2 = bx, by, cx, cy, b, c
+			elseif q == 3 then
+				x1, y1, x2, y2, k1, k2 = cx, cy, ax, ay, c, a
+			end
+			if x1 == x2 and (x1 == 0 or x1 == n) or y1 == y2 and (y1 == 0 or y1 == n) then
+				local u1, u2 = under(k1), under(k2)
+				add(k1, k2, u2)
+				add(k1, u2, u1)
+			end
+		end
+		if #f % 384 == 0 then
+			breathe()
+		end
+	end
+	if even then
+		for j = 0, n - 1 do
+			for i = 0, n - 1 do
+				take(i, j, i, j + 1, i + 1, j + 1)
+				take(i, j, i + 1, j + 1, i + 1, j)
+			end
+		end
+	else
+		Crags.cut(n, sheet, function(i, j)
+			local cx, cz = inside(ox + i * step, oz + j * step)
+			return set.weigh(cx, cz)
+		end, step, take)
+	end
+end
+
+-- Makes squares that wear the same page, in as few parts as is good, and hands each part to `take`. What there was no
+-- room for is added to `missed`.
+local function lay(set: Set, squares: { { any } }, inked: boolean, take: (BasePart, number) -> (), missed: { any })
+	local shape: any, held
+	local function begin()
+		shape, held = { p = {}, n = {}, t = {}, f = {}, c = if inked then {} else nil }, {}
+	end
+	local function finish()
 		local low, high = math.huge, -math.huge
 		for _, p in shape.p do
 			low, high = math.min(low, p.Y), math.max(high, p.Y)
 		end
-		if high - low > 2000 and size > 128 then
-			local half = size / 2
-			for k = 0, 3 do
-				lay(x + k % 2 * half, z + k // 2 * half, half, step)
+		breathe()
+		if high - low > 2000 or #shape.f > 57000 then -- a mesh may be 2048 studs tall and have 20,000 triangles at most
+			if #held > 1 then
+				for _, q in held do
+					lay(set, { q }, inked, take, missed)
+				end
+				return
 			end
-			return
+			local x, z, size, n, even = table.unpack(held[1])
+			if size > 128 then
+				for k = 0, 3 do
+					lay(set, { { x + k % 2 * size / 2, z + k // 2 * size / 2, size / 2, n // 2, even } }, inked, take, missed)
+				end
+				return
+			end
 		end
-		local part, offset = Shapes.bake(shape)
+		local part, offset = Shapes.bake(shape, nil, inked)
 		if not part then
-			table.insert(missing, { x, z, size, step })
+			table.move(held, 1, #held, #missed + 1, missed)
 			return
 		end
 		part.Name = "Land"
-		part.Material = M.SmoothPlastic
+		part.Material = M.Plaster -- dull; plastic shines on wet-looking walls
 		part.Color = rgb(255, 255, 255)
-		if skins[which] then
-			part.TextureContent = skins[which]
-		else
-			part.Color = rgb(120, 128, 128)
+		part.CastShadow, part.DoubleSided = false, false
+		part.CFrame = set.at * CFrame.new(offset)
+		take(part, if inked then 0 else skinned(held[1][1], held[1][2], held[1][3]).page)
+	end
+	begin()
+	for k, q in squares do
+		tile(set, shape, q[1], q[2], q[3], q[4], q[5], inked)
+		table.insert(held, q)
+		if k == #squares or #shape.f > 12000 then -- larger ones take too much of a frame
+			finish()
+			begin()
 		end
-		part.CastShadow = false
-		part.CFrame = CFrame.new(offset)
-		part.Parent = folder
 	end
-	for _, t in list do
-		lay(t[1], t[2], t[5], t[3])
+end
+
+local painted: { any } = {} -- each skin as it is done; false when there was no room for it
+
+-- Shows as much of a block as is ready. Where something stands in for it, that goes all at once.
+local function settle(block: Block)
+	local whole, worn = block.left == 0, true
+	for _, which in block.wears do
+		whole = whole and painted[which] ~= nil
+		worn = worn and painted[which]
 	end
-	-- Whatever there was no room for is asked for again a little later. A square that never fits
-	-- leaves a gap; it does not take the rest along.
-	for _ = 1, 4 do
-		if #missing == 0 or Shapes.failed then
+	if block.stand and not whole then
+		return
+	elseif block.stand and not worn then -- its colours are a better sight than finer land in grey
+		for _, part in block.parts do
+			part:Destroy()
+		end
+		table.clear(block.parts)
+		table.clear(block.wears)
+		block.kept = true
+	end
+	for k, part in block.parts do
+		local skin = painted[block.wears[k]]
+		if skin ~= nil and not part.Parent then
+			if skin then
+				part.TextureContent = skin
+			else
+				part.Color = rgb(120, 128, 128)
+			end
+			part.Parent = block.set.folder
+		end
+	end
+	if block.stand and not block.kept then
+		block.stand:Destroy()
+		block.stand = nil
+	end
+	if whole and not block.done then
+		local set = block.set
+		block.done = true
+		set.left -= 1
+		if set.left == 0 then
+			set.folder:SetAttribute("Whole", true)
+		end
+	end
+end
+
+-- Lays block after block, those of the place one is in before the others.
+local begun: { Block } = {}
+local waiting: { Block } = {} -- blocks that miss squares there was no room for
+local function work()
+	while not Shapes.failed do
+		local set = if place == "Alpine" then pass else summit
+		if #set.blocks == 0 then -- the other view has time, the skins of this one have not
+			while #painted < #pages do
+				task.wait()
+			end
+			set = if set == pass then summit else pass
+		end
+		local block = table.remove(set.blocks, 1)
+		if not block then
 			break
 		end
-		task.wait(10)
-		local again = missing
-		missing = {}
-		for _, t in again do
-			lay(t[1], t[2], t[3], t[4])
+		table.insert(begun, block)
+		local again, alike = {}, {}
+		for _, q in block.squares do
+			local page = skinned(q[1], q[2], q[3]).page
+			alike[page] = alike[page] or {}
+			table.insert(alike[page], q)
 		end
+		for _, squares in alike do
+			lay(block.set, squares, false, function(part, which)
+				table.insert(block.parts, part)
+				table.insert(block.wears, which)
+			end, again)
+		end
+		block.squares, block.left = again, #again
+		if #again > 0 then
+			table.insert(waiting, block)
+		end
+		settle(block)
+	end
+end
+
+-- The blocks of a view, the first to be made first.
+local function plan(set: Set, from: number, first: (number, number) -> number)
+	for x = X0, X0 + NX * G - 1, BLOCK do
+		for z = from, Z0 + NZ * G - 1, BLOCK do
+			table.insert(set.blocks, { set = set, x = x, z = z, squares = {}, first = first(x + TILE, z + TILE), left = 0, parts = {}, wears = {} })
+		end
+		breathe()
+	end
+	table.sort(set.blocks, function(a, b)
+		return a.first < b.first
+	end)
+	set.left = #set.blocks
+end
+
+-- Cuts them into squares. `detail` says how many cells a square of 1024 studs at a place is to have at
+-- its finest, and whether they are all to be of one size.
+-- With no cells at all in the whole of a block, what stands in for it is good enough for good.
+local function divide(set: Set, detail: (number, number) -> (number, boolean))
+	for _, block in set.blocks do
+		breathe()
+		local most, single = 0, true
+		for k = 0, 3 do
+			local x, z = block.x + k % 2 * TILE, block.z + k // 2 * TILE
+			local n, even = detail(x, z)
+			most = math.max(most, n)
+			single = single and not even and skinned(x, z, TILE) == skinned(block.x, block.z, TILE)
+			local parts = if skinned(x, z, HALF) == skinned(x + HALF, z + HALF, HALF) then 1 else 2 -- a square wears one patch
+			for q = 0, parts * parts - 1 do
+				table.insert(block.squares, { x + q % parts * TILE / parts, z + q // parts * TILE / parts, TILE / parts, math.max(n, 16) // parts, even })
+			end
+		end
+		if most == 0 and block.stand then
+			block.squares = {}
+			block.kept = true
+		elseif single and most <= 32 then -- far off, four squares are one thing to draw
+			block.squares = { { block.x, block.z, BLOCK, math.max(most * 2, 16), false } }
+		end
+		block.left = #block.squares
+	end
+end
+
+---------------------------------------------------------------- the view from the summit
+
+local EYE = Places.Land:PointToObjectSpace(Places.Hub) -- the village, on the country's own map
+local GAZE = Places.Land:VectorToObjectSpace(-Places.Showroom.LookVector) -- where the menu looks
+
+-- How many pixels a stud at one stud has that way: the menu looks through a longer lens.
+local function lens(dx: number, dz: number): number
+	return if dx * GAZE.X + dz * GAZE.Z > 0.85 * math.sqrt(dx * dx + dz * dz) then 1500 else 771
+end
+
+-- How far a square of land is from the village, and whether it lies behind it, where the village's own
+-- crest hides all but the tops.
+local function seen(x: number, z: number, size: number): (number, boolean)
+	local dx, dz = math.max(x - EYE.X, EYE.X - x - size, 0), math.max(z - EYE.Z, EYE.Z - z - size, 0)
+	local way = Places.Land:VectorToWorldSpace(V(x + size / 2 - EYE.X, 0, z + size / 2 - EYE.Z))
+	return math.sqrt(dx * dx + dz * dz), way.Z > size * 0.7 and way.Z > math.abs(way.X) * 0.25
+end
+
+-- Whether anyone on the plaza can see a place.
+local hidden = 130 -- how far off the last crest stood that hid one: it mostly hides the next one too
+local function open(x: number, y: number, z: number): boolean
+	local dx, dz = x - EYE.X, z - EYE.Z
+	local d = math.sqrt(dx * dx + dz * dz)
+	local function hides(t: number): boolean
+		return Realm.height(EYE.X + dx * t / d, EYE.Z + dz * t / d) > EYE.Y + 8 + (y - EYE.Y - 8) * t / d
+	end
+	if hidden <= d - 40 and hides(hidden) then
+		return false
+	end
+	for t = 130, d - 40, 48 do
+		if hides(t) then
+			hidden = t
+			return false
+		end
+	end
+	return true
+end
+
+-- Low land made of wedges, for where Roblox does not allow meshes made in the game.
+local function facets(set: Set)
+	local STEP = 512
+	local function corner(i: number, j: number): Vector3
+		local x, z = X0 + i * STEP, Z0 + j * STEP
+		local cx, cz = inside(x, z)
+		if set == pass then
+			local low = math.max(Realm.height(cx, cz), Realm.lake(cx, cz) or 0)
+			if apart(x, z) < 1000 + STEP * 1.5 then -- it runs on under the server's ground, so nothing round it may be lower
+				for a = -STEP, STEP, 64 do
+					for b = -STEP, STEP, 64 do
+						low = math.min(low, laid.height(inside(x + a, z + b)))
+					end
+				end
+			end
+			return V(x, low - 11, z)
+		end
+		local out = (V(x, 0, z) - V(EYE.X, 0, EYE.Z)).Magnitude
+		local lake = Realm.lake(cx, cz)
+		return V(x, math.max(Realm.height(cx, cz), lake or 0) - math.clamp(900 - out, 0, 400) * 0.4, z)
+	end
+	local function facet(a: Vector3, b: Vector3, c: Vector3)
+		local mid = (a + b + c) / 3
+		local cx, cz = inside(mid.X, mid.Z)
+		local up = (b - a):Cross(c - a).Unit
+		if up.Y < 0 then
+			up = -up
+		end
+		local lake, h = Realm.lake(cx, cz), Realm.height(cx, cz)
+		local slope = math.sqrt(1 / up.Y ^ 2 - 1)
+		local r, g, bl = Crags.plain(cx, cz, h, slope)
+		local material = if lake and h < lake + 0.5 then M.SmoothPlastic elseif r > 170 then M.Snow elseif slope > 0.9 then M.Rock else M.Grass
+		local ab, bc, ca = (b - a).Magnitude, (c - b).Magnitude, (a - c).Magnitude
+		if bc >= ab and bc >= ca then
+			a, b, c = c, a, b
+		elseif ab >= ca then
+			a, b, c = b, c, a
+		end
+		-- Now the longest side runs from c to a, and b stands over it: two wedges back to back.
+		local along = (a - c).Unit
+		local foot = c + along * (b - c):Dot(along)
+		local back = (b - foot).Unit
+		for _, tip in { a, c } do
+			local long = (tip - foot).Magnitude
+			if long > 1 then
+				local w = Instance.new("WedgePart")
+				w.Name = "Land"
+				w.Anchored, w.CanCollide, w.CanQuery, w.CanTouch, w.CastShadow = true, false, false, false, false
+				w.Size = V(3, (b - foot).Magnitude, long)
+				-- Its flat side lies on the face of the land, its body below.
+				local z = (foot - tip).Unit
+				w.CFrame = set.at * CFrame.fromMatrix((tip + b) / 2 - up * 1.5, back:Cross(z), back, z)
+				w.Color, w.Material = rgb(r // 1, g // 1, bl // 1), material
+				w.Parent = set.folder
+			end
+		end
+	end
+	for i = 0, math.ceil(NX * G / STEP) - 1 do
+		for j = if set == pass then 0 else -8, math.ceil(NZ * G / STEP) - 1 do
+			local out, behind = seen(X0 + i * STEP, Z0 + j * STEP, STEP)
+			local shown = not behind or out < 2500
+			if set == pass then
+				shown = apart(X0 + (i + 0.5) * STEP, Z0 + (j + 0.5) * STEP) > 1000 - STEP * 0.75
+			end
+			if shown then
+				local a, b, c, d = corner(i, j), corner(i + 1, j), corner(i + 1, j + 1), corner(i, j + 1)
+				-- Split along the ridge, not across it.
+				if math.abs(a.Y - c.Y) < math.abs(b.Y - d.Y) then
+					facet(a, b, c)
+					facet(a, c, d)
+				else
+					facet(a, b, d)
+					facet(b, c, d)
+				end
+			end
+		end
+		breathe()
+	end
+end
+
+-- The whole of a view at once, in the colours of its corners: enough to look at while the skins are
+-- painted and the finer squares are made. False if there can be no meshes.
+local function outline(set: Set): boolean
+	local next, busy = 0, 3
+	local function sketch()
+		while next < #set.blocks and not Shapes.failed do
+			next += 1
+			local block = set.blocks[next]
+			local out, behind = seen(block.x, block.z, BLOCK)
+			-- Cells of some 14 pixels: smaller ones where the menu looks, for its lens is longer
+			local n = 2 ^ math.round(math.log(BLOCK / 14 * lens(block.x + TILE - EYE.X, block.z + TILE - EYE.Z) / (out + 1), 2))
+			n = if set == pass then 32 elseif block.z < Z0 then 8 elseif behind then 16 else math.clamp(n, 16, 128)
+			-- Near the road it is as even as the finer land will be: that is how it stays under the server's ground
+			lay(set, { { block.x, block.z, BLOCK, n, set == pass and block.first < 1010 } }, true, function(part)
+				part.Parent = block.stand or set.folder -- one that is too tall comes in several
+				block.stand = block.stand or part
+			end, {}) -- the finer squares close what is missed here
+		end
+	end
+	for _ = 1, busy do
+		task.spawn(function()
+			local ok, err = pcall(sketch)
+			if not ok then
+				warn("Slopeline country: " .. tostring(err))
+			end
+			busy -= 1
+		end)
+	end
+	while busy > 0 do
+		task.wait()
 	end
 	return not Shapes.failed
 end
@@ -337,61 +853,202 @@ end
 local function ink(c: Color3): number
 	return math.min(math.floor(c.R * 222), 200) * 65536 + math.min(math.floor(c.G * 222), 200) * 256 + math.min(math.floor(c.B * 222), 200)
 end
-local SPRUCE = { ink(rgb(46, 74, 58)), ink(rgb(54, 84, 62)), ink(rgb(40, 66, 56)) }
-local DARK = { ink(rgb(30, 50, 42)), ink(rgb(36, 58, 46)), ink(rgb(28, 46, 40)) }
-local FROST = { ink(rgb(206, 218, 226)), ink(rgb(186, 202, 212)), ink(rgb(222, 232, 240)) }
--- Late spring, as light as the painted larches and broadleaves of the roadside come out on average
-local LARCH = { ink(rgb(74, 86, 54)), ink(rgb(64, 76, 48)), ink(rgb(84, 97, 60)) }
-local LEAF = { ink(rgb(66, 82, 46)), ink(rgb(76, 88, 52)), ink(rgb(86, 98, 58)), ink(rgb(70, 78, 48)), ink(rgb(82, 96, 52)) }
-local BLOOM = { ink(rgb(240, 196, 208)), ink(rgb(248, 222, 226)) }
 
-local function dim(c: number): number -- the same colour in its own shade
-	return math.floor(c // 65536 * 0.62) * 65536 + math.floor(c // 256 % 256 * 0.62) * 256 + math.floor(c % 256 * 0.66)
-end
+-- Every tree is a card or two cut from one painted sheet, the recipe `woods` in client/PaintLeaves: a
+-- triangle holds a conifer. Who sees the woods stands or rides where we know, so each tree is given
+-- the picture whose size suits its distance, and across a valley a strip of wood stands for several.
+local SHEET = 512
+local sheet: any = nil -- once it is painted; it is never painted again
+local BROAD = 8 -- from this kind on they are broadleaves; before it 0 to 2 spruce, 3 fir, 4 a young spruce, 5 and 6 larch, 7 a dead one
 
-local SIDES = 5
-local RING = {}
-for k = 1, SIDES do
-	RING[k] = V(math.cos(k / SIDES * math.pi * 2), 0, math.sin(k / SIDES * math.pi * 2))
-end
-
-local function conifer(s: any, at: Vector3, tall: number, wide: number, low: number, high: number, tip: number, tiers: number)
-	for t = 0, tiers - 1 do
-		local from, to = tall * (0.08 + t * 0.28), tall * (if t == tiers - 1 then 1 else 0.56 + t * 0.26)
-		local r = wide * (1 - t / (tiers + 0.6))
-		local base = #s.p
-		s.p[base + 1], s.n[base + 1], s.c[base + 1] = at + V(0, to, 0), Vector3.yAxis, tip
-		for k, d in RING do
-			s.p[base + 1 + k] = at + d * r + V(0, from, 0)
-			s.n[base + 1 + k] = (d + V(0, 0.55, 0)).Unit
-			s.c[base + 1 + k] = if t == 0 then low else high
-			local m = #s.f
-			s.f[m + 1], s.f[m + 2], s.f[m + 3] = base + 1, base + 1 + k % SIDES + 1, base + 1 + k
-		end
+local function card(s: any, left: Vector3, right: Vector3, face: Vector3, tall: number, x: number, y: number, w: number, h: number, pointed: boolean, turned: boolean)
+	local base, along, up = #s.p, (right - left).Unit * 0.7, V(0, tall, 0)
+	local u0, u1, v0, v1 = (x + 0.6) / SHEET, (x + w - 0.6) / SHEET, (y + 0.4) / SHEET, (y + h - 0.6) / SHEET
+	if turned then
+		u0, u1 = u1, u0
 	end
-end
-
-local function round(s: any, at: Vector3, tall: number, wide: number, low: number, high: number)
-	local base = #s.p
-	local function put(p: Vector3, n: Vector3, c: number)
+	local front = face * 0.5
+	local function put(p: Vector3, n: Vector3, u: number, v: number)
 		local k = #s.p + 1
-		s.p[k], s.n[k], s.c[k] = at + p, n, c
+		s.p[k], s.n[k], s.t[k] = p, n.Unit, V2(u, v)
 	end
-	put(V(0, tall * 0.12, 0), -Vector3.yAxis, low)
-	for _, d in RING do
-		put(d * wide * 0.92 + V(0, tall * 0.4, 0), d, low)
+	-- Lit as the round body it stands for
+	put(left, front - along + V(0, 0.25, 0), u0, v1)
+	put(right, front + along + V(0, 0.25, 0), u1, v1)
+	local m = #s.f
+	s.f[m + 1], s.f[m + 2], s.f[m + 3] = base + 1, base + 2, base + 3
+	if pointed then
+		put((left + right) / 2 + up, front + V(0, 0.7, 0), (u0 + u1) / 2, v0)
+	else
+		put(right + up, front + along + V(0, 0.6, 0), u1, v0)
+		put(left + up, front - along + V(0, 0.6, 0), u0, v0)
+		s.f[m + 4], s.f[m + 5], s.f[m + 6] = base + 1, base + 3, base + 4
 	end
-	for _, d in RING do
-		put(d * wide * 0.66 + V(0, tall * 0.78, 0), (d + V(0, 0.8, 0)).Unit, high)
+end
+
+-- One tree on so many cards that cross in its trunk. `both`: it is seen from behind as well.
+local function tree(s: any, at: Vector3, kind: number, white: boolean, tall: number, yaw: number, cards: number, large: boolean, both: boolean)
+	local x, y, w, h
+	if kind >= BROAD then
+		x, y, w, h = (kind - BROAD) * 64, 256, 64, 80
+		if not large then
+			x, y, w, h = x / 2, 340, 32, 40
+		end
+	elseif large then
+		x, y, w, h = kind * 64, if white then 0 else 128, 64, 128
+	else
+		x, y, w, h = 256 + kind * 32, if white then 256 else 328, 32, 64
 	end
-	put(V(0, tall, 0), Vector3.yAxis, high)
-	for k = 1, SIDES do
-		local q = k % SIDES + 1
-		local f = s.f
-		for _, i in { 0, k, q, k, 5 + k, q, q, 5 + k, 5 + q, 5 + k, 11, 5 + q } do
-			f[#f + 1] = base + 1 + i
+	for k = 0, cards - 1 do
+		local a = yaw + k / cards * math.pi
+		local face = V(math.sin(a), 0, math.cos(a))
+		local out = V(face.Z, 0, -face.X) * tall * w / h / 2
+		card(s, at - out, at + out, face, tall, x, y, w, h, kind < BROAD, k % 2 == 1)
+		if both then
+			card(s, at + out, at - out, -face, tall, x, y, w, h, kind < BROAD, k % 2 == 0)
 		end
 	end
+end
+
+local town: any = nil
+for _, site in Atlas.sites do
+	town = if site.kind == "town" then site else town
+end
+
+-- How thick the wood is at a spot, without the steps of its map; frayed, and torn open along the
+-- gullies of steep ground, where the avalanches run. Then how near the woods are, and how high the spot lies, if
+-- there is any wood at all.
+local function thickness(x: number, z: number): (number, number, number)
+	local sum, near = 0, 0
+	for k = 0, 3 do
+		local a, b = Realm.wood(x + (k % 2 - 0.5) * 22, z + (k // 2 - 0.5) * 22)
+		sum += a / 4
+		near = math.max(near, b)
+	end
+	if sum == 0 then
+		return 0, near, 0
+	end
+	local h = Realm.height(x, z)
+	local e, w, n, so = Realm.height(x + 26, z), Realm.height(x - 26, z), Realm.height(x, z - 26), Realm.height(x, z + 26)
+	local slope = math.sqrt((e - w) ^ 2 + (n - so) ^ 2) / 52
+	local hollow = math.clamp(((e + w + n + so) / 4 - h) / 5, -0.4, 1) * math.clamp(slope * 1.6 - 0.5, 0, 1)
+	return sum * 1.15 + math.noise(x / 41, z / 41, 9.1) * 0.3 - hollow * 0.8 - math.clamp(slope - 1.15, 0, 1), near, h
+end
+
+-- The trees of a square. `far` tells how far off a spot is seen from, `lie` how high the ground is drawn there. `eye`:
+-- from where alone it is seen, if from one place, and `shown` whether a spot is, given the lie of the land. Further off
+-- than `strips` the inside of a wood comes by the strip.
+local PLOT = 128
+local function grow(x0: number, z0: number, wide: number, wider: number, strips: number, far: (number, number) -> number, lie: (number, number) -> (number, number?), eye: Vector3?, shown: ((number, number, number) -> boolean)?): any
+	local rng = Random.new(x0 * 7 + z0)
+	local s: any = { p = {}, n = {}, t = {}, f = {} }
+	local d = 0
+	-- Something at a spot if the woods want it there. False when that is a strip and the wood too thin for one.
+	local function sow(x: number, z: number, strip: boolean): boolean
+		local roll, pick, turn, size = rng:NextNumber(), rng:NextNumber(), rng:NextNumber(0, 6.28), rng:NextNumber()
+		local thick, near, h = thickness(x, z)
+		-- Shoulder to shoulder within; at the edge fewer and smaller ones, and a few on their own beyond it
+		local full = math.clamp((thick - 0.2) / 0.35, 0, 1)
+		if near <= 0.12 or thick < 0.08 or #s.f > 57000 then
+			return true
+		elseif strip and full < 0.7 then
+			return false
+		elseif roll > math.max(full * full, 0.04) then
+			return true
+		end
+		local lake = Realm.lake(x, z)
+		if lake and h < lake + 5 or shown and not shown(x, z, h) then
+			return true
+		end
+		local hue = Noise.fbm(x / 260, z / 260, 12.4, 2) + (pick - 0.5) * 0.5
+		local white = h > Realm.snowline(x, z) - 20
+		local low = h < 560 + hue * 160 -- where broadleaves grow
+		if strip then
+			local kind = if low then 12 + (pick * 4) // 1 elseif white then (pick * 8) // 1 elseif hue > 0.12 and pick > 0.6 then 14 else 8 + (pick * 4) // 1
+			local down = V(Realm.height(x - 20, z) - Realm.height(x + 20, z), 0, Realm.height(x, z - 20) - Realm.height(x, z + 20)) / 40
+			if down.Magnitude > 1 then
+				return false -- it would hang over the edge
+			end
+			local face = if eye then ((eye - V(x, 0, z)) * V(1, 0, 1)).Unit else V(math.sin(turn), 0, math.cos(turn))
+			if down.Magnitude > 0.1 then -- it runs along the slope
+				face = (face * (if eye then 1 else 0.35) + down.Unit * math.min(down.Magnitude, 1)).Unit
+			end
+			-- and has each end on its own ground
+			local out = V(face.Z, 0, -face.X) * (34 + size * 12)
+			local a, b = V(x, 0, z) - out, V(x, 0, z) + out
+			a, b = V(a.X, lie(a.X, a.Z) - 6, a.Z), V(b.X, lie(b.X, b.Z) - 6, b.Z)
+			local left, top, turned = kind % 8 * 64, 400 + kind // 8 * 52, roll < 0.5
+			card(s, a, b, face, out.Magnitude * 1.5, left, top, 64, 48, false, turned)
+			if not eye then
+				card(s, b, a, -face, out.Magnitude * 1.5, left, top, 64, 48, false, not turned)
+			end
+			Country.trees += 7
+			return true
+		end
+		local kind
+		local second = roll * 97 % 1
+		if low and pick < 0.72 then
+			local blooms = town and (x - town.x) ^ 2 + (z - town.z) ^ 2 < 620 ^ 2 and hue > 0.05
+			kind = BROAD + (if blooms then 3 else second * 3 // 1)
+		elseif hue > 0.14 and pick < 0.8 then
+			kind = 5 + second * 2 // 1
+		elseif pick * 13 % 1 < 0.025 then
+			kind = 7
+		elseif full < 0.6 and size < 0.5 then
+			kind = 4
+		else
+			kind = ({ 0, 1, 0, 1, 3, 0, 1, 2 })[second * 8 // 1 + 1]
+		end
+		local tall = if kind >= BROAD then 27 + size * 14 else (40 + size * 34) * (0.55 + 0.45 * full) * (if kind == 4 then 0.7 else 1)
+		local y, drop = lie(x, z)
+		if drop then -- set deeper into the wood where it would hang over a drop, and not there at all over a large one
+			local down = math.min(drop, tall * 0.2)
+			if drop - down > 22 then
+				return true
+			end
+			y -= down
+		end
+		local yaw = if eye then math.atan2(eye.X - x, eye.Z - z) + (turn - 3.14) * 0.15 else turn
+		-- Further off the land is drawn in larger pieces, so there its roots go deeper
+		tree(s, V(x, y - (if d < 1000 then 2 else 5), z), kind, white, tall, yaw, if eye then 1 elseif d < 800 then 3 else 2, d < 650, eye == nil)
+		Country.trees += 1
+		return true
+	end
+	local function spread(x1: number, z1: number, size: number, n: number, strip: boolean)
+		for k = 0, n * n - 1 do
+			local a, b = x1 + k % n * size / n, z1 + k // n * size / n
+			if not sow(a + rng:NextNumber() * size / n, b + rng:NextNumber() * size / n, strip) then
+				spread(a, b, size / n, 2, false)
+			end
+		end
+	end
+	for x1 = x0, x0 + wide - 1, PLOT do
+		for z1 = z0, z0 + wide - 1, PLOT do
+			d = far(x1 + PLOT / 2, z1 + PLOT / 2)
+			if d < 3200 or eye then
+				local strip = d > strips
+				spread(x1, z1, PLOT, math.max(math.round(PLOT / (if strip then 42 elseif d < 800 then 14 else 17) / wider), 1), strip)
+			end
+			breathe()
+		end
+	end
+	return s
+end
+
+-- Turns them into one thing to draw. False when it is no use to go on.
+local function plant(set: Set, s: any, shadow: boolean): boolean
+	if #s.f >= 30 then
+		local part, offset = Shapes.bake(s)
+		if part then
+			part.Name = "Woods"
+			part.DoubleSided = false
+			part.CastShadow = shadow
+			part.CFrame = set.at * CFrame.new(offset)
+			sheet:Clone().Parent = part
+			part.Parent = set.growth
+		end
+	end
+	return not Shapes.failed
 end
 
 local function woods(share: number)
@@ -415,61 +1072,35 @@ local function woods(share: number)
 	table.sort(list, function(a, b)
 		return a[3] < b[3]
 	end)
-	local town = nil
-	for _, site in Atlas.sites do
-		town = if site.kind == "town" then site else town
-	end
 	for _, spot in list do
 		while not Gfx.q.meshes do -- turned down meanwhile
 			task.wait(1)
 		end
-		local rng = Random.new(spot[1] * 7 + spot[2])
 		local d = spot[3]
-		local gap = (if d < 700 then 19 elseif d < 1400 then 25 else 34) / math.sqrt(share)
-		local big = if d < 700 then 1 elseif d < 1400 then 1.15 else 1.4
-		local s: any = { p = {}, n = {}, t = {}, f = {}, c = {} }
-		local tiers = if d < 1400 then 3 else 2
-		for a = 0, spot[4] - 1, gap do
-			for b = 0, spot[4] - 1, gap do
-				local x, z = spot[1] + a + rng:NextNumber(0, gap), spot[2] + b + rng:NextNumber(0, gap)
-				local thick, seen = Realm.wood(x, z)
-				local roll, pick = rng:NextNumber(), rng:NextInteger(1, 3)
-				if seen > 0.12 and roll < thick * 1.25 and #s.f < 57000 then
-					local h = if d < 800 then laid.height(x, z) else Realm.height(x, z)
-					local lake = Realm.lake(x, z)
-					if not (lake and h < lake + 5) then
-						local size = rng:NextNumber(0.75, 1.3) * big
-						local at = V(x, h - 3, z)
-						local hue = Noise.fbm(x / 260, z / 260, 12.4, 2) + rng:NextNumber(-0.25, 0.25)
-						local snow = h > Realm.snowline(x, z) - 20
-						Country.trees += 1
-						if h < 560 + hue * 160 and (roll * 7 % 1) < 0.72 then
-							local near = town and (x - town.x) ^ 2 + (z - town.z) ^ 2 < 620 ^ 2
-							local c = if near and hue > 0.05 then BLOOM[pick % 2 + 1] else LEAF[math.clamp(math.floor((hue + 0.6) / 1.2 * 5) + 1, 1, 5)]
-							round(s, at, 24 * size, 9.5 * size, dim(c), c)
-						elseif not snow and hue > 0.12 then
-							conifer(s, at, 34 * size, 8 * size, LARCH[2], LARCH[pick], LARCH[3], tiers)
-						else
-							conifer(s, at, 40 * size, 8.6 * size, if snow then SPRUCE[pick] else DARK[pick], if snow then FROST[2] else SPRUCE[pick], if snow then FROST[pick] else SPRUCE[2], tiers)
-						end
-					end
+		if not plant(pass, grow(spot[1], spot[2], spot[4], if share < 1 then 1.2 else 1, 1300, apart, laid.drawn), d < 700) then
+			return
+		end
+	end
+end
+
+-- Seen from the summit: only the trees that anyone up there can see, so a few squares do for all of them.
+local function slopes(dense: boolean)
+	local WIDE = 1536
+	for a = -3, 2 do
+		for b = -3, 2 do
+			local x0, z0 = math.floor(EYE.X) + a * WIDE, math.floor(EYE.Z) + b * WIDE
+			local _, behind = seen(x0, z0, WIDE)
+			if not behind then
+				if not plant(summit, grow(x0, z0, WIDE, if dense then 0.85 else 1, 2000, function(x, z)
+					return math.sqrt((x - EYE.X) ^ 2 + (z - EYE.Z) ^ 2)
+				end, function(x, z)
+					return Realm.height(x, z) + Crags.up(x, z)
+				end, EYE, function(x, z, h)
+					return x > X0 + RIM and z > Z0 + RIM and x < X0 + NX * G - RIM and z < Z0 + NZ * G - RIM and (x - EYE.X) ^ 2 + (z - EYE.Z) ^ 2 > (Realm.CROWN + 30) ^ 2 and open(x, h + 45, z)
+				end), false) then
+					return
 				end
 			end
-			breathe()
-		end
-		if #s.f >= 30 then
-			local part, offset = Shapes.bake(s)
-			if Shapes.failed then
-				return
-			elseif not part then
-				continue -- no room for these just now
-			end
-			part.Name = "Woods"
-			part.Material = M.Plaster
-			part.DoubleSided = false
-			part.CastShadow = d < 700
-			part.CFrame = CFrame.new(offset)
-			part.Parent = growth
 		end
 	end
 end
@@ -503,6 +1134,7 @@ local function falls()
 		local side = way:Cross(Vector3.yAxis)
 		local lip = V(f.x, f.top + 1, f.z)
 		local tall = f.top - f.foot
+		local frozen = f.foot > 900 -- up in the snow it hangs there as ice, grey-blue and without spray
 		local s: any = { p = {}, n = {}, t = {}, f = {}, c = {} }
 		local rng = Random.new(f.x // 1)
 		local rows, cols = 9, 10
@@ -518,7 +1150,7 @@ local function falls()
 				s.p[#s.p + 1] = lip + way * out + side * (u * f.half * (0.8 + t * 0.45)) - V(0, tall * t + (if r == 0 then 0 else math.abs(u) * 2), 0)
 				s.n[#s.n + 1] = (way + V(0, 0.4, 0)).Unit
 				local bright = math.clamp(0.8 + rag[c] * 0.16 + rng:NextNumber(-0.05, 0.07), 0, 1)
-				s.c[#s.c + 1] = ink(Color3.new(bright * 0.95, bright * 0.985, bright))
+				s.c[#s.c + 1] = ink(if frozen then Color3.new(bright * 0.66, bright * 0.76, bright * 0.82) else Color3.new(bright * 0.84, bright * 0.88, bright * 0.9))
 			end
 		end
 		for r = 0, rows - 1 do
@@ -533,10 +1165,13 @@ local function falls()
 		local part, offset = Shapes.bake(s)
 		if part then
 			part.Name = f.name
-			part.Material, part.CastShadow = M.SmoothPlastic, false
-			part.Transparency = 0.08
+			part.Material, part.CastShadow = M.Plaster, false -- anything smooth flashes when the sun stands low
 			part.CFrame = CFrame.new(offset)
 			part.Parent = folder
+		end
+		breathe()
+		if frozen then
+			continue
 		end
 		local foot = lip + way * 18 - V(0, tall, 0)
 		smoke(foot, {
@@ -553,7 +1188,6 @@ local function falls()
 			Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 0.85) }),
 			Color = ColorSequence.new(rgb(248, 252, 255)), LightInfluence = 1, Acceleration = V(0, -44, 0),
 		})
-		breathe()
 	end
 end
 
@@ -575,8 +1209,15 @@ end
 local function places()
 	for _, site in Atlas.sites do
 		local made = Hamlets.build(site, laid)
-		show(made.solid, site.name, M.Plaster, true)
+		local solid = show(made.solid, site.name, M.Plaster, true)
 		show(made.glow, site.name .. " lights", M.Neon, false)
+		local out = math.sqrt((site.x - EYE.X) ^ 2 + (site.z - EYE.Z) ^ 2)
+		if solid and out < 5500 and open(site.x, site.y + 40, site.z) then -- the same again for the view from the summit
+			local twin = solid:Clone()
+			twin.CastShadow = false
+			twin.CFrame = summit.at * solid.CFrame
+			twin.Parent = summit.folder
+		end
 		for _, at in made.smoke do
 			smoke(at, {
 				Rate = 0.9, Lifetime = NumberRange.new(9, 14), Speed = NumberRange.new(3, 5), SpreadAngle = V2(6, 6),
@@ -592,7 +1233,7 @@ end
 local function life()
 	-- sails on the great lake, each on its own slow round
 	for k = 1, 9 do
-		local boat = show(Hamlets.boat(k), "Boat", M.SmoothPlastic, false, growth)
+		local boat = show(Hamlets.boat(k), "Boat", M.SmoothPlastic, false, pass.growth)
 		if boat then
 			local rng = Random.new(k * 17)
 			local mid = V(-5750 + rng:NextNumber(-500, 500), 296, -6050 - rng:NextNumber(0, 700))
@@ -605,7 +1246,7 @@ local function life()
 		end
 	end
 	-- birds: a flock over each stretch where the land opens
-	local first = show(Hamlets.bird(), "Bird", M.SmoothPlastic, false, growth) -- one mesh for all, drawn in one go
+	local first = show(Hamlets.bird(), "Bird", M.SmoothPlastic, false, pass.growth) -- one mesh for all, drawn in one go
 	if not first then
 		return
 	end
@@ -613,7 +1254,7 @@ local function life()
 		local birds = {}
 		for b = 1, 9 do
 			local bird = if k + b == 2 then first else first:Clone()
-			bird.Parent = growth
+			bird.Parent = pass.growth
 			birds[b] = bird
 		end
 		table.insert(movers, function(now)
@@ -630,7 +1271,7 @@ local function life()
 	end
 	-- flocks and herds at pasture
 	for _, herd in { { -6860, 1395, 16, "sheep" }, { -6110, -2010, 14, "sheep" }, { -6650, 2350, 9, "deer" }, { -5090, -4700, 14, "sheep" } } do
-		show(Hamlets.herd(herd[1], herd[2], herd[3], herd[4], laid), "Herd", M.SmoothPlastic, false, growth)
+		show(Hamlets.herd(herd[1], herd[2], herd[3], herd[4], laid), "Herd", M.SmoothPlastic, false, pass.growth)
 	end
 end
 
@@ -639,51 +1280,238 @@ end
 local function build()
 	stage("unpacking")
 	Realm.load()
-	local course = Courses.get("Alpine")
-	ground = Land.forCourse(course, Land.Styles.Alpine)
-	-- Built once and for good. Auto may start on High and fall in the first ride, so only High picked by hand gets it dense.
-	local dense = Gfx.q.far >= 400 and (State.setting("graphics") or 0) > 0
-	stage("land")
-	local began = os.clock()
-	if not land(dense) then
+	task.wait() -- that was enough for one frame
+	Crags.load(breathe, { { EYE.X, EYE.Z, Realm.CROWN + 60 } })
+	local sight = Crags.sight()
+	for _, way in { V(0, 12, 0), V(-46, 8, -74), V(46, 8, -74) } do -- from the middle of the plaza and from the gates
+		Crags.look(sight, EYE + Places.Land:VectorToObjectSpace(way), 380, 11000, 540, 1 / 3, lens)
+	end
+	Crags.widen(sight)
+	summit.rise = function()
+		return function(x: number, z: number, h: number, up: number): number
+			local lake = Realm.lake(x, z)
+			if lake and h < lake + 0.5 then
+				return lake - 0.7
+			end
+			return h + up - (Realm.hem(math.sqrt((x - EYE.X) ^ 2 + (z - EYE.Z) ^ 2)))
+		end
+	end
+	local function heed(off: number): (number, number) -> number -- `off` is how many pixels the land may be out
+		return function(x, z)
+			if (x - EYE.X) ^ 2 + (z - EYE.Z) ^ 2 < (Realm.CROWN + 60) ^ 2 then
+				return 2 -- it has to meet the village's own ground there
+			end
+			return math.max((Crags.seen(sight, x, z)), 0.012) / off
+		end
+	end
+	summit.weigh = heed(4.5)
+	local function first(x: number, z: number): number -- what the menu looks at before all else
+		local way = V(x - EYE.X, 0, z - EYE.Z)
+		return way.Magnitude * (1.6 - (if way.Magnitude > 1 then way.Unit:Dot(GAZE) else 1))
+	end
+	plan(summit, Z0 - BLOCK * 4, first)
+	if not outline(summit) then
+		facets(summit)
+		ground = Land.forCourse(Courses.get("Alpine"), Land.Styles.Alpine)
+		facets(pass)
 		stage("not allowed")
-		folder:ClearAllChildren()
+		summit.folder:SetAttribute("Stage", "wedges")
 		return
 	end
-	stage("places")
-	places()
-	falls()
-	folder:SetAttribute("Took", os.clock() - began)
-	stage("no woods")
-	while not Gfx.q.meshes do -- until the player, or Auto, turns it up
-		task.wait(1)
+	summit.folder:SetAttribute("Stage", "outlined")
+	while not Gfx.ready or State.scene == "loading" do
+		task.wait(0.2)
 	end
+	-- Built once and for good. Auto may start on High and fall in the first ride, so only High picked by hand gets it dense.
+	local dense = Gfx.q.far >= 400 and (State.setting("graphics") or 0) > 0
+	summit.weigh = heed(if dense then 1.8 else 2.6)
+	local course = Courses.get("Alpine")
+	local ride = Crags.sight()
+	for k = 0.5, 7.5 do
+		local p = course.main.P[math.round(k / 8 * course.n)]
+		Crags.look(ride, p + V(0, 8, 0), 900, 7000, 270, 1, function()
+			return 540 -- in passing nobody looks as closely
+		end)
+	end
+	share(sight, ride, if dense then 20 elseif Gfx.level > 1 then 14 else 8, first, lanes[1])
+	divide(summit, function(x, z)
+		if z < Z0 then -- its mirror image, behind the haze
+			return 0, false
+		end
+		local best = 0
+		for a = 32, TILE, 128 do
+			for b = 32, TILE, 128 do
+				local cx, cz = inside(x + a, z + b)
+				best = math.max(best, (Crags.seen(sight, cx, cz)))
+			end
+		end
+		return (if best > 0.7 then 128 elseif best > 0.28 then 64 elseif best > 0 or seen(x, z, TILE) < 1500 then 32 else 0), false
+	end)
+	ground = Land.forCourse(course, Land.Styles.Alpine)
+	pass.rise = function(ox, oz, size, step)
+		-- The road, as far as it matters here, and a few points of it, enough to tell how far off it is.
+		local close, some, memo = {}, {}, {}
+		for k, p in lanes do
+			if math.abs(p.X - ox - size / 2) < size / 2 + 1200 and math.abs(p.Z - oz - size / 2) < size / 2 + 1200 then
+				table.insert(close, p)
+				if k % 8 == 0 then
+					table.insert(some, p)
+				end
+			end
+		end
+		return function(x: number, z: number, h: number, up: number): number
+			local d = remote(x, z)
+			if d < 1350 then
+				d = math.huge
+				for _, p in some do
+					local q = (p.X - x) ^ 2 + (p.Z - z) ^ 2
+					d = if q < d then q else d
+				end
+				d = math.sqrt(d)
+			end
+			if d > 1000 then
+				local lake = Realm.lake(x, z)
+				return if lake and h < lake + 0.5 then lake - 0.7 else sunk(h, up, d)
+			end
+			return Realm.far(x, z, math.max(step, 32), if d > 400 then some else close, ground, memo)
+		end
+	end
+	local function away(x: number, z: number, half: number): number
+		return math.max(apart(x, z) - half * 1.2, 0)
+	end
+	local off = if dense then 3 else 5
+	pass.weigh = function(x, z)
+		return 771 / math.max(remote(x, z), 900) / off
+	end
+	plan(pass, Z0, function(x, z)
+		return away(x, z, TILE)
+	end)
+	divide(pass, function(x, z)
+		local d = away(x + TILE / 2, z + TILE / 2, TILE / 2)
+		if d < 900 then
+			return if dense then 32 else 16, true
+		end
+		return if d < 2400 and dense then 64 else 32, false
+	end)
+	outline(pass) -- who joins may be on the road long before its skins are painted
+	stage("land")
+	Paint.skin("woods")
+	local began = os.clock()
+	local busy = 3
+	task.spawn(function()
+		for k = 1, #pages do
+			local ok, skin = pcall(paint, k)
+			painted[k] = ok and skin or false
+			if not ok then
+				warn("Slopeline country: " .. tostring(skin))
+			end
+			for _, block in begun do
+				settle(block)
+			end
+		end
+		busy -= 1
+	end)
+	for _ = 1, 2 do
+		task.spawn(function()
+			local ok, err = pcall(work)
+			if not ok then
+				warn("Slopeline country: " .. tostring(err))
+			end
+			busy -= 1
+		end)
+	end
+	-- Trees need their painted sheet: without it none at all, rather than cards with nothing on them.
+	local function wooded(): boolean
+		for _ = 1, 300 do -- asked for with the land, it is there by now
+			sheet = sheet or Paint.skin("woods")
+			if sheet or Paint.failed or not Gfx.q.meshes then
+				break
+			end
+			task.wait(0.2)
+		end
+		return sheet ~= nil
+	end
+	-- Whoever stands in the village sees no land round the pass road, so its houses and trees go before that.
+	while busy > 0 and summit.left > 0 do
+		task.wait(0.1)
+	end
+	places()
+	if Gfx.q.meshes and wooded() then
+		slopes(dense)
+		summit.folder:SetAttribute("Stage", "done")
+	end
+	while busy > 0 do
+		task.wait(0.1)
+	end
+	folder:SetAttribute("Took", os.clock() - began)
+	-- Whatever there was no room for is asked for again a little later. A square that never fits
+	-- leaves a gap; it does not take the rest along.
+	for _ = 1, 4 do
+		if #waiting == 0 or Shapes.failed then
+			break
+		end
+		task.wait(10)
+		for _, block in waiting do
+			table.insert(block.set.blocks, block)
+		end
+		table.clear(waiting)
+		work()
+	end
+	-- Nothing is laid or painted from here on, and the plans of the skins are large.
+	table.clear(patches)
+	table.clear(pages)
+	table.clear(begun)
+	falls()
+	stage("no woods")
+	local late = not sheet
+	repeat
+		while not Gfx.q.meshes do -- until the player, or Auto, turns it up
+			task.wait(1)
+		end
+	until wooded() or Gfx.q.meshes
 	stage("woods")
-	woods(if dense then 1 else 0.5)
+	if late and sheet then
+		slopes(dense)
+	end
+	summit.folder:SetAttribute("Stage", "done")
+	if sheet then
+		woods(if dense then 1 else 0.5)
+	end
+	table.clear(under)
 	life()
 	stage("done")
 	folder:SetAttribute("Trees", Country.trees)
 end
 
--- Only the pass road sees the country from inside. From the summit and the other courses one looks
--- at its cut edge, where the slopes that face there would hang in the sky by themselves.
-function Country.show(place: string)
-	folder.Parent = if place == "Alpine" then workspace else nil
+-- The country round the pass road has a hole where the road runs, and the one round the summit has none:
+-- each is there only while one is in it, and neither on the other courses.
+function Country.show(name: string)
+	place = name
+	folder.Parent = if name == "Alpine" then workspace else nil
+	summit.folder.Parent = if name == "Hub" then workspace else nil
 end
 
 function Country.init()
-	folder = Instance.new("Folder")
-	folder.Name = "SlopelineCountry"
+	local function set(name: string, at: CFrame): Set
+		local home = Instance.new("Folder")
+		home.Name = name
+		local growth = Instance.new("Folder")
+		growth.Name = "Growth"
+		return { folder = home, growth = growth, at = at, blocks = {}, left = 0, rise = nil :: any, weigh = nil :: any }
+	end
+	pass, summit = set("SlopelineCountry", CFrame.identity), set("SlopelineSummit", Places.Land)
+	folder = pass.folder
 	stage("waiting")
+	Country.show("Hub")
 	local course = Courses.get("Alpine")
 	for i = 1, course.n, 16 do
 		table.insert(road, course.main.P[i])
 	end
 	lanes = Realm.lanes(course)
-	growth = Instance.new("Folder")
-	growth.Name = "Growth"
 	local function adapt()
-		growth.Parent = if Gfx.q.meshes then folder else nil
+		for _, set in { pass, summit } do
+			set.growth.Parent = if Gfx.q.meshes then set.folder else nil
+		end
 		for p, rate in vapours do
 			p.Rate = rate * Gfx.q.particles
 		end
@@ -691,12 +1519,6 @@ function Country.init()
 	State.on("Graphics", adapt)
 	adapt()
 	task.spawn(function()
-		while true do
-			task.wait(1)
-			if Gfx.ready and State.scene ~= "loading" and not Shapes.failed then
-				break
-			end
-		end
 		local ok, err = pcall(build)
 		if not ok then
 			stage("failed")

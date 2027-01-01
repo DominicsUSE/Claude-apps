@@ -13,6 +13,7 @@ local Net = require(Shared.Net)
 local Rules = require(Shared.Rules)
 local Track = require(Shared.Track)
 local Tricks = require(Shared.Tricks)
+local CourseWorld = require(script.Parent.CourseWorld)
 local Profiles = require(script.Parent.Profiles)
 local Riders = require(script.Parent.Riders)
 local Times = require(script.Parent.Times)
@@ -196,6 +197,7 @@ local function begin(session: Session)
 			best = if profile then profile.data.best[session.course.id] else nil,
 			bestSplits = if profile then profile.data.splits[session.course.id] else nil,
 		})
+		CourseWorld.visit(player, session.course.id)
 		task.spawn(function()
 			-- A dropped streaming request only means scenery arrives a moment late.
 			pcall(function()
@@ -749,6 +751,11 @@ function Sessions.watch(player: Player, id: any): boolean
 	end
 	for other in rider.session.riders do
 		if other.UserId == id and other ~= player then
+			-- A rider touches nothing and is held up by their own client, which now looks elsewhere.
+			local own = Riders.root(player)
+			if own then
+				own.Anchored = true
+			end
 			player.ReplicationFocus = Riders.root(other)
 			return true
 		end

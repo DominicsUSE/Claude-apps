@@ -140,8 +140,17 @@ function nav.walk()
 end
 
 function nav.play(course: string, mode: string)
+	-- Whoever is out on the hill lines up at the summit. "Hub" lifts the curtain again once that is there
+	local up = mode == "Race" and me.Character ~= nil and me.Character:GetAttribute("Riding") == true
+	if up then
+		Overlay.curtain(true)
+		task.wait(0.32)
+	end
 	local ok, err = State.ask("Join", { course = course, mode = mode, weather = State.setting("weather") })
 	if not ok then
+		if up then
+			Overlay.curtain(false)
+		end
 		Overlay.toast(err or "Could not join. Try again.", "bad")
 	end
 end
@@ -224,6 +233,7 @@ end
 local on: { [string]: (any) -> () } = {}
 -- Counts trips up and down the hill. A handler that waited checks it is still the latest.
 local trip = 0
+local streamed = 0 -- the last trip to the summit that found it there
 local lobbyKey: string? = nil
 
 function on.Profile(view)
@@ -376,9 +386,17 @@ function on.Hub()
 		nav.home()
 	end
 	task.wait(0.15)
+	local deadline = os.clock() + 4
+	while trip == mine and streamed ~= mine and os.clock() < deadline do
+		task.wait() -- the village left this device during the run
+	end
 	if trip == mine then
 		Overlay.curtain(false)
 	end
+end
+-- The ground of the summit is here.
+function on.Streamed()
+	streamed = trip
 end
 
 ---------------------------------------------------------------- start

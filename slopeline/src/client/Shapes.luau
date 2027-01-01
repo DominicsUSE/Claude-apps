@@ -92,12 +92,6 @@ end
 ---------------------------------------------------------------- the plants
 -- Every one is a function of a level of detail, 0 (closest) to 1, and a variant.
 
-function Shapes.pineTrunk(lod: number): Shape
-	local s = new()
-	tube(s, { { V(0, -2, 0), 1.05 }, { V(0, 0.6, 0), 0.72 }, { V(0.12, 9, 0.08), 0.46 }, { V(0, 20.5, 0), 0.08 } }, if lod == 0 then 8 else 5)
-	return s
-end
-
 function Shapes.pineCrown(lod: number, variant: number): Shape
 	local s = new()
 	local rng = Random.new(variant * 37 + 5)

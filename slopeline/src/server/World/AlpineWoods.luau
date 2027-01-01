@@ -8,36 +8,13 @@ local Track = require(Shared.Track)
 local Noise = require(Shared.Noise)
 local Kit = require(script.Parent.Parent.Kit)
 local Common = require(script.Parent.Common)
+local StandIns = require(script.Parent.StandIns)
 
 local V, rgb = Vector3.new, Color3.fromRGB
 local M = Enum.Material
 local part = Kit.part
 
--- What each variant of a model measures, for its stand-in and the room it needs:
--- { height, foot of its crown, reach of its boughs, thickness of its trunk }
-local TREES: { [string]: any } = {
-	Spruce = { look = "tiers", color = rgb(58, 80, 60), { 72, 27, 9, 1.15 }, { 62, 7, 10, 1.2 }, { 55, 4, 6.5, 0.95 }, { 27, 1.5, 6, 0.5 }, { 69, 21, 11, 1.75 } },
-	Fir = { look = "tiers", color = rgb(52, 74, 60), { 68, 22, 10, 1.35 }, { 56, 8, 10, 1.2 }, { 34, 2, 8, 0.7 } },
-	Larch = { look = "tiers", color = rgb(116, 133, 80), bare = rgb(128, 117, 106), { 64, 20, 10, 1.25 }, { 52, 8, 10, 1.1 }, { 28, 3, 6.5, 0.5 }, { 50, 14, 12, 1.9 } },
-	StonePine = { look = "tiers", color = rgb(56, 78, 62), { 41, 5, 9, 1.35 }, { 31, 1.5, 7, 0.95 }, { 48, 23, 9.5, 1, look = "balls" }, { 36, 13, 9.5, 1, look = "balls" } },
-	WindSpruce = { look = "tiers", color = rgb(58, 80, 60), { 22, 1, 7.5, 0.7 }, { 16.5, 1, 7, 0.62 }, { 9, 0.5, 6.2, 0.45 } },
-	MountainPine = { look = "bush", color = rgb(60, 84, 60), { 4, 0, 6.5, 0 }, { 4.7, 0, 9, 0 }, { 2.9, 0, 5, 0 } },
-	Maple = { look = "balls", color = rgb(98, 118, 68), { 48, 11, 20, 1.75 }, { 38, 9, 14, 1.1 } },
-	Beech = { look = "balls", color = rgb(104, 128, 70), { 57, 19, 14, 1.3 }, { 47, 8, 13, 1.1 }, { 26, 4, 7.5, 0.55 } },
-	Birch = { look = "balls", color = rgb(116, 136, 78), { 46, 12, 9.5, 0.56 }, { 35, 7, 8, 0.42 } },
-	Rowan = { look = "balls", color = rgb(90, 112, 66), { 22, 6, 7.5, 0.34 }, { 14, 1.5, 7, 0.22 } },
-}
-TREES.SpruceLoaded, TREES.LarchDusted, TREES.StonePineLoaded, TREES.MountainPineLoaded = TREES.Spruce, TREES.Larch, TREES.StonePine, TREES.MountainPine
-
-local SNOW, BARK, PALE = rgb(230, 236, 242), rgb(106, 93, 82), rgb(214, 208, 196)
-
--- Where the seven trees of a stand are, two ways, as printed by `art/alps/trees.py layouts`: x, z, scale.
--- Each way is made for five steepnesses of ground, rising toward +Z.
-local LAYOUTS = {
-	{ { -2.7, -1.7, 0.99 }, { 3.4, 13.8, 0.88 }, { 16.9, -0.6, 0.85 }, { 8.9, -11.8, 0.97 }, { -7.4, -13.3, 0.96 }, { -18.6, 1.1, 0.82 }, { -6.8, 12.9, 0.88 } },
-	{ { 2.4, -1.4, 0.93 }, { 7.4, 16.9, 1.01 }, { 12.4, 1.5, 0.88 }, { 6.2, -10.2, 1.05 }, { -7.2, -13, 0.82 }, { -16.8, -0.1, 1.06 }, { -6.9, 15, 0.96 } },
-}
-local SLOPES = { 0, 0.35, 0.7, 1.05, 1.4 }
+local TREES, LAYOUTS, SLOPES, BARK = StandIns.TREES, StandIns.LAYOUTS, StandIns.SLOPES, StandIns.BARK
 
 -- The woods down the road: from, to, how full close to the road and further off, the species
 -- close by with their shares, and the kinds of stand behind them. Broadleaf begins at the alm.
@@ -157,41 +134,6 @@ return function(ctx: any)
 		return kind, if s > 2230 and rng:NextNumber() < (s - 2230) / 2600 then math.min(cover, 0.3) else cover
 	end
 
-	-- A simple version of a tree from a few parts: a spire, or clouds of leaves on a trunk.
-	local function standIn(m: Model, cf: CFrame, kind: string, variant: number, scale: number, snow: number, far: boolean?)
-		local tree = TREES[kind]
-		local tall, crown, wide, girth = tree[variant][1] * scale, tree[variant][2] * scale, tree[variant][3] * scale, tree[variant][4] * scale
-		local leaf = if tree.bare and snow > 0.35 then tree.bare else tree.color
-		local white = leaf:Lerp(SNOW, math.clamp(snow - 0.2, 0, 0.8))
-		if tree.look == "bush" then
-			part(m, V(wide * 1.4, tall * 0.7, wide * 1.1), cf * CFrame.Angles(0.1, 0, 0.12) * CFrame.new(0, tall * 0.2, 0), white, M.LeafyGrass)
-			return
-		end
-		local spire = (tree[variant].look or tree.look) == "tiers"
-		if spire and far then
-			crown = -1 -- one that others hide is drawn green to the ground and needs no trunk
-		else
-			local stem = 5 + crown + (tall - crown) * (if spire then 0.2 else 0.6)
-			part(m, V(girth * 1.7, stem, girth * 1.7), cf * CFrame.new(0, stem / 2 - 5, 0), if kind == "Birch" then PALE else BARK, M.Wood)
-		end
-		local high = tall - crown
-		if spire then
-			-- Quarters of a pyramid with their points at the trunk. Two that face apart make a ragged
-			-- spire from every side.
-			for k = 0, 1 do
-				local w, h = wide * (if leaf == tree.bare then 0.8 else 1.1) * (1 - 0.2 * k), high * (0.9 - 0.06 * k)
-				part(m, V(w, h, w), cf * CFrame.Angles(0, k * 2.9, 0) * CFrame.new(-w / 2, crown + h / 2 + high * 0.16 * k, w / 2), if k == 1 then white else leaf:Lerp(white, 0.35), M.LeafyGrass, { shape = "Corner" })
-			end
-		else
-			local r = math.min(wide * 1.45, high * 0.8)
-			part(m, V(r, r, r), cf * CFrame.new(wide * 0.3, crown + high * 0.42, 0), leaf, M.LeafyGrass, { shape = "Ball" })
-			if far then
-				return
-			end
-			part(m, V(r, r, r) * 0.8, cf * CFrame.new(-wide * 0.4, crown + high * 0.68, wide * 0.2), leaf:Lerp(white, 0.5), M.LeafyGrass, { shape = "Ball" })
-		end
-	end
-
 	local function plant(s: number, kind: string, variant: number, at: Vector3, scale: number, yaw: number, far: boolean?)
 		local model, snow = snowed(kind, s, at)
 		local cf
@@ -208,12 +150,12 @@ return function(ctx: any)
 			cf = CFrame.fromMatrix(at, up:Cross(Vector3.zAxis).Unit, up)
 		end
 		cf *= CFrame.Angles(0, yaw, 0)
-		standIn(Kit.model_of(ctx.bucket("Woods", s), model, cf, scale, snow, variant), cf, kind, variant, scale, snow, far)
+		StandIns.tree(Kit.model_of(ctx.bucket("Woods", s), model, cf, scale, snow, variant), cf, kind, variant, scale, snow, far)
 	end
 
 	-- How well trees do at a place: tall on deep soil, stunted where it is thin.
 	local function vigour(at: Vector3): number
-		return math.clamp((1 + Noise.fbm(at.X / 95, at.Z / 95, 27.9, 2) * 0.55) * rng:NextNumber(0.74, 1.16), 0.6, 1.25)
+		return math.clamp((1 + Noise.fbm(at.X / 95, at.Z / 95, 27.9, 2) * 0.55) * rng:NextNumber(0.6, 1.24), 0.5, 1.3)
 	end
 
 	-- Which of a species: old and tall inside, full to the ground at the edge, young where it is closing up.
@@ -589,7 +531,7 @@ return function(ctx: any)
 				local m = Kit.model_of(ctx.bucket("Stands", s), stand, cf, 1, snow, (band - 1) * 2 + way)
 				for k, spot in LAYOUTS[way] do
 					if k == 1 or k == 4 or k == 6 then
-						standIn(m, cf * CFrame.new(spot[1], SLOPES[band] * spot[2], spot[2]) * CFrame.Angles(0, k, 0), if stand == "LarchStand" then "Larch" elseif stand == "MixedStand" and k == 4 then "Beech" else "Spruce", 1, spot[3], snow, true)
+						StandIns.tree(m, cf * CFrame.new(spot[1], SLOPES[band] * spot[2], spot[2]) * CFrame.Angles(0, k, 0), if stand == "LarchStand" then "Larch" elseif stand == "MixedStand" and k == 4 then "Beech" else "Spruce", 1, spot[3], snow, true)
 					end
 				end
 			end

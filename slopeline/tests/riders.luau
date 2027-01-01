@@ -1,5 +1,5 @@
 -- Draws riders for looking at:  lune run tests/riders <outdir> <set>
---   wear: a row of outfits     pose: one rider in every stance     ride: the same, at 60 studs a second     fall: meshes switched off     stiff: meshes that do not bend
+--   wear: a row of outfits     pose: one rider in every stance     ride: the same, at 60 studs a second     tuck: and bowed down for speed     fall: meshes switched off     stiff: meshes that do not bend
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
@@ -53,7 +53,7 @@ elseif SET == "style" then
 		end
 	end
 else
-	for k, look in OUTFITS do add(look, BOARDS[(k - 1) % 5 + 1], CF.new((k - 1) * 4.4, 5000, 0) * CF.Angles(0, math.pi / 2 * 0.62, 0), if SET == "ride" then "roll" else "idle") end
+	for k, look in OUTFITS do add(look, BOARDS[(k - 1) % 5 + 1], CF.new((k - 1) * 4.4, 5000, 0) * CF.Angles(0, math.pi / 2 * 0.62, 0), if SET == "ride" then "roll" elseif SET == "tuck" then "tuck" else "idle") end
 end
 local Wardrobe_ = Wardrobe
 print("dressed", G.waitFor("dressed", function()
@@ -65,10 +65,10 @@ for _, r in rigs do
 	local root, home = r.model.PrimaryPart, nil
 	home = root.CFrame
 	for k = 1, 60 do
-		if SET == "ride" then -- on the move, so that hair blows: ends where it stands
-			root.CFrame = home * CF.new(0, 0, (60 - k) * 60 / 30)
-			Mock.solveJoints(r.model)
+		if SET == "ride" or SET == "tuck" then -- on the move, so that hair blows: it ends where it stood
+			root.CFrame = home * CF.new((60 - k) * 60 / 30, 0, 0) -- they stand sideways and look along the board
 		end
+		Mock.solveJoints(r.model) -- hair falls over the body as it stands now
 		Poser.pose(r.rig, if e.hold then "roll" else r.stance, e.steer or 0, nil, 0, 60, 1 / 30, k / 30, 10)
 	end
 	if e.hold then for k = 1, math.max(math.floor(e.hold * 60), 1) do r.rig.push = r.rig.push if r.stance == "push" then r.rig.push = e.hold end Poser.pose(r.rig, r.stance, e.steer or 0, nil, 0, 60, 1 / 60, 2 + k / 60, 20) end end
@@ -110,7 +110,8 @@ for _, p in folder:GetDescendants() do
 			e.g = { p.Size.X / o.X, p.Size.Y / o.Y, p.Size.Z / o.Z }
 			local sa = p:FindFirstChildWhichIsA("SurfaceAppearance")
 			if sa then
-				e.maps, e.tint, e.over = {}, "ffffff", sa.AlphaMode.Name == "Overlay"
+				e.maps, e.tint, e.over = {}, if sa.Color then sa.Color:ToHex() else "ffffff", sa.AlphaMode.Name == "Overlay"
+				e.blend = sa.Name == "wisps" or sa.Name == "stubble"
 				for k, c in raw[sa].props._maps do e.maps[k] = map(c) end
 			end
 		else

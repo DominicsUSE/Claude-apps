@@ -23,6 +23,18 @@ local function check(pieces, what)
 					local m = s.n[k]
 					if m ~= m or math.abs(m.Magnitude - 1) > 0.01 then why = "has a broken normal " .. tostring(m) break end
 				end
+				-- Clipped hair wears specks that let the skin through: the map gets the dye, and thins out with the cut
+				if p.map == "stubble" then
+					local lo, hi = 1, 0
+					for _, t in s.t do lo, hi = math.min(lo, t.Y), math.max(hi, t.Y) end
+					if not p.dye then why = "has no dye for its map" elseif lo < 0 or hi > 1 or lo > 0.1 or hi < 0.37 then why = string.format("does not fade: %.2f to %.2f", lo, hi) end
+				-- A surface map hides the colours a mesh has in itself. Shades of grey are only its shading, and may go.
+				elseif p.map then
+					for _, c in s.c or {} do
+						local r, g, b = c // 65536, c // 256 % 256, c % 256
+						if math.max(r, g, b) - math.min(r, g, b) > 24 then why = "wears the map " .. p.map .. " over its own colours" break end
+					end
+				end
 			end
 			if why then fails += 1 print("  FAIL  " .. key .. " " .. why) end
 		end

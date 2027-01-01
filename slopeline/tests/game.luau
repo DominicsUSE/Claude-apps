@@ -26,6 +26,20 @@ errors("client start")
 check(G.waitFor("courses", function() return RS:GetAttribute("Ready_Neon") end, 200), "all three courses are built")
 errors("course build")
 
+-- What can be seen from far along the pass is always loaded for those riding there, and for nobody at the summit.
+local function sights(who)
+	local n, all = 0, 0
+	for _, m in Mock.service("Workspace").World.Alpine:GetDescendants() do
+		local mode = if m:IsA("Model") and m.ModelStreamingMode then m.ModelStreamingMode.Name else ""
+		if mode:find("Persistent") then
+			all += 1
+			if mode == "Persistent" or table.find(m:GetPersistentPlayers(), who.player) then n += 1 end
+		end
+	end
+	return n, all
+end
+check(sights(a) == 0 and select(2, sights(a)) > 20, `{sights(a)} of the pass's {select(2, sights(a))} far sights are loaded at the summit`)
+
 G.autopilot(a, { tricks = true, lat = -6 })
 G.autopilot(b, { lat = 8 })
 G.click(a, "PLAY")
@@ -42,6 +56,9 @@ errors("lobby")
 check(G.waitFor("start", function() return a.mod("State").scene == "ride" end, 20), "race starts early when all are ready")
 check(G.waitFor("live", function() return a.mod("Ride").phase == "live" end, 12), "countdown ends")
 errors("start")
+if course == "Alpine" then
+	check(sights(a) == select(2, sights(a)) and sights(b) == sights(a), "and all of them on the pass")
+end
 local started = Mock.clock
 Mock.run(6, 1 / 60)
 errors("first seconds")
@@ -63,7 +80,7 @@ check(G.button(b, "Race again") ~= nil and G.button(a, "Race again") ~= nil, "re
 errors("results")
 G.click(a, "Back to lobby")
 Mock.run(2, 1 / 30)
-check(ra.scene == "menu" and G.button(a, "PLAY") ~= nil, "back at the menu")
+check(ra.scene == "menu" and G.button(a, "PLAY") ~= nil and sights(a) == 0, "back at the menu, with none of the pass's sights loaded")
 errors("leave")
 for button, s in { CHARACTER = "Character", SKATEBOARD = "Skateboard", COURSES = "Courses", SHOP = "Shop", Goals = "Goals", Times = "Times", SETTINGS = "Settings" } do
 	-- The race may have left something to claim, which the button counts

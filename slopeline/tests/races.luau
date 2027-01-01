@@ -61,9 +61,33 @@ check(Sessions.of(b.player).session.field == 1 and G.says(b, "of 1 "), "riders w
 a.nav("walk")
 a.nav("leave")
 Mock.run(1.5, 1 / 30)
-local sheet = a.player.PlayerGui.Curtain:FindFirstChild("Sheet", true)
-local dark = sheet ~= nil and math.abs(sheet.Position.X.Scale) < 0.9
-check(G.button(a, "Menu") ~= nil and not dark, "leaving nothing still lifts the curtain")
+local function dark()
+	local sheet = a.player.PlayerGui.Curtain:FindFirstChild("Sheet", true)
+	return sheet ~= nil and math.abs(sheet.Position.X.Scale) < 0.9
+end
+check(G.button(a, "Menu") ~= nil and not dark(), "leaving nothing still lifts the curtain")
+
+-- The summit has left the device of whoever rode far from it
+Mock.streamTime = 2
+a.nav("play", "Neon", "Free")
+G.waitFor("riding", function() return ride(a).phase == "live" end, 15)
+a.nav("leave")
+Mock.run(1.5, 1 / 30)
+local shut = dark()
+Mock.run(1.5, 1 / 30)
+check(shut and not dark() and G.button(a, "PLAY") ~= nil, "the curtain stays down until the summit has streamed in")
+a.nav("play", "Neon", "Free")
+G.waitFor("riding", function() return ride(a).phase == "live" end, 15)
+a.nav("play", "Neon", "Race")
+Mock.run(1.5, 1 / 30)
+shut = dark()
+Mock.run(1.5, 1 / 30)
+check(shut and not dark() and st(a).scene == "walk", "and so it does for whoever races again from the hill")
+Mock.streamTime = 30
+a.nav("leave")
+Mock.run(6, 1 / 30)
+check(not dark(), "but not for ever")
+Mock.streamTime = nil
 
 -- An impossible time earns nothing
 local s = Sessions.of(b.player)

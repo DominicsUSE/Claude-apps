@@ -29,6 +29,9 @@ local MASTS = {
 	{ 6040, 130, 936 }, { 6704, 96, 893 }, { 7008, 96, 858 }, { 7312, 112, 838 }, { 7916, 150, 814 }, { 8340, 82, 706 }, { 8740, 80, 658 },
 }
 
+-- Seen from miles off, so always loaded, but only for those who ride here; see CourseWorld.visit.
+local FAR = Enum.ModelStreamingMode.PersistentPerPlayer
+
 local function flat(v: Vector3): Vector3
 	return V(v.X, 0, v.Z)
 end
@@ -40,7 +43,7 @@ local GAUGE, HALL = 9.5, 25 -- from the middle of a mast to its ropes; from the 
 local function line(parent: Instance, kind: string, down: { Vector3 }, up: { Vector3 }?, sags: { number }?): Model
 	local m = Instance.new("Model")
 	m.Name = "Line"
-	m.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	m.ModelStreamingMode = FAR
 	m:SetAttribute("Kind", kind)
 	for k, p in down do
 		m:SetAttribute("P" .. k, p)
@@ -71,7 +74,7 @@ local function ropes(ctx: any, spots: { Vector3 })
 		sags[k] = 11 * math.min(((after - p).Magnitude / 440) ^ 2, 1)
 	end
 	table.remove(sags) -- there is no span after the last mast
-	local m = line(Kit.model(ctx.folder, "CableCar", true), "KettleCabin", down, up, sags)
+	local m = line(Kit.model(ctx.folder, "CableCar", FAR), "KettleCabin", down, up, sags)
 	for k = 1, #spots - 1 do
 		for _, side in { down, up } do
 			local a = if side == down then k else #spots - k
@@ -111,7 +114,7 @@ local function cablecar(ctx: any)
 		local p = plumb(course, s, lat).Position
 		local base = V(p.X, ground(p.X, p.Z), p.Z)
 		local cf = CFrame.lookAt(base, V(toward.X, base.Y, toward.Z))
-		local m = Kit.model_of(Kit.model(ctx.folder, "Station", true), "KettleStation", cf, 1, 0, variant)
+		local m = Kit.model_of(Kit.model(ctx.folder, "Station", FAR), "KettleStation", cf, 1, 0, variant)
 		part(m, V(34, 20, 40), cf * CFrame.new(0, -2, 0), STONE, M.Cobblestone)
 		for _, x in { -1, 1 } do
 			part(m, V(1, 23, 40), cf * CFrame.new(x * 16.5, 19.5, 0), rgb(207, 200, 184), M.Plaster)
@@ -129,13 +132,13 @@ local function cablecar(ctx: any)
 		local top = spots[k]
 		local way = flat(top - spots[k - 1]).Unit + flat(spots[k + 1] - top).Unit
 		local cf = CFrame.lookAt(top, top + way)
-		local m = Kit.model_of(Kit.model(ctx.folder, "Mast", true), "KettlePylon", cf, 1, 0, if ctx.snowAt(top.Y - 60) > 0.4 then 1 else 2)
+		local m = Kit.model_of(Kit.model(ctx.folder, "Mast", FAR), "KettlePylon", cf, 1, 0, if ctx.snowAt(top.Y - 60) > 0.4 then 1 else 2)
 		local h = ground(top.X, top.Z)
 		local tall = top.Y - h
 		part(m, V(1.7 + tall * 0.025, tall + 6, 1.7 + tall * 0.025), cf * CFrame.new(0, -3 - (tall + 6) / 2, 0), STEEL, M.Metal) -- half as wide as the lattice, which one sees through
 		part(m, V(19.6, 0.8, 3.4), cf * CFrame.new(0, -1.9, 0), STEEL, M.Metal)
 		-- The legs spread on the way down, and each stands on a block of concrete.
-		local feet = Kit.model(ctx.folder, "Mast", true)
+		local feet = Kit.model(ctx.folder, "Mast", FAR)
 		for _, x in { -1, 1 } do
 			for _, z in { -1, 1 } do
 				local at = cf * CFrame.new(x * (2.3 + tall * 0.052), 0, z * (2.3 + tall * 0.052))
@@ -169,7 +172,7 @@ local function railway(ctx: any)
 	while last < 30 and open(last + 1) do
 		last += 1
 	end
-	local model = Kit.model(ctx.folder, "Viaduct", true)
+	local model = Kit.model(ctx.folder, "Viaduct", FAR)
 	for k = first, last do
 		local p = a + way * (k * BAY)
 		local cf = CFrame.lookAt(p, p + way)
@@ -245,14 +248,14 @@ local function stops(ctx: any)
 	local course = ctx.course
 	local main = course.main
 	-- The top of the pass, where the village ends and the road starts down.
-	local m = Kit.model_of(Kit.model(ctx.folder, "Pass", true), "KettlePass", plumb(course, 408), 1, 0)
+	local m = Kit.model_of(Kit.model(ctx.folder, "Pass", FAR), "KettlePass", plumb(course, 408), 1, 0)
 	layby(ctx, m, 393, 425, 42)
 	local sign = Track.point(main, 400, -32.4, 0)
 	part(m, V(14.5, 5.6, 0.45), sign * CFrame.new(0, 8, 0), rgb(74, 58, 45), M.WoodPlanks)
 	for _, x in { -8.2, 8.2 } do
 		part(m, V(2.4, 16, 2.4), sign * CFrame.new(x, 4, 0), STONE, M.Cobblestone)
 	end
-	local extras = Kit.model(ctx.folder, "PassFlags", true)
+	local extras = Kit.model(ctx.folder, "PassFlags", FAR)
 	local base = CFrame.new(Track.point(main, 416, -34, -0.3).Position)
 	local cairn = Kit.model_of(extras, "KettleCairn", base, 1, 0)
 	part(cairn, V(8, 5, 8), base * CFrame.new(0, 2.2, 0), STONE, M.Rock)
@@ -266,7 +269,7 @@ local function stops(ctx: any)
 	-- The plough has cleared the road this morning and waits beside its shed.
 	local at = plumb(course, 368, -33)
 	local cf = CFrame.lookAt(V(at.X, ctx.ground(at.X, at.Z) - 0.1, at.Z), V(at.X, ctx.ground(at.X, at.Z) - 0.1, at.Z) + at.LookVector) * CFrame.Angles(0, -0.12, 0)
-	local truck = Kit.model_of(Kit.model(ctx.folder, "Plough", true), "KettlePlough", cf, 1, 0)
+	local truck = Kit.model_of(Kit.model(ctx.folder, "Plough", FAR), "KettlePlough", cf, 1, 0)
 	part(truck, V(8, 7.6, 7), cf * CFrame.new(0, 7.2, -3.4), rgb(166, 91, 46), M.Metal)
 	part(truck, V(7.4, 4, 4), cf * CFrame.new(0, 4.6, -8.6), rgb(166, 91, 46), M.Metal)
 	part(truck, V(8, 6, 10.4), cf * CFrame.new(0, 7, 6.6), rgb(150, 82, 42), M.Metal)
@@ -276,7 +279,7 @@ local function stops(ctx: any)
 	-- The two views: over the gorge before the bridge, and over the first meadows after it.
 	for k, v in { { 5330, 39.5, "KettleViewGorge" }, { 6642, 38, "KettleViewAlm" } } do
 		local s, out = v[1], v[2]
-		local view = Kit.model_of(Kit.model(ctx.folder, "View", true), v[3], plumb(course, s), 1, 0)
+		local view = Kit.model_of(Kit.model(ctx.folder, "View", FAR), v[3], plumb(course, s), 1, 0)
 		layby(ctx, view, s - 23, s + 23, out)
 		for _, d in { -9, 5 } do
 			part(view, V(2.4, 2, 9), Track.point(main, s + d, -out + 5.2, 0.8), rgb(122, 106, 90), M.WoodPlanks)
@@ -288,7 +291,7 @@ local function stops(ctx: any)
 		else
 			part(view, V(3, 2, 11), Track.point(main, s + 15, -30.5, 0.6), rgb(122, 106, 90), M.Wood)
 		end
-		local people = Kit.model(ctx.folder, "Watchers", true)
+		local people = Kit.model(ctx.folder, "Watchers", FAR)
 		watcher(ctx, people, s - 1.5, -26.5, 0.2)
 		watcher(ctx, people, s + 1.2, -27, -0.2)
 		if k == 1 then
@@ -301,7 +304,7 @@ end
 -- The old slate quarry that the cut runs through, as its last shift left it.
 local function quarry(ctx: any)
 	local course, ground = ctx.course, ctx.ground
-	local folder = Kit.model(ctx.folder, "Quarry", true)
+	local folder = Kit.model(ctx.folder, "Quarry", FAR)
 	-- Its derrick stands on the ridge between the two roads and still holds a block over the cut.
 	local p = plumb(course, 4694, 44)
 	local cf = CFrame.new(p.X, ground(p.X, p.Z) - 0.3, p.Z) * p.Rotation

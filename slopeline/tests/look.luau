@@ -1,12 +1,16 @@
 -- Writes out what the graphics system has built around the camera, so it can be drawn and
 -- looked at:   lune run tests/look <outdir> <course> <preset 1-5> <rain 0-1> <seconds> [seconds...]
+-- HUB="x,y,z,tx,ty,tz" looks from one spot of the summit at another, measured from the middle of the
+-- plaza; several, with "/" between them, are drawn each time. HUB=menu looks through the menu's own camera.
+-- FULL=1 paints every map in its full size, for close views.
+-- BARE=1 shows the game where Roblox does not allow meshes made in it.
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
 local G = require("./session")
 local Mock = G.Mock
 local raw = Mock.raw
-Mock.meshApi = true
+Mock.meshApi = process.env.BARE == nil
 local OUT, id, level, rain = process.args[1], process.args[2], tonumber(process.args[3]), tonumber(process.args[4])
 -- The coast is drawn as the server lays it, column by column: { top, what it is, how far down it goes }.
 -- Past its rim the height function goes on, but there is no land. (The mountain is laid in two goes
@@ -32,7 +36,9 @@ local W, L = Mock.service("Workspace"), Mock.service("Lighting")
 local RS = Mock.service("ReplicatedStorage")
 G.waitFor("built", function() return RS:GetAttribute("Ready_" .. id) end, 200)
 local a = G.join("Ada", 101)
-for _, p in a.mod("Gfx").Presets do p.texture //= 2 end -- half-size maps draw the same and take a quarter of the time
+if not process.env.FULL then
+	for _, p in a.mod("Gfx").Presets do p.texture //= 2 end -- half-size maps draw much the same and take a quarter of the time
+end
 G.waitFor("menu", function() return G.button(a, "PLAY") end, 30)
 local State, Mood, Ride = a.mod("State"), a.mod("Mood"), a.mod("Ride")
 local Weather = a.C.require(G.shared.Weather)
@@ -86,20 +92,27 @@ local function map(content)
 	return `{id}_{saved[d]}.raw`
 end
 local function maps(set) local o = {} for k, c in set do o[k] = map(c) end return o end
-local function dump(name)
-	if hub then -- "x,y,z,tx,ty,tz" from the middle of the plaza
+local function dump(name, from)
+	if from and from ~= "menu" then
 		local n = {}
-		for w in string.gmatch(hub, "[^,]+") do table.insert(n, tonumber(w)) end
+		for w in string.gmatch(from, "[^,]+") do table.insert(n, tonumber(w)) end
 		local V3 = a.C.env.Vector3
 		local mid = a.C.require(G.shared.Places).Hub
-		Mock.camera.CFrame = a.C.env.CFrame.lookAt(mid + V3.new(n[1], n[2], n[3]), mid + V3.new(n[4], n[5], n[6]))
+		-- As somebody on foot sees it: the menu's rider is gone, and everything has the detail it shows from here.
+		if a.mod("State").scene ~= "walk" then a.nav("walk") end
+		Mock.camera.CFrame, Mock.camera.FieldOfView = a.C.env.CFrame.lookAt(mid + V3.new(n[1], n[2], n[3]), mid + V3.new(n[4], n[5], n[6])), 70
+		Mock.run(3, 1 / 15)
 	end
 	local eye = Mock.camera.CFrame.Position
 	local parts, meshes, list, lamps = {}, {}, {}, {}
 	local index = {}
 	Mock.solveJoints(a.player.Character)
+	local room = W:FindFirstChild("SlopelineShowroom")
+	for _, m in if room then room:GetChildren() else {} do
+		if m:IsA("Model") then Mock.solveJoints(m) end
+	end
 	for _, p in W:GetDescendants() do
-		if p:IsA("BasePart") and p.Transparency < 1 and (p.CFrame.Position - eye).Magnitude - p.Size.Magnitude / 2 < (if p.Size.Magnitude > 250 then 3600 else 1500) and p.CFrame.Position.Y < 9000 then
+		if p:IsA("BasePart") and p.Transparency < 1 and (p.CFrame.Position - eye).Magnitude - p.Size.Magnitude / 2 < (if p.Size.Magnitude <= 250 then 1500 else 3e4) and p.CFrame.Position.Y < 9000 then
 			local e = { c = { p.CFrame:GetComponents() }, s = { p.Size.X, p.Size.Y, p.Size.Z }, dark = not p.CastShadow, h = p.Color:ToHex(), m = p.Material.Name, a = p.Transparency }
 			if raw[p].props._mesh then
 				local d = Mock.posed(p)
@@ -119,7 +132,10 @@ local function dump(name)
 				e.g = { p.Size.X / o.X, p.Size.Y / o.Y, p.Size.Z / o.Z }
 				local sa = p:FindFirstChildWhichIsA("SurfaceAppearance")
 				if sa then e.maps, e.tint, e.cut = maps(raw[sa].props._maps), (if sa.Color then sa.Color:ToHex() else "ffffff"), sa.AlphaMode.Name == "Transparency" e.over = sa.AlphaMode.Name == "Overlay" e.skin = sa.Name
-				elseif p.TextureContent then e.maps, e.tint, e.skin = maps({ ColorMap = p.TextureContent }), "ffffff", "Texture" end
+				elseif p.TextureContent then -- it has no roughness of its own: as dull as its material, which here is always a dull one
+					e.maps, e.tint, e.skin = maps({ ColorMap = p.TextureContent }), "ffffff", "Texture"
+					e.maps.RoughnessMap = map(nil)
+				end
 			else
 				e.k = if p.ClassName == "WedgePart" then "Wedge" elseif p.ClassName == "CornerWedgePart" then "Corner" elseif p.ClassName == "Part" then if p.Shape.Name == "CornerWedge" then "Corner" else p.Shape.Name else "Block"
 				for _, x in p:GetChildren() do
@@ -303,7 +319,11 @@ for k = 5, #process.args do
 	local t = tonumber(process.args[k])
 	Mock.run(t - t0, 1 / 30)
 	t0 = t
-	dump(`{id}_{level}_{KIND or math.floor(rain * 10)}_{t}`)
+	for n, from in if hub then string.split(hub, "/") else { false } do
+		dump(`{id}_{level}_{KIND or math.floor(rain * 10)}_{t}{if n > 1 then "_" .. n else ""}`, from)
+		if k < #process.args and a.mod("State").scene == "walk" and n == #string.split(hub, "/") then a.nav("home") end
+		Mock.run(1 / 30, 1 / 30) -- gives the menu its camera back
+	end
 end
 for _, e in Mock.errors do print("ERROR", e) end
 process.exit(0)

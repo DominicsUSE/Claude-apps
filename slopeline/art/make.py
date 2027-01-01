@@ -378,7 +378,7 @@ def pack(name, parts, folder, extra=None):
     head, blob = [], bytearray()
     tris = [0, 0]
 
-    def put(row, frame, v, f, n, tone, w, uv=None):
+    def put(row, frame, v, f, n, tone, w, uv=None, grip=None):
         f = stroll(f)
         ids, inv = np.unique(f.ravel(), return_inverse=True)
         order, seq = np.full(len(ids), -1), []  # first used, first stored: small steps pack better
@@ -397,6 +397,10 @@ def pack(name, parts, folder, extra=None):
         skin = b""
         if frame is None:
             which, much = soften(w[ids], v)
+            many = int((much > 0).sum(1).max())
+            skin = bytes_of(np.c_[which[:, :many], much[:, :many]])
+        elif grip is not None:  # hair that hangs from the head: which links of its own chains move it
+            which, much = grip[0][ids], grip[1][ids]
             many = int((much > 0).sum(1).max())
             skin = bytes_of(np.c_[which[:, :many], much[:, :many]])
         top = np.maximum.accumulate(f) + 1
@@ -427,7 +431,7 @@ def pack(name, parts, folder, extra=None):
                 hard = w[f].mean(1).argmax(1)
                 if fixed:
                     for b in np.unique(hard):
-                        put(row, h.BONES[b], v, f[hard == b], n, tone, w, uv)
+                        put(row, h.BONES[b], v, f[hard == b], n, tone, w, uv, getattr(p, "grip", None) if k == 0 else None)
                 else:
                     put(row, None, v, f, n, tone, w)
                 tris[k] += len(f)

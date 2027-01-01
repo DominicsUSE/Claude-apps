@@ -45,7 +45,8 @@ local function group(pieces: { any }): { any }
 		local id = `{garment}|{p.limb}|{p.color:ToHex()}|{p.material.Name}|{p.name}|{p.alpha}|{p.shine}|{p.deck}|{p.id}|{p.map}|{if p.garment then p.skin else p.fine}`
 		local g = index[id]
 		if not g then
-			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, chain = p.chain, link = p.link, loose = p.loose, roof = p.roof, bag = p.bag, map = p.map, shut = p.shut, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
+			g = { limb = p.limb, skin = p.skin, color = p.color, material = p.material, name = p.name, pivot = p.pivot, chain = p.chain, chains = p.chains, build = p.build, link = p.link, loose = p.loose, thick = p.thick, roof = p.roof, bag = p.bag, hood = p.hood, map = p.map, shut = p.shut, alpha = p.alpha, shine = p.shine, deck = p.deck, wheel = p.wheel, at = p.at, fine = true, coarse = true, pieces = {} }
+			g.dye = p.dye -- what a stand-in for it is coloured, where the mesh has its colours in itself
 			index[id] = g
 			table.insert(out, g)
 		end
@@ -118,10 +119,19 @@ local function mesh(g: any, level: number): any
 			c.empty = true
 		else
 			local part, offset
-			local hangs = g.chain and not g.link and level == 0
+			local hangs = (g.chain and not g.link or g.chains) and level == 0
 			if hangs and not Shapes.stiff then
-				Strand.rig(shape, g.chain)
+				if g.chains then
+					shape.rig = Strand.bones(g.chains)
+				else
+					Strand.rig(shape, g.chain)
+				end
 				part, offset = Shapes.bake(shape, false, true)
+				if not part then
+					shape = join(g, level) -- the first try has moved it to its middle
+				end
+			end
+			if hangs then
 				shape.j = nil
 			end
 			if not part and not (g.skin and Shapes.stiff) then
@@ -151,6 +161,15 @@ local function mesh(g: any, level: number): any
 	return c
 end
 
+-- Single hairs are nothing but their map: without it they do not show, and it has to bring the colour.
+local SHEER = "wisps"
+local function cover(g: any, p: BasePart)
+	Paint.dress(p, g.map, if g.map == SHEER then g.color elseif g.map == "stubble" then g.dye else nil)
+	if g.map == SHEER and p:FindFirstChildWhichIsA("SurfaceAppearance") then
+		p.Transparency = 0
+	end
+end
+
 local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Instance, tint: any?): any
 	p.Name = g.name or "Piece"
 	p.Color, p.Material = g.color, g.material
@@ -166,8 +185,11 @@ local function part(g: any, limb: BasePart, p: BasePart, at: CFrame, into: Insta
 	local weld = Instance.new("Weld")
 	weld.Part0, weld.Part1, weld.C0 = limb, p, at
 	weld.Parent = p
+	if g.map == SHEER then
+		p.Transparency = 1
+	end
 	if g.map and not tint then
-		Paint.dress(p, g.map) -- no map yet: it comes when it is painted
+		cover(g, p) -- no map yet: it comes when it is painted
 	end
 	p.Parent = into
 	return { part = p, weld = weld, at = at, g = g }
@@ -205,6 +227,9 @@ local function plain(d: any, groups: { any }, into: Instance, list: { any })
 			mesh_.Parent = p
 		end
 		table.insert(list, part(g, d.limbs[limb], p, at, into, d.tint))
+		if g.dye and not d.tint then
+			p.Color = g.dye
+		end
 	end
 	local cloth, most = {}, {}
 	local function better(t: any, key: string, room: number, g: any, e: any)
@@ -320,14 +345,42 @@ local function tidy(list: { any }?)
 end
 
 -- Something that hangs from the head: finds or starts the chain that moves it. A band rides on a link.
-local function hang(d: any, w: any)
-	local g = w.g
-	local id = `{g.chain[1]}`
+local function hung(d: any, g: any, chain: { Vector3 }): any
+	local id = `{chain[1]}`
 	local h = d.hangs[id]
 	if not h then
-		h = { strand = Strand.new(g.chain, { loose = g.loose, roof = g.roof, bag = g.bag }), bones = {}, stiff = {}, bands = {} }
+		h = { strand = Strand.new(chain, { loose = g.loose, thick = g.thick, roof = g.roof, bag = g.bag, hood = g.hood, build = g.build, curtain = g.chains ~= nil }), bones = {}, stiff = {}, bands = {} }
 		d.hangs[id] = h
 	end
+	return h
+end
+
+-- Hair that is one with its lengths: each of its chains moves the bones that are its own. Where
+-- meshes do not bend it stays as it is.
+local function drape(d: any, w: any)
+	local first, last = 1, nil
+	for i, chain in w.g.chains do
+		local h = nil
+		for k = 1, #chain - 1 do
+			local bone = w.part:FindFirstChild("Link" .. first + k - 1)
+			if bone then
+				h = h or hung(d, w.g, chain)
+				table.insert(h.bones, { bone = bone, link = k, bind = CFrame.new(chain[k]) })
+			end
+		end
+		first += #chain - 1
+		-- The outermost two swing in front of the shoulders, each by itself. The rest is one sheet
+		h = if i > 1 and i < #w.g.chains then h else nil
+		if h and last then
+			Strand.beside(last.strand, h.strand)
+		end
+		last = h
+	end
+end
+
+local function hang(d: any, w: any)
+	local g = w.g
+	local h = hung(d, g, g.chain)
 	local found = false
 	for _, b in w.part:GetChildren() do
 		if b:IsA("Bone") then
@@ -393,12 +446,14 @@ local function build(d: any, level: number)
 			return -- streamed out while we worked
 		end
 	end
-	local without = {} -- groups that got no mesh
+	local without, short = {}, false -- groups that got no mesh
 	for k, g in d.groups do
 		local c = made[k]
 		if c == nil or (c and c.empty) then
 			continue
-		elseif c and c.cuts then
+		end
+		short = short or not c
+		if c and c.cuts then
 			for _, cut in c.cuts do
 				table.insert(list, part(g, d.limbs[cut.limb], cut.part:Clone(), CFrame.new(cut.offset), d.model, d.tint))
 			end
@@ -419,10 +474,14 @@ local function build(d: any, level: number)
 	plain(d, without, d.model, list)
 	tidy(d.shown)
 	d.shown, d.level = list, level
+	d.tries = if short then (d.tries or 0) + 1 else 0
+	d.again = if short and d.tries < 5 and not Shapes.failed then clock + 10 else nil -- there may be room for them then
 	d.named, d.hangs = {}, {}
 	d.wheels, d.deck = {}, {}
 	for _, w in list do
-		if w.g.chain then
+		if w.g.chains then
+			drape(d, w)
+		elseif w.g.chain then
 			hang(d, w)
 		elseif w.g.name then
 			table.insert(d.named, w)
@@ -460,13 +519,14 @@ local function work()
 				end
 			end
 			local job = table.remove(queue, best)
-			job.d.queued = nil
+			job.d.queued, job.d.making = nil, job.level
 			if alive(job.d) then
 				local ok, err = pcall(build, job.d, job.level)
 				if not ok then
 					warn("Slopeline: could not dress a rider:", err)
 				end
 			end
+			job.d.making = nil
 		end
 		if cached > CACHE then
 			prune()
@@ -562,6 +622,12 @@ function Wardrobe.drop(model: Instance)
 	if d then
 		d.gone = true
 		dressed[model] = nil
+		-- Roblox may bring the very same model back: it leaves as the server made it.
+		tidy(d.shown)
+		d.shown = nil
+		for _, p in d.hide do
+			p.Transparency = 0
+		end
 	end
 end
 
@@ -671,6 +737,15 @@ local function look(dt: number)
 	local eye = camera.CFrame.Position
 	local zoom = math.tan(math.rad(camera.FieldOfView) / 2) / math.tan(math.rad(35))
 	local near = 26 + Gfx.q.near * 0.5
+	-- A rider who streamed out and in again need not be announced by CharacterAdded.
+	for _, player in Players:GetPlayers() do
+		local character = player.Character
+		local worn = character and character.Parent and character:GetAttribute("Wear")
+		local d = character and dressed[character]
+		if worn and (not d or d.look ~= worn) then
+			Wardrobe.wear(character, worn, { first = player == Players.LocalPlayer })
+		end
+	end
 	for model, d in dressed do
 		if not model.Parent then
 			if not d.keep then
@@ -681,7 +756,8 @@ local function look(dt: number)
 		local far = (d.centre.Position - eye).Magnitude * zoom
 		d.rank = if d.first then 0 else far
 		local level = d.fixed or (if far < near * (if d.level == 0 then 1.12 else 1) then 0 else 1)
-		if level ~= d.level and level ~= d.queued then
+		if d.again and clock > d.again or level ~= d.level and level ~= d.queued and level ~= d.making then
+			d.again = nil
 			ask(d, level)
 		end
 	end
@@ -717,7 +793,7 @@ function Wardrobe.init()
 		for _, d in dressed do
 			for _, w in d.shown or {} do
 				if w.g.map == name and not d.tint then
-					Paint.dress(w.part, name)
+					cover(w.g, w.part)
 				end
 			end
 		end

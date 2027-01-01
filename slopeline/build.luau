@@ -14,13 +14,6 @@ local function make(class, name, parent, props)
 	return item
 end
 
--- Every player loads all of this when joining, so models that nothing shows stay out: the ridges
--- that stood round the pass road before shared/Realm brought the real country.
-local realm = fs.isDir("src/shared/Realm")
-local function idle(path)
-	return realm and path:match("/Alps/Massif%d+%.luau$") ~= nil
-end
-
 -- init.* turns its folder into the script itself, as Rojo does.
 local count = 0
 local function mount(dir, name, parent)
@@ -39,7 +32,7 @@ local function mount(dir, name, parent)
 		local path = dir .. "/" .. f
 		if fs.isDir(path) then
 			mount(path, f, node)
-		elseif not f:match("^init%.") and not idle(path) then
+		elseif not f:match("^init%.") then
 			local base, kind = f:match("^(.-)%.(%a+)%.luau$")
 			local script = make(if kind == "client" then "LocalScript" elseif kind == "server" then "Script" else "ModuleScript", base or f:gsub("%.luau$", ""), node)
 			script.Source = fs.readFile(path)
@@ -64,6 +57,9 @@ local world = game:GetService("Workspace")
 world.StreamingEnabled = true
 world.StreamingMinRadius = 512
 world.StreamingTargetRadius = 1536
+-- What a rider has left behind goes. The summit looks out over the very land the pass stands on,
+-- drawn anew for the view, and the real ground of a finished run would stand in the middle of it.
+world.StreamOutBehavior = Enum.StreamOutBehavior.Opportunistic
 -- Riders follow the course by calculation, so a late chunk of scenery must not freeze them.
 world.StreamingIntegrityMode = Enum.StreamingIntegrityMode.Disabled
 world.FallenPartsDestroyHeight = -2000
@@ -135,7 +131,7 @@ end
 local function check(dir)
 	for _, f in fs.readDir(dir) do
 		local path = dir .. "/" .. f
-		if fs.isDir(path) then check(path) elseif not idle(path) then assert(sources[fs.readFile(path)], path .. " was left out of the place") end
+		if fs.isDir(path) then check(path) else assert(sources[fs.readFile(path)], path .. " was left out of the place") end
 	end
 end
 check("src")

@@ -2239,6 +2239,24 @@ def heapsnow(b, at, wide, deep, seed):
     b.add(toward((v + np.asarray(at), f), UP), "Snow", DRIFT, angle=70)
 
 
+def emblem(across, foot, head):
+    return across, np.broadcast_to(foot, across.shape), np.broadcast_to(head, across.shape)
+
+
+def waves(y):
+    a = np.linspace(.18, .84, 13)
+    crest = y + .07 * np.cos((a - .18) / .66 * 6 * np.pi)
+    return emblem(a, crest + .1, crest)
+
+
+# What a flag shows, as strips across the cloth: where along it, and how far down they end and begin.
+EMBLEMS = {
+    "peak": [emblem(np.linspace(.22, .82, 9), .8, np.interp(np.linspace(.22, .82, 9), [.22, .42, .5, .6, .82], [.8, .3, .46, .22, .8]))],
+    "sea": [waves(.32), waves(.62)],
+    "city": [emblem(np.array([x, x + w]), .82, top) for x, w, top in ((.2, .12, .5), (.35, .1, .2), (.48, .15, .38), (.66, .16, .58))],
+}
+
+
 @model
 def KettleFlag():
     """A flag at its pole, half way out in the wind."""
@@ -2258,17 +2276,16 @@ def KettleFlag():
         uu, ww = u.ravel(), w.ravel()
         t = np.tile(rgb(color), (len(v), 1)) * (.86 + .2 * np.cos(uu * 7.5 + ww * 1.2))[:, None]
         b.add((v, f), "Fabric", tone=t, angle=80, flex=.03, rate=1.4)
-        if sign and lod < 2:  # the peak, on both sides of the cloth
+        if sign and lod < 2:  # the emblem, on both sides of the cloth
             def cloth(a, c, off):
                 q = lambda k: .75 * np.sin(k * 7.5 + c * 1.2) * k ** .7 + .3 * np.sin(k * 13 + 2)
                 return np.c_[a * W * .93 + .2, tall - .7 - c * H - 1.1 * a ** 1.6 - .25 * np.sin(a * 7.5 + 1), q(a) + off]
-            a = np.linspace(.22, .82, 9)
-            peak = np.interp(a, [.22, .42, .5, .6, .82], [.8, .3, .46, .22, .8])
-            for off in (.06, -.06):
-                m = grid(np.array([cloth(a, np.full(9, .8), off), cloth(a, peak, off)]))
-                b.add(toward(m, [0, 0, off]), "Fabric", tone=rgb("E6E1D3"), flex=.03, rate=1.4)
+            for a, foot, head in EMBLEMS[sign]:
+                for off in (.06, -.06):
+                    m = grid(np.array([cloth(a, foot, off), cloth(a, head, off)]))
+                    b.add(toward(m, [0, 0, off]), "Fabric", tone=rgb("E6E1D3"), flex=.03, rate=1.4)
         return b.level(0)
-    kinds = [("4C6072", True), ("8C3F37", False), ("D8D1BF", False), ("A08A4C", False)]
+    kinds = [("4C6072", "peak"), ("8C3F37", None), ("D8D1BF", None), ("A08A4C", None), ("B8643C", "sea"), ("6A5488", "city")]
     return [[flag(k, *o) for k in range(3)] for o in kinds], (150, 380, 800)
 
 

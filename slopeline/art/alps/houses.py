@@ -577,7 +577,7 @@ def shutter(b, x, y, w, h, tone, z=-.22):
 
 
 def door(b, x, y, w, h, trim="timber", trimtone=.6, leaf="paint", leaftone=.8, glazed=True, steps=5, depth=.5, lit=False, hood=False, steptone="96928A", casing=.42, **_):
-    """A door in its frame, up as many steps as the slope asks for."""
+    """A door in its frame, up as many steps as the slope asks for. Each step goes back to the wall and rests on the next."""
     x0, x1, y1 = x - w / 2, x + w / 2, y + h
     if b.lod:
         z = -.12
@@ -606,7 +606,7 @@ def door(b, x, y, w, h, trim="timber", trimtone=.6, leaf="paint", leaftone=.8, g
                 pane(b, glass[0], glass[1], glass[2], glass[3], 0, lit, .2)
         b.box("tin", (x1 - .55, y + h * .44, -.26), (x1 - .38, y + h * .5, 0), "6E6A62", "Z")
     for k in range(steps):
-        b.box("slate", (x0 - .7, y - (k + 1) * .72, -1.5 - k * 1.05), (x1 + .7, y - k * .72, .1 if k == 0 else -.4 - k * 1.05), rgb(steptone) * (1 + b.off(.07)), "yZ" if k else "y")
+        b.box("slate", (x0 - .7, y - (k + 1) * .72, -1.5 - k * 1.05), (x1 + .7, y - k * .72, .1), rgb(steptone) * (1 + b.off(.07)), "yZ" if k else "y")
     if hood:
         hoods(b, x, y1 + 1.0, w + 2.2)
 
@@ -1144,8 +1144,15 @@ def shopfront(b, x0, x1, y0, y1, doorx, goods, frame=.62, deep=2.6, look="timber
         b.face(look, [(x0, y0, z), (x0, y1, z), (x1, y1, z), (x1, y0, z)], frame, (0, 0, -1))
         for p, q in ((x0 + .4, doorx - 2.2), (doorx - 1.6, doorx + 1.6), (doorx + 2.2, x1 - .4)):
             if q - p > 1:
-                low = y0 + (1.6 if q - p > 3.4 or p > doorx or q < doorx else .8)
-                b.face("glow", [(p, low, z - .05), (p, y1 - .6, z - .05), (q, y1 - .6, z - .05), (q, low, z - .05)], np.array([.6, .95, .95, .6]), (0, 0, -1))
+                door = p < doorx < q
+                low = y0 + (.8 if door else 1.6)
+                b.face("glow", [(p, low, z - .05), (p, y1 - .6, z - .05), (q, y1 - .6, z - .05), (q, low, z - .05)], np.array([.42, .72, .72, .42]), (0, 0, -1))
+                if b.lod == 1:  # what is in the window, as flat shapes before the light
+                    if not door:
+                        goods(b, p + .3, q - .3, y0 + 1.82)
+                    middle, bar = (p + q) / 2, y0 + (h * .45 if door else h * .74)
+                    for u, v, m, n in ((middle - .1, middle + .1, low, y1 - .6), (p, q, bar, bar + .2)):
+                        b.face(look, [(u, m, z - .1), (u, n, z - .1), (v, n, z - .1), (v, m, z - .1)], frame, (0, 0, -1))
         return
     # The room.
     b.face("glow", [(x0, y0 + 1.5, deep), (x0, y1, deep), (x1, y1, deep), (x1, y0 + 1.5, deep)], np.array([.62, 1.0, 1.0, .62]), (0, 0, -1))
@@ -1180,25 +1187,39 @@ def shopfront(b, x0, x1, y0, y1, doorx, goods, frame=.62, deep=2.6, look="timber
         b.box("slate", (x - 2.0, y0 - (k + 1) * .72, -1.4 - k * 1.05), (x + 2.0, y0 - k * .72, .1), rgb("96928A") * (1 + b.off(.07)), "yZ")
 
 
+def flat(b, x, y, w, h, tone):
+    """One of the wares from far off."""
+    b.face("goods", [(x - w / 2, y, -.2), (x - w / 2, y + h, -.2), (x + w / 2, y + h, -.2), (x + w / 2, y, -.2)], tone, (0, 0, -1))
+
+
 def bread(b, x0, x1, y):
-    b.box("wood", (x0, y + 1.7, 1.2), (x1, y + 1.85, 2.2), "6B5138", "ZxX")
+    if not b.lod:
+        b.box("wood", (x0, y + 1.7, 1.2), (x1, y + 1.85, 2.2), "6B5138", "ZxX")
     for shelf, z in ((y, .9), (y + 1.85, 1.7)):
         e = x0 + .5
         while e < x1 - .4:
-            r = b.rng.uniform(.34, .5)
-            with b.at(e, shelf, z + b.off(.15), b.rng.uniform(0, 90)):
-                b.lathe("goods", [(r * .8, 0), (r, r * .45), (r * .55, r * .95), (0, r * 1.05)], 6, mix("8F6236", "B98A52", b.rng.random()))
+            r, tone = b.rng.uniform(.34, .5), mix("8F6236", "B98A52", b.rng.random())
+            if b.lod:
+                flat(b, e, shelf, r * 1.9, r, tone)
+            else:
+                with b.at(e, shelf, z + b.off(.15), b.rng.uniform(0, 90)):
+                    b.lathe("goods", [(r * .8, 0), (r, r * .45), (r * .55, r * .95), (0, r * 1.05)], 6, tone)
             e += r * 2 + .15
 
 
 def cheese(b, x0, x1, y):
-    b.box("wood", (x0, y + 1.8, 1.1), (x1, y + 1.95, 2.3), "6B5138", "ZxX")
+    if not b.lod:
+        b.box("wood", (x0, y + 1.8, 1.1), (x1, y + 1.95, 2.3), "6B5138", "ZxX")
     for shelf, z in ((y, 1.0), (y + 1.95, 1.7)):
         e = x0 + .7
         while e < x1 - .5:
             r, high = b.rng.uniform(.5, .72), b.rng.integers(1, 3)
             for k in range(high):
-                b.rod("goods", (e, shelf + k * .46, z), (e, shelf + k * .46 + .43, z), r, 9, mix("B5894C", "8E6A3E", b.rng.random()))
+                tone = mix("B5894C", "8E6A3E", b.rng.random())
+                if b.lod:
+                    flat(b, e, shelf + k * .46, r * 2, .43, tone)
+                else:
+                    b.rod("goods", (e, shelf + k * .46, z), (e, shelf + k * .46 + .43, z), r, 9, tone)
             e += r * 2 + .3
 
 
@@ -1206,10 +1227,12 @@ def skis(b, x0, x1, y):
     e = x0 + .4
     while e < x1 - .3:
         t = ("8A3B36", "3E5468", "C9C2B2", "4F6350", "B08A48")[b.rng.integers(5)]
-        for s in (0, .34):
+        if b.lod:
+            flat(b, e + .3, y, .56, 3.9, t)
+        for s in () if b.lod else (0, .34):
             b.box("goods", (e + s, y, 1.1), (e + s + .26, y + 3.9 + b.off(.3), 1.2), t)
         e += b.rng.uniform(1.0, 1.7)
-    for k in range(max(int((x1 - x0) / 1.8), 1)):
+    for k in range(0 if b.lod else max(int((x1 - x0) / 1.8), 1)):
         c = x0 + .8 + k * 1.8
         b.box("goods", (c - .28, y, .35), (c + .28, y + .3, .95), "3A3D42")
         b.box("goods", (c - .24, y + .3, .6), (c + .24, y + .95, .95), ("8A3B36", "3E5468", "4B4F55")[k % 3])

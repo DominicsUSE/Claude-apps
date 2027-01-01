@@ -142,14 +142,14 @@ end
 local SINK = 11 -- the far land lies this far under the near terrain it continues
 local NEAR = 900 -- that terrain reaches a little further than this
 
--- The height of a corner of the far land, drawn in squares of `step` studs. `lanes` are the points
--- of the road near by, `ground` is the roadside's own. Such squares know nothing of ditches, tunnels
--- and cuttings, so where real terrain covers them a corner takes the lowest ground around it, and
--- goes below the road wherever its squares touch that.
-function Realm.far(x: number, z: number, step: number, lanes: { Vector3 }, ground: (number, number) -> (number, number)): number
-	local y = Realm.height(x, z)
+-- The height of a corner of the far land, drawn in squares of `step` studs that are cut from corner 0, 0 to
+-- corner 1, 1. `lanes` are the points of the road near by, `ground` is the roadside's own. Such squares know
+-- nothing of ditches, tunnels and cuttings, so where real terrain covers them each of their edges lies under
+-- all of the ground it runs over, and below the road wherever they touch that. No lower, though: from afar,
+-- where that terrain is not there, they are what the woods stand on. `memo` keeps heights for the next corner.
+local SIDES = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 } }
+function Realm.far(x: number, z: number, step: number, lanes: { Vector3 }, ground: (number, number) -> (number, number), memo: { [number]: number }): number
 	local lake = Realm.lake(x, z)
-	y = if lake and y < lake + 0.5 then lake - 0.7 else y - SINK
 	local reach, best, low = (38 + step * 1.42) ^ 2, math.huge, math.huge
 	for _, p in lanes do
 		local d = (p.X - x) ^ 2 + (p.Z - z) ^ 2
@@ -158,16 +158,41 @@ function Realm.far(x: number, z: number, step: number, lanes: { Vector3 }, groun
 			low = math.min(low, p.Y - 10)
 		end
 	end
-	if best < NEAR ^ 2 and not lake then
-		local half = step / 2
-		local beside = best < (Realm.EDGE + Realm.JOIN + 40 + step) ^ 2
-		for a = -half, half, half do
-			for b = -half, half, half do
-				low = math.min(low, (if beside then Realm.lie(x + a, z + b, ground) else Realm.height(x + a, z + b)) - SINK)
-			end
+	if lake or best > NEAR ^ 2 then
+		local y = Realm.height(x, z)
+		return math.min(if lake and y < lake + 0.5 then lake - 0.7 else y - SINK, low)
+	end
+	local beside = best < (Realm.EDGE + Realm.JOIN + 40 + step * 2) ^ 2
+	local function lie(a: number, b: number): number
+		local key = a * 65536 + b
+		local h = memo[key]
+		if not h then
+			h = if beside then Realm.lie(a, b, ground) else Realm.height(a, b)
+			memo[key] = h
+		end
+		return h
+	end
+	local y, deep = lie(x, z), 0
+	local n = if step > 32 and beside then 4 else 2
+	for _, way in SIDES do
+		local dx, dz = way[1] * step / n, way[2] * step / n
+		local over = lie(x + dx * n, z + dz * n) - y
+		for k = 1, n - 1 do
+			deep = math.max(deep, y + over * k / n - lie(x + dx * k, z + dz * k))
 		end
 	end
-	return math.min(y, low)
+	return math.min(y - deep - SINK, low)
+end
+
+-- The same country seen from the summit village, which has real ground of its own as far as CROWN
+-- studs from the middle. Near that edge the ground dives under the far land, which itself lies low
+-- until there: so one runs into the other without a step. Told how far out a place is, this
+-- answers how far each of the two is lowered there: the far land, the village's ground.
+Realm.CROWN = 420
+function Realm.hem(d: number): (number, number)
+	local a, b = math.clamp((d - 330) / 70, 0, 1), math.clamp((d - 350) / 60, 0, 1)
+	-- Further in the village has cut into the hill, so there the far land lies deeper still.
+	return 16 * (1 - a * a * (3 - 2 * a)) + math.clamp((290 - d) / 90, 0, 1) * 60, 12 * b * b * (3 - 2 * b)
 end
 
 -- Snow lies above this height; the line wanders as the near terrain's does.

@@ -32,6 +32,47 @@ local function export(folder, columns, name, course)
 	return parts
 end
 
+-- Walks everywhere a player can get to from the middle of the plaza. Nobody may leave it, sink in on the way,
+-- or be stopped on the open terrace.
+local function enclosed(hub, Places)
+	local C, N = Places.Hub, 230 -- half a stud to a step
+	local shut, floor = {}, {}
+	for _, d in hub:GetDescendants() do
+		if not (d:IsA("BasePart") and d.CanCollide) then continue end
+		local flat = d.ClassName == "Part" and d.Shape.Name == "Cylinder" and math.abs(d.CFrame.XVector.Y) > 0.99 -- a disc
+		local half = d.Size / 2
+		local reach = math.min(half.Magnitude, 110)
+		local at = d.Position - C
+		for i = math.max(math.floor((at.X - reach) * 2), -N), math.min(math.ceil((at.X + reach) * 2), N) do
+			for j = math.max(math.floor((at.Z - reach) * 2), -N), math.min(math.ceil((at.Z + reach) * 2), N) do
+				local key = i * 1000 + j
+				if flat then
+					if (i / 2 - at.X) ^ 2 + (j / 2 - at.Z) ^ 2 < half.Y ^ 2 and math.abs(at.Y + half.X) < 0.6 then floor[key] = true end
+					continue
+				end
+				local q = d.CFrame:PointToObjectSpace(C + S.env.Vector3.new(i / 2, 3, j / 2))
+				if math.abs(q.X) <= half.X + 0.3 and math.abs(q.Y) <= half.Y and math.abs(q.Z) <= half.Z + 0.3 then shut[key] = true end
+				if d.CFrame.YVector.Y > 0.99 and math.abs(q.X) <= half.X and math.abs(q.Z) <= half.Z and math.abs(at.Y + half.Y) < 0.6 then floor[key] = true end
+			end
+		end
+	end
+	local been, edge, out, sunk = { [0] = true }, { { 0, 0 } }, 0, 0
+	while #edge > 0 do
+		local c = table.remove(edge)
+		local r = math.sqrt(c[1] ^ 2 + c[2] ^ 2) / 2
+		if r > 103 then out += 1 continue end
+		if not floor[c[1] * 1000 + c[2]] and -c[2] / 2 < r * 0.25 then sunk += 1 end -- in front the walls leave no such strip
+		for _, w in { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } } do
+			local i, j = c[1] + w[1], c[2] + w[2]
+			if not been[i * 1000 + j] and not shut[i * 1000 + j] then been[i * 1000 + j] = true table.insert(edge, { i, j }) end
+		end
+	end
+	local rail = Places.Showroom * S.env.Vector3.new(0, 0, 11) - C
+	local free = been[math.floor(rail.X * 2) * 1000 + math.floor(rail.Z * 2)] == true
+	print(string.format("  a walk round the plaza: %d ways out, %d steps without paving, the terrace open to its railing: %s", out, sunk, tostring(free)))
+	if out + sunk > 0 or not free then fails += 1 end
+end
+
 local columns = {}
 local under = {} -- where a hill has a hollow in it: { roof, floor }
 Mock.onVoxels = function(region, mats, occs)
@@ -54,7 +95,7 @@ Mock.onVoxels = function(region, mats, occs)
 		end
 	end end
 end
-local DRAWN = { Pine = true, Palm = true, Rock = true, Fan = true, Sitter = true } -- shapes that Foliage draws by code
+local DRAWN = { Palm = true, Rock = true, Fan = true, Sitter = true } -- shapes that Foliage draws by code
 for _, f in fs.readDir(Mock.ROOT .. "/src/client/Alps") do DRAWN[(string.gsub(f, "%.luau$", ""))] = true end
 local want = process.args[2]
 local Courses = S.require(shared.Courses)
@@ -64,6 +105,7 @@ env.task.spawn(function()
 	if not want or want == "Hub" then
 		S.require(server.Hub).build(Mock.service("Workspace"))
 		export(Mock.service("Workspace").Hub, columns, "Hub")
+		enclosed(Mock.service("Workspace").Hub, S.require(shared.Places))
 	end
 	columns = {}
 	local Track = S.require(shared.Track)
