@@ -104,7 +104,7 @@ return function(site: Site)
 	---------------------------------------------------------------- round the plaza
 	local ring = Kit.model(site.folder, "Village")
 	for deg = -100, 100, 10 do -- a swept way along the fronts
-		part(ring, V(20, 3, 13), round(deg, 98) * CFrame.new(0, -1.65, 0), SETTS, M.Cobblestone, { shadow = false })
+		part(ring, V(20, 3, 13), round(deg, 98) * CFrame.new(0, -1.65, 0), SETTS, M.Cobblestone, { collide = true, shadow = false })
 	end
 	local home = house(ring, round(-19.5, 103, 5), "Shop", 1, "brown", "green")
 	sign(home, 8.86, -12.55, 9, 1.1, "Post")

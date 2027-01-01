@@ -387,6 +387,12 @@ local function square(folder: Instance, O: CFrame, rng: Random)
 			part(deck, V(3.3, 0.3, 0.8), mid * CFrame.new(0, 3.6, 0), Kit.Snow, M.Snow, { shadow = false })
 		end
 	end
+	for deg = 0, 350, 10 do -- unseen, inside the railing: nobody steps through it
+		local cf = s * CFrame.Angles(0, math.rad(deg), 0) * CFrame.new(0, 14, -12)
+		if ((cf.Position - Hub.Centre) * V(1, 0, 1)).Magnitude > Hub.Radius - 3 then
+			part(deck, V(2.4, 40, 0.5), cf, Kit.Ink, M.SmoothPlastic, { collide = true, alpha = 1, shadow = false })
+		end
+	end
 	for _, side in { -1, 1 } do
 		local at = s * CFrame.new(side * 10.4, 0, 1.6) -- inside the railing, and at the very edge of the menu's picture
 		part(deck, V(2.8, 1.8, 2.8), at * CFrame.new(0, 0.9, 0), STONE, M.Cobblestone)
@@ -447,14 +453,24 @@ function Hub.build(parent: Instance): { [string]: any }
 	-- Plaza
 	local plaza = Kit.model(folder, "Plaza", true)
 	part(plaza, V(8, Hub.Radius * 2, Hub.Radius * 2), O * CFrame.new(0, -4, 0) * CFrame.Angles(0, 0, math.pi / 2), TRODDEN, M.Snow, { shape = "Cylinder", collide = true, shadow = false })
-	for k = -16, 16 do -- unseen, along the drop
-		local cf = O * CFrame.Angles(0, -math.rad(k * 4.4), 0) * CFrame.new(0, 0, -Hub.Radius + 2)
-		part(plaza, V(7.4, 14, 0.5), cf * CFrame.new(0, 6, -1), Kit.Ink, M.SmoothPlastic, { collide = true, alpha = 1, shadow = false })
+	-- Unseen walls. Where the terrace reaches out past them they are in short pieces and stop, and its railing has its own.
+	local function wall(size: Vector3, cf: CFrame)
+		local function off(at: CFrame): number
+			return ((at.Position - Places.Showroom.Position) * V(1, 0, 1)).Magnitude
+		end
+		local n = if off(cf) < 12 + size.X / 2 then 8 else 1
+		for i = 1, n do
+			local at = cf * CFrame.new(size.X * ((i - 0.5) / n - 0.5), 0, 0)
+			if off(at) > 12 - size.X / 8 then
+				part(plaza, V(size.X / n, size.Y, size.Z), at, Kit.Ink, M.SmoothPlastic, { collide = true, alpha = 1, shadow = false })
+			end
+		end
 	end
-	-- Unseen wall round the rest, so nobody walks off the summit
-	for k = 0, 35 do
-		local cf = O * CFrame.Angles(0, math.rad(k * 10), 0) * CFrame.new(0, 14, -Hub.Radius - 5)
-		part(plaza, V(18, 40, 1), cf, Kit.Ink, M.SmoothPlastic, { collide = true, alpha = 1, shadow = false })
+	for k = -16, 16 do -- along the drop
+		wall(V(7.4, 14, 0.5), O * CFrame.Angles(0, -math.rad(k * 4.4), 0) * CFrame.new(0, 6, -Hub.Radius + 1))
+	end
+	for k = 0, 35 do -- round the rest, so nobody walks off the summit
+		wall(V(18, 40, 1), O * CFrame.Angles(0, math.rad(k * 10), 0) * CFrame.new(0, 14, -Hub.Radius - 5))
 	end
 
 	local spawn = Instance.new("SpawnLocation")
