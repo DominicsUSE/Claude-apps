@@ -131,7 +131,7 @@ end
 local function check(dir)
 	for _, f in fs.readDir(dir) do
 		local path = dir .. "/" .. f
-		if fs.isDir(path) then check(path) elseif not idle(path) then assert(sources[fs.readFile(path)], path .. " was left out of the place") end
+		if fs.isDir(path) then check(path) else assert(sources[fs.readFile(path)], path .. " was left out of the place") end
 	end
 end
 check("src")
