@@ -154,18 +154,20 @@ def wander(rng, u, much, turns=1.6):
 
 
 def bundle(h, rng):
-    """The mesh of one lock from coil()."""
-    n, m = len(h["C"]), h["sides"]
+    """The mesh of one lock from coil(). The strands of a curl do not run along it like the grain of wood: they
+    cross it this way and that, draw together and part again."""
+    n, m, curl, fork = len(h["C"]), h["sides"], h["curl"], h["fork"]
     # Rings follow the winding, and the way the line itself goes where it winds little
     a = np.linspace(h["turn"][0], h["turn"][-1], max(int(np.ceil((h["turn"][-1] - h["turn"][0]) * h["rings"])), 4) + 1)
-    a = np.r_[a[:-1], a[-1] - (a[-1] - a[-2]) * .30]
+    end = a[-1] - (a[-1] - a[-2]) * (.55 if fork else .30)
+    a = np.r_[a[:-1 - fork], end]
     at = np.interp(a, h["turn"], np.arange(n))
     get = lambda x: np.stack([np.interp(at, np.arange(n), x[:, k]) for k in range(3)], 1) if x.ndim == 2 else np.interp(at, np.arange(n), x)[:, None]
     p, t, e, w, b = (get(h[k]) for k in ("p", "t", "e", "w", "b"))
     t = unit(t)
     e = unit(e - (e * t).sum(1, keepdims=True) * t)
     s = np.cross(t, e)
-    ph = (np.arange(m + 1) + .25 * (m % 2)) / m * 2 * np.pi
+    ph = (np.arange(m + 1) + (m - 1) * curl + .25 * (m % 2)) / m * 2 * np.pi  # a curl begins on the side that lies below
     c, d = np.cos(ph)[None, :, None], np.sin(ph)[None, :, None]
     v = (p[:, None] + s[:, None] * c * w[:, None] + e[:, None] * d * b[:, None]).reshape(-1, 3)
     nn = unit((s[:, None] * c / w[:, None] + e[:, None] * d / b[:, None]).reshape(-1, 3))
@@ -176,21 +178,50 @@ def bundle(h, rng):
     one = np.linalg.norm(v[q0] - v[q2], axis=1) < np.linalg.norm(v[q1] - v[q3], axis=1)  # split along the shorter way over, or a twist shows as a crease
     f = np.r_[np.c_[q0, q1, np.where(one, q2, q3)], np.c_[np.where(one, q0, q1), q2, q3]]
     # Closed at both ends: the root lies in the hair, the tip is drawn out
-    tip, root, last = rows * wide, rows * wide + 1, (rows - 1) * wide
+    if not curl:
+        tip, root, last = rows * wide, rows * wide + 1, (rows - 1) * wide
+        k = np.arange(m)
+        f = np.r_[f, np.c_[last + k, last + k + 1, np.full(m, tip)], np.c_[k + 1, k, np.full(m, root)]]
+        v = np.r_[v, [p[-1] + t[-1] * w[-1] * 1.2, p[0] - t[0] * w[0] * .4]]
+        nn = np.r_[nn, [t[-1], -t[0]]]
+        cr = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        if (cr * nn[f].mean(1)).sum() < 0:
+            f = f[:, ::-1]
+        along = np.interp(at / (n - 1), [0, .2, .6, 1], h.get("ramp", (.55, .82, 1.0, 1.10)))
+        around = .86 + .20 * np.sin(ph) + np.r_[g := rng.normal(size=m) * .10, g[:1]]  # lighter and darker strands side by side
+        tone = np.r_[np.outer(along, around).ravel(), 1.08, .5] * h["tone"]
+        run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))] / GRAIN[1] + rng.uniform()
+        o = rng.uniform()
+        uv = np.stack(np.broadcast_arrays(o + np.arange(wide)[None] / m, run[:, None]), -1).reshape(-1, 2)
+        return v, f, nn, tone, np.r_[uv, [[o + .5, run[-1] + .03], [o + .5, run[0] - .01]]]
+    root, last = rows * wide, (rows - 1) * wide
     k = np.arange(m)
-    f = np.r_[f, np.c_[last + k, last + k + 1, np.full(m, tip)], np.c_[k + 1, k, np.full(m, root)]]
-    v = np.r_[v, [p[-1] + t[-1] * w[-1] * 1.2, p[0] - t[0] * w[0] * .4]]
-    nn = np.r_[nn, [t[-1], -t[0]]]
+    f = np.r_[f, np.c_[k + 1, k, np.full(m, root)]]
+    more, way, mid = [p[0] - t[0] * w[0] * .4], [-t[0]], [.5]
+    if fork:
+        side, on = rng.choice([-1, 1]), unit(t[-1:] + h["t"][-1:])[0]
+        for x, g, aside in ((side, rng.uniform(1.5, 2.1), .25), (-side, rng.uniform(.7, 1.2), .75)):
+            more.append(p[-1] + (on * g + s[-1] * x * aside) * w[-1])
+            way.append(unit((s[-1] * x + e[-1])[None])[0]), mid.append(.5 - x * .2)
+        l, r = (root + 1, root + 2) if side > 0 else (root + 2, root + 1)  # the point on the side of s, and the other one
+        f = np.r_[f, last + np.array([[0, 1, 0], [1, 2, 0], [2, 0, 0]]) * [1, 1, 0] + [0, 0, l - last], last + np.array([[2, 3, 0], [3, 4, 0], [4, 2, 0]]) * [1, 1, 0] + [0, 0, r - last]]
+    else:
+        more.append(p[-1] + t[-1] * w[-1] * 1.2), way.append(t[-1]), mid.append(.5)
+        f = np.r_[f, np.c_[last + k, last + k + 1, np.full(m, root + 1)]]
+    v, nn = np.r_[v, more], np.r_[nn, way]
     cr = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
     if (cr * nn[f].mean(1)).sum() < 0:
         f = f[:, ::-1]
-    along = np.interp(at / (n - 1), [0, .2, .6, 1], h.get("ramp", (.55, .82, 1.0, 1.10)))
-    around = .86 + .20 * np.sin(ph) + np.r_[g := rng.normal(size=m) * .10, g[:1]]  # lighter and darker strands side by side
-    tone = np.r_[np.outer(along, around).ravel(), 1.08, .5] * h["tone"]
-    run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))] / GRAIN[1] + rng.uniform()
-    o = rng.uniform()
-    uv = np.stack(np.broadcast_arrays(o + np.arange(wide)[None] / m, run[:, None]), -1).reshape(-1, 2)
-    return v, f, nn, tone, np.r_[uv, [[o + .5, run[-1] + .03], [o + .5, run[0] - .01]]]
+    run = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    slow = lambda apart, many=1: np.sin(run[:, None] * 2 * np.pi / rng.uniform(*apart, many) + rng.uniform(0, 6.28, many))
+    along = np.interp(at / (n - 1), [0, .2, .6, 1], h.get("ramp", (.55, .82, 1.0, 1.10)))[:, None]
+    around = .86 + .20 * np.sin(ph) + (lambda g: np.c_[g, g[:, :1]])(slow((.22, .6), m) * .09)  # lighter and darker strands side by side, never the same ones for long
+    tone = np.r_[(along * around).ravel(), .5, np.full(len(more) - 1, 1.02)] * h["tone"]
+    dense = 2.0 + .45 * slow((.3, .5))
+    x = rng.uniform() + .10 * slow((.28, .45)) + (np.arange(wide)[None] / m - .5) * dense
+    y = np.broadcast_to(run[:, None] / GRAIN[1] + rng.uniform(), x.shape)
+    far = [(x[0].mean(), y[0, 0] - .01)] + [(x[-1].mean() + (g - .5) * dense[-1, 0], y[-1, 0] + .05) for g in mid[1:]]
+    return v, f, nn, tone, np.r_[np.stack([x, y], -1).reshape(-1, 2), far]
 
 
 class Mop:
@@ -281,10 +312,12 @@ def seen(v, f, solids, rays=90, far=1.6, least=3):
     return out >= least
 
 
-def coil(line, r, rng, pitch=3.5, amp=(.3, .85, 1, 1, 1, .95, .8), full=(.35, .80, 1, 1, .95, .84, .64, .32), wide=.70, thick=.54, wind=.55, flat=.85, lean=.7, phase=None, hand=None, tone=1.0, sides=4, rings=10, roof=None):
+def coil(line, r, rng, pitch=3.5, amp=(.3, .85, 1, 1, 1, .95, .8), full=None, wide=.70, thick=.54, wind=.55, flat=.85, lean=.7, phase=None, hand=None, tone=1.0, sides=4, rings=10, roof=None, curl=False):
     """One lock. line: what it winds round; r: how far it reaches from there, all other sizes are shares of it;
-    pitch: studs a turn; amp, full: how much it winds and how full it is from root to tip; roof(p): how high it may be there."""
-    n = 200
+    pitch: studs a turn; amp, full: how much it winds and how full it is from root to tip; roof(p): how high it may be there;
+    curl: one of a curly head, see bundle()."""
+    n, fork = 200, curl and sides == 4 and roof is None  # it ends in two points of unlike length; the short ones under a hat in one
+    full = full or ((.35, .80, 1, 1, .96, .88, .72, .42) if fork else (.35, .80, 1, 1, .95, .84, .64, .32))
     C = spline(line, n)
     u = np.linspace(0, 1, n)
     long = np.linalg.norm(np.diff(C, axis=0), axis=1).sum()
@@ -308,7 +341,7 @@ def coil(line, r, rng, pitch=3.5, amp=(.3, .85, 1, 1, 1, .95, .8), full=(.35, .8
     turn = np.abs(turn - turn[0])
     lean = lean * 2 * np.pi * (turn - turn[0])[:, None]  # how far the bundle itself turns over as it winds
     face = y * (1.02 - low[:, None] + np.cos(lean)) + (x * np.sin(lean) + e * .35) * low[:, None]
-    return dict(C=C, y=y, p=P, t=unit(np.gradient(P, axis=0)), e=unit(face), w=r * wide * k * broad, b=r * thick * k * low, turn=turn, sides=sides, rings=rings, r=r, tone=tone * rng.uniform(.90, 1.10))
+    return dict(C=C, y=y, p=P, t=unit(np.gradient(P, axis=0)), e=unit(face), w=r * wide * k * broad, b=r * thick * k * low, turn=turn, sides=sides, curl=curl, fork=fork, rings=rings, r=r, tone=tone * rng.uniform(.90, 1.10))
 
 
 def lie(top, brow, back, low, nape, over, ear, temple):
@@ -373,12 +406,12 @@ def combed(want, rng, roof=None):
         return line
     for line, (_, r, pal, kw) in zip(apart([w[0] for w in want], [w[1] for w in want]), want):
         line = press(spline([drape(*q) for q in line], 40))
-        out.append(coil(line, r, rng, roof=roof, **kw))
+        out.append(coil(line, r, rng, roof=roof, curl=True, **kw))
         if pal:
             side = np.cross(line[-1] - line[20], out[-1]["y"][-1])
             off = np.linspace(0, 1, 26)[:, None] ** 1.5 * side / np.linalg.norm(side) * rng.choice([-1, 1]) * r * rng.uniform(.5, 1.0)
             line = press(line[14:] + off + (line[-1] - line[-6]) * (np.linspace(0, 1, 26)[:, None] ** 3) * rng.uniform(-.3, 1.0))
-            out.append(coil(line, r * .85, rng, wide=.36, thick=.26, wind=.62, full=(.3, 1, 1, .9, .3), sides=3, rings=9, roof=roof))
+            out.append(coil(line, r * .85, rng, wide=.36, thick=.26, wind=.62, full=(.3, 1, 1, .9, .3), sides=3, rings=9, roof=roof, curl=True))
     return out
 
 
@@ -446,14 +479,23 @@ def curls():
     for r, *points in (
             (.088, (10, 72, .03), (30, 64, .14), (46, 46, .16), (57, 24, .15), (62, 4, .13), (66, -18, .12)),
             (.080, (4, 60, .03), (24, 55, .13), (40, 40, .145), (52, 21, .12), (57, 4, .10), (59, -12, .09)),
-            (.074, (2, 50, .03), (17, 49, .12), (31, 41, .13), (42, 28, .10), (49, 13, .08), (52, 0, .06)),
-            (.066, (3, 42, .025), (13, 41, .10), (24, 35, .11), (33, 26, .08), (37, 17, .055)),
-            (.056, (6, 38, .025), (10, 37, .09), (17, 31, .09), (22, 23, .055), (20, 15, .045)),
             (.090, (-2, 70, .03), (-24, 64, .14), (-43, 48, .16), (-55, 27, .15), (-61, 6, .13), (-64, -12, .13)),
             (.078, (2, 56, .03), (-16, 54, .13), (-35, 42, .145), (-48, 25, .11), (-54, 8, .09), (-56, -6, .08)),
-            (.082, (6, 48, .03), (-7, 48, .12), (-22, 40, .13), (-34, 28, .10), (-41, 15, .06)),
-            (.070, (7, 43, .025), (-3, 42, .10), (-14, 35, .11), (-24, 25, .07), (-27, 12, .05)),
-            (.050, (-6, 38, .025), (-10, 36, .08), (-13, 29, .07), (-10, 21, .045)),
+            # Over the forehead, from well behind the hairline on, so that they lie over the roots at the parting
+            (.066, (6, 68, .05), (10, 58, .12), (12, 46, .135), (10, 34, .11), (14, 22, .07), (12, 14, .055)),
+            (.058, (-2, 66, .05), (-3, 56, .12), (-1, 45, .13), (-6, 34, .11), (-3, 24, .07)),
+            (.054, (3, 77, .06), (4, 67, .125), (1, 58, .14), (6, 49, .145), (3, 41, .125)),
+            (.070, (16, 64, .04), (25, 54, .13), (30, 42, .135), (29, 30, .10), (33, 18, .07)),
+            (.064, (-10, 62, .04), (-17, 52, .13), (-21, 41, .135), (-19, 30, .105), (-23, 18, .07), (-21, 11, .055)),
+            (.060, (-16, 64, .04), (-31, 50, .14), (-36, 38, .13), (-35, 26, .10), (-39, 14, .07)),
+            (.064, (24, 60, .04), (38, 46, .14), (43, 34, .125), (42, 22, .095), (46, 9, .07)),
+            # and small ones between and under those
+            (.044, (3, 43, .02), (4, 37, .085), (6, 30, .08), (3, 23, .05), (6, 17, .04)),
+            (.036, (-11, 42, .02), (-12, 36, .08), (-13, 29, .07), (-10, 22, .04)),
+            (.046, (-28, 42, .02), (-28, 35, .09), (-30, 27, .075), (-27, 19, .045)),
+            (.040, (21, 42, .02), (21, 36, .085), (23, 29, .07), (20, 21, .045)),
+            (.036, (37, 37, .02), (36, 31, .08), (38, 24, .06), (36, 17, .04)),
+            (.038, (-42, 33, .02), (-43, 27, .08), (-44, 19, .06), (-42, 12, .045)),
             (.066, (58, 20, .02), (61, 10, .06), (64, -6, .08), (66, -24, .08), (66, -38, .09)),
             (.066, (-58, 22, .02), (-61, 8, .06), (-63, -10, .08), (-66, -28, .08), (-68, -42, .09))):
         want.append((points, r, False, {}))
@@ -462,8 +504,9 @@ def curls():
     want += [(np.array([(176, 64, .05), (172, 54, .11), (177, 42, .13), (171, 30, .13), (176, 18, .11)], float), .088, False, {}), (np.array([(16, 70, .05), (10, 62, .10), (8, 54, .12), (2, 46, .11), (-3, 39, .08)], float), .078, False, {})]
     drawn = combed(want, rng)
     drawn = filled(drawn, rng, 9, .082, [(a, e) for e in range(4, 72, 6) for a in range(-178, 180, 6) if e > np.interp(abs(a), [0, 40, 60, 80], [44, 38, 20, 4])], .13)
+    drawn = filled(drawn, rng, 3, .058, [(a, e) for e in range(38, 66, 4) for a in range(-48, 50, 4)], .125, (14, 18))  # smaller ones in front
     hang = dict(ears=True, loose=.45, thick=.09)
-    out = {"open": dict(hair=Mop(drawn, layer(vol, 420), fused(vol, drawn), swings((5.62, 5.45, 5.28, 5.10))), opts=hang, budget=(None, 1520), wisps=dict(at=.012, budget=1800, outer=((0, .045), (180, .055))))}
+    out = {"open": dict(hair=Mop(drawn, layer(vol, 420), fused(vol, drawn), swings((5.62, 5.45, 5.28, 5.10))), opts=hang, budget=(None, 1518), wisps=dict(at=.012, budget=1800, outer=((0, .045), (180, .055))))}
     for fit in ("hat", "cap", "lid"):
         out[fit] = beneath(fit, hang if fit != "lid" else {})
     return out
@@ -535,7 +578,7 @@ def beneath(fit, hang):
         spots = [(a, e) for e in np.arange(-40, 24, 4) for a in range(-178, 180, 5) if abs(a) > 66 and -.20 < edge(scalp().at(a, e)[None])[0] < .0]
         drawn = filled(drawn, rng, 5, .066, spots, .07, (10, 24), roof)
     under = lambda p: np.maximum(np.minimum(roof(p), .03) * np.where((edge(p) > -.06) & (p[:, 2] > .2) & (np.abs(p[:, 0]) < .3) | (np.abs(polar(p)[0]) < 105), .85, .45), roof(p) - np.where(edge(p) > 0, 1, .025))  # the locks lie on it even where there is hardly room
-    return dict(hair=Mop(drawn, layer(vol, 300 if fit == "cap" else 240, under, gone), fused(vol, drawn, gone=gone), swings((5.47, 5.35, 5.22, 5.08)) if hang else (), gone), opts=hang, budget=(None, dict(cap=1030, hat=930, lid=410)[fit]))
+    return dict(hair=Mop(drawn, layer(vol, 300 if fit == "cap" else 240, under, gone), fused(vol, drawn, gone=gone), swings((5.47, 5.35, 5.22, 5.08)) if hang else (), gone), opts=hang, budget=(None, dict(cap=1030, hat=925, lid=405)[fit]))
 
 
 # ------------------------------------------------------------------ Afro
